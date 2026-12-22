@@ -1,9 +1,9 @@
 diff --git a/src/srtctl/analysis/nic_traffic_report.py b/src/srtctl/analysis/nic_traffic_report.py
 new file mode 100644
-index 00000000..4f65f70e
+index 00000000..447f3a12
 --- /dev/null
 +++ b/src/srtctl/analysis/nic_traffic_report.py
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,263 @@
 +# SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 +# SPDX-License-Identifier: Apache-2.0
 +
@@ -18,17 +18,14 @@ index 00000000..4f65f70e
 +* mean Gbit/s = summed byte deltas / summed interval time;
 +* peak Gbit/s = the highest single-interval rate.
 +
-+A node's mean is the sum of its NICs' means. A node's peak sums the rates of
-+the NIC intervals that end at the same sampler pass (``sample_seq``) and takes
-+the maximum. Timestamps cannot identify a pass, because each row is stamped
-+at its own counter reads and a NIC read late in a pass is stamped up to
-+hundreds of milliseconds after the first.
++A node's mean is the sum of its NICs' means; ``_node_window`` defines its peak.
 +"""
 +
 +from __future__ import annotations
 +
 +import csv
-+from collections import defaultdict
++import functools
++from collections import Counter, defaultdict
 +from dataclasses import dataclass
 +from pathlib import Path
 +
@@ -36,7 +33,8 @@ index 00000000..4f65f70e
 +
 +from srtctl.analysis.power_energy_report import ConcurrencyWindow, discover_concurrency_windows, nearest_sample_index
 +from srtctl.core.nic_traffic import SAMPLES_HEADER
-+from srtctl.core.nic_traffic_session import TRAFFIC_FILENAME
++from srtctl.core.nic_traffic_session import NODES_DIRNAME, TRAFFIC_FILENAME, discovered_ports
++from srtctl.core.node_samples import read_node_metadata
 +from srtctl.core.power.contract import MAX_SAMPLE_GAP_SECONDS
 +
 +SUMMARY_FILENAME = "nic_traffic_summary.csv"
@@ -52,6 +50,7 @@ index 00000000..4f65f70e
 +    "driver",
 +    "intervals",
 +    "dropped_intervals",
++    "missing_ports",
 +    "mean_tx_gbps",
 +    "mean_rx_gbps",
 +    "peak_tx_gbps",
@@ -91,10 +90,12 @@ index 00000000..4f65f70e
 +@dataclass(frozen=True)
 +class _NicWindow:
 +    traffic: WindowTraffic
-+    # Each valid interval's ending sampler pass and its (tx, rx) rates, for summing across a node's NICs.
-+    end_seqs: np.ndarray
-+    tx_gbps: np.ndarray
-+    rx_gbps: np.ndarray
++    # The window's samples and which intervals between them are kept, for aligning a node's NICs by pass.
++    seqs: np.ndarray
++    times: np.ndarray
++    tx_bytes: np.ndarray
++    rx_bytes: np.ndarray
++    valid: np.ndarray
 +
 +
 +def load_nic_series(path: Path) -> list[NicSeries]:
@@ -136,9 +137,11 @@ index 00000000..4f65f70e
 +    ):
 +        return None
 +    times = series.times[first : last + 1]
++    tx_bytes = series.tx_bytes[first : last + 1]
++    rx_bytes = series.rx_bytes[first : last + 1]
 +    seconds = np.diff(times)
-+    tx = np.diff(series.tx_bytes[first : last + 1])
-+    rx = np.diff(series.rx_bytes[first : last + 1])
++    tx = np.diff(tx_bytes)
++    rx = np.diff(rx_bytes)
 +    valid = (seconds > 0) & (tx >= 0) & (rx >= 0)
 +    if not valid.any():
 +        return None
@@ -155,25 +158,46 @@ index 00000000..4f65f70e
 +            peak_tx_gbps=float(tx_gbps.max()),
 +            peak_rx_gbps=float(rx_gbps.max()),
 +        ),
-+        end_seqs=series.sample_seqs[first + 1 : last + 1][valid],
-+        tx_gbps=tx_gbps,
-+        rx_gbps=rx_gbps,
++        seqs=series.sample_seqs[first : last + 1],
++        times=times,
++        tx_bytes=tx_bytes,
++        rx_bytes=rx_bytes,
++        valid=valid,
 +    )
 +
 +
 +def _node_window(nics: list[_NicWindow]) -> WindowTraffic:
-+    rates: dict[int, list[float]] = defaultdict(lambda: [0.0, 0.0])
++    """Summed NIC means, and as peak the highest node rate the samples prove, so the peak never overstates the node.
++
++    A row's timestamp is its own reads, up to hundreds of milliseconds into a pass, so passes, not times, align NICs.
++    """
++    # Rates add only over spans between passes (``sample_seq``) every NIC sampled: a NIC that missed a read has a
++    # two-pass interval, and adding it to a one-pass rate would overstate the node.
++    passes = functools.reduce(np.intersect1d, (nic.seqs for nic in nics))
++    spans = []
++    kept = np.ones(max(len(passes) - 1, 0), dtype=bool)
 +    for nic in nics:
-+        for end_seq, tx, rx in zip(nic.end_seqs.tolist(), nic.tx_gbps.tolist(), nic.rx_gbps.tolist(), strict=True):
-+            rates[end_seq][0] += tx
-+            rates[end_seq][1] += rx
++        # Rows are in time order, which a clock step can make differ from pass order.
++        order = np.argsort(nic.seqs, kind="stable")
++        at = order[np.searchsorted(nic.seqs, passes, sorter=order)]
++        dropped = np.concatenate(([0], np.cumsum(~nic.valid)))[at]
++        kept &= (np.diff(at) > 0) & (np.diff(dropped) == 0)
++        spans.append(at)
++    tx_gbps: np.ndarray = np.zeros(int(kept.sum()))
++    rx_gbps: np.ndarray = np.zeros(int(kept.sum()))
++    for nic, at in zip(nics, spans, strict=True):
++        start, end = at[:-1][kept], at[1:][kept]
++        seconds = nic.times[end] - nic.times[start]
++        tx_gbps += (nic.tx_bytes[end] - nic.tx_bytes[start]) * 8 / seconds / _BITS_PER_GBIT
++        rx_gbps += (nic.rx_bytes[end] - nic.rx_bytes[start]) * 8 / seconds / _BITS_PER_GBIT
++    # The other NICs' traffic is not negative, so each NIC's own peak is also a proven node rate.
 +    return WindowTraffic(
-+        intervals=len(rates),
++        intervals=int(kept.sum()),
 +        dropped_intervals=sum(nic.traffic.dropped_intervals for nic in nics),
 +        mean_tx_gbps=sum(nic.traffic.mean_tx_gbps for nic in nics),
 +        mean_rx_gbps=sum(nic.traffic.mean_rx_gbps for nic in nics),
-+        peak_tx_gbps=max(tx for tx, _ in rates.values()),
-+        peak_rx_gbps=max(rx for _, rx in rates.values()),
++        peak_tx_gbps=float(max([*tx_gbps, *(nic.traffic.peak_tx_gbps for nic in nics)])),
++        peak_rx_gbps=float(max([*rx_gbps, *(nic.traffic.peak_rx_gbps for nic in nics)])),
 +    )
 +
 +
@@ -184,31 +208,44 @@ index 00000000..4f65f70e
 +    uncovered: list[str]
 +
 +
-+def summarize(series: list[NicSeries], windows: list[ConcurrencyWindow]) -> NicTrafficSummary:
-+    """One ``nic`` row per covered NIC and one ``node`` row per host, per window."""
++def summarize(
++    series: list[NicSeries], windows: list[ConcurrencyWindow], discovered: frozenset[tuple[str, str, str]] = frozenset()
++) -> NicTrafficSummary:
++    """One ``nic`` row per covered NIC and one ``node`` row per host, per window.
++
++    ``discovered`` holds each ``(host, device, port)`` a sampler found at startup. A node row's
++    ``missing_ports`` counts its discovered or sampled ports without a usable window, which its totals leave out.
++    """
 +    rows: list[tuple[object, ...]] = []
 +    uncovered: list[str] = []
++    unsampled = sorted(discovered - {(nic.hostname, nic.device, nic.port) for nic in series})
 +    for window in windows:
 +        head = (window.concurrency, window.start_unix, window.end_unix)
 +        by_node: dict[str, list[_NicWindow]] = defaultdict(list)
++        missing = Counter(host for host, _, _ in unsampled)
++        uncovered.extend(
++            f"{host}/{device}/{port} @ concurrency {window.concurrency}" for host, device, port in unsampled
++        )
 +        for nic in series:
 +            result = _nic_window(nic, window.start_unix, window.end_unix)
 +            if result is None:
++                missing[nic.hostname] += 1
 +                uncovered.append(f"{nic.hostname}/{nic.device}/{nic.port} @ concurrency {window.concurrency}")
 +                continue
 +            by_node[nic.hostname].append(result)
 +            rows.append(
-+                (*head, "nic", nic.hostname, nic.device, nic.port, nic.netdev, nic.driver, *_values(result.traffic))
++                (*head, "nic", nic.hostname, nic.device, nic.port, nic.netdev, nic.driver, *_values(result.traffic, 0))
 +            )
 +        for hostname, nics in sorted(by_node.items()):
-+            rows.append((*head, "node", hostname, "", "", "", "", *_values(_node_window(nics))))
++            rows.append((*head, "node", hostname, "", "", "", "", *_values(_node_window(nics), missing[hostname])))
 +    return NicTrafficSummary(rows=rows, uncovered=uncovered)
 +
 +
-+def _values(traffic: WindowTraffic) -> tuple[object, ...]:
++def _values(traffic: WindowTraffic, missing_ports: int) -> tuple[object, ...]:
 +    return (
 +        traffic.intervals,
 +        traffic.dropped_intervals,
++        missing_ports,
 +        round(traffic.mean_tx_gbps, 6),
 +        round(traffic.mean_rx_gbps, 6),
 +        round(traffic.peak_tx_gbps, 6),
@@ -223,7 +260,8 @@ index 00000000..4f65f70e
 +        PowerReportError: The run has no benchmark windows to summarize over.
 +    """
 +    windows = discover_concurrency_windows(log_dir)
-+    summary = summarize(load_nic_series(nic_dir / TRAFFIC_FILENAME), windows)
++    discovered = discovered_ports(read_node_metadata(nic_dir / NODES_DIRNAME))
++    summary = summarize(load_nic_series(nic_dir / TRAFFIC_FILENAME), windows, discovered)
 +    with (nic_dir / SUMMARY_FILENAME).open("w", newline="", encoding="utf-8") as handle:
 +        writer = csv.writer(handle)
 +        writer.writerow(SUMMARY_HEADER)
@@ -312,10 +350,10 @@ index 5ca5258a..84b748ca 100644
      end_gap = abs(times[end_i] - end)
      if start_gap > MAX_SAMPLE_GAP_SECONDS:
 diff --git a/src/srtctl/cli/do_sweep.py b/src/srtctl/cli/do_sweep.py
-index 4219a587..9612a2d9 100644
+index 2ec61031..6faec4ab 100644
 --- a/src/srtctl/cli/do_sweep.py
 +++ b/src/srtctl/cli/do_sweep.py
-@@ -922,6 +922,8 @@ class SweepOrchestrator(
+@@ -957,6 +957,8 @@ class SweepOrchestrator(
                      self.start_cpu_power_host_telemetry(registry)
                      self.start_incremental_power_report()
  
@@ -324,7 +362,7 @@ index 4219a587..9612a2d9 100644
              # Tachometer capture aligns with the load window: benchmark runs
              # start it inside run_benchmark once the server is healthy and
              # stop it gracefully when the client exits (see
-@@ -985,6 +987,7 @@ class SweepOrchestrator(
+@@ -1029,6 +1031,7 @@ class SweepOrchestrator(
              exit_code = self.finalize_power_telemetry(exit_code, interrupted=stop_event.is_set())
              exit_code = self.finalize_cpu_power_telemetry(exit_code, interrupted=stop_event.is_set())
              exit_code = self.finalize_cpu_power_host_telemetry(exit_code, interrupted=stop_event.is_set())
@@ -333,18 +371,18 @@ index 4219a587..9612a2d9 100644
                  self.failures.write(
                      SrtFailure(FailureCode.TELEMETRY_REQUIRED_FAILED, "Required telemetry failed after the run")
 diff --git a/src/srtctl/cli/mixins/postprocess_stage.py b/src/srtctl/cli/mixins/postprocess_stage.py
-index 0ac9f6ac..42bb16c8 100644
+index 1b27f433..f3068f47 100644
 --- a/src/srtctl/cli/mixins/postprocess_stage.py
 +++ b/src/srtctl/cli/mixins/postprocess_stage.py
-@@ -29,6 +29,7 @@ from srtctl.benchmarks.base import SCRIPTS_DIR
- from srtctl.core.config import load_cluster_config
+@@ -32,6 +32,7 @@ from srtctl.core.config import load_cluster_config
  from srtctl.core.git_state import GIT_STATE_FILENAME
+ from srtctl.core.launcher import setup_script_preamble
  from srtctl.core.lockfile import collect_worker_fingerprints, generate_reproduction_report, write_lockfile
 +from srtctl.core.nic_traffic_session import TRAFFIC_FILENAME
- from srtctl.core.schema import DEFAULT_S3_ARCHIVE, DEFAULT_S3_EXCLUDE, AIAnalysisConfig, S3Config
- from srtctl.core.slurm import AllocationShrink, get_batch_host, shrink_job_allocation, start_srun_process
- 
-@@ -371,6 +372,7 @@ class PostProcessStageMixin:
+ from srtctl.core.processes import terminate_and_reap
+ from srtctl.core.schema import (
+     DEFAULT_S3_ARCHIVE,
+@@ -382,6 +383,7 @@ class PostProcessStageMixin:
          # Best-effort CPU/GPU energy-per-token report. Must land before the S3
          # sync so it ships with the rest of the log directory.
          self._build_power_energy_report()
@@ -352,7 +390,7 @@ index 0ac9f6ac..42bb16c8 100644
  
          # Everything above reads the job's SLURM_* environment, which a release
          # rewrites; the upload and AI analysis below run on the retained node.
-@@ -440,6 +442,35 @@ class PostProcessStageMixin:
+@@ -547,6 +549,35 @@ class PostProcessStageMixin:
              output_path,
          )
  
@@ -389,18 +427,18 @@ index 0ac9f6ac..42bb16c8 100644
          """Start per-case energy emission for the duration of the benchmark.
  
 diff --git a/src/srtctl/cli/mixins/telemetry_stage.py b/src/srtctl/cli/mixins/telemetry_stage.py
-index d64604ef..ebc92fc8 100644
+index 621186d8..fe4b1a36 100644
 --- a/src/srtctl/cli/mixins/telemetry_stage.py
 +++ b/src/srtctl/cli/mixins/telemetry_stage.py
-@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
- from srtctl.core.cpu_power_session import CpuPowerSessionSettings as CpuPowerHostSessionSettings
+@@ -19,6 +19,7 @@ from srtctl.core.cpu_power_session import CpuPowerSessionSettings as CpuPowerHos
  from srtctl.core.cpu_power_session import CpuPowerTelemetrySession
  from srtctl.core.git_state import head_commit
+ from srtctl.core.log_spool import live_path
 +from srtctl.core.nic_traffic_session import NicTrafficSession, NicTrafficSessionSettings
  from srtctl.core.power.contract import Reason
  from srtctl.core.power.cpu_session import CpuPowerCollector, CpuPowerSessionSettings
  from srtctl.core.power.identity import WORKER_PROBE_SCRIPTS, WorkerGpuIdentity, WorkerIdentityProof, parse_node_probe
-@@ -47,6 +48,8 @@ logger = logging.getLogger(__name__)
+@@ -48,6 +49,8 @@ logger = logging.getLogger(__name__)
  # Time tachometer gets after SIGTERM to compact its in-memory arrow rows to parquet.
  TACHOMETER_STEP_NAME = "tachometer"
  
@@ -409,7 +447,7 @@ index d64604ef..ebc92fc8 100644
  # Lowest DCGM sampling interval measured at parity with no telemetry on GB300
  # decode (A/F chain); 100ms measured ~2% ITL p50 overhead. Sampling faster than
  # this is allowed but warned about at launch.
-@@ -83,6 +86,7 @@ class TelemetryStageMixin:
+@@ -84,6 +87,7 @@ class TelemetryStageMixin:
  
      config: SrtConfig
      runtime: RuntimeContext
@@ -417,7 +455,7 @@ index d64604ef..ebc92fc8 100644
  
      @property
      def backend_processes(self) -> list[Process]:
-@@ -131,25 +135,14 @@ class TelemetryStageMixin:
+@@ -132,25 +136,14 @@ class TelemetryStageMixin:
          partial launch stays reachable by the outer cleanup path.
          """
          cmd_str = resolve_exporter_command(exporter_config, default_command_template)
@@ -446,7 +484,7 @@ index d64604ef..ebc92fc8 100644
              proc = start_srun_process(
                  command=shlex.split(cmd_str),
                  nodes=len(nodes),
-@@ -164,7 +157,7 @@ class TelemetryStageMixin:
+@@ -165,7 +158,7 @@ class TelemetryStageMixin:
                  het_group=het_group,
                  use_bash_wrapper=use_bash_wrapper,
              )
@@ -455,7 +493,7 @@ index d64604ef..ebc92fc8 100644
              process = ManagedProcess(
                  name=chunk_name,
                  popen=proc,
-@@ -177,6 +170,70 @@ class TelemetryStageMixin:
+@@ -178,6 +171,70 @@ class TelemetryStageMixin:
              managed.append(process)
          return managed
  
@@ -526,7 +564,7 @@ index d64604ef..ebc92fc8 100644
      def start_power_telemetry(self, registry: ProcessRegistry) -> PowerTelemetrySession | None:
          """Start GPU power telemetry when it is enabled.
  
-@@ -393,42 +450,13 @@ class TelemetryStageMixin:
+@@ -402,42 +459,13 @@ class TelemetryStageMixin:
                  )
  
          try:
@@ -576,7 +614,7 @@ index d64604ef..ebc92fc8 100644
          except Exception:
              logger.exception("CPU power exporter launch failed")
              return collector
-@@ -469,17 +497,6 @@ class TelemetryStageMixin:
+@@ -478,17 +506,6 @@ class TelemetryStageMixin:
          self._cpu_power_host_ready = False
          session.initialize()
  
@@ -594,7 +632,7 @@ index d64604ef..ebc92fc8 100644
          command = [
              sys.executable,
              "-m",
-@@ -494,28 +511,13 @@ class TelemetryStageMixin:
+@@ -503,28 +520,13 @@ class TelemetryStageMixin:
              str(cpu_power.sample_interval_seconds),
          ]
          try:
@@ -630,7 +668,7 @@ index d64604ef..ebc92fc8 100644
          except Exception:
              logger.exception("CPU power collector launch failed")
              return session
-@@ -624,6 +626,72 @@ class TelemetryStageMixin:
+@@ -633,6 +635,72 @@ class TelemetryStageMixin:
              return 1
          return exit_code
  
@@ -704,10 +742,10 @@ index d64604ef..ebc92fc8 100644
          """Resolve a bare binary name against the checkout's ``bin/``.
  
 diff --git a/src/srtctl/cli/submit.py b/src/srtctl/cli/submit.py
-index 99fbf20e..cdf84016 100755
+index b25d8d78..9c862581 100755
 --- a/src/srtctl/cli/submit.py
 +++ b/src/srtctl/cli/submit.py
-@@ -765,6 +765,7 @@ def show_config_details(config: SrtConfig) -> None:
+@@ -775,6 +775,7 @@ def show_config_details(config: SrtConfig) -> None:
          or config.benchmark.target_service is not None
          or config.observability.enabled
          or config.observability.tachometer.enabled
@@ -715,7 +753,7 @@ index 99fbf20e..cdf84016 100755
          or config.telemetry.enabled
          or mooncake_cfg is not None
          or config.profiling.enabled
-@@ -888,6 +889,15 @@ def show_config_details(config: SrtConfig) -> None:
+@@ -903,6 +904,15 @@ def show_config_details(config: SrtConfig) -> None:
                  launch = f"host binary {proc.binary}" if proc.binary else proc.container_image
                  details.add_row("observability", "process_exporter", f"{launch} :{proc.port}")
  
@@ -1213,10 +1251,10 @@ index 00000000..1bd148c2
 +    raise SystemExit(main())
 diff --git a/src/srtctl/core/nic_traffic_session.py b/src/srtctl/core/nic_traffic_session.py
 new file mode 100644
-index 00000000..65364b2a
+index 00000000..947a1257
 --- /dev/null
 +++ b/src/srtctl/core/nic_traffic_session.py
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,150 @@
 +# SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 +# SPDX-License-Identifier: Apache-2.0
 +
@@ -1230,8 +1268,10 @@ index 00000000..65364b2a
 +from __future__ import annotations
 +
 +import time
++from collections.abc import Mapping
 +from dataclasses import dataclass
 +from pathlib import Path
++from typing import Any
 +
 +from srtctl.core.nic_traffic import SAMPLES_HEADER, SCHEMA_VERSION
 +from srtctl.core.node_samples import (
@@ -1247,10 +1287,19 @@ index 00000000..65364b2a
 +
 +TRAFFIC_FILENAME = "nic_traffic.csv"
 +MANIFEST_FILENAME = "nic_manifest.json"
++NODES_DIRNAME = "nodes"
++_PORT_COLUMNS = ("hostname", "device", "port")
 +
 +_NOTHING_MERGED = NodeCapture(
 +    merged=MergedNodeCsvs(row_count=0, observed_nodes=(), malformed=False), missing_nodes=(), exited_processes=()
 +)
++
++
++def discovered_ports(nodes: Mapping[str, Any]) -> frozenset[tuple[str, str, str]]:
++    """Each ``(host, device, port)`` in the nodes' ``<host>.metadata.json``, which a sampler writes at startup."""
++    return frozenset(
++        (host, device["device"], device["port"]) for host, metadata in nodes.items() for device in metadata["devices"]
++    )
 +
 +
 +@dataclass(frozen=True)
@@ -1274,7 +1323,7 @@ index 00000000..65364b2a
 +
 +    def __init__(self, settings: NicTrafficSessionSettings) -> None:
 +        self.settings = settings
-+        self.samples_dir = settings.nic_dir / "nodes"
++        self.samples_dir = settings.nic_dir / NODES_DIRNAME
 +        self.ready_dir = settings.nic_dir / "ready"
 +        self.traffic_path = settings.nic_dir / TRAFFIC_FILENAME
 +        self.manifest_path = settings.nic_dir / MANIFEST_FILENAME
@@ -1296,21 +1345,32 @@ index 00000000..65364b2a
 +            SAMPLES_HEADER,
 +            self.traffic_path,
 +            sort_key=lambda row: (float(row[0]), row[2], row[3], row[4]),
++            series_columns=_PORT_COLUMNS,
 +        )
 +        node_errors = read_node_markers(self.ready_dir).errors
++        nodes = read_node_metadata(self.samples_dir)
++        missing_ports = sorted("/".join(port) for port in discovered_ports(nodes) - capture.merged.observed_series)
 +        reasons = tuple(
 +            reason
 +            for reason, applies in (
 +                ("interrupted", interrupted),
 +                ("nic_counters_unavailable", bool(node_errors)),
 +                ("nic_node_samples_missing", bool(capture.missing_nodes)),
++                ("nic_port_samples_missing", bool(missing_ports)),
 +                ("nic_samples_malformed", capture.merged.malformed),
 +                ("nic_sampler_exited", bool(capture.exited_processes)),
 +            )
 +            if applies
 +        )
 +        status = "incomplete" if reasons else "complete"
-+        self._write_manifest(status=status, reasons=reasons, capture=capture, node_errors=node_errors)
++        self._write_manifest(
++            status=status,
++            reasons=reasons,
++            capture=capture,
++            node_errors=node_errors,
++            nodes=nodes,
++            missing_ports=missing_ports,
++        )
 +        return NicTrafficOutcome(status=status, reason_codes=reasons)
 +
 +    def _write_manifest(
@@ -1320,6 +1380,8 @@ index 00000000..65364b2a
 +        reasons: tuple[str, ...] = (),
 +        capture: NodeCapture = _NOTHING_MERGED,
 +        node_errors: dict[str, str] | None = None,
++        nodes: dict[str, Any] | None = None,
++        missing_ports: list[str] | None = None,
 +    ) -> None:
 +        atomic_write_json(
 +            self.manifest_path,
@@ -1333,21 +1395,22 @@ index 00000000..65364b2a
 +                "expected_nodes": list(self.settings.nodes),
 +                "observed_nodes": list(capture.merged.observed_nodes),
 +                "missing_nodes": list(capture.missing_nodes),
++                "missing_ports": missing_ports or [],
 +                "node_errors": node_errors or {},
 +                "sample_row_count": capture.merged.row_count,
 +                "reason_codes": list(reasons),
 +                "exited_processes": list(capture.exited_processes),
 +                "producer_git_commit": self.settings.producer_git_commit,
-+                "nodes": read_node_metadata(self.samples_dir),
++                "nodes": nodes or {},
 +                "updated_at_unix": time.time(),
 +            },
 +        )
 diff --git a/src/srtctl/core/node_samples.py b/src/srtctl/core/node_samples.py
 new file mode 100644
-index 00000000..e07ced9d
+index 00000000..d4bb3b8e
 --- /dev/null
 +++ b/src/srtctl/core/node_samples.py
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,161 @@
 +# SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 +# SPDX-License-Identifier: Apache-2.0
 +
@@ -1430,6 +1493,8 @@ index 00000000..e07ced9d
 +    row_count: int
 +    observed_nodes: tuple[str, ...]
 +    malformed: bool
++    # Each distinct value of the caller's ``series_columns`` among the merged rows.
++    observed_series: frozenset[tuple[str, ...]] = frozenset()
 +
 +
 +def merge_node_csvs(
@@ -1438,6 +1503,7 @@ index 00000000..e07ced9d
 +    output: Path,
 +    *,
 +    sort_key: Callable[[list[str]], Any],
++    series_columns: tuple[str, ...] = (),
 +) -> MergedNodeCsvs:
 +    """Concatenate every ``<nodes_dir>/*.csv`` whose header is ``header`` into ``output``.
 +
@@ -1445,8 +1511,10 @@ index 00000000..e07ced9d
 +    is skipped and reported as ``malformed``; the rows that do parse still merge.
 +    """
 +    hostname_column = header.index("hostname")
++    series_indexes = [header.index(column) for column in series_columns]
 +    rows: list[list[str]] = []
 +    observed: set[str] = set()
++    series: set[tuple[str, ...]] = set()
 +    malformed = False
 +    for path in sorted(nodes_dir.glob("*.csv")):
 +        try:
@@ -1461,6 +1529,8 @@ index 00000000..e07ced9d
 +                        continue
 +                    rows.append(row)
 +                    observed.add(row[hostname_column])
++                    if series_indexes:
++                        series.add(tuple(row[index] for index in series_indexes))
 +        except (OSError, csv.Error, UnicodeDecodeError):
 +            malformed = True
 +    rows.sort(key=sort_key)
@@ -1468,7 +1538,12 @@ index 00000000..e07ced9d
 +        writer = csv.writer(handle)
 +        writer.writerow(header)
 +        writer.writerows(rows)
-+    return MergedNodeCsvs(row_count=len(rows), observed_nodes=tuple(sorted(observed)), malformed=malformed)
++    return MergedNodeCsvs(
++        row_count=len(rows),
++        observed_nodes=tuple(sorted(observed)),
++        malformed=malformed,
++        observed_series=frozenset(series),
++    )
 +
 +
 +@dataclass(frozen=True)
@@ -1488,19 +1563,20 @@ index 00000000..e07ced9d
 +    output: Path,
 +    *,
 +    sort_key: Callable[[list[str]], Any],
++    series_columns: tuple[str, ...] = (),
 +) -> NodeCapture:
 +    """Terminate ``processes``, then merge ``nodes_dir``'s CSVs into ``output``."""
 +    exited = tuple(process.name for process in processes if not process.is_running)
 +    for process in processes:
 +        process.terminate()
-+    merged = merge_node_csvs(nodes_dir, header, output, sort_key=sort_key)
++    merged = merge_node_csvs(nodes_dir, header, output, sort_key=sort_key, series_columns=series_columns)
 +    missing = tuple(sorted(set(expected_nodes) - set(merged.observed_nodes)))
 +    return NodeCapture(merged=merged, missing_nodes=missing, exited_processes=exited)
 diff --git a/src/srtctl/core/schema.py b/src/srtctl/core/schema.py
-index 3a03cd76..9fb6fa35 100755
+index 498c6b96..b4138d8c 100755
 --- a/src/srtctl/core/schema.py
 +++ b/src/srtctl/core/schema.py
-@@ -66,6 +66,7 @@ from srtctl.core.formatting import (
+@@ -68,6 +68,7 @@ from srtctl.core.formatting import (
  from srtctl.core.power.contract import (
      CONTAINER_LOG_DIR,
      GPU_UTIL_METRIC,
@@ -1508,7 +1584,7 @@ index 3a03cd76..9fb6fa35 100755
      SM_ACTIVE_METRIC,
      TEMPERATURE_METRIC,
      UTILIZATION_METRICS,
-@@ -2237,6 +2238,49 @@ class NsysObservabilityConfig:
+@@ -2261,6 +2262,49 @@ class NsysObservabilityConfig:
      Schema: ClassVar[type[Schema]] = Schema
  
  
@@ -1558,7 +1634,7 @@ index 3a03cd76..9fb6fa35 100755
  @dataclass(frozen=True)
  class ObservabilityConfig:
      """Optional analytics capture and external OTEL export.
-@@ -2297,6 +2341,9 @@ class ObservabilityConfig:
+@@ -2321,6 +2365,9 @@ class ObservabilityConfig:
          tachometer: Native Tachometer capture configuration. Collects on every run,
              independent of ``enabled``, unless ``tachometer.enabled: false`` (see
              :class:`TachometerConfig`).
@@ -1568,7 +1644,7 @@ index 3a03cd76..9fb6fa35 100755
  
      The retired ``scrape_metrics`` / ``scrape_interval_seconds`` /
      ``scrape_output`` knobs (the in-job RAW Prometheus scraper) are rejected
-@@ -2309,6 +2356,7 @@ class ObservabilityConfig:
+@@ -2333,6 +2380,7 @@ class ObservabilityConfig:
  
      tachometer: TachometerConfig = field(default_factory=TachometerConfig)
      nsys: NsysObservabilityConfig = field(default_factory=NsysObservabilityConfig)
@@ -1576,7 +1652,7 @@ index 3a03cd76..9fb6fa35 100755
  
      Schema: ClassVar[type[Schema]] = Schema
  
-@@ -3336,6 +3384,7 @@ class SrtConfig:
+@@ -3378,6 +3426,7 @@ class SrtConfig:
          self._validate_profiling()
          self._validate_observability()
          self._validate_telemetry()
@@ -1584,7 +1660,7 @@ index 3a03cd76..9fb6fa35 100755
          self._validate_mooncake_kv_store()
          self._validate_het_jobs()
          self._validate_colocated_decode()
-@@ -4814,6 +4863,27 @@ class SrtConfig:
+@@ -4914,6 +4963,27 @@ class SrtConfig:
          self._validate_collector_budget()
          self._validate_cpu_power_exporter()
  
@@ -1612,7 +1688,7 @@ index 3a03cd76..9fb6fa35 100755
      @classmethod
      def from_yaml(cls, yaml_path: Path) -> "SrtConfig":
          """Load a recipe file without cluster defaults (``load_config`` applies them).
-@@ -4881,6 +4951,16 @@ class SrtConfig:
+@@ -4981,6 +5051,16 @@ class SrtConfig:
          """Node count of the job: the engine roles' nodes plus every service pool, at least one."""
          return (self.engine_node_count + (self.services_node_count or 0)) or 1
  
