@@ -164,6 +164,7 @@ override_tp4_hicache_c48:
     env:
       CONC: '48'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 override_tp4_hicache_c64:
   roles:
@@ -183,3 +184,4 @@ override_tp4_hicache_c64:
     env:
       CONC: '64'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
