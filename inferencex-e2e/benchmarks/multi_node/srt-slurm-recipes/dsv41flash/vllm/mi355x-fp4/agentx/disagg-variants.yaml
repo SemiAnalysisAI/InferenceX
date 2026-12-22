@@ -127,6 +127,10 @@ base:
           HF_HOME: /hf_hub_cache
           HF_HUB_CACHE: /hf_hub_cache/hub
         MC_MAX_MR_SIZE: '1073741824'
+        # Power telemetry (F5): a rank server's --device-ids k is HIP ordinal k, while the power exporter numbers GPUs
+        # in PCI order; on these nodes HIP ordinals 0-7 are exporter GPUs 3,0,2,1,7,4,6,5. Making HIP ordinals 1 and 3
+        # visible puts DP ranks 0 and 1 on exporter GPUs 0 and 1, the GPUs planned for a 2-GPU prefill worker.
+        HIP_VISIBLE_DEVICES: '1,3'
         MORI_SHMEM_HEAP_SIZE: 16G
     decode:
       nodes: 1
@@ -197,6 +201,9 @@ override_2p1d_dep4_c2048:
     prefill:
       args:
         data-parallel-size: 4
+      env:
+        # Drop the DEP2 power-telemetry setting: HIP ordinals 0-3 already are exporter GPUs 0-3 (as a set).
+        HIP_VISIBLE_DEVICES: null
     decode:
       args:
         max-num-seqs: 128
