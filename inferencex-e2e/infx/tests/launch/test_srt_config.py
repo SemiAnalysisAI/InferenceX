@@ -19,13 +19,20 @@ from infx.launch.backends.slurm import SlurmBackend
 from infx.launch.context import Launch, LaunchError
 from infx.launch.drivers.srt import write_single_node_job
 from infx.launch.drivers.srt.checkout import Checkout, compute_workspace, install_srtctl
-from infx.launch.drivers.srt.config import SrtJob, binder_inputs, pyxis_spelling, render, write
-from infx.launch.drivers.srt.lanes import SrtLane
+from infx.launch.drivers.srt.config import (
+    SrtJob,
+    _lane_volumes,
+    binder_inputs,
+    pyxis_spelling,
+    render,
+    write,
+)
+from infx.launch.drivers.srt.lanes import LaneMount, SrtLane
 from infx.launch.drivers.srt.power import PowerDecision, skip_power
 from infx.launch.drivers.srt.recipe import HEALTH_ATTEMPTS, prepare_recipe
 from infx.launch.drivers.srt.run import SrtRun
 from infx.launch.lifecycle import Lifecycle
-from infx.launch.policy import LaunchPath
+from infx.launch.policy import LaunchPath, Match
 from infx.launch.request import MultiNodeRequest, SrtRequest
 from infx.tests.agentx_power_window import open_window_in_srt_log_mount
 
@@ -532,3 +539,17 @@ def test_srtctl_installs_copy_files_whatever_link_mode_the_runner_sets(tmp_path,
     install_srtctl(run, checkout, python=python)
 
     assert log.read_text().splitlines() == ["venv copy", "pip copy"]
+
+
+def test_a_lane_mount_that_repeats_a_clusters_agentic_mount_is_bound_once():
+    """A volume the cluster's agentic mounts and the lane both bind at one target mounts once."""
+    record = cluster(
+        slurm={"volumes": {"aiperf-cache": {"path": "/srv/aiperf"}}},
+        srt={"agentic-volume-mounts": {"aiperf-cache": "/aiperf_mmap_cache"}},
+    )
+    lane = SrtLane(mounts=(LaneMount(Match(), "aiperf-cache", "/aiperf_mmap_cache"),))
+    request = SimpleNamespace(is_agentic=True)
+
+    volumes = _lane_volumes(slurm_settings(record).srt_slurm, lane, request)
+
+    assert volumes == [("aiperf-cache", "/aiperf_mmap_cache", True)]

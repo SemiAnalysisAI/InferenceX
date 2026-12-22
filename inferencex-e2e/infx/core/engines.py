@@ -16,5 +16,6 @@ ENGINES = {
     "atom": "atom",
     "atom-disagg": "atom",
     "tilert": "tilert",
+    "dynamo-tilert": "tilert",
     "tokenspeed": "tokenspeed",
 }
