@@ -15130,3 +15130,10 @@
     - "DSpark with five drafts; acceptance is simulated at the golden AL 3.51 (TILERT_SIMULATE_ACC_LEN). 30-minute warm-up grace."
     - "These points use framework tilert with router dynamo-router, so they go on the GB300 TileRT curve."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5551
+
+- config-keys:
+    - minimaxm31flash-fp4-h200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from nightly-8ca7663 to nightly-8999434."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5862
