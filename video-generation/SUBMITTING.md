@@ -136,10 +136,19 @@ Inspect the run's artifacts:
 - `video-sweep-manifest` identifies the selected attempt and deployments.
 - Each `h3-results-*` bundle holds `manifest.json`, `ci.json`, `SHA256SUMS`, and the
   request, media, and power evidence under `gpu/c*/`.
-- For SGLang, each cell's `gpu/c*/attestation.json` checks the engine's own startup
-  arguments and log; rules 6 and 7 in [Enforcement on main](STANDARD.md#enforcement-on-main)
-  list what it checks and what it misses. A failed attestation leaves the cell
-  unverified.
+- Each cell's `gpu/c*/attestation.json` checks the engine's own startup arguments
+  and log; rules 6 and 7 in [Enforcement on main](STANDARD.md#enforcement-on-main)
+  list what the SGLang attestation checks and what it misses. A vLLM-Omni log shows
+  less: its attestation checks quantization and each request, and lists the rest
+  under `server.declared_only`. A failed attestation leaves the cell unverified.
+- Each cell's `metrics.time_breakdown` in `serving-smoke.json` splits a clip's time
+  by source and gates nothing:
+  - `client_measured`: segment medians the client measured;
+  - `engine_reported`: the engine's own stage timers, which do not sum to the client
+    latency, or null with a reason when its log carries none;
+  - `cold_start`: when the server started, the launcher saw it ready and the first
+    request started, and the warmup clip's time to set against the cell's
+    `metrics.client_ready_p50_seconds`.
 
 Never hand-edit a bundle to make its result eligible. If a deployment fails, see
 [Troubleshoot a run](#troubleshoot-a-run).
@@ -211,6 +220,10 @@ the submitted configuration. Inspect `logs/video/server/launch.json` for the act
 argv, environment, and assigned GPU UUIDs. `spec.json` retains the selected model
 and workload. Service startup failures are in `logs/service_video-server.out` and
 `logs/sweep_<job>.log`. Client failures remain in each cell's `baseline/run.json`.
+
+`spec.json` also records the layout that argv deploys (`deployment`; its `gpu_factors`
+multiply to the GPU count) and each GPU's model, memory and driver (`gpu_hardware`).
+
 Native power failures retain `power-validation.json`. When you report a problem,
 keep the run ID, attempt, source head, executed checkout, recipe fingerprint, and
 plan hash distinct.
