@@ -15136,5 +15136,5 @@
     - glm5.2-fp4-b200-dynamo-sglang-agentic-disagg
   scenario-type: [agentic-coding]
   description:
-    - "Update the SGLang image from v1.0.0-cu130 to v1.0.1 (pinned by digest)."
+    - "Update the SGLang image from v1.0.0-cu130 to v1.0.1 and the aggregated recipe's Dynamo to 1.9.0.dev20261218."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5918
