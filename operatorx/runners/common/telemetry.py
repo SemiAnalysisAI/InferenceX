@@ -6,8 +6,9 @@ capped attempts retry with doubling sleeps (OPERATORX_RETRY_SLEEP_MS, up to
 OPERATORX_THROTTLE_RETRIES) and the lowest median is kept.
 
 metrics["telemetry"]: provider, interval_ms, n_samples, window_ms, rated_sm_clock_mhz,
-<field>: {min, p50, max}, counters (window deltas), throttle_reasons, capped, attempts,
-inter_kernel_sleep_ms. Raw samples: OPERATORX_TELEMETRY_DIR/telemetry-rank<RANK>.jsonl.
+<field>: {min, p50, max}, counters (window deltas), throttle_reasons, capped, sample_errors,
+first_sample_error (only when sampling raised), attempts, inter_kernel_sleep_ms. Raw samples:
+OPERATORX_TELEMETRY_DIR/telemetry-rank<RANK>.jsonl.
 """
 from __future__ import annotations
 
@@ -69,9 +70,13 @@ class _Provider:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._t0_ns = 0
+        self.sample_errors = 0
+        self.first_sample_error: str | None = None
 
     def start(self) -> None:
         self._samples = []
+        self.sample_errors = 0
+        self.first_sample_error = None
         self._t0_ns = time.time_ns()
         self._stop.clear()
         self._thread = threading.Thread(target=self._poll, daemon=True)
@@ -91,8 +96,10 @@ class _Provider:
         while not self._stop.is_set():
             try:
                 self._samples.append(self._sample())
-            except Exception:
-                pass
+            except Exception as exc:
+                self.sample_errors += 1
+                if self.first_sample_error is None:
+                    self.first_sample_error = type(exc).__name__
             self._stop.wait(_INTERVAL_MS / 1e3)
 
     def _sample(self) -> dict:
@@ -277,6 +284,9 @@ def _summarize(provider: _Provider, samples: list[dict], counters: dict, window_
     summary["capped"] = rated is not None and any(
         caps(s) and s.get("sm_clock_mhz") is not None
         and s["sm_clock_mhz"] < rated * _CAP_CLOCK_FRACTION for s in samples)
+    summary["sample_errors"] = provider.sample_errors
+    if provider.sample_errors and provider.first_sample_error is not None:
+        summary["first_sample_error"] = provider.first_sample_error
     return summary
 
 
