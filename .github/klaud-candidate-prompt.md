@@ -19,6 +19,11 @@ Normalize registry `/` versus enroot `#` spelling when comparing the same image.
 Pick the new image from the current image's repository and tag series first (for example,
 `lmsysorg/sglang-rocm:*-rocm720-mi35x-*` stays on that series, not `lmsysorg/sglang`). Switch
 repository or series only when it has no newer eligible image, and state why in the PR.
+When candidate.json has `interval-gate`, the family was benchmarked within the bump interval.
+Then move only to a stable major, minor or patch release newer than the current image's
+release (for example v0.34.x to v0.35.0 or v0.35.1). If no such image exists, including when
+the current image is a nightly, stop in resolve with outcome `already-updated`; never bump a
+gated family to a nightly, dev, rc or other prerelease. `check-final` enforces this.
 When candidate.json also has `sources`, the family's keys start on different images, and
 `sources` maps each key to the curve's newest published observation of that key's image.
 `unbaselined-keys` maps each key whose current image was never published to that image. The
@@ -118,7 +123,8 @@ Read `report-schema --kind attempt` once and publish/update each typed record wi
 `report --kind attempt --file "$KLAUD_EVIDENCE/attempt.json"`.
 In attempts, copy each AgentX point's `dataset` from its result row's `dataset.hf_dataset_name`
 and key evals by `identity(eval_key(row))` of the aggregate eval row, never by a point key.
-Schemas, arithmetic and rendering live in inferencex-e2e/infx/klaud/reporting.py;
+Schemas and value arithmetic live in inferencex-e2e/infx/klaud/schemas.py, regression checks in
+regressions.py and rendering in render.py, all in that directory;
 candidate.json provides the planner-verified exact `baseline-model`; use that value unchanged.
 The planner supplies `baseline-preflight.json` beside candidate.json. It contains the verified
 benchmark roster bound to the selected candidate, base SHA, source observation and model.

@@ -180,7 +180,11 @@ request after mandatory primers and a 20-minute profile, leaving fixed-sequence
 and eval settings canonical; `evals-last` holds the eval jobs until every
 throughput job has finished with any result, where by default they start
 alongside throughput. `evals-last` applies to same-repository sweeps only and
-its runs stay reusable. `all-evals`/`evals-only` reject changelog additions
+its runs stay reusable. `low-priority` runs a same-repository sweep as
+background work, like Klaud Cold runs. Its jobs carry the `klaud | ` name
+prefix and queue behind all other work with no aging bonus. The priority
+scheduler may cancel and rerun them when other work has waited. The matrix and
+results are unchanged. `all-evals`/`evals-only` reject changelog additions
 with `append-only: true` or `no-evals: true`. Do not reuse an `evals-only` or
 `agentx-fast` run. For lowest-concurrency smoke, dispatch `e2e-tests.yml` with
 `trim-conc: true`; no PR label trims concurrency.
@@ -189,8 +193,9 @@ Labels authorize same-repository sweeps on draft or ready PRs. Marking ready
 does not dispatch a sweep. Changing a recognized primary or modifier label
 cancels the active sweep; another starts only if a primary label remains.
 To retrigger an already-labeled PR, remove and reapply its primary label.
-Merge conflicts block sweeps. Queue priority comes from the PR diff and the
-PR description's checklist, not priority labels. When
+Merge conflicts block sweeps. Apart from the `low-priority` background queue,
+queue priority comes from the PR diff and the PR description's checklist, not
+labels. When
 `PRIORITY_SCHEDULER_ENABLED` is true, each sweep's setup job uploads a
 `scheduling-facts.json` artifact. It keys every queued job by the token in its
 `ci-job-<token>` runner label and lists the facts the classifier credited
@@ -216,7 +221,8 @@ its verdict; unknown provenance alone does not qualify. Actual patching still
 counts when configured through YAML or environment variables.
 
 The canary is the lowest-concurrency non-eval candidate among single-node
-fixed-sequence 1k/1k, 8k/1k, or AgentX entries, falling back to multi-node AgentX.
+fixed-sequence 1k/1k, 8k/1k, AgentX, or video entries (a video entry counts as
+concurrency 1), falling back to multi-node AgentX.
 It is removed from the remaining matrix. If none qualify, fan-out proceeds
 without a canary; otherwise all matrices require canary success. Fail-fast
 cancels siblings within each matrix family, not every independent family.
@@ -447,10 +453,9 @@ them against the same vectors. The `h3-results` video bundle is not redacted, be
 
 ## Repository Scope
 
-Scheduled and run-completion jobs (Klaud, the runner offline digest,
-`close-inactive`, scheduled AL gate prompt warming, video quality scoring) and
-the pull request bots (recipe reminder, infx diff comment,
-CODEOWNER sign-off verification) run only in `SemiAnalysisAI/InferenceX`.
+Scheduled and run-completion jobs (Klaud, `close-inactive`,
+scheduled AL gate prompt warming, video quality scoring) and
+the pull request bots (recipe reminder and infx diff comment) run only in `SemiAnalysisAI/InferenceX`.
 Sweeps, CI, staging, ingest, and manual dispatches run in any repository,
 configured by these repository variables:
 
@@ -458,7 +463,43 @@ configured by these repository variables:
 | ----------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `APP_REPO`        | `SemiAnalysisAI/InferenceX-app`                               | App repository that `merge-ingest`, `recover-reused-ingest`, `operatorx-sweep`, and `stage-results` dispatch ingest, video, and staging events to, and the only source the ingest and staging callbacks accept. `FRONTEND_PAT` must be able to dispatch to it. |
 | `STAGING_APP_URL` | Required, no default                                          | Origin of that app's staging site, without a trailing slash. Staged-run comments link to it, and the staging callback accepts chart links only on it. Set it to the app repository's own `STAGING_APP_URL`; the callback fails while it is unset.               |
-| `COMPUTER_VERIFY_WEBHOOK_URL` | Unset, verification off                           | Perplexity Computer automation webhook. After a run is staged successfully, the staging callback POSTs the PR, run, and staged chart links to it with the `PERPLEXITY_COMPUTER_VERIFY_WEBHOOK_TOKEN` secret in the `X-Pplx-Automation-Webhook-Token` header, and Computer reviews the run and comments on the PR. Once the POST is accepted, the callback adds a line to the staged comment saying the verification is running. When the `PERPLEXITY_COMPUTER_VERIFY_PRIVATE_INSTRUCTIONS` secret is set, its text is sent as `private_instructions` and tells Computer where else to deliver the result. A failed POST does not fail the callback. |
+| `COMPUTER_VERIFY_WEBHOOK_URL` | Unset, verification off                           | Webhook of the staged-run checker. After a run is staged successfully, the staging callback POSTs the PR, run, and staged chart links to it with the `PERPLEXITY_COMPUTER_VERIFY_WEBHOOK_TOKEN` secret in the `X-Pplx-Automation-Webhook-Token` header. The checker reviews the run and publishes its verdict through `staged-verdict.yml`; its checklist is kept with the checker, not in this repository. Once the POST is accepted, the callback adds a line to the staged comment saying the verification is running. A failed POST does not fail the callback. |
+
+## Staged verification publisher
+
+`staged-verdict.yml` accepts a finished Markdown verdict from the Butter worker through
+`workflow_dispatch` on `main`. The sender is restricted to `inferencex-butter-bot` (account ID `371364990`).
+Protect the `butter-perf` environment with a main-only deployment policy.
+The publish step checks both GitHub account ID `256449835` and login
+`butter-robot-infx` before posting with the `AGENT_PAT` repository
+secret, the same token the Klaud workflows use.
+The worker never receives the publishing credential.
+
+Pass six workflow inputs: `mode`, `pr`, `run`, `stage`, `workflow`, and `body`.
+The four IDs identify the PR, sweep, successful staging comment, and linked
+InferenceX-app staging run. The worker supplies the complete Markdown in
+`body`, including chart images, evidence links and the per-point table.
+The publisher sends it unchanged. Keep it below 65,000 UTF-8 bytes.
+
+The first line must start with `##` and contain `Staged run verification:`,
+or match the checker's one-line verification-skipped notice for this run.
+End with exactly `<!-- computer-verify run=N -->` on its own line, replacing
+`N` with the sweep run ID. Use `<!-- butter-perf-test run=N -->` for test mode.
+Do not include a trailing newline. Supply the inputs as JSON on standard input
+to `gh workflow run staged-verdict.yml --ref main --json`.
+
+`preview` verifies the report without publishing. `test` can post one separately
+marked comment for the approved PR #5553 staging only. `publish` requires
+`BUTTER_PERF_LIVE=true`. A PR keeps one verdict comment. The publisher edits the
+newest verdict from that account in place, for the same run or an earlier one, verifies
+its author, body and update time, then removes any other verdict from that account.
+It posts a new comment only when the PR has no verdict or the report text is unchanged
+after a new staging, and then removes the earlier copy. A report is rejected when a later staging of any run has succeeded
+on the PR. Publications for one PR run one at a time. Test and production markers are separate.
+When `COMPUTER_VERIFY_WEBHOOK_URL` is set, publishing also requires the repository
+variable `COMPUTER_VERIFY_DELEGATES_PUBLISH=true`. Set it only after the receiving
+checker dispatches this workflow instead of posting directly. Clear it before
+switching back to a direct publisher so the two cannot post duplicate verdicts.
 
 ## Validation Architecture
 

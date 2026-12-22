@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import tarfile
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -79,6 +80,39 @@ def test_power_package_is_staged_beside_the_result(tmp_path: Path) -> None:
     assert (workspace / "LOGS" / "power" / "samples.csv").read_text() == "retained native samples\n"
     assert (workspace / "LOGS" / "power" / "power-producer-sha.txt").is_file()
     assert (workspace / "point.json").is_file()
+
+
+@pytest.mark.parametrize("multinode", [False, True])
+def test_agentx_stages_raw_exports_and_server_logs_for_ingest(tmp_path: Path, multinode: bool) -> None:
+    run, submitted, workspace = _point(tmp_path, require_power=True)
+    logs = run.backend.output / "logs"
+    point = Path("conc_4") if multinode else Path()
+    artifacts = logs / "agentic" / point / "aiperf_artifacts"
+    artifacts.mkdir(parents=True)
+    exports = {
+        "server_metrics_export.csv": b"metric,value\nprompt_tokens,556\n",
+        "server_metrics_export.json": b'{"metrics":{"prompt_tokens":{}}}',
+        "server_metrics_export.jsonl": b'{"prompt_tokens":556}\n',
+        "profile_export.jsonl": b'{"metrics":{"input_sequence_length":556}}\n',
+    }
+    for name, data in exports.items():
+        (artifacts / name).write_bytes(data)
+    worker = logs / "engine-0.out"
+    worker.write_text("GPU KV cache size: 800 tokens\n")
+
+    if multinode:
+        collect._stage_logs(run, logs, SimpleNamespace(dcgm=True))
+        staged = workspace / "LOGS" / "agentic" / point
+        archive, member = "multinode_server_logs.tar.gz", "./engine-0.out"
+    else:
+        assert collect.finish_single_node(run, submitted, tmp_path / "fetched") == 0
+        staged = workspace / "results"
+        archive, member = "srt-single-node-logs.tar.gz", "./logs/engine-0.out"
+
+    for name, data in exports.items():
+        assert (staged / "aiperf_artifacts" / name).read_bytes() == data
+    with tarfile.open(workspace / archive) as tar:
+        assert tar.extractfile(member).read() == worker.read_bytes()
 
 
 def _video_point(tmp_path: Path) -> tuple[SimpleNamespace, Path]:

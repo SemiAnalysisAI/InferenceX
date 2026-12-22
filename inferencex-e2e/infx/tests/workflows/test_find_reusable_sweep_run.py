@@ -3,14 +3,15 @@ from __future__ import annotations
 import io
 import json
 import os
-import shutil
 import subprocess
 import sys
 import zipfile
-from pathlib import Path
+from unittest.mock import patch
 
 import pytest
+from hypothesis import given, strategies as st
 
+from infx.tests.trees import copy_package
 from infx.workflows import reuse
 
 can_authorize_reuse = reuse.can_authorize_reuse
@@ -87,8 +88,7 @@ def test_a_failed_permission_lookup_is_not_read_as_no_access(monkeypatch):
 def test_reuse_entrypoints_preserve_outputs_and_errors_without_installation(
     tmp_path, token_present,
 ):
-    root = Path(__file__).resolve().parents[3]
-    shutil.copytree(root / "infx", tmp_path / "infx", ignore=shutil.ignore_patterns("__pycache__"))
+    copy_package(tmp_path / "infx")
     command = ["-m", "infx.workflows.reuse"]
     env = {key: value for key, value in os.environ.items()
            if key not in {"PYTHONPATH", "GH_TOKEN", "GITHUB_TOKEN", "GITHUB_OUTPUT"}}
@@ -779,3 +779,91 @@ def test_main_rejects_incompatible_label_for_reuse(
             "/pulls/1321": merged_pr(["full-sweep-enabled", incompatible_label]),
             "/commits/merge-sha": squash_commit(25763404168, 3),
         }, {})
+
+
+ROLES = st.sampled_from(["admin", "maintain", "write", "triage", "read", "none"])
+
+
+@st.composite
+def reuse_comment_histories(draw):
+    logins = ["alice", "bob", "carol", "dave"]
+    access = {login: (draw(ROLES), draw(ROLES)) for login in logins}
+    minutes = draw(st.lists(st.integers(0, 59), unique=True, min_size=1, max_size=6))
+    comments = [
+        {
+            "created_at": f"2026-05-13T00:{minute:02d}:00Z",
+            "user": {"login": draw(st.sampled_from(logins))},
+            "author_association": draw(st.sampled_from(["OWNER", "MEMBER", "COLLABORATOR", "NONE"])),
+            "body": f"/use {100 + index}",
+        }
+        for index, minute in enumerate(minutes)
+    ]
+    return access, comments
+
+
+@given(reuse_comment_histories())
+def test_reuse_is_authorized_by_the_latest_comment_of_a_writer_whatever_its_association(case):
+    access, comments = case
+    writers = {"admin", "maintain", "write"}
+
+    def api(repo, path, token):
+        login = path.removeprefix("/collaborators/").removesuffix("/permission")
+        permission, role = access[login]
+        return {"permission": permission, "role_name": role}
+
+    with (
+        patch.object(reuse, "can_authorize_reuse", can_authorize_reuse),
+        patch.object(reuse.github, "api", api),
+        patch.object(reuse.github, "paginate", lambda *args, **kwargs: list(comments)),
+    ):
+        comment, run_id = reuse.find_reuse_request("example/project", 7, "token", "/reuse-sweep-run")
+    authorized = [
+        item for item in sorted(comments, key=lambda item: item["created_at"])
+        if set(access[item["user"]["login"]]) <= writers
+    ]
+    if authorized:
+        assert comment is authorized[-1]
+        assert run_id == int(authorized[-1]["body"].removeprefix("/use "))
+    else:
+        assert (comment, run_id) == (None, None)
+
+
+CONCLUSIONS = st.sampled_from([
+    "success", "failure", "cancelled", "skipped", "timed_out", "action_required", "neutral",
+    "stale", "startup_failure", None,
+])
+
+
+@given(CONCLUSIONS, st.booleans())
+def test_a_source_run_is_reusable_by_its_conclusion_and_whether_it_was_pinned(conclusion, pinned):
+    run = {
+        "id": 42, "event": "pull_request", "status": "completed", "conclusion": conclusion,
+        "path": ".github/workflows/run-sweep.yml", "head_sha": "abc123",
+    }
+    # A pinned run is a maintainer's choice, so a fail-fast sweep cut short still qualifies.
+    accepted = conclusion == "success" or (pinned and conclusion in {"failure", "cancelled"})
+    with patch.object(reuse, "artifact_names", lambda *args: {"results_bmk"}):
+        if accepted:
+            reuse.validate_reusable_run("o/r", "run-sweep.yml", run, "token", allow_failed=pinned)
+        else:
+            with pytest.raises(RuntimeError, match="has conclusion"):
+                reuse.validate_reusable_run(
+                    "o/r", "run-sweep.yml", run, "token", allow_failed=pinned
+                )
+
+
+@given(
+    st.sampled_from(["/reuse-sweep-run", "/use", "/custom.run"]),
+    st.integers(1, 10**12),
+    st.text(" \t", min_size=1, max_size=3),
+    st.sampled_from(["", "\n", "\r\n", "\n\n", "\n \t\n"]),
+)
+def test_a_run_id_pins_only_from_its_commands_own_line(command, run_id, gap, line_break):
+    body = f"{command}{gap}{line_break}{run_id}"
+    custom = command if command == "/custom.run" else "/reuse-sweep-run"
+    if not line_break:
+        expected = (True, run_id)
+    else:
+        # A bare /use pins nothing, and the id on a later line is just text.
+        expected = (False, None) if command == "/use" else (True, None)
+    assert reuse.parse_reuse_command(body, custom) == expected

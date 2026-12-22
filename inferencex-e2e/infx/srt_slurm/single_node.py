@@ -9,22 +9,24 @@ import os
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
 from infx.config import repository_root
+from infx.core.cluster import resolve_fabric
+from infx.core.engines import ENGINES
 from infx.fastcopy import deepcopy
-from infx.launch.resources import worker_resources
+from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.memory import bind_memory, bind_worker_resources
-from infx.srt_slurm.synthetic_acceptance import ENGINES, selected_recipes, spec_parameters
+from infx.srt_slurm.resources import worker_resources
+from infx.srt_slurm.synthetic_acceptance import selected_recipes, spec_parameters
 from infx.srt_slurm.variants import expand_variants
 from infx.srt_slurm.workload import (
     BOUND_RECIPE,
     NATIVE,
     NATIVE_TELEMETRY_BLOCK,
     SHARED_BLOCKS,
-    CpuPowerSource,
     add_cpu_power_source_argument,
     add_fabric_argument,
     bind_speculation,
@@ -32,10 +34,19 @@ from infx.srt_slurm.workload import (
     check_setup_script,
     compose_recipe,
     point_concurrency,
-    resolve_fabric,
 )
 
-SINGLE_NODE_ENGINES = {**ENGINES, "atom": "atom"}
+if TYPE_CHECKING:
+    from infx.clusters.slurm import CpuPowerSource
+
+# The single-node frameworks, each with the arguments that set its server's context length.
+CONTEXT_ARGS = {
+    "sglang": ("context-length",),
+    "trt": ("max_seq_len", "max_num_tokens"),
+    "atom": ("max-model-len",),
+    "vllm": ("max-model-len",),
+    "tokenspeed": ("max-model-len",),
+}
 DCP_FLAGS = {
     "sglang": ("dcp-size", "decode-context-parallel-size"),
     "vllm": ("decode-context-parallel-size",),
@@ -123,6 +134,20 @@ def _recipe_texts(path: str, root: Path, agentic: bool, native: bool) -> tuple[s
     return (Path(path).read_text(), *((root / block).read_text() for block in blocks))
 
 
+def _compose(
+    path: str, root: Path, agentic: bool, native: bool, cpu_power_source: CpuPowerSource | None
+) -> dict[str, Any]:
+    """The single-node fragment at ``path``, composed with native telemetry when ``native``."""
+    return compose_recipe(
+        Path(path),
+        agentic=agentic,
+        multinode=False,
+        root=root,
+        gpu_power=NATIVE if native else None,
+        cpu_power_source=cpu_power_source,
+    )
+
+
 @functools.lru_cache(maxsize=256)
 def _planner_variants(
     texts: tuple[str, ...],
@@ -135,14 +160,7 @@ def _planner_variants(
 ) -> Variants:
     """The variants ``expand_variants`` selects from the files that hold ``texts``, composed
     once per process. Callers copy a variant before they bind it."""
-    raw = compose_recipe(
-        Path(path),
-        agentic=agentic,
-        multinode=False,
-        root=root,
-        gpu_power=NATIVE if native else None,
-        cpu_power_source=cpu_power_source,
-    )
+    raw = _compose(path, root, agentic, native, cpu_power_source)
     variants = expand_variants(raw, selector or None)
     if _recipe_texts(path, root, agentic, native) != texts:
         raise RuntimeError(f"{path} changed while it was composed")
@@ -203,14 +221,7 @@ def select_recipe(
             matches = []
         if len(matches) == 1:
             return matches[0]
-    raw = compose_recipe(
-        Path(path),
-        agentic=agentic,
-        multinode=False,
-        root=root,
-        gpu_power=NATIVE if native else None,
-        cpu_power_source=cpu_power_source,
-    )
+    raw = _compose(path, root, agentic, native, cpu_power_source)
     matches, errors = _matching(expand(raw, selector or None), environment, path, agentic)
     if len(matches) != 1:
         detail = "; ".join(errors) if not matches else ", ".join(name for name, _ in matches)
@@ -226,7 +237,7 @@ def validate_recipe(recipe: dict[str, Any], environment: Mapping[str, str]) -> N
     workload = benchmark["env"]
     engine_config = recipe["engine"]
     engine = engine_config["type"] if isinstance(engine_config, dict) else engine_config
-    if environment["FRAMEWORK"] not in {"sglang", "trt", "atom", "vllm", "tokenspeed"}:
+    if environment["FRAMEWORK"] not in CONTEXT_ARGS:
         raise ValueError(f"Unsupported single-node framework: {environment['FRAMEWORK']!r}")
     spec = spec_parameters(role, engine)
     if spec and spec["method"] not in {"eagle", "eagle3", "nextn", "mtp", "dspark", "dflash"}:
@@ -236,7 +247,7 @@ def validate_recipe(recipe: dict[str, Any], environment: Mapping[str, str]) -> N
     speculation = "mtp" if spec else "none"
     agentic = environment["IS_AGENTIC"] == "1"
     expected = {
-        "engine": (engine, SINGLE_NODE_ENGINES[environment["FRAMEWORK"]]),
+        "engine": (engine, ENGINES[environment["FRAMEWORK"]]),
         **parallelism_constraints(engine, args, environment),
         "benchmark type": (benchmark["type"], "custom"),
         "SPEC_DECODING": (
@@ -290,6 +301,7 @@ def runtime_arguments(config: str, environment: Mapping[str, str]) -> list[str]:
     names = ["RESULT_FILENAME", "RUN_EVAL", "EVAL_ONLY", "FRAMEWORK"]
     if agentic:
         names += ["MODEL_PREFIX", "PRECISION", "DURATION", "TP", "PP_SIZE", "PCP_SIZE"]
+        names.append("AGENTX_HARNESS_VERSION")
     for name in names:
         value = environment[name]
         if not value:
@@ -302,14 +314,7 @@ def runtime_arguments(config: str, environment: Mapping[str, str]) -> list[str]:
         context = int(environment["MAX_MODEL_LEN"])
         if context <= 0:
             raise ValueError("MAX_MODEL_LEN must be positive")
-        context_keys = {
-            "sglang": ("context-length",),
-            "trt": ("max_seq_len", "max_num_tokens"),
-            "atom": ("max-model-len",),
-            "vllm": ("max-model-len",),
-            "tokenspeed": ("max-model-len",),
-        }[environment["FRAMEWORK"]]
-        for key in context_keys:
+        for key in CONTEXT_ARGS[environment["FRAMEWORK"]]:
             overrides += ["--set", f"roles.agg.args.{key}={context}"]
     return [*overrides, "--set", 'benchmark.env.RESULT_DIR="/logs"']
 
@@ -409,7 +414,7 @@ def main() -> None:
             parsed.output.write_bytes("\0".join([selected, str(config), *arguments, ""]).encode())
         else:
             print("\n".join(submission_fields(parsed.manifest)))
-    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+    except BIND_ERRORS as exc:
         parser.error(str(exc))
 
 

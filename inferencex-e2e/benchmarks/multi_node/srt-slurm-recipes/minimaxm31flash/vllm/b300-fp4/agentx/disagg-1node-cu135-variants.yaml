@@ -274,6 +274,8 @@ base:
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
       AIPERF_SERVER_METRICS_COLLECTION_INTERVAL: '1.0'
+      # Mooncake stores (GB read as GiB): 1039 + 1039 GiB on the shared node.
+      KV_OFFLOAD_DRAM_SIZE: '2078GiB'
   srun_options:
     container-remap-root: ''
 

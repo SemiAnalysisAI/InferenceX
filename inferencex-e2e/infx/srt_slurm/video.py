@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib.util
 import json
 import os
@@ -13,14 +14,17 @@ from typing import Any
 
 import yaml
 
+from infx import yamlio
 from infx.bench.env import BenchError
 from infx.bench.video import CREDENTIAL_ENV, parse_args
 from infx.config import repository_root
+from infx.core.cluster import resolve_fabric
+from infx.core.values import POWER_FLAGS, format_concs
+from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.single_node import srun_overrides
 from infx.srt_slurm.workload import (
     BOUND_RECIPE,
     NATIVE_TELEMETRY_BLOCK,
-    POWER_FLAGS,
     VIDEO_BLOCK,
     _block,
     _lookup,
@@ -29,7 +33,6 @@ from infx.srt_slurm.workload import (
     add_fabric_argument,
     merge_blocks,
     parse_concurrencies,
-    resolve_fabric,
 )
 
 VIDEO_PACKAGE = "video-generation"
@@ -156,7 +159,7 @@ def check_video_fragment(raw: Mapping[str, Any], source: Path) -> None:
 def compose_video_recipe(path: Path, *, root: Path) -> dict[str, Any]:
     """The fragment at ``path`` over the shared video and native telemetry blocks, its server
     over the shared service of that name."""
-    raw = yaml.safe_load(path.read_text())
+    raw = yamlio.safe_load(path.read_text())
     if not isinstance(raw, dict):
         raise ValueError(f"{path}: recipe must be a mapping")
     check_video_fragment(raw, path)
@@ -199,15 +202,26 @@ def load_spec(name: str, *, root: Path, set_id: str) -> dict[str, Any]:
     if not re.fullmatch(r"[A-Za-z0-9_-]+", set_id):
         raise ValueError(f"VIDEO_SET must name a workload set of {name}: {set_id!r}")
     helper = path.with_name("video_spec.py")
+    return deepcopy(_spec_plan(helper, path, helper.read_bytes(), path.read_bytes(), set_id))
+
+
+@functools.lru_cache(maxsize=64)
+def _spec_plan(
+    helper: Path, path: Path, helper_source: bytes, source: bytes, set_id: str
+) -> dict[str, Any]:
+    """``load_spec``'s plan from the helper and spec with these contents, computed once per
+    process. Callers copy it."""
     module_spec = importlib.util.spec_from_file_location("video_workload_spec", helper)
     if module_spec is None or module_spec.loader is None:
         raise ValueError(f"cannot load workload helper: {helper}")
     module = importlib.util.module_from_spec(module_spec)
     module_spec.loader.exec_module(module)
-    source = module.load_spec(path)
-    if set_id not in source["sets"]:
-        raise ValueError(f"VIDEO_SET {set_id!r} is not defined in {name}")
-    plan = module.plan_for(source, set_id)
+    spec = module.load_spec(path)
+    if set_id not in spec["sets"]:
+        raise ValueError(f"VIDEO_SET {set_id!r} is not defined in {path.name}")
+    plan = module.plan_for(spec, set_id)
+    if (helper.read_bytes(), path.read_bytes()) != (helper_source, source):
+        raise RuntimeError(f"{path} or {helper} changed while it was loaded")
     return {"plan": plan, "plan_sha256": module.plan_sha256(plan)}
 
 
@@ -338,6 +352,7 @@ _REVIEWED = {
             "PYTHONUNBUFFERED": None,
             "ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),
             "SGLANG_USE_AITER": None,
+            "VIDEO_PREFETCH_MODEL": None,
             "VIDEO_RUNTIME_REVISION": None,
             "VIDEO_SERVER_PORT": None,
         },
@@ -496,6 +511,51 @@ def _refuse_cached_vllm_omni(
             )
 
 
+def _check_engine_settings(
+    runtime: str,
+    model: str,
+    bound: Mapping[str, Any],
+    service: Mapping[str, Any],
+    arguments: list[str],
+) -> str:
+    """Refuse an unfair workload or an engine setting outside the reviewed registries; return
+    the runtime revision the server pins."""
+    env = {**(bound.get("environment") or {}), **service["env"]}
+    if runtime == "sglang":
+        if service["args"].count("--disable-conditioning-cache") != 1:
+            raise ValueError("fairness workload requires --disable-conditioning-cache")
+    elif env.get("OMNI_DIFFUSION_PROMPT_EMBED_CACHE") != "0":
+        raise ValueError("fairness workload requires OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0")
+    revision = str((service.get("env") or {}).get("VIDEO_RUNTIME_REVISION", ""))
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("video service requires a pinned VIDEO_RUNTIME_REVISION")
+    reviewed = _REVIEWED[runtime]
+    additions = _REVIEWED_MODELS.get(model, _NO_ADDITIONS)
+    precision = bound["model"]["precision"]
+    precision_flags = _PRECISION_FLAGS[runtime].get(precision)
+    if precision_flags is None:
+        raise ValueError(f"{reviewed.engine} video rows have no reviewed {precision} precision")
+    # Only the row's precision grants a precision flag, even if a registry above lists it.
+    owned = {flag for spec in _PRECISION_FLAGS[runtime].values() for flag in spec}
+    allowed = {**reviewed.flags, **additions.flags[runtime]}
+    flags = _refuse_unreviewed(
+        replace(
+            reviewed,
+            flags={
+                **{flag: values for flag, values in allowed.items() if flag not in owned},
+                **{flag: frozenset({value}) for flag, value in precision_flags.items()},
+            },
+            required=reviewed.required | frozenset(precision_flags),
+        ),
+        arguments,
+        env,
+        service.get("preamble"),
+    )
+    if runtime == "vllm-omni":
+        _refuse_cached_vllm_omni(model, additions.vllm_omni_default_on, flags.get("--cache-config"))
+    return revision
+
+
 def bind_video(
     recipe: Mapping[str, Any], environment: Mapping[str, str], *, root: Path
 ) -> dict[str, Any]:
@@ -532,43 +592,10 @@ def bind_video(
         port=workload["VIDEO_SERVER_PORT"],
         gpus=gpus,
     )
-    if runtime == "sglang":
-        if service["args"].count("--disable-conditioning-cache") != 1:
-            raise ValueError("fairness workload requires --disable-conditioning-cache")
-    elif {**(bound.get("environment") or {}), **service["env"]}.get(
-        "OMNI_DIFFUSION_PROMPT_EMBED_CACHE"
-    ) != "0":
-        raise ValueError("fairness workload requires OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0")
-    revision = str((service.get("env") or {}).get("VIDEO_RUNTIME_REVISION", ""))
-    if not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise ValueError("video service requires a pinned VIDEO_RUNTIME_REVISION")
-    reviewed = _REVIEWED[runtime]
-    additions = _REVIEWED_MODELS.get(model, _NO_ADDITIONS)
-    precision = bound["model"]["precision"]
-    precision_flags = _PRECISION_FLAGS[runtime].get(precision)
-    if precision_flags is None:
-        raise ValueError(f"{reviewed.engine} video rows have no reviewed {precision} precision")
-    # Only the row's precision grants a precision flag, even if a registry above lists it.
-    owned = {flag for spec in _PRECISION_FLAGS[runtime].values() for flag in spec}
-    allowed = {**reviewed.flags, **additions.flags[runtime]}
-    flags = _refuse_unreviewed(
-        replace(
-            reviewed,
-            flags={
-                **{flag: values for flag, values in allowed.items() if flag not in owned},
-                **{flag: frozenset({value}) for flag, value in precision_flags.items()},
-            },
-            required=reviewed.required | frozenset(precision_flags),
-        ),
-        arguments,
-        {**(bound.get("environment") or {}), **service["env"]},
-        service.get("preamble"),
-    )
-    if runtime == "vllm-omni":
-        _refuse_cached_vllm_omni(model, additions.vllm_omni_default_on, flags.get("--cache-config"))
+    revision = _check_engine_settings(runtime, model, bound, service, arguments)
     values = {
         "MODEL": model,
-        "CONC_LIST": " ".join(map(str, concurrencies)),
+        "CONC_LIST": format_concs(concurrencies),
         "RESULT_FILENAME": _required(environment, "RESULT_FILENAME"),
         "RESULT_DIR": "/logs",
         "VIDEO_SPEC_PATH": f"{PACKAGE_MOUNT}/{SPEC_DIR}/{spec_name}",
@@ -589,7 +616,7 @@ def bind_video(
     }
     if (bound.get("telemetry") or {}).get("enabled") is True:
         benchmark["concurrencies"] = list(concurrencies)
-        required = environment.get("REQUIRE_POWER", "0") in POWER_FLAGS
+        required = _required(environment, "REQUIRE_POWER") in POWER_FLAGS
         bound["telemetry"]["required"] = required
         workload["REQUIRE_POWER"] = "1" if required else "0"
     return bound
@@ -627,7 +654,7 @@ def main() -> None:
         parsed.output.write_bytes(
             "\0".join([str(parsed.recipe), str(config), *arguments, ""]).encode()
         )
-    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+    except BIND_ERRORS as exc:
         parser.error(str(exc))
 
 
