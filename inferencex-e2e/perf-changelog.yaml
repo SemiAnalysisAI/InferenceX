@@ -15105,3 +15105,10 @@
     - "Update NVIDIA SGLang MiniMax-H3 (B200, H200, H100, A100) and Wan2.2-T2V-A14B (H200, H100) BF16 video sweeps to lmsysorg/sglang:v1.0.1, and add Wan2.2 BF16 SGLang sweeps on B200 and B300 (1, 2, 4 and 8 GPUs), pinning VIDEO_RUNTIME_REVISION to 48602b70 and passing --log-requests --log-requests-level 1 for seed attestation."
     - "Set VIDEO_PREFETCH_MODEL=1 on the b300-dsxe Wan2.2 recipes (matching the vLLM-Omni b300-dsxe recipes) so one sequential pass warms the page cache before shard loading on the network-filesystem HF cache."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5798
+
+- config-keys:
+    - ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is 33% to 78% higher than published on all 6 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5886
