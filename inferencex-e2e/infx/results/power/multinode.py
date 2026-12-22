@@ -44,10 +44,13 @@ import json
 import math
 import os
 import sys
+import traceback
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+from infx.bench.idle_window import FILENAME as IDLE_WINDOW_FILENAME
 
 from . import (
     ALL_POWER_METRIC_KEYS,
@@ -68,6 +71,7 @@ from .common import (
     max_sample_gap,
 )
 from .cpu_side import CPU_DIRNAME, CpuPowerAudit, validate_cpu_leg
+from .idle import GpuSeries, IdlePowerAudit, validate_idle_leg
 from .nvswitch_side import NvSwitchPowerAudit, validate_nvswitch_leg
 from .package import (
     MANIFEST_FILENAME,
@@ -134,6 +138,8 @@ class MultinodePowerAudit:
     cpu: CpuPowerAudit | None = None
     # None when the package carried no nvswitch_samples.csv.
     nvswitch: NvSwitchPowerAudit | None = None
+    # None when the client recorded no idle window beside the bound result.
+    idle: IdlePowerAudit | None = None
 
 
 def _canonical_sha256(payload: dict) -> str:
@@ -198,6 +204,7 @@ def validate_and_integrate(
         service_gpus=dict(service_gpus or {}),
         server_gpu_uuids=server_gpu_uuids,
         declared_gpus=declared_gpus,
+        hardware=hardware,
     )
     window = None
     if audit.window is not None and window_contract_holds(audit.window, audit.window_validations):
@@ -228,6 +235,7 @@ def _validate_gpu_leg(
     service_gpus: dict[str, int],
     server_gpu_uuids: Sequence[str] | None,
     declared_gpus: Mapping[str, int] | None,
+    hardware: str | None,
 ) -> MultinodePowerAudit:
     """Re-validate the GPU package and, when it and the bound window hold, integrate energy."""
     audit = MultinodePowerAudit(expected_producer_git_commit=expected_producer_sha)
@@ -251,10 +259,29 @@ def _validate_gpu_leg(
     topology_valid, planned_roles = _check_topology(
         audit, expected_devices, roles, row_gpus, service_gpus, declared_gpus
     )
-    uuid_label = _record_gpu_identity(audit, expected_devices, observed, roles, server_gpu_uuids)
+    uuid_label, samples_are_the_servers = _record_gpu_identity(
+        audit, expected_devices, observed, roles, server_gpu_uuids
+    )
     window = _select_window_for_result(
         audit, parsed_windows, logs_root, bench_result_path, benchmark
     )
+    if window is not None:
+        labels = {
+            device.key: uuid_label.get(device.key, f"{device.key[0]}/{device.key[1]}")
+            for device in expected_devices
+        }
+        audit.idle = _idle_leg(
+            audit,
+            manifest,
+            window,
+            parsed_windows,
+            logs_root,
+            power_dir,
+            rows,
+            labels,
+            hardware=hardware,
+            trusted=audit.package_integrity_valid and samples_are_the_servers and topology_valid,
+        )
     if (
         not audit.package_integrity_valid
         or not topology_valid
@@ -480,10 +507,11 @@ def _record_gpu_identity(
     observed: list[ObservedDevice],
     roles: dict[tuple[str, int], str],
     server_gpu_uuids: Sequence[str] | None,
-) -> dict[tuple[str, int], str]:
+) -> tuple[dict[tuple[str, int], str], bool]:
     """Record GPU counts, roles and worker indices, and check the server's GPU UUIDs.
 
-    Returns the ``host/uuid`` label of each observed device that kept one UUID.
+    Returns the ``host/uuid`` label of each observed device that kept one UUID, and whether
+    the sampled GPUs are the server's (True when no server UUIDs were given).
     """
     audit.expected_gpu_count = len(expected_devices)
     audit.observed_gpu_count = len(observed)
@@ -500,19 +528,23 @@ def _record_gpu_identity(
         if device.key in roles and len(indices) == 1:
             label = uuid_label.get(device.key, f"{device.key[0]}/{device.key[1]}")
             audit.per_gpu_worker_index[label] = indices.pop()
+    samples_are_the_servers = True
     if server_gpu_uuids is not None:
         observed_uuids = [uuid for device in observed for uuid in device.gpu_uuids]
+        samples_are_the_servers = (
+            bool(server_gpu_uuids)
+            and len(observed_uuids) == len(server_gpu_uuids)
+            and set(observed_uuids) == set(server_gpu_uuids)
+        )
         if not server_gpu_uuids:
             _add_reason(audit, "server_gpu_identity_missing", "server GPU UUIDs are missing")
-        elif len(observed_uuids) != len(server_gpu_uuids) or set(observed_uuids) != set(
-            server_gpu_uuids
-        ):
+        elif not samples_are_the_servers:
             _add_reason(
                 audit,
                 "server_power_gpu_mismatch",
                 "server GPU UUIDs differ from native power samples",
             )
-    return uuid_label
+    return uuid_label, samples_are_the_servers
 
 
 def _window_metrics(
@@ -633,6 +665,55 @@ def _select_window_for_result(
     return window
 
 
+def _idle_leg(
+    audit: MultinodePowerAudit,
+    manifest: dict,
+    window: ParsedWindow,
+    parsed_windows: dict[tuple[str, int], ParsedWindow],
+    logs_root: Path,
+    power_dir: Path,
+    rows: tuple[SampleRow, ...],
+    labels: Mapping[tuple[str, int], str],
+    *,
+    hardware: str | None,
+    trusted: bool,
+) -> IdlePowerAudit | None:
+    """Judge the idle window the client wrote beside ``window``'s result, if it wrote one.
+
+    ``labels`` names each planned GPU as the GPU leg's sidecar does. ``trusted`` is False when
+    the package fails integrity, its GPUs are not the server's, or its topology or het groups
+    differ from the plan.
+    """
+    relative = PurePosixPath(window.result_path).parent / IDLE_WINDOW_FILENAME
+    try:
+        samples: dict[tuple[str, int], list[tuple[float, float, float | None]]] = {}
+        for row in rows:
+            samples.setdefault((row.hostname, row.gpu_index), []).append(
+                (row.timestamp_unix, row.power_w, row.gpu_util_pct)
+            )
+        return validate_idle_leg(
+            logs_root / relative,
+            window_file=relative.as_posix(),
+            package_valid=trusted,
+            gpus=[
+                GpuSeries(labels[key], tuple(sorted(samples.get(key, []), key=lambda row: row[0])))
+                for key in sorted(labels)
+            ],
+            sample_interval_s=manifest.get("sample_interval_seconds"),
+            session_start_unix=manifest.get("started_at_unix"),
+            first_window_start_unix=min(parsed.start_unix for parsed in parsed_windows.values()),
+            cpu_dir=power_dir / CPU_DIRNAME,
+            expected_hosts=audit.expected_worker_hosts,
+            hardware=hardware,
+        )
+    except Exception:  # noqa: BLE001 - the idle verdict must never change serving power
+        print("[aggregate_power_multinode] idle leg failed:", file=sys.stderr)
+        traceback.print_exc()
+        failed = IdlePowerAudit(window_file=relative.as_posix())
+        failed.invalidate("idle_internal_error")
+        return failed
+
+
 def planned_role_gpus(
     power_dir: Path, logs_root: Path, bench_result: Path, expected_producer_sha: str | None
 ) -> Counter[str] | None:
@@ -698,7 +779,7 @@ def _host_workers(audit: MultinodePowerAudit) -> list[dict]:
 
 def _patch_agg(agg_path: Path, audit: MultinodePowerAudit) -> None:
     """Write the ``audit`` verdict and power metrics into the aggregate JSON at ``agg_path``."""
-    cpu = audit.cpu
+    cpu, idle = audit.cpu, audit.idle
     nvswitch = audit.nvswitch if audit.nvswitch is not None and audit.nvswitch.reported else None
     data = json.loads(agg_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
@@ -713,6 +794,8 @@ def _patch_agg(agg_path: Path, audit: MultinodePowerAudit) -> None:
         cpu_metrics={} if cpu is None else cpu.metrics,
         nvswitch_power_valid=None if nvswitch is None else nvswitch.valid,
         nvswitch_metrics={} if nvswitch is None else nvswitch.metrics,
+        idle_power_valid=None if idle is None else idle.valid,
+        idle_metrics={} if idle is None else idle.metrics,
     )
     data.pop("workers", None)
     if workers := _host_workers(audit):
@@ -721,11 +804,11 @@ def _patch_agg(agg_path: Path, audit: MultinodePowerAudit) -> None:
 
 
 def _withhold_metrics(audit: MultinodePowerAudit, shared_reason: str | None = None) -> None:
-    """Drop every publishable number; the CPU and NVSwitch legs only when the failure is shared."""
+    """Drop every publishable number; the other legs only when the failure is shared."""
     audit.power_valid = False
     audit.metrics = {}
     if shared_reason is not None:
-        for leg in (audit.cpu, audit.nvswitch):
+        for leg in (audit.cpu, audit.nvswitch, audit.idle):
             if leg is not None:
                 leg.invalidate(shared_reason)
 
@@ -786,6 +869,8 @@ def _sidecar_payload(
         payload["cpu"] = audit.cpu.to_payload()
     if audit.nvswitch is not None:
         payload["nvswitch"] = audit.nvswitch.to_payload()
+    if audit.idle is not None:
+        payload["idle"] = audit.idle.to_payload()
     return payload
 
 

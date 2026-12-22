@@ -115,7 +115,7 @@ def video_fragment(**args: str) -> dict:
             "--model-view", "snapshot", "--", "python3", "-m", "evaluator.srt_selected", "serve",
             "--model-path", "{model_path}", "--model-id", "{model_id}",
             "--revision", "{model_revision}", "--num-gpus", "{gpus_per_node}",
-            "--disable-conditioning-cache", "--host", "0.0.0.0", "--port", VIDEO_PORT,
+            "--tp-size", "{gpus_per_node}", "--disable-conditioning-cache", "--host", "0.0.0.0", "--port", VIDEO_PORT,
             "--performance-mode", "speed",
             *(token for flag, value in args.items() for token in (f"--{flag}", value)),
         ],

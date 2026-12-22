@@ -30,7 +30,7 @@ Primary labels, modifiers, canary, fail-fast, and the fork dispatch path are doc
 
 Sweeps do not trigger while a PR has merge conflicts. For `inferencex-e2e/perf-changelog.yaml` conflicts, run `python3 -m infx.workflows.prepare_perf_changelog_merge resolve-conflict --pr-number <PR>` from `inferencex-e2e/` while the conflict stages are present, as in [changelog conflict recovery](workflows/README.md#changelog-conflict-recovery). It keeps main's bytes and re-appends only the PR's entry. Never hand-merge, 3-way merge, or reformat the changelog.
 
-Pushes to `main` never run a sweep: `.github/workflows/run-sweep.yml` is PR-only. A push that changes `inferencex-e2e/perf-changelog.yaml` runs `.github/workflows/merge-ingest.yml` (Merge Ingest). Its single `ingest` job validates the merged PR's authorized `/use <run_id>` (or legacy `/reuse-sweep-run`) command and source run, then dispatches ingest of that reused PR sweep. Without valid reuse authorization the run fails, and nothing is benchmarked or ingested. `[skip-sweep]` only skips PR benchmark setup; changelog validation and reuse authorization checks still run, and Merge Ingest ignores it.
+Pushes to `main` never run a sweep: `.github/workflows/run-sweep.yml` is PR-only. A push that changes `inferencex-e2e/perf-changelog.yaml` runs `.github/workflows/merge-ingest.yml` (Merge Ingest), which ingests the PR sweep pinned in the squash commit and fails without a valid pin, benchmarking nothing. The full rule is in [CONTRIBUTING](../CONTRIBUTING.md#reusing-your-prs-green-sweep-at-merge-with-use). `[skip-sweep]` only skips PR benchmark setup; Merge Ingest ignores it.
 
 Retirement-only pushes are a no-results exception: every newly appended entry must have `retired: true`, and the planner must verify its keys existed in the push's base revision and are absent from the head. Merge Ingest uploads the changelog metadata and skips reuse lookup and database dispatch. Merge these PRs directly after review and required checks, without `/use`; empty or mixed changelogs still use the normal reuse gate.
 
@@ -159,6 +159,26 @@ CPU verdict:
 
 - Independent of `power_valid`. A failed leg records `cpu_power_valid: 0`, drops every CPU key and leaves every GPU field unchanged. When it fails the job is in the table above.
 - Reason codes: `cpu_artifacts_missing`, `cpu_samples_missing`, `cpu_samples_header_mismatch`, `cpu_samples_malformed`, `cpu_socket_count_mismatch` (also when a host reports only the DCGM CPU rail), `cpu_sample_gap_exceeded`, `cpu_zero_power_reading` (a socket meter reading 0 W past the sample-gap limit), `cpu_window_not_bracketed`, `cpu_window_unavailable`, and the shared `non_finite_power_metric`.
+
+### Idle window
+
+- Off by default. A recipe turns it on with `benchmark.env.IDLE_WINDOW_SECONDS` (0, or 30 to 600); `60` is the intended setting. It runs only on points that measure power.
+- The benchmark command holds the ready server idle for that many seconds before its first request, then writes `idle_window.json` beside the result:
+  - Once per server start: a multi-node fixed-sequence job's concurrencies share one, and each AgentX concurrency has its own.
+  - Never in `power/windows/`, where srt-slurm treats an unexpected file as an artifact error.
+  - A failed write only warns, and the benchmark goes on without idle data.
+- The validator averages the same GPU samples, and the CPU sub-package when present, over the window after a 15 s settle (Assumed). It publishes `idle_power_valid`, `idle_avg_power_w` (per GPU) and the other `idle_*` metrics; `power_audit` and the sidecar's `idle` block keep the window bounds, the settled span's sample count and reason codes.
+- Gate (thresholds Assumed), by reason code:
+  - `idle_package_invalid`: the package is not pinned, or its GPUs, topology or het groups differ from the plan.
+  - `idle_window_malformed`: `idle_window.json` has the wrong schema or clock, or its times are invalid.
+  - `idle_window_too_short`: under 15 s of settle plus 15 s held.
+  - `idle_window_overlaps_benchmark`: the window ends after the first measurement window starts.
+  - `idle_window_not_bracketed`, `idle_sample_gap_exceeded`, `idle_sample_loss_exceeded`: a planned GPU is not bracketed, has a gap over `max_sample_gap_seconds`, or has under 90% of its expected samples in the settled span.
+  - `idle_gpu_util_missing`: under 90% of a GPU's settled samples carry utilization.
+  - `idle_gpu_busy`: over 5% of a GPU's settled samples are above 5% utilization.
+  - `idle_zero_power_reading`: a GPU reads 0 W past `max_sample_gap_seconds`; a 0 W reading counts as a lost sample.
+  - `idle_not_settled`: the two halves of the settled span differ by more than 3%.
+- Independent of `power_valid` and `cpu_power_valid`, and never changes the exit code. A failed gate records `idle_power_valid: 0` and drops every idle number; an error inside the idle validator does the same as `idle_internal_error`. Results carry no idle keys unless `idle_window.json` starts after the package's `started_at_unix`, so a file left by an earlier run, or one that cannot be read, changes nothing.
 
 ### Provenance, tests and artifacts
 

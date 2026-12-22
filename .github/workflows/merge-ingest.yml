@@ -25,7 +25,6 @@ jobs:
         permissions:
             actions: read # Read workflow runs and artifacts.
             contents: read
-            issues: read # Read issue comments.
             pull-requests: read # Read PR metadata.
         steps:
             - name: Checkout code
@@ -79,20 +78,24 @@ jobs:
               if: steps.plan.outputs.entries == 'true' && steps.plan.outputs.retirement-only != 'true'
               env:
                   GH_TOKEN: ${{ github.token }}
+                  PULL_REQUEST: ${{ steps.merged.outputs.number }}
               run: |
                   python3 -m infx.workflows.reuse \
                     --repo "${GITHUB_REPOSITORY}" \
                     --commit-sha "${GITHUB_SHA}" \
                     --event-name "${GITHUB_EVENT_NAME}" \
                     --ref "${GITHUB_REF}" \
-                    --workflow-id "run-sweep.yml"
+                    --workflow-id "run-sweep.yml" \
+                    ${PULL_REQUEST:+--pr-number "$PULL_REQUEST"}
 
             - name: Require sweep reuse
               if: >-
                   steps.plan.outputs.entries == 'true' && steps.plan.outputs.retirement-only != 'true'
                   && steps.reuse.outputs.reuse-enabled != 'true'
+              env:
+                  REASON: ${{ steps.reuse.outputs.reuse-reason }}
               run: |
-                  echo "::error::Pushes to main never run sweeps. Post an authorized /use <run_id> reuse command on the PR before merging."
+                  echo "::error::Nothing is published: $REASON. Pushes to main never run sweeps, and Merge Ingest publishes only the run the squash commit pins. Merge with infx.workflows.merge_with_reuse, which writes the pin; recover this merge with .claude/commands/recover-failed-ingest.md."
                   exit 1
 
             - name: Summarize reused source
@@ -124,14 +127,17 @@ jobs:
               env:
                   AGENTIC: ${{ steps.plan.outputs.agentic }}
                   SOURCE_RUN_ID: ${{ steps.reuse.outputs.reuse-source-run-id }}
+                  SOURCE_RUN_ATTEMPT: ${{ steps.reuse.outputs.reuse-source-run-attempt }}
                   MERGE_RUN_ID: ${{ github.run_id }}
                   APP_REPO: ${{ vars.APP_REPO || 'SemiAnalysisAI/InferenceX-app' }}
               with:
                   github-token: ${{ secrets.FRONTEND_PAT }} # zizmor: ignore[secrets-outside-env]
                   script: |
                     const agentic = process.env.AGENTIC === 'true';
+                    // The app ingests only uploads through the pinned attempt, so a later rerun cannot replace them.
                     const client_payload = {
                       "source-run-id": process.env.SOURCE_RUN_ID,
+                      "source-run-attempt": process.env.SOURCE_RUN_ATTEMPT,
                       "merge-run-id": process.env.MERGE_RUN_ID,
                     };
                     if (agentic) client_payload["database-target"] = "production";
@@ -159,6 +165,26 @@ jobs:
                   run-id: ${{ steps.reuse.outputs.reuse-source-run-id }}
                   pattern: '{h3-results-*,video-sweep-manifest}'
                   path: video-artifacts
+
+            # A re-run that starts after "Resolve reused sweep" can upload under an earlier attempt's
+            # name. A run still completed at the pinned attempt here has uploaded nothing since the merge.
+            - name: Require the pinned attempt after the download
+              if: steps.plan.outputs.video == 'true'
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  PULL_REQUEST: ${{ steps.merged.outputs.number }}
+              run: |
+                  source "$GITHUB_WORKSPACE/inferencex-e2e/benchmarks/check_env.sh"
+                  check_env_vars GITHUB_REPOSITORY GITHUB_SHA GITHUB_EVENT_NAME GITHUB_REF RUNNER_TEMP PULL_REQUEST
+                  python3 -m infx.workflows.reuse \
+                    --repo "${GITHUB_REPOSITORY}" \
+                    --commit-sha "${GITHUB_SHA}" \
+                    --event-name "${GITHUB_EVENT_NAME}" \
+                    --ref "${GITHUB_REF}" \
+                    --workflow-id "run-sweep.yml" \
+                    --pr-number "${PULL_REQUEST}" \
+                    --github-output "$RUNNER_TEMP/reuse-recheck"
+                  grep -qx 'reuse-enabled=true' "$RUNNER_TEMP/reuse-recheck"
 
             - name: Validate reused video coverage
               if: steps.plan.outputs.video == 'true'
