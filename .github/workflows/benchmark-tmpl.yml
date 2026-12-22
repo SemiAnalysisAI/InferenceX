@@ -413,7 +413,7 @@ jobs:
 
       - name: Upload video results
         if: ${{ always() && inputs.scenario-type == 'video-generation' && env.RESULT_FILENAME != '' }}
-        uses: ./.result-tooling/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry # zizmor: ignore[self-repository] loaded from the trusted .result-tooling checkout so Set up job skips the repo download
         with:
           name: ${{ env.VIDEO_ARTIFACT_NAME }}
           path: ${{ env.INFERENCEX_E2E_ROOT }}/h3-results
@@ -421,21 +421,21 @@ jobs:
 
       - name: Upload result
         if: ${{ success() && env.RESULT_FILENAME != '' && !inputs.eval-only && inputs.scenario-type != 'agentic-coding' && inputs.scenario-type != 'video-generation' }}
-        uses: ./.result-tooling/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry # zizmor: ignore[self-repository] loaded from the trusted .result-tooling checkout so Set up job skips the repo download
         with:
           name: bmk_${{ env.RESULT_FILENAME }}
           path: ${{ env.INFERENCEX_E2E_ROOT }}/agg_${{ env.RESULT_FILENAME }}.json
 
       - name: Upload agentic aggregated result
         if: ${{ always() && inputs.scenario-type == 'agentic-coding' }}
-        uses: ./.result-tooling/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry # zizmor: ignore[self-repository] loaded from the trusted .result-tooling checkout so Set up job skips the repo download
         with:
           name: bmk_agentic_${{ env.RESULT_FILENAME }}
           path: ${{ env.INFERENCEX_E2E_ROOT }}/${{ env.RESULT_FILENAME }}.json
 
       - name: Upload agentic raw results
         if: ${{ always() && inputs.scenario-type == 'agentic-coding' }}
-        uses: ./.result-tooling/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry # zizmor: ignore[self-repository] loaded from the trusted .result-tooling checkout so Set up job skips the repo download
         with:
           name: agentic_${{ env.RESULT_FILENAME }}
           path: |
@@ -463,7 +463,7 @@ jobs:
 
       - name: Upload power audit bundle
         if: ${{ always() && !inputs.eval-only }}
-        uses: ./.result-tooling/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry # zizmor: ignore[self-repository] loaded from the trusted .result-tooling checkout so Set up job skips the repo download
         with:
           name: power_audit_${{ env.RESULT_FILENAME }}
           path: |
@@ -493,7 +493,7 @@ jobs:
 
       - name: Upload eval results (if any)
         if: ${{ always() && (env.RUN_EVAL == 'true' || inputs.eval-only) }}
-        uses: ./.result-tooling/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry # zizmor: ignore[self-repository] loaded from the trusted .result-tooling checkout so Set up job skips the repo download
         with:
           name: eval_${{ env.RESULT_FILENAME }}_${{ env.EVAL_FRAMEWORK }}_${{ env.EVAL_SUITE }}_${{ github.run_attempt }}
           path: |
