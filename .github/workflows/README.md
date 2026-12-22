@@ -364,8 +364,8 @@ and the head the PR merged at. Merge Ingest publishes only this pin:
 
 - Reuse comments and write-access changes after the merge have no effect.
 - The run must still be completed at the pinned attempt, and video results are checked
-  again after download. The app repository downloads LLM and AgentX results by run ID
-  later, so a rerun started before then can still change them.
+  again after download. The app ingests LLM and AgentX uploads only through the pinned
+  attempt, which Merge Ingest sends with the run ID.
 - A squash commit without the trailers publishes nothing and fails at "Require sweep reuse".
 
 Recover from these failures with the

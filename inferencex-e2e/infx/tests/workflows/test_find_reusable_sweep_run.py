@@ -3,12 +3,15 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import zipfile
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml
 from hypothesis import given, strategies as st
 
 from infx.tests.trees import copy_package
@@ -24,6 +27,7 @@ def write_access(monkeypatch):
     )
 
 
+ROOT = Path(__file__).resolve().parents[4]
 HEAD = "0123456789abcdef0123456789abcdef01234567"
 PUSH = [
     "find_reusable_sweep_run.py", "--repo", "SemiAnalysisAI/InferenceX",
@@ -448,6 +452,37 @@ def run_merge_ingest(monkeypatch, tmp_path, api, pages, pr_number="1321"):
     return dict(line.split("=", 1) for line in output_path.read_text().splitlines())
 
 
+def dispatched_ingest(outputs, agentic):
+    """Run Merge Ingest's database-ingest dispatch on the reuse step's outputs; return its call."""
+    workflow = yaml.safe_load((ROOT / ".github/workflows/merge-ingest.yml").read_text())
+    step = next(
+        step for step in workflow["jobs"]["ingest"]["steps"]
+        if step.get("name") == "Trigger database ingest"
+    )
+    values = {f"steps.reuse.outputs.{key}": value for key, value in outputs.items()}
+    values |= {"steps.plan.outputs.agentic": agentic, "github.run_id": "99"}
+    env = {
+        key: re.sub(
+            r"\$\{\{ ([\w.-]+)(?: \|\| '([^']*)')? \}\}",
+            lambda match: values.get(match[1], match[2] or ""),
+            value,
+        )
+        for key, value in step["env"].items()
+    }
+    runner = (
+        "const calls = [];"
+        "const github = {rest: {repos: {createDispatchEvent: async (call) => calls.push(call)}}};"
+        "new Function('github', `return (async () => {${process.env.SCRIPT}})()`)(github)"
+        ".then(() => console.log(JSON.stringify(calls)));"
+    )
+    run = subprocess.run(
+        ["node", "-e", runner], env={**os.environ, **env, "SCRIPT": step["with"]["script"]},
+        capture_output=True, text=True, check=True,
+    )
+    [call] = json.loads(run.stdout)
+    return call
+
+
 SWEEP_RUN = {
     "id": 25763404168,
     "event": "pull_request",
@@ -483,6 +518,10 @@ def test_main_reuses_the_run_and_attempt_the_squash_commit_pins(
     assert outputs["reuse-source-run-attempt"] == "3"
     assert outputs["reuse-source-pr-number"] == "1321"
     assert outputs["reuse-source-head-sha"] == "abc123"
+    # The app ingests uploads only through this attempt, for LLM-only and AgentX runs alike.
+    for agentic in ("false", "true"):
+        payload = dispatched_ingest(outputs, agentic)["client_payload"]
+        assert (payload["source-run-id"], payload["source-run-attempt"]) == ("25763404168", "3")
 
 
 def test_main_ignores_a_reuse_comment_posted_after_the_merge(monkeypatch, tmp_path) -> None:
