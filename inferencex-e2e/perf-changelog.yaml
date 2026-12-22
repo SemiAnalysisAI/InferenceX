@@ -15130,3 +15130,11 @@
     - "DSpark with five drafts; acceptance is simulated at the golden AL 3.51 (TILERT_SIMULATE_ACC_LEN). 30-minute warm-up grace."
     - "These points use framework tilert with router dynamo-router, so they go on the GB300 TileRT curve."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5551
+
+- config-keys:
+    - glm5.2-fp4-b200-dynamo-sglang-agentic-agg
+    - glm5.2-fp4-b200-dynamo-sglang-agentic-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v1.0.0-cu130 to v1.0.1 (pinned by digest)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5918
