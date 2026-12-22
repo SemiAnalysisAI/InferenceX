@@ -15130,3 +15130,14 @@
     - "DSpark with five drafts; acceptance is simulated at the golden AL 3.51 (TILERT_SIMULATE_ACC_LEN). 30-minute warm-up grace."
     - "These points use framework tilert with router dynamo-router, so they go on the GB300 TileRT curve."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5551
+
+- config-keys:
+    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-pareto-agg-tp4
+    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-pareto-agg-tp1
+    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-pareto-disagg-dep4
+    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-pareto-disagg-tp1
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add aggregated and Mooncake-disaggregated Qwen3.8-Flash-Next NVFP4 AgentX configurations on VR200 with Dynamo, SGLang, and native MTP."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5763

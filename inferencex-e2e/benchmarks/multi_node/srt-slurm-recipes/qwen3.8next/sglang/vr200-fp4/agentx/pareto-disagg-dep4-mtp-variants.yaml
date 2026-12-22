@@ -1,0 +1,321 @@
+schema: 2
+base:
+  identity:
+    model: {}
+    container: {}
+  resources:
+    gpu_type: vr200
+    gpus_per_node: 4
+    spread_workers: false
+  dynamo:
+    install: false
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: true
+    args:
+      router-mode: kv
+      router-session-affinity-ttl-secs: '3600'
+    num_additional_frontends: 1
+    nginx_session_affinity: true
+    nginx_session_affinity_header: X-Dynamo-Session-ID
+    nginx_container: nginx-sqsh
+    env:
+      DYN_HEALTH_CHECK_ENABLED: 'false'
+      DYN_TCP_REQUEST_TIMEOUT: '30'
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine: sglang
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 10
+  sbatch_directives:
+    exclusive: ''
+    mem: '0'
+  srun_options:
+    mem: '0'
+    container-remap-root: ''
+  benchmark:
+    env:
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+  roles:
+    prefill:
+      nodes: 1
+      env:
+        PYTHONNOUSERSITE: '1'
+        PYTHONUNBUFFERED: '1'
+        NO_COLOR: '1'
+        MC_FORCE_MNNVL: '1'
+        SGLANG_MOONCAKE_CUSTOM_MEM_POOL: 'True'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '1800'
+        SGLANG_QSA_SPLIT_TOPK: '0'
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        SGLANG_NUMA_BIND_V2: '0'
+        SGLANG_HICACHE_HOST_MEMORY_RESERVE_GB: '5'
+        SGLANG_HICACHE_MAMBA_SIZE_GB: '93'
+        DYN_HEALTH_CHECK_ENABLED: 'false'
+        DYN_TCP_REQUEST_TIMEOUT: '30'
+        SGLANG_Q38_FP8D: '1'
+        SGLANG_DTIER: '1'
+        MOONCAKE_GLOBAL_SEGMENT_SIZE: '0'
+        MOONCAKE_PROTOCOL: rdma
+        MOONCAKE_DEVICE: '@fabric.rdma-devices'
+        SGLANG_L41_L3_NO_MNNVL: '1'
+        SGLANG_DTIER_BYTES: '504000000000'
+        SGLANG_DTIER_AHEAD_TOKENS: '442000'
+      args:
+        freeze-gc-after-startup: true
+        served-model-name: nvidia/Qwen3.8-Flash-Next-NVFP4
+        trust-remote-code: true
+        quantization: modelopt_mixed
+        context-length: 262144
+        tensor-parallel-size: 1
+        disaggregation-mode: prefill
+        stream-interval: 50
+        disaggregation-decode-allocation-policy: prefill_complete
+        router-mode: kv
+        router-session-affinity-ttl-secs: '3600'
+        schedule-policy: shortest-prefill-first
+        attention-backend: trtllm_mha
+        linear-attn-prefill-backend: flashinfer
+        linear-attn-decode-backend: triton
+        mamba-ssm-dtype: bfloat16
+        mamba-radix-cache-strategy: extra_buffer
+        mamba-track-interval: 256
+        max-mamba-cache-size: 960
+        page-size: 64
+        moe-runner-backend: flashinfer_trtllm
+        disable-shared-experts-fusion: true
+        cuda-graph-backend-prefill: breakable
+        kv-cache-dtype: fp8_e4m3
+        enable-hierarchical-cache: true
+        hicache-size: 325
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+        ple-offload-embedding: true
+        ple-offload-backend: shared
+        enable-metrics: true
+        enable-cache-report: true
+        reasoning-parser: auto
+        watchdog-timeout: 1800
+        qsa-indexer-dtype: fp8_e4m3
+        prefill-max-requests: 16
+        strip-thinking-cache: true
+        ple-offload-shared-name: c2040r-ple
+        hicache-host-pin-stagger-secs: 0
+        disaggregation-transfer-backend: mooncake
+        hicache-storage-backend: mooncake
+        hicache-mamba-size-gb: 108
+        ple-offload-shared-creator-hicache-size: 280
+        ple-offload-shared-creator-hicache-mamba-size-gb: 93
+      gpus: 1
+    decode:
+      nodes: 1
+      workers: 1
+      env:
+        PYTHONNOUSERSITE: '1'
+        PYTHONUNBUFFERED: '1'
+        NO_COLOR: '1'
+        MC_FORCE_MNNVL: '1'
+        SGLANG_MOONCAKE_CUSTOM_MEM_POOL: 'True'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '1800'
+        SGLANG_NUMA_BIND_V2: '0'
+        SGLANG_RUST_BUILD_MODE: never
+        DYN_HEALTH_CHECK_ENABLED: 'false'
+        DYN_TCP_REQUEST_TIMEOUT: '30'
+        DYN_SGLANG_PUSH_EGRESS: '1'
+      args:
+        disaggregation-decode-late-cuda-context: true
+        disaggregation-nosync-qsa-publish: true
+        enable-decode-warmup: true
+        decode-warmup-prompt-len: 8192
+        freeze-gc-after-startup: true
+        served-model-name: nvidia/Qwen3.8-Flash-Next-NVFP4
+        trust-remote-code: true
+        quantization: modelopt_mixed
+        context-length: 262144
+        tensor-parallel-size: 4
+        disaggregation-mode: decode
+        disaggregation-decode-allocation-policy: prefill_complete
+        load-snapshot-publish-interval: 2
+        router-mode: kv
+        router-decode-active-request-weight: '10000'
+        attention-backend: trtllm_mha
+        linear-attn-decode-backend: flashinfer
+        linear-attn-verify-backend: triton
+        mamba-ssm-dtype: bfloat16
+        mem-fraction-static: 0.88
+        max-running-requests: 256
+        page-size: 64
+        moe-runner-backend: flashinfer_trtllm
+        disable-shared-experts-fusion: true
+        speculative-algorithm: NEXTN
+        speculative-num-steps: 3
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 4
+        speculative-moe-runner-backend: flashinfer_trtllm
+        enable-gdn-replayssm-ucache: true
+        cuda-graph-backend-decode: full
+        cuda-graph-max-bs-decode: 72
+        kv-cache-dtype: fp8_e4m3
+        ple-offload-embedding: true
+        ple-offload-backend: pinned
+        enable-metrics: true
+        enable-cache-report: true
+        reasoning-parser: auto
+        stream-interval: 50
+        decode-log-interval: 10
+        watchdog-timeout: 1800
+        qsa-indexer-dtype: fp8_e4m3
+        attn-dp-size: 4
+        ep-size: 4
+        moe-a2a-backend: none
+        enable-dp-lm-head: true
+        boundary-reduction: rs
+        cuda-graph-bs-decode:
+          - 1
+          - 2
+          - 3
+          - 4
+          - 5
+          - 6
+          - 7
+          - 8
+          - 9
+          - 10
+          - 11
+          - 12
+          - 13
+          - 14
+          - 15
+          - 16
+          - 17
+          - 18
+          - 19
+          - 20
+          - 21
+          - 22
+          - 23
+          - 24
+          - 25
+          - 26
+          - 27
+          - 28
+          - 29
+          - 30
+          - 31
+          - 32
+          - 36
+          - 40
+          - 44
+          - 48
+          - 52
+          - 56
+          - 60
+          - 64
+          - 68
+          - 72
+        decode-warmup-batch-sizes:
+          - 64
+          - 32
+          - 16
+          - 8
+          - 4
+          - 2
+          - 1
+        max-mamba-cache-size: 352
+        disaggregation-decode-extra-slots: 32
+        log-requests: false
+        disaggregation-transfer-backend: mooncake
+      gpus: 4
+  services:
+    - name: mooncake-master
+      type: mooncake-master
+      start: before_workers
+      preamble: export PATH=/opt/sglang/lib/python3.12/site-packages/mooncake:$PATH; command -v python >/dev/null || {
+        mkdir -p /tmp/pyshim; ln -sf "$(command -v python3)" /tmp/pyshim/python; export PATH=/tmp/pyshim:$PATH; }
+    - name: dtier-store
+      type: mooncake-store
+      start: before_workers
+      placement:
+        node: decode
+      args:
+        - --port
+        - '8800'
+        - --max-wait-time
+        - '1200'
+      preamble: export PATH=/opt/sglang/lib/python3.12/site-packages/mooncake:$PATH; command -v python >/dev/null || {
+        mkdir -p /tmp/pyshim; ln -sf "$(command -v python3)" /tmp/pyshim/python; export PATH=/tmp/pyshim:$PATH; };
+        export MOONCAKE_LOCAL_HOSTNAME=$MOONCAKE_LOCAL_HOSTNAME:17800; echo "DTIER_STORE $(uname -n)
+        $MOONCAKE_LOCAL_HOSTNAME seg $MOONCAKE_GLOBAL_SEGMENT_SIZE"
+      env:
+        MOONCAKE_PROTOCOL: rdma
+        MOONCAKE_DEVICE: '@fabric.rdma-devices'
+        MOONCAKE_GLOBAL_SEGMENT_SIZE: 1064gb
+        MOONCAKE_LOCAL_BUFFER_SIZE: '0'
+      readiness:
+        port: 8800
+        timeout_seconds: 1800
+override_c375-2p1d:
+  name: qwen3.8next-fp4-vr200-dynamo-sglang-agentx-pareto-disagg-c375-2p1d-dep4
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1714GB'
+  roles:
+    prefill:
+      workers: 2
+      args:
+        mem-fraction-static: 0.845
+        chunked-prefill-size: 65536
+        max-prefill-tokens: 65536
+      gpu_indices:
+        -   - 0
+        -   - 1
+    decode:
+      env:
+        SGLANG_Q35MF_MKH_N3B: '1'
+        SGLANG_Q38_EAGER_EH: '1'
+        SGLANG_Q38_EAGER_H2D: '1'
+override_c640-2p1d:
+  name: qwen3.8next-fp4-vr200-dynamo-sglang-agentx-pareto-disagg-c640-2p1d-dep4
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1714GB'
+  roles:
+    prefill:
+      workers: 2
+      args:
+        mem-fraction-static: 0.85
+        chunked-prefill-size: 32768
+        max-prefill-tokens: 32768
+      gpu_indices:
+        -   - 0
+        -   - 1
+    decode:
+      env:
+        SGLANG_Q38_HC_OUT_PROJ_FOLD: '0'
+        SGLANG_Q38_HC_OUT_PROJ_FOLD_ROWS: 17:128
+override_c940-3p1d:
+  name: qwen3.8next-fp4-vr200-dynamo-sglang-agentx-pareto-disagg-c940-3p1d-dep4
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '2039GB'
+  roles:
+    prefill:
+      workers: 3
+      env:
+        SGLANG_Q38_LOAD_FAST: '1'
+        SGLANG_Q38_LOAD_KEY_FILTER: '1'
+        SGLANG_Q38_LOAD_SLAB: '1'
+      args:
+        mem-fraction-static: 0.845
+        chunked-prefill-size: 65536
+        max-prefill-tokens: 65536
+      gpu_indices:
+        -   - 0
+        -   - 1
+        -   - 2
