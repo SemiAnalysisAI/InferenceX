@@ -7183,16 +7183,8 @@ dsv41flash-fp4-h200-vllm-agentic-dspark:
       # this arm so the sparse-attention indexer buffer does not consume it.
       - { gpus-per-worker: 4, tp: 4, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 32, 64, 128], srt-recipe: agentic.yaml }
 
-# SGLang arm for DeepSeek-V4.1-Flash AgentX on H200, from the SGLang cookbook
-# (https://lmsysorg.mintlify.app/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1).
-# Official 2026-12-07 CUDA 13 nightly, multiarch manifest pinned.
-# Native five-token DSpark (--speculative-algorithm DSPARK
-# --speculative-dspark-block-size 5), thinking on, golden AL 3.51 for
-# throughput, real verification for evals. The KV cache stays GPU-resident.
-# Match published vLLM TP4/EP1 and TP8/EP1 using dsv4 attention and the nightly's
-# native MXFP4 x BF16 Marlin MoE runner.
 dsv41flash-fp4-h200-sglang-agentic-dspark:
-  image: lmsysorg/sglang:nightly-dev-cu13-20261207-11249fb5@sha256:2e3bcb0ab8a7ea4397ff57c4983a25b757871ff614819b8bb6d8d2191e87c780
+  image: lmsysorg/sglang-agentx:dsv41-h200-8e80e534-dg-b23aba83@sha256:22988f2f36185bfa1a1f02e19391a1c55d2320d25479de548b9ccb7ee0056019
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:h200-dgxc
@@ -7203,8 +7195,10 @@ dsv41flash-fp4-h200-sglang-agentic-dspark:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 32, 64, 128], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 32, 64, 128], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: false, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 4, 8, 16, 32, 64], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [64, 128], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [128, 200], srt-recipe: agentic.yaml }
 
 # Official 2026-11-07 CUDA 13 nightly, multiarch manifest pinned for B300.
 dsv41flash-fp4-b300-sglang-agentic-dspark:
