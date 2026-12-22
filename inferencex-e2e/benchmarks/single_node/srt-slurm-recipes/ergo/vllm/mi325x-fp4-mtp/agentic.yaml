@@ -104,3 +104,20 @@ override_tp8_c32:
   benchmark:
     env:
       CONC: '32'
+
+override_tp4_c8:
+  resources:
+    gpus_per_node: 4
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        max-num-seqs: 16
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 128
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+  benchmark:
+    env:
+      CONC: '8'

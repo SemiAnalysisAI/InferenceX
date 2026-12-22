@@ -15142,5 +15142,5 @@
     - ergo-fp4-mi325x-vllm-agentic-dspark
   scenario-type: [agentic-coding]
   description:
-    - "Add Amazon Ergo AgentX on MI325X (gfx942): TP8/EP8, MXFP4 W4A16 AiterW4A16Experts, BF16 query and sliding-window KV, and native BF16 DSpark draft on public nightly fc695559."
+    - "Add Amazon Ergo AgentX on MI325X (gfx942): TP8/EP8 and TP4/EP4, MXFP4 W4A16 AiterW4A16Experts, BF16 query and sliding-window KV, and native BF16 DSpark draft on public nightly fc695559."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5916
