@@ -23,7 +23,6 @@ base:
         trust-remote-code: true
         data-parallel-size: 1
         attention-backend: dsv4
-        moe-a2a-backend: megamoe
         chunked-prefill-size: 4096
         max-prefill-tokens: 4096
         prefill-decode-interval: 16
@@ -60,49 +59,38 @@ base:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
       AGENTIC_WARMUP_GRACE_PERIOD: '1800'
 
-zip_override_tp4_peer:
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 4
-        expert-parallel-size: 4
-        engram-config: '{"placement":"gpu","replication":"none","lookup":"peer_read"}'
-        # Each rank holds 47.2 GiB of tables, so limit the paged SWA reserve.
-        swa-prefix-tails: 128
-        mem-fraction-static: 0.93
-        max-running-requests: [2, 8]
-      env:
-        # MegaMoE allocates its symmetric buffer before the KV pools.
-        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '4096'
-  benchmark:
-    env:
-      CONC: ['1', '4']
-
 zip_override_tp4:
   roles:
     agg:
       args:
         tensor-parallel-size: 4
-        expert-parallel-size: 4
+        expert-parallel-size: 1
+        moe-a2a-backend: none
+        moe-runner-backend: humming
         mem-fraction-static: 0.85
-        max-running-requests: [16, 32, 64, 128]
-        cuda-graph-max-bs-decode: [64, 64, 64, 128]
+        max-running-requests: [2, 8, 16, 32]
+      env:
+        SGLANG_HUMMING_INPUT_QUANT_CONFIG: '{"a_dtype":"float8e4m3","input_scale_group_size":128,"input_scale_dtype":"float32","input_quant_mode":"dynamic_group"}'
   benchmark:
     env:
-      CONC: ['8', '16', '32', '64']
+      CONC: ['1', '4', '8', '16']
 
 zip_override_tp8_peer:
   roles:
     agg:
       args:
         tensor-parallel-size: 8
-        expert-parallel-size: 8
+        expert-parallel-size: 1
+        moe-a2a-backend: none
+        moe-runner-backend: humming
         engram-config: '{"placement":"gpu","replication":"none","lookup":"peer_read"}'
         swa-prefix-tails: 128
         mem-fraction-static: 0.84
         chunked-prefill-size: 8192
         max-prefill-tokens: 8192
         max-running-requests: [2, 4]
+      env:
+        SGLANG_HUMMING_INPUT_QUANT_CONFIG: '{"a_dtype":"float8e4m3","input_scale_group_size":128,"input_scale_dtype":"float32","input_quant_mode":"dynamic_group"}'
   benchmark:
     env:
       CONC: ['1', '2']
@@ -124,6 +112,7 @@ zip_override_dep4:
       args:
         tensor-parallel-size: 4
         expert-parallel-size: 4
+        moe-a2a-backend: megamoe
         attn-dp-size: 4
         enable-dp-lm-head: true
         mem-fraction-static: 0.84
@@ -135,7 +124,7 @@ zip_override_dep4:
         SGLANG_ENABLE_METRICS_DP_ATTENTION: '1'
   benchmark:
     env:
-      CONC: ['64', '128']
+      CONC: ['32', '64']
       AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: 'true'
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
 
@@ -156,6 +145,7 @@ zip_override_dep8:
       args:
         tensor-parallel-size: 8
         expert-parallel-size: 8
+        moe-a2a-backend: megamoe
         attn-dp-size: 8
         enable-dp-lm-head: true
         mem-fraction-static: 0.80
