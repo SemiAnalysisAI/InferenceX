@@ -15137,3 +15137,12 @@
   description:
     - "Update the vLLM image from nightly-8ca7663 to nightly-8999434."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5862
+
+- config-keys:
+    - kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-agg
+  scenario-type: [agentic-coding]
+  description:
+    - "Move the B300 Dynamo+vLLM DSpark curve to the public kimi-k31-mc-cu132-d72a8848 image and Dynamo a65403d113, and replace its points: concurrency 1 on one aggregated node (7 draft tokens); 32 on 1P4D, 48 and 60 on 1P3D, 64 on 1P2D (5 draft tokens); 240 on 2P4D (4 draft tokens) and 448 on 3P3D (5 draft tokens), both with prefill EPLB, and 448 with decode at up to 80 requests, 0.98 GPU memory and FlashInfer autotuning."
+    - "Disaggregated points: BF16 indexer logits and deep_select top-k on prefill. All points: Mooncake store lookup prefetch and 2% store eviction. No setup script or source patch."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
