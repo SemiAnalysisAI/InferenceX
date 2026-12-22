@@ -43,7 +43,6 @@ base:
       args:
         served-model-name: amd/MiniMax-M3.1-Flash-Quark-MXFP4
         trust-remote-code: true
-        language-model-only: true
         tensor-parallel-size: 4
         reasoning-parser: minimax-m3
         tool-call-parser: minimax-m3
@@ -128,7 +127,6 @@ base:
       args:
         served-model-name: amd/MiniMax-M3.1-Flash-Quark-MXFP4
         trust-remote-code: true
-        language-model-only: true
         tensor-parallel-size: 4
         reasoning-parser: minimax-m3
         tool-call-parser: minimax-m3
