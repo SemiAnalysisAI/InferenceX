@@ -15107,6 +15107,31 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5798
 
 - config-keys:
+    - ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is 33% to 78% higher than published on all 6 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5886
+
+- config-keys:
+    - minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-agg
+    - minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 75% higher than published on 6 of 6 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5887
+
+- config-keys:
+    - dsv41flash-fp4-gb300-dynamo-tilert-agentic-dspark-dep
+  scenario-type: [agentic-coding]
+  description:
+    - "Add TileRT points with a Dynamo 1.7.0 frontend (framework tilert, router dynamo-router) for GB300 NVL72 DeepSeek-V4.1-Flash FP4 AgentX: the Dynamo 1.7.0 kv router in front of the TileRT P/D stack. The vLLM prefill workers register in-process with the router through tilert's Dynamo prefill entry (python3 -m tilert.pd_vllm.dynamo_prefill, which registers the TileRT connector names with Dynamo and runs Dynamo's vLLM worker unchanged, modifying neither vLLM nor Dynamo files; etcd discovery, soft session affinity four hours, no KV events, migration limit 0), and the TileRT DEP32 decode registers its sixteen front processes with the frontend instead of being routed by the TileRT router. Five points, one per shape the public tilert 0.2.3.post1 release serves: 4 sequences per decode GPU at concurrency 1200 with four prefill workers (40 GPUs), 8 and 16 sequences per decode GPU at concurrencies 2000 and 3200 with six prefill workers (44 GPUs), 32 sequences per decode GPU at concurrency 6000 with ten prefill workers (52 GPUs), and 64 sequences per decode GPU at concurrency 9400 with twelve prefill workers (56 GPUs); each prefill worker is data-parallel 2 with expert parallel over 2 GPUs, and the decode is one TileRT DEP32 (eight trays, 32 GPUs). The prefill keeps a lazy CPU DRAM KV tier of 170 GiB per DP rank with vLLM's SimpleCPUOffloadConnector. The release selects the point from the sequences per decode GPU and pins every other point value itself (graph lanes, slot cap, first-token rule, emit floor, front count)."
+    - "The prefill and the frontend run the official vllm/vllm-openai:cu134-nightly-aarch64-01fba62-1111d image by digest, unmodified, with TileRT entering the prefill only as the KV connector; the decode is on the CUDA 13.2 runtime image by digest. Decode, prefill KV connector and the decode-front registration run tilert 0.2.3.post1 from PyPI, sha256-checked (0.2.3 plus the decode's Prometheus metrics at /metrics, with the metric names of tile-ai/TileRT#69; the kernels and the library are unchanged); srt-slurm pip-installs ai-dynamo 1.7.0 into every container, and the setup script runs the same install first, under srtctl's own node lock and completion marker, with up to three attempts that bypass pip's cache, so one corrupted wheel download does not fail a job. The role-engines Dynamo support the recipe needs is in the srt-slurm submodule pin (NVIDIA/srt-slurm#721), so no srt-slurm patch is added."
+    - "DSpark with five drafts; acceptance is simulated at the golden AL 3.51 (TILERT_SIMULATE_ACC_LEN). 30-minute warm-up grace."
+    - "These points use framework tilert with router dynamo-router, so they go on the GB300 TileRT curve."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5551
+
+- config-keys:
     - qwen3.8next-fp4-vr200-tokenspeed-agentic-mtp
     - qwen3.8next-fp4-vr200-tokenspeed-agentic-mtp-disagg
   scenario-type: [agentic-coding]
