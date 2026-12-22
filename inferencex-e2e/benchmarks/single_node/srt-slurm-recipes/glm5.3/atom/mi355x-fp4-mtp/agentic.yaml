@@ -40,7 +40,8 @@ base:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'atom:'
       AIPERF_APPLY_CHAT_TEMPLATE: 'true'
 
-# C1 and C2: the plugin's GLM mono decode for the MoE layers and the MTP draft layer.
+# C1, C2 and C4: the plugin's GLM mono decode for the MoE layers and the MTP draft layer
+# (C2 and C4 use the tp8-c2 recipe; steps with more than two requests run ATOM's own decode).
 override_tp8_c1:
   roles:
     agg:
@@ -71,9 +72,57 @@ override_tp8_c2:
       CONC: '2'
       KV_OFFLOADING: none
 
-# C24: decode context parallel 8; mono is off (it does not serve DCP), the plugin only
+override_tp8_c4:
+  roles:
+    agg:
+      args:
+        gpu-memory-utilization: 0.95
+        max-num-seqs: 8
+        cudagraph-capture-sizes: '[1,2,4,8]'
+      env:
+        ATOM_MONO_ENABLE: '1'
+        PLUGIN_POC_RECIPE: /opt/plugin_poc/recipes/glm53/tp8-c2/serve.json
+  benchmark:
+    env:
+      CONC: '4'
+      KV_OFFLOADING: none
+
+# C8 to C64: decode context parallel 8 (ATOM#4738 runs C8 this way until its TP8-mono A/B); mono is off (it does not serve DCP), the plugin only
 # swaps in the adaptive top-k. 0.95 stalled or ran out of memory in the indexer top-k
-# all-gather in 4 of 7 hour-long runs; 0.90 was clean in 5 of 5.
+# all-gather in 4 of 7 hour-long C24 runs; 0.90 was clean in 5 of 5.
+# --max-num-seqs is twice the concurrency.
+override_tp8_dcp8_c8:
+  roles:
+    agg:
+      args:
+        decode-context-parallel-size: 8
+        gpu-memory-utilization: 0.90
+        max-num-seqs: 16
+        cudagraph-capture-sizes: '[1,2,4,8,12,16]'
+      env:
+        ATOM_MONO_ENABLE: '0'
+        PLUGIN_POC_RECIPE: /opt/plugin_poc/recipes/glm53/tp8-c24/serve.json
+  benchmark:
+    env:
+      CONC: '8'
+      KV_OFFLOADING: none
+
+override_tp8_dcp8_c16:
+  roles:
+    agg:
+      args:
+        decode-context-parallel-size: 8
+        gpu-memory-utilization: 0.90
+        max-num-seqs: 32
+        cudagraph-capture-sizes: '[1,2,4,8,12,16,20,24,28,32]'
+      env:
+        ATOM_MONO_ENABLE: '0'
+        PLUGIN_POC_RECIPE: /opt/plugin_poc/recipes/glm53/tp8-c24/serve.json
+  benchmark:
+    env:
+      CONC: '16'
+      KV_OFFLOADING: none
+
 override_tp8_dcp8_c24:
   roles:
     agg:
@@ -88,4 +137,52 @@ override_tp8_dcp8_c24:
   benchmark:
     env:
       CONC: '24'
+      KV_OFFLOADING: none
+
+override_tp8_dcp8_c32:
+  roles:
+    agg:
+      args:
+        decode-context-parallel-size: 8
+        gpu-memory-utilization: 0.90
+        max-num-seqs: 64
+        cudagraph-capture-sizes: '[1,2,4,8,12,16,20,24,28,32,36,40,44,48,52,56,60,64]'
+      env:
+        ATOM_MONO_ENABLE: '0'
+        PLUGIN_POC_RECIPE: /opt/plugin_poc/recipes/glm53/tp8-c24/serve.json
+  benchmark:
+    env:
+      CONC: '32'
+      KV_OFFLOADING: none
+
+override_tp8_dcp8_c48:
+  roles:
+    agg:
+      args:
+        decode-context-parallel-size: 8
+        gpu-memory-utilization: 0.90
+        max-num-seqs: 96
+        cudagraph-capture-sizes: '[1,2,4,8,16,24,32,40,48,56,64,72,80,88,96]'
+      env:
+        ATOM_MONO_ENABLE: '0'
+        PLUGIN_POC_RECIPE: /opt/plugin_poc/recipes/glm53/tp8-c24/serve.json
+  benchmark:
+    env:
+      CONC: '48'
+      KV_OFFLOADING: none
+
+override_tp8_dcp8_c64:
+  roles:
+    agg:
+      args:
+        decode-context-parallel-size: 8
+        gpu-memory-utilization: 0.90
+        max-num-seqs: 128
+        cudagraph-capture-sizes: '[1,2,4,8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128]'
+      env:
+        ATOM_MONO_ENABLE: '0'
+        PLUGIN_POC_RECIPE: /opt/plugin_poc/recipes/glm53/tp8-c24/serve.json
+  benchmark:
+    env:
+      CONC: '64'
       KV_OFFLOADING: none
