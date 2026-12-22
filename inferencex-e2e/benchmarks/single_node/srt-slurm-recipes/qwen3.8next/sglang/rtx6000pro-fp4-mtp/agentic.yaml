@@ -1,0 +1,249 @@
+schema: 2
+base:
+  name: qwen3.8next-fp4-rtx6000pro-sglang-agentic-mtp
+  resources:
+    gpu_type: rtx6000pro
+    gpus_per_node: 4
+  frontend:
+    type: sglang
+    enable_multiple_frontends: false
+  engine: sglang
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: RadixArk/Qwen3.8-Flash-Next-NVFP4
+        trust-remote-code: true
+        tensor-parallel-size: 4
+        expert-parallel-size: 4
+        quantization: modelopt_fp4
+        fp4-gemm-backend: flashinfer_cutlass
+        moe-runner-backend: flashinfer_cutlass
+        moe-a2a-backend: none
+        attention-backend: triton
+        linear-attn-prefill-backend: triton
+        linear-attn-decode-backend: flashinfer
+        linear-attn-verify-backend: triton
+        mamba-ssm-dtype: bfloat16
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 256
+        enable-linear-replayssm-spec: true
+        no-ple-offload-embedding: true
+        kv-cache-dtype: fp8_e4m3
+        speculative-algorithm: NEXTN
+        speculative-eagle-topk: 1
+        context-length: 262144
+        page-size: 64
+        cuda-graph-backend-prefill: disabled
+        reasoning-parser: auto
+        tool-call-parser: auto
+        stream-interval: 20
+        enable-metrics: true
+        watchdog-timeout: 1800
+      env:
+        PYTHONNOUSERSITE: '1'
+        SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE: '0'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '1800'
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+  environment:
+    NO_PROXY: localhost,127.0.0.1,0.0.0.0,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+    no_proxy: localhost,127.0.0.1,0.0.0.0,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+  observability:
+    tachometer:
+      enabled: false
+override_tp4ep4_c2:
+  roles:
+    agg:
+      args:
+        max-mamba-cache-size: 64
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        mem-fraction-static: 0.84
+        chunked-prefill-size: 8192
+        max-prefill-tokens: 8192
+        cuda-graph-max-bs-decode: 4
+        max-running-requests: 4
+        data-parallel-size: 1
+  benchmark:
+    env:
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      CONC: '2'
+      KV_OFFLOADING: none
+override_tp4ep4_c6:
+  roles:
+    agg:
+      args:
+        max-mamba-cache-size: 64
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        mem-fraction-static: 0.84
+        chunked-prefill-size: 8192
+        max-prefill-tokens: 8192
+        cuda-graph-max-bs-decode: 12
+        max-running-requests: 12
+        data-parallel-size: 1
+  benchmark:
+    env:
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      CONC: '6'
+      KV_OFFLOADING: none
+override_tp4ep4_c8:
+  roles:
+    agg:
+      args:
+        max-mamba-cache-size: 64
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        mem-fraction-static: 0.84
+        chunked-prefill-size: 8192
+        max-prefill-tokens: 8192
+        cuda-graph-max-bs-decode: 16
+        max-running-requests: 16
+        data-parallel-size: 1
+        enable-hierarchical-cache: true
+        hicache-size: 12
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+  benchmark:
+    env:
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      CONC: '8'
+      KV_OFFLOADING: dram
+      # 4 ranks x 12 GB hicache-size.
+      KV_OFFLOAD_DRAM_SIZE: '48GB'
+override_tp4ep4_c12:
+  roles:
+    agg:
+      args:
+        max-mamba-cache-size: 96
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        mem-fraction-static: 0.84
+        chunked-prefill-size: 8192
+        max-prefill-tokens: 8192
+        cuda-graph-max-bs-decode: 24
+        max-running-requests: 24
+        data-parallel-size: 1
+  benchmark:
+    env:
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      CONC: '12'
+      KV_OFFLOADING: none
+override_dep4_c32:
+  roles:
+    agg:
+      args:
+        max-mamba-cache-size: 192
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        mem-fraction-static: 0.82
+        chunked-prefill-size: 16384
+        max-prefill-tokens: 16384
+        cuda-graph-max-bs-decode: 12
+        max-running-requests: 48
+        enable-dp-attention: true
+        data-parallel-size: 4
+        enable-dp-lm-head: true
+        enable-hierarchical-cache: true
+        hicache-size: 12
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+  frontend:
+    type: sglang-router
+    args:
+      policy: consistent_hashing
+      request-id-headers: x-correlation-id
+      dp-aware: true
+      connect-timeout-secs: 900
+      request-timeout-secs: 14400
+      disable-health-check: true
+      disable-retries: true
+  benchmark:
+    env:
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
+      CONC: '32'
+      KV_OFFLOADING: dram
+      # 4 ranks x 12 GB hicache-size.
+      KV_OFFLOAD_DRAM_SIZE: '48GB'
+override_dep4_c40:
+  roles:
+    agg:
+      args:
+        max-mamba-cache-size: 240
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        mem-fraction-static: 0.82
+        chunked-prefill-size: 16384
+        max-prefill-tokens: 16384
+        cuda-graph-max-bs-decode: 15
+        max-running-requests: 60
+        enable-dp-attention: true
+        data-parallel-size: 4
+        enable-dp-lm-head: true
+        enable-hierarchical-cache: true
+        hicache-size: 12
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+  frontend:
+    type: sglang-router
+    args:
+      policy: consistent_hashing
+      request-id-headers: x-correlation-id
+      dp-aware: true
+      connect-timeout-secs: 900
+      request-timeout-secs: 14400
+      disable-health-check: true
+      disable-retries: true
+  benchmark:
+    env:
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
+      CONC: '40'
+      KV_OFFLOADING: dram
+      # 4 ranks x 12 GB hicache-size.
+      KV_OFFLOAD_DRAM_SIZE: '48GB'
+override_dep4_c64:
+  roles:
+    agg:
+      args:
+        max-mamba-cache-size: 384
+        speculative-num-steps: 2
+        speculative-num-draft-tokens: 3
+        mem-fraction-static: 0.82
+        chunked-prefill-size: 16384
+        max-prefill-tokens: 16384
+        cuda-graph-max-bs-decode: 24
+        max-running-requests: 96
+        enable-dp-attention: true
+        data-parallel-size: 4
+        enable-dp-lm-head: true
+        enable-hierarchical-cache: true
+        hicache-size: 12
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+  frontend:
+    type: sglang-router
+    args:
+      policy: consistent_hashing
+      request-id-headers: x-correlation-id
+      dp-aware: true
+      connect-timeout-secs: 900
+      request-timeout-secs: 14400
+      disable-health-check: true
+      disable-retries: true
+  benchmark:
+    env:
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
+      CONC: '64'
+      KV_OFFLOADING: dram
+      # 4 ranks x 12 GB hicache-size.
+      KV_OFFLOAD_DRAM_SIZE: '48GB'
