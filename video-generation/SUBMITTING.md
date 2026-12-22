@@ -179,14 +179,26 @@ as blocked and name the failing step.
 
 ## Reference quality (PSNR)
 
-After a same-repository Run Sweep finishes, the
-[Video Quality](../.github/workflows/video-quality.yml) workflow scores each measured
-clip against the public Diffusers reference videos of its workload and, for Wan2.2,
-its GPU family. It uploads each workload's scores as an artifact such as
-`h3-quality-<run>-<attempt>`; [the descriptor list](reference/README.md#descriptors)
-names them all. It does not score a trusted fork sweep
-automatically. A maintainer dispatches it with that run's `run_id` and
-`run_attempt`.
+[Video Quality](../.github/workflows/video-quality.yml) runs after a same-repository
+Run Sweep. For a trusted external PR, [End-to-End Tests](../.github/workflows/e2e-tests.yml)
+dispatches it on `main` after the video jobs finish, even if some failed.
+
+The workflow compares measured clips with the public Diffusers references for
+their workload and, for Wan2.2, GPU family. The [descriptor list](reference/README.md#descriptors)
+names the score artifacts.
+
+If dispatch or scoring failed, retry only Video Quality. Do not rerun End-to-End Tests
+or its dispatch job. A new attempt can leave the validated sweep manifest out
+of date and prevent reuse. Set `run_id` and `run_attempt` from `run-id` and
+`run-attempt` in `video-sweep-manifest`, then run
+
+```bash
+gh workflow run video-quality.yml --repo SemiAnalysisAI/InferenceX --ref main \
+  -f run_id="$run_id" -f run_attempt="$run_attempt"
+```
+
+Scoring runs separately from publication. Verify that each approved deployment
+has its reference scores after both workflows finish.
 
 PSNR measures how closely each clip matches the reference implementation's output
 for the same prompt and seed. Other hardware and engines legitimately diverge from

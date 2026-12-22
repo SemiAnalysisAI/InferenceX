@@ -27,6 +27,7 @@ from infx.core.values import POWER_FLAGS, parse_component_metadata
 from infx.fastcopy import deepcopy
 from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.memory import bind_memory, bind_worker_resources
+from infx.srt_slurm.output_parsers import disable_output_parsers
 from infx.srt_slurm.resources import worker_resources
 from infx.srt_slurm.spec_identity import speculation_facts
 from infx.srt_slurm.synthetic_acceptance import generation_role, selected_recipes, spec_parameters
@@ -398,6 +399,9 @@ def bind_workload(
         workload["ENABLE_AGENTX_POWER"] = (
             "1" if (bound.get("telemetry") or {}).get("enabled") is True else "0"
         )
+    # An eval needs the recipe's parsers; an AgentX throughput launch serves with them off.
+    if agentic and "true" not in (environment.get("EVAL_ONLY"), environment.get("RUN_EVAL")):
+        disable_output_parsers(bound)
     _bind_components(bound, environment)
     return bound
 
