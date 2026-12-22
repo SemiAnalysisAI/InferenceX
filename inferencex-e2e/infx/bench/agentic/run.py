@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime as dt
 import importlib.metadata
 import os
 import shlex
+import shutil
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -162,7 +164,11 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
     rc = _open_power_window(plan, python, env)
     if rc:
         return rc
-    argv = replay_argv(cfg, runtime.aiperf)
+    # A/B test only: the native build keeps its server-metrics SQLite store in the artifact
+    # directory and reads it back in small transactions, which crawls on an NFS result
+    # directory. It writes to node-local scratch and the exports are copied out afterwards.
+    scratch = runtime.root / "aiperf_artifacts"
+    argv = replay_argv(dataclasses.replace(cfg, artifact_dir=scratch), runtime.aiperf)
     (plan.result_dir / "benchmark_command.txt").write_text(f"{shlex.join(argv)}\n")
     # The venv install is quiet, so this file is the record of what it resolved.
     packages = {f"{dist.name}=={dist.version}" for dist in importlib.metadata.distributions()}
@@ -174,6 +180,10 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
         resources.sampled(plan.result_dir / "client_resources.log"),
     ):
         replay_rc = 0 if signals.received else proc.tee(argv, log, env)
+    if scratch.is_dir():
+        shutil.copytree(
+            scratch, cfg.artifact_dir, ignore=shutil.ignore_patterns(".*"), dirs_exist_ok=True
+        )
     if signals.received:
         return 128 + signals.received
     return _score(plan, python, env, replay_rc)
