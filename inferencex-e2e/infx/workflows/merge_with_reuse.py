@@ -290,12 +290,11 @@ class GitOps:
 def staging_status(
     pull: PullRequest, run_id: int, since: datetime | None = None
 ) -> tuple[str | None, str | None, bool]:
-    """Return the staging result that decides *run_id*, its comment URL, and whether one answered.
+    """Return the staging result that decides *run_id*, its comment URL, and whether it is final.
 
-    A staging requested at or after *since*, whose bot comment was created then, staged the
-    run's attempt at that time. The newest ``rejected`` or ``succeeded`` result of such a staging
-    decides; without one, the newest of any staging, else the newest ``failed``. Results are
-    ordered by when their bot comment last changed. One answered when such a staging completed.
+    A staging whose bot comment was created at or after *since* staged the run's attempt then.
+    Its newest success or rejection decides and is final; otherwise the newest success or
+    rejection of any staging decides, else the newest ``failed``, ordered by last change.
     """
     results = sorted(
         (
@@ -310,7 +309,7 @@ def staging_status(
     decisive = [result for result in results if result[1] != "failed"]
     own = [result for result in decisive if result[3]]
     _, status, url, _ = (own or decisive or results or [(None, None, None, None)])[-1]
-    return status, url, any(result[3] for result in results)
+    return status, url, bool(own)
 
 
 def report_staging(
@@ -332,7 +331,7 @@ def report_staging(
 
 
 def wait_for_staging(pull: PullRequest, run_id: int, since: datetime, deadline: float) -> None:
-    """Poll until a staging of *run_id* requested at or after *since* completes.
+    """Poll until a staging of *run_id* requested at or after *since* succeeds or is rejected.
 
     Stops once *deadline* (monotonic) passes.
     """

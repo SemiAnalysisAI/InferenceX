@@ -345,8 +345,9 @@ pushes a synchronization commit, waits for checks, then squash-merges. It also r
 
 - A run whose staging listed unmapped names is refused until a later staging of it
   succeeds. Other staging failures do not stop the merge.
-- The helper waits up to `STAGING_TIMEOUT_SECONDS` (default 600) for the staging its
-  `/use` starts, which stages the pinned attempt, and reads its result right before the merge.
+- The helper waits up to `STAGING_TIMEOUT_SECONDS` (default 600) for a success or rejection
+  from a staging requested at or after its `/use`, which stages the pinned attempt, and reads
+  it right before the merge.
 - Without that result, the newest earlier staging decides.
 - `--skip-staging-check` skips both.
 

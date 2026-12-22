@@ -1089,15 +1089,19 @@ def staged(
     )
 
 
-def merge_reused_run(comments, later=None, checks=0, **kwargs):
+def merge_reused_run(comments, later=None, checks=0, last=None, **kwargs):
     """Run merge_pr for a PR that reuses RUN; *later* replaces *comments* 30 s after /use.
+
+    *last* replaces those 120 s after /use.
 
     The PR's checks take *checks* seconds. Returns the exit code, the steps that ran, and the
     seconds from /use to the end.
     """
     sha, clock = "a" * 40, [1000]
     pull = make_mock_pull(head_sha=sha)
-    pull.get_issue_comments.side_effect = lambda: later if later and clock[0] >= 1030 else comments
+    pull.get_issue_comments.side_effect = lambda: (
+        last if last and clock[0] >= 1120 else later if later and clock[0] >= 1030 else comments
+    )
     pull.create_issue_comment.return_value = SimpleNamespace(created_at=USED)
     git_ops = make_mock_git_ops(sha=sha)
     helper = "infx.workflows.merge_with_reuse"
@@ -1153,14 +1157,21 @@ class TestMergePrStagingCheck:
     AFTER_USE = {
         "rejected-after-use": ([], [staged("rejected", 1)], {}, 1, 30),
         "succeeded-after-use": ([], [staged("succeeded", 1)], {}, 0, 30),
-        "failed-in-the-second-of-use": (
-            [staged("failed")], [staged("failed"), staged("failed", 0)], {}, 0, 30
+        "rejected-in-the-second-of-use": (
+            [staged("failed")], [staged("failed"), staged("rejected", 0)], {}, 1, 30
         ),
         "rejected-just-before-use": ([], [staged("rejected", -1)], {}, 1, 300),
         "rejected-while-checks-outlast-the-timeout": (
             [], [staged("rejected", 1)], {"checks": 700}, 1, 700
         ),
         "no-answer-before-the-timeout": ([staged("failed")], None, {"checks": 150}, 0, 300),
+        "rejected-after-another-request-failed": (
+            [staged("succeeded")],
+            [staged("succeeded"), staged("failed", 0)],
+            {"last": [staged("succeeded"), staged("failed", 0), staged("rejected", 2)]},
+            1,
+            120,
+        ),
         "rejected-during-checks-after-an-earlier-success": (
             [staged("succeeded")], [staged("succeeded"), staged("rejected", 1)], {"checks": 60}, 1, 60
         ),
