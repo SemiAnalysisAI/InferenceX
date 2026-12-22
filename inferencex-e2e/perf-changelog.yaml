@@ -15117,4 +15117,5 @@
     - "Set prefill-decode-interval and prefill-interval-min-decoding to 30 and 0 at concurrency 128, 56 and 24 at concurrency 248, and either 44 and 27 or 15 and 44 at concurrency 256."
     - "At concurrency 176, colocate one prefill and two decode workers with Mooncake. Allocate 280 GB of host KV to prefill and 64 GB to each decode worker. Enable online Huffman compression only on the prefill worker."
     - "Match the FlashInfer cubins to the kernel package dependency on flashinfer-python 0.7.8."
+    - "Build the pinned TokenSpeed kernel revision in place so the TP4 router can compile its CUDA source at warmup."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5777

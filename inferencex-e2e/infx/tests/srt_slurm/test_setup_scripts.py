@@ -170,21 +170,37 @@ def test_tokenspeed_rocm_installer_keeps_the_image_torch_and_checks_it(tmp_path)
     assert calls[-1] == ["-", str(os.getpid())]
 
 
-@pytest.mark.parametrize(("arch", "accepted"), [("107a", True), ("103a", False)])
-def test_rubin_install_requires_sm107a_in_the_native_binary(tmp_path, arch, accepted):
+@pytest.mark.parametrize(
+    ("arch", "missing", "accepted"),
+    [
+        ("107a", None, True),
+        ("103a", None, False),
+        ("107a", "router_gemm_nvfp4.cu", False),
+        ("107a", "tvm_ffi_utils.h", False),
+    ],
+)
+def test_rubin_install_requires_sm107a_and_router_jit_inputs(tmp_path, arch, missing, accepted):
     site = tmp_path / "site-packages"
-    for name, version in (("nvidia-cuda-cuobjdump", "13.4.92"), ("tokenspeed-kernel", "0.1.5")):
-        metadata = site / f"{name.replace('-', '_')}-{version}.dist-info"
-        metadata.mkdir(parents=True)
-        (metadata / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
-    rope = site / "tokenspeed_kernel/thirdparty/cuda/objs/rope/rope.so"
+    metadata = site / "nvidia_cuda_cuobjdump-13.4.92.dist-info"
+    metadata.mkdir(parents=True)
+    (metadata / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: nvidia-cuda-cuobjdump\nVersion: 13.4.92\n"
+    )
+    package = tmp_path / "checkout/tokenspeed_kernel"
+    cuda = package / "thirdparty/cuda"
+    (cuda / "csrc").mkdir(parents=True)
+    (package / "__init__.py").touch()
+    for name in ("router_gemm_nvfp4.cu", "tvm_ffi_utils.h"):
+        if name != missing:
+            (cuda / "csrc" / name).write_text("// test input\n")
+    rope = cuda / "objs/rope/rope.so"
     rope.parent.mkdir(parents=True)
     rope.write_text(f"ELF file 1: rope.sm_{arch}.cubin\n")
     cuobjdump = site / "nvidia/cu13/bin/cuobjdump"
     cuobjdump.parent.mkdir(parents=True)
     executable(cuobjdump, '#!/bin/sh\n[ "$1" = "--list-elf" ] && cat "$2"\n')
     result, installs = run(tmp_path, "tokenspeed-rubin-nightly.sh", {
-        "PYTHONPATH": str(site),
+        "PYTHONPATH": os.pathsep.join((str(package.parent), str(site))),
         "STUB_RUN_PYTHON_COMMANDS": "1",
         "CUDA_HOME": str(tmp_path / "cuda"),
         "FLASHINFER_CUDA_ARCH_LIST": "10.7",
@@ -198,3 +214,5 @@ def test_rubin_install_requires_sm107a_in_the_native_binary(tmp_path, arch, acce
 
     assert "nvidia-cuda-cuobjdump==13.4.92" in installs[0]
     assert (result.returncode == 0) is accepted, result.stdout + result.stderr
+    if missing:
+        assert missing in result.stderr
