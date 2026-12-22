@@ -15130,3 +15130,10 @@
     - "DSpark with five drafts; acceptance is simulated at the golden AL 3.51 (TILERT_SIMULATE_ACC_LEN). 30-minute warm-up grace."
     - "These points use framework tilert with router dynamo-router, so they go on the GB300 TileRT curve."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5551
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Cap decode at 56 requests per worker at concurrency 264 (was 96) and drop the CUDA graphs above 56. The busiest decode node sets p90 interactivity, and with 96 seats the three decode nodes peaked at 76 to 86 running requests; at 56 the rest wait at the gateway. On development nodes p90 interactivity rose from 49.6 to 55 at the same throughput (26,449 -> 26,373 tok/s/GPU, two runs each)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5752
