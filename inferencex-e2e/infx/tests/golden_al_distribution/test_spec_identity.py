@@ -11,7 +11,7 @@ from infx.golden_al_distribution.identity import (
     parse_identity,
 )
 from infx.srt_slurm.spec_identity import audit, run_collection, spec_arguments, spec_env
-from infx.srt_slurm.synthetic_acceptance import spec_parameters
+from infx.srt_slurm.synthetic_acceptance import TOKENSPEED_VERSION, spec_parameters
 
 DEFAULT = {"value": None, "source": "default"}
 CHAIN = {"value": "chain", "source": "documented"}
@@ -128,6 +128,7 @@ def test_draft_selector_must_name_the_collection_draft() -> None:
     [
         ("RadixArk/Kimi-K3.1-Dflash2-Preview", "kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block"),
         ("RadixArk/Kimi-K3.1-Dflash2-Preview-v2", "kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block"),
+        ("Celeris-AI/Kimi-K3.1-Pro-CSplash", "kimi-k3.1-pro__dflash__kimi-k3.1-pro-csplash__probabilistic-block"),
     ],
 )  # fmt: skip
 def test_kimi_k31_dflash_runs_select_the_curve_of_the_draft_they_serve(draft, curve) -> None:
@@ -361,6 +362,24 @@ def test_tokenspeed_reads_sampling_on_mtp_dflash_and_adaptive_flags() -> None:
     )
     assert run.draft_sample == Fact("probabilistic", "explicit")
     assert run.adaptive == Fact(True, "explicit")
+
+
+@pytest.mark.parametrize(
+    "version,backend,draft_sample",
+    [
+        ("0.1.1.post20261218", "triton", Fact("probabilistic", "documented")),
+        ("0.1.1.post20261218", "greedy", Fact("greedy", "documented")),
+        ("0.1.1.post20261217", "triton", Fact("greedy", "documented")),
+    ],
+)
+def test_tokenspeed_reports_backend_draft_sampling_from_its_wheel(
+    version: str, backend: str, draft_sample: Fact
+) -> None:
+    role = _role(**{
+        "speculative-algorithm": "MTP", "speculative-num-steps": 3, "sampling-backend": backend,
+    })  # fmt: skip
+    run = run_collection("glm5.3", {**role, TOKENSPEED_VERSION: version}, "tokenspeed")
+    assert run.draft_sample == draft_sample
 
 
 def test_tokenspeed_is_a_valid_collection_engine() -> None:

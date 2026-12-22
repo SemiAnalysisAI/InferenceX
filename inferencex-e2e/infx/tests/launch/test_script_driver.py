@@ -111,6 +111,8 @@ def launch_env(workspace: Path, **overrides: str) -> dict[str, str]:
     """A SPEED-Bench launch environment (speedbench-al.yml) for a staged model."""
     return {
         "RUNNER_NAME": "fixture_00",
+        "GITHUB_RUN_ID": "9001",
+        "GITHUB_RUN_ATTEMPT": "3",
         "GITHUB_WORKSPACE": str(workspace),
         "MODEL": "moonshotai/Kimi-K3",
         "MODEL_PREFIX": "kimik3",
@@ -190,10 +192,10 @@ def test_collector_writes_the_reference_yaml_into_the_workspace(fakes, workspace
     importer, allocation, probe, container, cancel = fakes()
     assert importer[0] == "srun" and not any(arg.startswith("--jobid") for arg in importer)
     assert {"--partition=batch", "--account=bench", "--time=120", "--exclude=bad-node",
-            "--nodes=1"} <= set(importer)
+            "--nodes=1", "--job-name=inferencex-fixture_00-9001-3"} <= set(importer)
     assert allocation[0] == "salloc"
     assert {"--partition=batch", "--account=bench", "--nodes=1", "--gres=gpu:8", "--exclusive",
-            "--mem=0", "--time=480", "--job-name=fixture_00", "--exclude=bad-node",
+            "--mem=0", "--time=480", "--job-name=inferencex-fixture_00-9001-3", "--exclude=bad-node",
             "--no-shell"} <= set(allocation)
     assert probe == ["srun", "--jobid=42", "--export=ALL", "test", "-r",
                      f"{tmp_path}/scratch/Kimi-K3/config.json"]
@@ -268,6 +270,7 @@ def test_collectors_serve_the_checkpoint_srt_jobs_would(fakes, workspace, tmp_pa
     ({"OUT_YAML": "/tmp/speedbench-reference-al.yaml"}, "lies outside the container workspace"),
     ({"OUT_YAML": "/workspace/../etc/reference.yaml"}, "lies outside the container workspace"),
     ({"GPU_COUNT": ""}, "GPU_COUNT"),
+    ({"GITHUB_RUN_ATTEMPT": ""}, "GITHUB_RUN_ATTEMPT"),
 ])  # fmt: skip
 def test_a_bad_input_fails_before_any_slurm_call(fakes, workspace, tmp_path, capsys, overrides, message):
     assert launch(cluster_for(tmp_path), request_for(workspace, **overrides)) == 1
@@ -371,7 +374,7 @@ def test_sigterm_while_salloc_is_queued_cancels_the_pending_request(fakes, works
     finally:
         launcher.kill()
         launcher.wait()
-    assert ["scancel", "--user=runner", "--name=fixture_00"] in fakes()
+    assert ["scancel", f"--user={os.getuid()}", "--name=inferencex-fixture_00-9001-3"] in fakes()
     assert [call for call in fakes() if call[0] == "squeue"] == []
 
 

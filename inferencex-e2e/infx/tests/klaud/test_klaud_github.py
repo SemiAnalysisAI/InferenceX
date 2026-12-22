@@ -3891,7 +3891,7 @@ def test_choose_needs_node_demand_on_every_target_cluster_and_skips_unresolved_r
         "osl": None, "image": "example/image:stable", "date": "2026-09-19",
     }  # fmt: skip
     items = [{"source-status": "baseline", "source-id": "1", "source": source,
-              "benchmark-age-days": 0}]
+              "benchmark-age-days": 14}]
 
     def chosen(headroom):
         return sorted(
@@ -4014,7 +4014,7 @@ def test_a_mixed_image_curve_yields_one_candidate_from_its_newest_observation(
     older = mixed_observation("mtp", False, "example/image:next", "2026-08-01")
     published = [agg, disagg, mtp, older] if stable_published else [mtp, older]
     items = [{"source-status": "baseline", "source-id": str(index), "source": source,
-              "benchmark-age-days": 1} for index, source in enumerate(published)]  # fmt: skip
+              "benchmark-age-days": 15} for index, source in enumerate(published)]  # fmt: skip
 
     candidates = planner.choose(items, {"h100-cw": 3, "h100-dsxe": 3}, set(), families)
 
@@ -4060,7 +4060,7 @@ def test_a_single_key_branch_or_claim_occupies_its_curve(occupant, chosen):
     }
     occupied = {occupant.format(**names)} if occupant else set()
     items = [{"source-status": "baseline", "source-id": "1", "source": source,
-              "benchmark-age-days": 0}]  # fmt: skip
+              "benchmark-age-days": 14}]  # fmt: skip
 
     candidates = planner.choose(items, {"h100-cw": 1}, occupied, families)
 
@@ -4086,7 +4086,7 @@ def test_plan_blocks_a_curve_sharing_a_key_with_a_blocked_or_held_family(
     monkeypatch.setattr(klaud.subprocess, "check_output", lambda *_a, **_k: "a" * 40 + "\n")
     monkeypatch.setattr(planner, "fetch_catalog", lambda _policy: ([{
         "source-status": "baseline", "source-id": "1", "source": source,
-        "benchmark-age-days": 0}], []))  # fmt: skip
+        "benchmark-age-days": 14}], []))  # fmt: skip
     monkeypatch.setattr(planner, "display_models", lambda: {"dsr1": "DeepSeek-R1-0528"})
     monkeypatch.setattr(github, "read", lambda *_a, **_k: [[]])
     monkeypatch.setattr(planner, "fetch_capacity", lambda _policy: api.Capacity(
@@ -4939,7 +4939,7 @@ def test_choose_offers_a_family_only_when_every_target_cluster_has_room_for_it(
         "osl": None, "image": "example/image:stable", "date": "2026-09-19",
     }  # fmt: skip
     items = [{"source-status": "baseline", "source-id": "1", "source": source,
-              "benchmark-age-days": 0}]  # fmt: skip
+              "benchmark-age-days": 14}]  # fmt: skip
     index = {discovery.observation_key(source): {
         f"configs/nvidia-master.yaml:{name}": discovery.Family(frozenset(clusters), demand, demand,
                                                            False)
