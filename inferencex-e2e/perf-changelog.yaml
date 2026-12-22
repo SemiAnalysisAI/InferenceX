@@ -15110,6 +15110,6 @@
     - minimaxm31flash-fp4-mi355x-sglang-agentic-dspark
   scenario-type: [agentic-coding]
   description:
-    - "Update MiniMax-M3.1-Flash on MI355X to SGLang 090b939f and sgl-amd-mono 70c946fb with AMD Quark MXFP4 and seven-token DSpark. Use the gfx950 runtime defaults and shorter prefill chunks at C1, C4 and C8."
-    - "Use write-back HiCache with 240 GB of host DRAM per rank at C42 and C104. At C104, coalesce prefills with 32 active requests for streaming or admit 64 requests for throughput."
+    - "Run MiniMax-M3.1-Flash on MI355X with AMD Quark MXFP4, TP4 and seven-token DSpark. Pin SGLang 4621f79b and sgl-amd-mono 6fe9b998 in the ROCm 10 image."
+    - "Use write-back HiCache at C16, C44, C46, C104 and C112 with 1, 4, 8, 32 and 60 active requests respectively. Use 128 GB per rank at C16, 240 GB at C46 and C104, and 350 GB at C44 and C112. Coalesce prefills at C44 and C104."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5804
