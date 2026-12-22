@@ -1345,6 +1345,11 @@ class TestIdleWindow:
             ({"util_fn": lambda ts: 80.0}, "idle_gpu_busy"),
             ({"util_fn": lambda ts: 100.0 if int(ts) % 4 == 0 else 0.0}, "idle_gpu_busy"),
             ({"util_fn": lambda ts: 95.0 if 950 <= ts < 953 else _idle_util(ts)}, "idle_gpu_busy"),
+            # A 0 W row loses its power reading, not its utilization reading.
+            ({"power_fn": lambda h, i, ts: 0.0 if IDLE_START < ts < IDLE_END and ts % 10 == 0
+              else _idle_power(h, i, ts),
+              "util_fn": lambda ts: 100.0 if IDLE_START < ts < IDLE_END and ts % 10 == 0 else _idle_util(ts)},
+             "idle_gpu_busy"),
             ({"power_fn": lambda h, i, ts: ts - 800.0 if ts < WINDOW_START else _idle_power(h, i, ts)},
              "idle_not_settled"),
             ({"power_fn": lambda h, i, ts: 0.0 if (h, i) == ("node-d", 0) and ts < WINDOW_START
@@ -1365,7 +1370,8 @@ class TestIdleWindow:
             ({"window": {"end": IDLE_START + 25}}, "idle_window_too_short"),
             ({"window": {"settle_seconds": 0}}, "idle_window_too_short"),
         ],
-        ids=["requests-inside", "warmup-bursts", "short-load-bursts", "still-falling", "one-gpu-at-zero",
+        ids=["requests-inside", "warmup-bursts", "short-load-bursts", "busy-on-zero-power-rows", "still-falling",
+             "one-gpu-at-zero",
              "zero-between-edge-samples", "overflowing-idle-power", "overlaps-warmup",
              "settle-too-long", "sample-loss", "no-utilization", "one-utilization-reading",
              "utilization-on-under-90-percent", "short-settled-span", "no-settle"],

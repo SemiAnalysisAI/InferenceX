@@ -191,10 +191,11 @@ def validate_idle_leg(
             audit.invalidate("idle_zero_power_reading")
         if gap is not None:
             audit.per_gpu_max_sample_gap_s[gpu.label] = gap
-        inside = [sample for sample in samples if settled <= sample[0] <= end]
-        audit.per_gpu_sample_count[gpu.label] = len(inside)
-        if len(inside) < expected_samples:
+        inside = [sample for sample in gpu.samples if settled <= sample[0] <= end]
+        audit.per_gpu_sample_count[gpu.label] = sum(power > 0 for _, power, _ in inside)
+        if audit.per_gpu_sample_count[gpu.label] < expected_samples:
             audit.invalidate("idle_sample_loss_exceeded")
+        # Utilization is its own field, so a 0 W row still reports it.
         utils = [util for _, _, util in inside if util is not None]
         if not utils or len(utils) < MIN_SAMPLE_FRACTION * len(inside):
             audit.invalidate("idle_gpu_util_missing")
