@@ -104,17 +104,3 @@ override_tp8_c32:
   benchmark:
     env:
       CONC: '32'
-
-override_tp8_c64:
-  roles:
-    agg:
-      args:
-        max-num-seqs: 128
-        max-num-batched-tokens: 32768
-        prefill-schedule-interval: 96
-        enable-dbo: true
-        dbo-prefill-token-threshold: 2048
-        dbo-decode-token-threshold: 65536
-  benchmark:
-    env:
-      CONC: '64'
