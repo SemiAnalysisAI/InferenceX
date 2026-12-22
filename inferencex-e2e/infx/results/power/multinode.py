@@ -56,6 +56,7 @@ from . import (
     with_power_metrics,
 )
 from .common import (
+    MAX_SAMPLE_GAP_SECONDS,
     BenchmarkData,
     _append_reason,
     _integrate_device,
@@ -262,24 +263,31 @@ def _validate_gpu_leg(
     ):
         return audit
 
+    # A powered GPU never reads 0 W, so a 0 W row is a sensor that is not reporting: no sample.
     per_key_samples: dict[tuple[str, int], list[tuple[float, float]]] = {}
     for row in rows:
-        per_key_samples.setdefault((row.hostname, row.gpu_index), []).append(
-            (row.timestamp_unix, row.power_w)
-        )
+        if row.power_w > 0:
+            per_key_samples.setdefault((row.hostname, row.gpu_index), []).append(
+                (row.timestamp_unix, row.power_w)
+            )
     curves = [sorted(per_key_samples.get(device.key, [])) for device in expected_devices]
-    sample_times = {device.key: device.sample_times for device in observed}
+    gaps = [
+        max_sample_gap([time for time, _ in curve], window.start_unix, window.end_unix)
+        for curve in curves
+    ]
+    for device, gap in zip(expected_devices, gaps, strict=True):
+        if gap is None or gap > MAX_SAMPLE_GAP_SECONDS:
+            _add_reason(audit, "zero_power_reading", f"{uuid_label[device.key]} reads 0 W")
+            return audit
     role_energy = {"prefill": 0.0, "decode": 0.0}
-    for device, curve in zip(expected_devices, curves, strict=True):
+    for device, curve, gap in zip(expected_devices, curves, gaps, strict=True):
         label = uuid_label[device.key]
         energy = _integrate_device(curve, start_unix=window.start_unix, end_unix=window.end_unix)
         audit.per_gpu_energy_j[label] = energy
         role = roles.get(device.key)
         if role in role_energy:
             role_energy[role] += energy
-        audit.per_gpu_max_sample_gap_s[label] = max_sample_gap(
-            sample_times[device.key], window.start_unix, window.end_unix
-        )
+        audit.per_gpu_max_sample_gap_s[label] = gap
     metrics = _window_metrics(
         audit.per_gpu_energy_j, curves, window, benchmark, role_energy, planned_roles
     )
