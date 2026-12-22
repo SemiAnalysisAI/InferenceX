@@ -15146,4 +15146,5 @@
     - "Run MiniMax-M3.1-Flash on MI355X with AMD Quark MXFP4 and seven-token DSpark. Pin SGLang 4621f79b and sgl-amd-mono 6fe9b998 in the ROCm 10 image."
     - "Use TP4 with write-back HiCache at C16, C44, C68, C46, C104 and C112 with 1, 4, 7, 8, 32 and 60 active requests respectively."
     - "Run one TP4 prefill worker and two TP4 decode workers across two nodes at C160, C200 and C240. Use standard MiniMax initialization for both roles because SGLang rejects --language-model-only in disaggregated mode. Cap each decode worker at 24, 30 and 36 requests respectively. Use 96 GB per prefill rank to stage transfers to a DRAM-only Mooncake Store in buffer_only mode. Escape the per-rank address and device maps for worker environment expansion."
+    - "Keep all eight RDMA devices available to prefill. Limit each decode rank to its pair of NICs across the two TP4 workers to reduce KV registrations per NIC."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5804

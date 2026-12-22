@@ -140,7 +140,8 @@ base:
         watchdog-timeout: 3600
         disaggregation-mode: decode
         disaggregation-transfer-backend: mooncake
-        disaggregation-ib-device: '@fabric.rdma-devices'
+        # Each TP4 worker sees local GPUs 0-3. Pair their physical NICs to limit KV registrations per NIC.
+        disaggregation-ib-device: '{"0":"rdma0,rdma4","1":"rdma1,rdma5","2":"rdma2,rdma6","3":"rdma3,rdma7"}'
         disaggregation-decode-extra-slots: 4
         disaggregation-decode-polling-interval: 2
         mem-fraction-static: 0.85
