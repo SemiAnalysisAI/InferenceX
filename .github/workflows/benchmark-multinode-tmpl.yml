@@ -257,7 +257,9 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           path: .result-tooling
-          sparse-checkout: inferencex-e2e
+          sparse-checkout: |
+            inferencex-e2e
+            .github/actions
           persist-credentials: false
 
       - name: Set up uv
@@ -419,14 +421,14 @@ jobs:
 
       - name: Upload result
         if: ${{ success() && env.RESULT_FILENAME != '' && !inputs.eval-only && inputs.scenario-type != 'agentic-coding' }}
-        uses: $/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry
         with:
           name: bmk_${{ env.RESULT_FILENAME }}
           path: ${{ env.INFERENCEX_E2E_ROOT }}/agg_${{ env.RESULT_FILENAME }}_*.json
 
       - name: Upload power audit bundle
         if: ${{ always() && !inputs.eval-only }}
-        uses: $/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry
         with:
           name: power_audit_${{ env.RESULT_FILENAME }}
           path: |
@@ -463,14 +465,14 @@ jobs:
 
       - name: Upload agentic aggregated result
         if: ${{ always() && !inputs.eval-only && inputs.scenario-type == 'agentic-coding' }}
-        uses: $/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry
         with:
           name: bmk_agentic_${{ env.RESULT_FILENAME }}
           path: ${{ env.INFERENCEX_E2E_ROOT }}/${{ env.RESULT_FILENAME }}_conc*.json
 
       - name: Upload agentic raw results
         if: ${{ always() && inputs.scenario-type == 'agentic-coding' }}
-        uses: $/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry
         with:
           name: agentic_${{ env.RESULT_FILENAME }}
           path: |
@@ -481,7 +483,7 @@ jobs:
 
       - name: Upload eval results (if any)
         if: ${{ always() && (env.RUN_EVAL == 'true' || inputs.eval-only) }}
-        uses: $/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry
         with:
           name: eval_${{ env.EXP_NAME }}_${{ env.PRECISION }}_${{ env.FRAMEWORK }}_p${{ env.PREFILL_NUM_WORKERS }}x${{ env.PREFILL_TP }}p${{ env.PREFILL_PP_SIZE }}c${{ env.PREFILL_DCP_SIZE }}k${{ env.PREFILL_PCP_SIZE }}${{ env.DWDP_ARTIFACT_SUFFIX }}e${{ env.PREFILL_EP }}d${{ env.PREFILL_DP_ATTN }}_d${{ env.DECODE_NUM_WORKERS }}x${{ env.DECODE_TP }}p${{ env.DECODE_PP_SIZE }}c${{ env.DECODE_DCP_SIZE }}k${{ env.DECODE_PCP_SIZE }}e${{ env.DECODE_EP }}d${{ env.DECODE_DP_ATTN }}_g${{ env.DISAGG }}_r${{ env.EVAL_ARTIFACT_RECIPE }}_c${{ env.EVAL_ARTIFACT_CONC }}_kv${{ env.KV_OFFLOADING }}-${{ env.KV_OFFLOAD_BACKEND }}_spec${{ env.SPEC_DECODING }}_${{ env.EVAL_FRAMEWORK }}_${{ env.EVAL_SUITE }}_${{ runner.name }}_${{ github.run_attempt }}
           path: |
