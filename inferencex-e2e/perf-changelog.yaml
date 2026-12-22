@@ -15055,6 +15055,58 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5861
 
 - config-keys:
+    - glm5.2-fp4-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang from nightly-dev-cu13-20261128-96367507 to nightly-dev-cu13-20261215-2e64d25d; declare HiCache DRAM size."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5860
+
+- config-keys:
+    - dsv41flash-fp4-gb300-tilert-agentic-dspark-tp
+  scenario-type: [agentic-coding]
+  description:
+    - "Bump tilert 0.1.8 to 0.1.8.post1 (PyPI, 2026-12-21, pinned by sha256), which adds a Prometheus /metrics endpoint to the decode server, and rerun both points so they carry decode server metrics. Images and serving parameters are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5855
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-tilert-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Bump tilert 0.1.7.post2 to 0.1.7.post3 (PyPI, 2026-12-21), which adds a Prometheus /metrics endpoint to the decode server, and rerun so the point carries decode server metrics."
+    - "Set MC_FORCE_TCP=1 on the prefill. Since the MI355X ionic driver update on 2026-12-06 the decode image cannot open the RDMA devices and falls back to TCP, so the prefill has to use TCP as well."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5854
+
+- config-keys:
+    - glm5.3-fp8-mi355x-tilert-agentic
+  scenario-type: [agentic-coding]
+  description:
+    - "Bump tilert 0.1.6.post3 to 0.1.6.post4 (PyPI, 2026-12-21), which adds a Prometheus /metrics endpoint to the decode server, and rerun so the point carries decode server metrics. Images and serving parameters are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5853
+
+- config-keys:
+    - dsv41flash-fp4-gb300-tilert-agentic-dspark-dep
+  scenario-type: [agentic-coding]
+  description:
+    - "Bump tilert 0.2.1 to 0.2.1.post1 (PyPI, 2026-12-21, pinned by sha256), which adds a Prometheus /metrics endpoint to the decode server, and rerun the curve so it carries decode server metrics. Images and serving parameters are unchanged."
+    - "Declare the existing host KV pool, 64 GiB per prefill DP rank: 512 GiB with four prefill workers and 768 GiB with six."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5856
+
+- config-keys:
+    - h3-bf16-b200-sglang-video
+    - h3-bf16-h200-sglang-video
+    - h3-bf16-h100-sglang-video
+    - h3-bf16-a100-sglang-video
+    - wan22-bf16-h200-sglang-video
+    - wan22-bf16-h100-sglang-video
+    - wan22-bf16-b200-sglang-video
+    - wan22-bf16-b300-sglang-video
+  scenario-type: [video-generation]
+  description:
+    - "Update NVIDIA SGLang MiniMax-H3 (B200, H200, H100, A100) and Wan2.2-T2V-A14B (H200, H100) BF16 video sweeps to lmsysorg/sglang:v1.0.1, and add Wan2.2 BF16 SGLang sweeps on B200 and B300 (1, 2, 4 and 8 GPUs), pinning VIDEO_RUNTIME_REVISION to 48602b70 and passing --log-requests --log-requests-level 1 for seed attestation."
+    - "Set VIDEO_PREFETCH_MODEL=1 on the b300-dsxe Wan2.2 recipes (matching the vLLM-Omni b300-dsxe recipes) so one sequential pass warms the page cache before shard loading on the network-filesystem HF cache."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5798
+
+- config-keys:
     - dsv41flash-fp4-mi355x-vllm-agentic-dspark
     - dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1
     - dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8
