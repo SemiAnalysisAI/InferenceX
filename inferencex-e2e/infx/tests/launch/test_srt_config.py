@@ -207,6 +207,39 @@ def test_workspace_mounts_reject_paths_outside_the_repository_or_container(sourc
         cluster(srt={"workspace-mounts": {source: target}})
 
 
+def test_compile_cache_mounts_the_volume_and_points_engine_caches_at_one_dir_per_image(tmp_path, monkeypatch):
+    record = cluster(
+        slurm={"volumes": {"cc": {"path": "/share/cc"}}},
+        srt={"compile-cache": "cc", "extra": {"default_bash_preamble": "export TRITON_CACHE_DIR=/tmp/t"}},
+    )  # fmt: skip
+    config = render(record, job())
+    assert config["default_mounts"]["/share/cc"] == "/infx_compile_cache"
+    preamble = config["default_bash_preamble"]
+    assert preamble.startswith("export TRITON_CACHE_DIR=/tmp/t\n")
+    assert ClusterConfig(**config).default_bash_preamble == preamble
+    assert render(record, job())["default_bash_preamble"] == preamble
+    assert render(record, job(image="lmsysorg/sglang:v2"))["default_bash_preamble"] != preamble
+
+    monkeypatch.setattr("infx.launch.drivers.srt.config.COMPILE_CACHE_TARGET", str(tmp_path))
+    preamble = render(record, job())["default_bash_preamble"]
+    names = ["XDG_CACHE_HOME", "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", "VLLM_CACHE_ROOT"]
+    shown = subprocess.run(
+        ["bash", "-c", preamble + "\n" + " && ".join(f'echo "${name}"' for name in names)],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()  # fmt: skip
+    assert len(shown) == 4
+    assert len({Path(path).parent for path in shown}) == 1
+    assert all(Path(path).is_dir() and Path(path).is_relative_to(tmp_path) for path in shown)
+
+
+def test_compile_cache_refuses_a_node_local_volume():
+    record = cluster(
+        slurm={"volumes": {"cc": {"path": "/tmp/cc", "visibility": "node-local"}}}, srt={"compile-cache": "cc"}
+    )
+    with pytest.raises(LaunchError, match="must be shared"):
+        render(record, job())
+
+
 def test_a_host_directory_cannot_be_mounted_at_three_targets():
     record = cluster(slurm={"volumes": {"hub": {"path": "/share/hub"}}}, srt={"volume-mounts": {"hub": "/hf_hub_cache"}})
     with pytest.raises(ValueError, match="conflicting container paths"):

@@ -6,6 +6,7 @@ Cluster facts come from the cluster record; what differs per job comes from :cla
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import shlex
 from collections.abc import Mapping, Sequence
@@ -107,6 +108,8 @@ def volume_path(cluster: Cluster, volume: str) -> Path:
 def render(cluster: Cluster, job: SrtJob) -> dict[str, Any]:
     """The srtslurm.yaml mapping of ``job`` on ``cluster``; ``srt-slurm.extra`` only adds keys.
 
+    A cluster ``compile-cache`` appends its cache exports to ``extra``'s bash preamble.
+
     A job whose CPU power exporter reads RAPL gives the job user the RAPL counters until
     teardown.
     """
@@ -140,6 +143,11 @@ def render(cluster: Cluster, job: SrtJob) -> dict[str, Any]:
     workspace_mounts = {
         str(job.workspace / source): target for source, target in srt.workspace_mounts.items()
     }
+    if srt.compile_cache is not None:
+        cache_volume = settings.volumes.get(srt.compile_cache)
+        if cache_volume is not None and cache_volume.visibility != "shared":
+            raise LaunchError(f"compile cache volume {srt.compile_cache!r} must be shared")
+        volume_mounts[str(volume_path(cluster, srt.compile_cache))] = COMPILE_CACHE_TARGET
     mounts = _mounts({**volume_mounts, **srt.mounts, **workspace_mounts}, job.mounts)
     if mounts:
         config["default_mounts"] = mounts
@@ -177,7 +185,30 @@ def render(cluster: Cluster, job: SrtJob) -> dict[str, Any]:
     if shadowed := sorted(config.keys() & srt.extra.keys()):
         raise LaunchError(f"cluster {cluster.id!r} srt-slurm.extra sets rendered keys {shadowed}")
     config.update(srt.extra)
+    if srt.compile_cache is not None:
+        preamble = [config.get("default_bash_preamble"), compile_cache_preamble(job.image)]
+        config["default_bash_preamble"] = "\n".join(part for part in preamble if part)
     return config
+
+
+COMPILE_CACHE_TARGET = "/infx_compile_cache"
+# Engine caches that key their entries by kernel, graph and compiler version, so jobs of one
+# image can share them. A recipe's own env for these names is exported after the preamble.
+COMPILE_CACHE_DIRS = {
+    "XDG_CACHE_HOME": "xdg",
+    "TRITON_CACHE_DIR": "triton",
+    "TORCHINDUCTOR_CACHE_DIR": "inductor",
+    "VLLM_CACHE_ROOT": "vllm",
+}
+
+
+def compile_cache_preamble(image: str) -> str:
+    """Bash that points the engine caches at ``image``'s directory in the shared compile cache."""
+    root = f"{COMPILE_CACHE_TARGET}/{hashlib.sha256(image.encode()).hexdigest()[:16]}"
+    dirs = {name: f"{root}/{leaf}" for name, leaf in COMPILE_CACHE_DIRS.items()}
+    lines = [f"mkdir -p {' '.join(shlex.quote(path) for path in dirs.values())}"]
+    lines += [f"export {name}={shlex.quote(path)}" for name, path in dirs.items()]
+    return "\n".join(lines)
 
 
 def write(path: Path, config: Mapping[str, Any]) -> None:
@@ -215,9 +246,11 @@ def _create_dir(path: Path, *, world_writable: bool = False) -> None:
 
 
 def create_volume_mounts(run: SrtRun) -> None:
-    """Create the host side of the cluster's ``srt-slurm.volume-mounts`` before submission."""
+    """Create the host side of the cluster's ``srt-slurm.volume-mounts`` and compile cache."""
     for name in run.srt.volume_mounts:
         _create_dir(volume_path(run.cluster, name))
+    if run.srt.compile_cache is not None:
+        _create_dir(volume_path(run.cluster, run.srt.compile_cache), world_writable=True)
 
 
 def _lane_volumes(
