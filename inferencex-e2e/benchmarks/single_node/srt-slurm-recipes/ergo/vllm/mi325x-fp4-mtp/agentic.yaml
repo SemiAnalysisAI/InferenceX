@@ -1,0 +1,120 @@
+base:
+  schema: 2
+  name: ergo-fp4-mi325x-vllm-agentic
+  resources:
+    gpu_type: mi325x
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine:
+    type: vllm
+    connector: null
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: Amazon-FMR/Ergo
+        tensor-parallel-size: 8
+        enable-expert-parallel: true
+        # The gfx942 oracle selects AiterW4A16Experts with VLLM_ROCM_USE_AITER=1.
+        # Attention and the DSpark draft both use ROCM_AITER_UNIFIED_ATTN with
+        # BF16 queries and BF16 KV. The sliding-window layers stay BF16.
+        attention-backend: ROCM_AITER_UNIFIED_ATTN
+        kv-cache-dtype: bfloat16
+        attention-config: '{"use_prefill_query_quantization": false, "disable_flashinfer_q_quantization": true}'
+        max-model-len: 1048576
+        enable-prefix-caching: true
+        async-scheduling: true
+        override-generation-config: '{"max_new_tokens": 131072}'
+        max-num-batched-tokens: 16384
+        prefill-schedule-interval: 128
+        enable-auto-tool-choice: true
+        tool-call-parser: ergo
+        tool-strict-level: function
+        reasoning-parser: ergo
+        # Native BF16 Amazon-FMR/Ergo-dspark draft with eight draft tokens.
+        speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"ROCM_AITER_UNIFIED_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+        disable-uvicorn-access-log: true
+      env:
+        VLLM_USE_RUST_FRONTEND: '1'
+        VLLM_ROCM_USE_AITER: '1'
+        # Native BF16 inputs and FP32 accumulation: no INT4 QuickReduce.
+        VLLM_ROCM_QUICK_REDUCE_QUANTIZATION: NONE
+        HSA_DISABLE_COREDUMP_ON_EXCEPTION: '1'
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        PYTHONUNBUFFERED: '1'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+
+override_tp8_c1:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+  benchmark:
+    env:
+      CONC: '1'
+
+override_tp8_c4:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+  benchmark:
+    env:
+      CONC: '4'
+
+override_tp8_c8:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+  benchmark:
+    env:
+      CONC: '8'
+
+override_tp8_c16:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 32
+  benchmark:
+    env:
+      CONC: '16'
+
+override_tp8_c32:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 64
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 96
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+  benchmark:
+    env:
+      CONC: '32'
+
+override_tp8_c64:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 128
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 96
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+  benchmark:
+    env:
+      CONC: '64'
