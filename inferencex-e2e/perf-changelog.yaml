@@ -15222,3 +15222,11 @@
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 14% higher than published on 8 of 8 points. No serving parameter changes."
     - "Declare the existing HiCache host pool, which the planner now requires: hicache-size 180 GB per TP rank, 720 GB at TP4."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5897
+
+- config-keys:
+    - dsv41flash-fp4-gb200-dynamo-sglang-agentic-agg
+    - dsv41flash-fp4-gb200-dynamo-sglang-agentic-dspark-disagg-hicache
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 12% higher than published on 7 of 8 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5898
