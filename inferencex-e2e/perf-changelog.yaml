@@ -15092,6 +15092,21 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5856
 
 - config-keys:
+    - h3-bf16-b200-sglang-video
+    - h3-bf16-h200-sglang-video
+    - h3-bf16-h100-sglang-video
+    - h3-bf16-a100-sglang-video
+    - wan22-bf16-h200-sglang-video
+    - wan22-bf16-h100-sglang-video
+    - wan22-bf16-b200-sglang-video
+    - wan22-bf16-b300-sglang-video
+  scenario-type: [video-generation]
+  description:
+    - "Update NVIDIA SGLang MiniMax-H3 (B200, H200, H100, A100) and Wan2.2-T2V-A14B (H200, H100) BF16 video sweeps to lmsysorg/sglang:v1.0.1, and add Wan2.2 BF16 SGLang sweeps on B200 and B300 (1, 2, 4 and 8 GPUs), pinning VIDEO_RUNTIME_REVISION to 48602b70 and passing --log-requests --log-requests-level 1 for seed attestation."
+    - "Set VIDEO_PREFETCH_MODEL=1 on the b300-dsxe Wan2.2 recipes (matching the vLLM-Omni b300-dsxe recipes) so one sequential pass warms the page cache before shard loading on the network-filesystem HF cache."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5798
+
+- config-keys:
     - minimaxm31flash-fp4-h200-vllm-agentic-dspark
   scenario-type: [agentic-coding]
   description:
