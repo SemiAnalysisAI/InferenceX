@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from infx.bench.proc import echo
-from infx.launch.backends.slurm import srtctl_job_name
 from infx.launch.context import LaunchError
 from infx.srt_slurm import al_gate
 from infx.srt_slurm.single_node import (
@@ -231,7 +230,7 @@ def apply(
         "--record", str(record), config, run.request.framework, "--",
         "--set", 'srun_options.container-workdir="/infmax-workspace"', *arguments,
     ]  # fmt: skip
-    env = {**run.env, "RUNNER_NAME": srtctl_job_name(run.request.runner_name)}
+    env = {**run.env, "RUNNER_NAME": run.backend.srtctl_job_name}
     event = run.life.event
     event.evidence(stdout)
     with event.stage("submit"):

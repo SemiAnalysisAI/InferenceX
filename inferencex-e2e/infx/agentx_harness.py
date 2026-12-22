@@ -18,7 +18,7 @@ class HarnessPolicy(BaseModel):
 
     default: str = Field(pattern=r"^~=1\.1\.[1-9][0-9]*$")
     legacy: dict[
-        Annotated[str, Field(pattern=r"^\S+$")], Annotated[str, Field(pattern=r"^==1\.0\.[0-9]+$")]
+        Annotated[str, Field(pattern=r"^\S+$")], Annotated[str, Field(pattern=r"^~=1\.0\.[0-9]+$")]
     ]
 
     def resolve(self, model_prefix: str) -> str:
@@ -26,12 +26,22 @@ class HarnessPolicy(BaseModel):
             raise ValueError(f"Invalid AgentX model prefix: {model_prefix!r}")
         return self.legacy.get(model_prefix, self.default)
 
-    def check_legacy(self, previous: dict[str, str]) -> None:
-        """An omitted exception silently changes the workload for every SKU of that model."""
-        for prefix, expected in previous.items():
-            actual = self.resolve(prefix)
-            if actual != expected:
-                raise ValueError(f"AgentX harness drift for {prefix}: {expected} -> {actual}")
+    def check_base(self, default: str, legacy: dict[str, str]) -> None:
+        """Fail when a minimum version leaves its release line or moves down.
+
+        An omitted exception silently changes the workload for every SKU of that model.
+        """
+        pairs = [("default", default, self.default)]
+        pairs += [(prefix, pin, self.resolve(prefix)) for prefix, pin in legacy.items()]
+        for name, old, new in pairs:
+            (*old_line, old_patch), (*new_line, new_patch) = _version(old), _version(new)
+            if new_line != old_line or new_patch < old_patch:
+                raise ValueError(f"AgentX harness drift for {name}: {old} -> {new}")
+
+
+def _version(constraint: str) -> list[int]:
+    """The release in a two-character-operator constraint such as ``~=1.0.15``."""
+    return [int(part) for part in constraint[2:].split(".")]
 
 
 def harness_versions(root: Path) -> HarnessPolicy:
