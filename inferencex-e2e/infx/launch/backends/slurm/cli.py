@@ -14,7 +14,6 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from infx.bench.proc import echo
 from infx.launch import proc
 from infx.launch.backends.base import BackendError, Job, JobState, JobStatus
 
@@ -156,10 +155,10 @@ def _listed_state(job: Job, *, echo_command: bool) -> str | None:
     return None
 
 
-def queue_state(job: Job, *, echo_command: bool = True) -> str | None:
+def queue_state(job: Job) -> str | None:
     """The job's squeue state, or None once squeue no longer lists it (or cannot run)."""
     try:
-        return _listed_state(job, echo_command=echo_command)
+        return _listed_state(job, echo_command=True)
     except SlurmError:
         return None
 
@@ -178,13 +177,20 @@ def cancel(job: Job) -> None:
         proc.run(["scancel", job.id])
 
 
+def runner_jobs(runner: str) -> list[str]:
+    """Find previous attempts left by this account on this runner after a hard stop."""
+    output = _query(["squeue", f"--user={os.getuid()}", "--noheader", "--format=%j"])
+    pattern = re.compile(rf"inferencex-{re.escape(runner)}-[0-9]+-[0-9]+")
+    return sorted({name for name in output.splitlines() if pattern.fullmatch(name)})
+
+
 def cancel_named(names: Sequence[str], *, wait: bool = True) -> None:
     """``scancel`` this user's jobs named any of ``names``; with ``wait``, until squeue drops them.
 
     A job stuck in the queue (e.g. ``COMPLETING`` on a hung node) is given up on after
     ``CANCEL_NAMED_WAIT_S`` with a warning.
     """
-    user = os.environ.get("USER") or getpass.getuser()
+    user = os.getuid()
     for name in names:
         proc.run(["scancel", f"--user={user}", f"--name={name}"])
     if not wait:
@@ -233,6 +239,24 @@ def _time(text: str) -> datetime | None:
         return None
 
 
+_ACCOUNTING = ("State", "ExitCode", "NodeList", "Submit", "Start", "End", "AllocTRES")
+_CONTROLLER = (
+    "JobState",
+    "ExitCode",
+    "NodeList",
+    "SubmitTime",
+    "StartTime",
+    "EndTime",
+    "AllocTRES",
+)
+
+
+def _tres(text: str) -> str:
+    """An AllocTRES reading, empty when Slurm reports it unset."""
+    text = text.strip()
+    return "" if text in {"Unknown", "None", "(null)"} else text
+
+
 def observe(job: Job) -> JobStatus:
     """One reading of the allocation: accounting (``sacct -X``), else the controller's record.
 
@@ -240,39 +264,22 @@ def observe(job: Job) -> JobStatus:
     the job is not yet started or finished, since scontrol projects them from the time limit.
     """
     env = {**os.environ, "SLURM_TIME_FORMAT": "%s"}
-    argv = ["sacct", "-X", "-n", "-P", "-j", job.id]
-    accounting = _query([*argv, "--format=State,ExitCode,NodeList,Submit,Start,End,AllocTRES"], env)
+    argv = ["sacct", "-X", "-n", "-P", "-j", job.id, "--format=" + ",".join(_ACCOUNTING)]
+    accounting = _query(argv, env)
     first = accounting.splitlines()[0] if accounting.strip() else ""
-    state, exit_code, nodes, submitted, started, ended, alloc_tres = [*first.split("|"), *[""] * 7][
-        :7
-    ]
-    alloc_tres = alloc_tres.strip()
-    if alloc_tres in {"Unknown", "None", "(null)"}:
-        alloc_tres = ""
-    if not state.strip() or not alloc_tres:
-        fields = dict(
-            item.split("=", 1)
-            for item in _query(["scontrol", "show", "job", "-o", job.id], env).split()
-            if "=" in item
-        )
+    values = [*first.split("|"), *[""] * 7][:7]
+    values[6] = _tres(values[6])
+    if not values[0].strip() or not values[6]:
+        record = _query(["scontrol", "show", "job", "-o", job.id], env).split()
+        fields = dict(item.split("=", 1) for item in record if "=" in item)
         if fields.get("JobId") != job.id:
             fields = {}
-        if not state.strip():
-            state, exit_code, nodes, submitted, started, ended = (
-                fields.get(name, "")
-                for name in (
-                    "JobState",
-                    "ExitCode",
-                    "NodeList",
-                    "SubmitTime",
-                    "StartTime",
-                    "EndTime",
-                )
-            )
-        if not alloc_tres:
-            alloc_tres = fields.get("AllocTRES", "").strip()
-            if alloc_tres in {"Unknown", "None", "(null)"}:
-                alloc_tres = ""
+        controller = [fields.get(name, "") for name in _CONTROLLER]
+        if not values[0].strip():
+            values[:6] = controller[:6]
+        if not values[6]:
+            values[6] = _tres(controller[6])
+    state, exit_code, nodes, submitted, started, ended, alloc_tres = values
     nodes, state = nodes.strip(), state.strip()
     started = "" if state == "PENDING" else started
     ended = "" if state in {"PENDING", "CONFIGURING", "RUNNING"} else ended
@@ -358,8 +365,11 @@ def follow_log(job: Job, path: Path) -> None:
     """Print ``path`` as it grows until ``job`` leaves the queue."""
     sentinel = subprocess.Popen(["sleep", "2147483647"])
     print(f"Tailing {path}", file=sys.stderr, flush=True)
-    tail_argv = ["tail", "-F", "-s", "2", "-n+1", str(path), f"--pid={sentinel.pid}"]
-    echo(tail_argv)
+    # The job writes the log from a compute node, and inotify never reports another host's writes
+    # to a shared file. GNU tail polls filesystems it knows are remote; uutils tail does not, so
+    # ask both to poll (the option has three hyphens).
+    polling = "---disable-inotify"
+    tail_argv = ["tail", "-F", "-s", "2", "-n+1", polling, str(path), f"--pid={sentinel.pid}"]
     tail = subprocess.Popen(tail_argv, stderr=subprocess.DEVNULL)
     try:
         while not _left_queue(job):

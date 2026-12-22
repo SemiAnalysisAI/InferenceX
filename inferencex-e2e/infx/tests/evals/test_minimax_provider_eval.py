@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+import infx.evals.minimax_m3_full_eval as full
 import infx.evals.minimax_provider_eval as mpe
 
 
@@ -20,12 +21,12 @@ def _native_outputs(
     reasoning_error_rate: float = 0.0,
     tool_call_total: int = 10,
 ) -> None:
-    (output_dir / mpe.NATIVE_RESULTS_FILENAME).write_text(
+    (output_dir / full.NATIVE_RESULTS_FILENAME).write_text(
         json.dumps({"data_index": 1, "status": status}) + "\n",
         encoding="utf-8",
     )
     schema_errors = round((1.0 - schema_rate) * tool_call_total)
-    (output_dir / mpe.NATIVE_REPORT_FILENAME).write_text(
+    (output_dir / full.NATIVE_REPORT_FILENAME).write_text(
         json.dumps(
             {
                 "model": model,
@@ -43,7 +44,7 @@ def _native_outputs(
 
 
 def _compatibility(output_dir: Path) -> dict[str, Any]:
-    paths = list(output_dir.glob(mpe.COMPATIBILITY_GLOB))
+    paths = list(output_dir.glob(full.COMPATIBILITY_GLOB))
     assert len(paths) == 1
     return json.loads(paths[0].read_text(encoding="utf-8"))
 
@@ -52,7 +53,7 @@ def test_projection_reads_a_row_whose_text_holds_a_unicode_line_separator(
     tmp_path: Path,
 ) -> None:
     _native_outputs(tmp_path, match_rate=0.5)
-    (tmp_path / mpe.NATIVE_RESULTS_FILENAME).write_text(
+    (tmp_path / full.NATIVE_RESULTS_FILENAME).write_text(
         json.dumps({"data_index": 1, "status": "success", "response": "a\u2028b"}, ensure_ascii=False)
         + "\n",
         encoding="utf-8",
@@ -71,7 +72,7 @@ def test_prepare_smoke_input_preserves_request_and_unicode(
     fixture.write_text(
         json.dumps({
             "source": mpe.UPSTREAM_SOURCE,
-            "ref": mpe.UPSTREAM_REF,
+            "ref": full.UPSTREAM_REF,
             "indices": [71],
             "license": "Test license\n",
             "rows": [{
@@ -146,7 +147,7 @@ def test_run_uses_verified_stock_source_and_projects_native_metrics(
     verified: list[Path] = []
     invocation: dict[str, Any] = {}
 
-    monkeypatch.setattr(mpe, "verify_source_tree", verified.append)
+    monkeypatch.setattr(full, "verify_source_tree", verified.append)
 
     def runner(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         invocation["command"] = command
@@ -190,7 +191,7 @@ def test_completed_model_failure_is_not_reclassified_as_integration_error(
     dependency_dir = tmp_path / "deps"
     source_dir.mkdir()
     dependency_dir.mkdir()
-    monkeypatch.setattr(mpe, "verify_source_tree", lambda _: None)
+    monkeypatch.setattr(full, "verify_source_tree", lambda _: None)
 
     def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
         _native_outputs(output_dir, match_rate=0.0, schema_rate=0.0)
@@ -221,7 +222,7 @@ def test_completed_zero_tool_call_result_is_model_failure(
     dependency_dir = tmp_path / "deps"
     source_dir.mkdir()
     dependency_dir.mkdir()
-    monkeypatch.setattr(mpe, "verify_source_tree", lambda _: None)
+    monkeypatch.setattr(full, "verify_source_tree", lambda _: None)
 
     def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
         _native_outputs(output_dir, match_rate=0.0, tool_call_total=0)
@@ -252,7 +253,7 @@ def test_request_failure_is_reported_as_integration_error(
     dependency_dir = tmp_path / "deps"
     source_dir.mkdir()
     dependency_dir.mkdir()
-    monkeypatch.setattr(mpe, "verify_source_tree", lambda _: None)
+    monkeypatch.setattr(full, "verify_source_tree", lambda _: None)
 
     def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
         _native_outputs(output_dir, status="failed")
@@ -273,7 +274,7 @@ def test_request_failure_is_reported_as_integration_error(
     assert compatibility["n-samples"][mpe.TASK_NAME]["effective"] == 0
     assert compatibility["integration_error"]["type"] == "SmokeSuiteError"
     assert "request failure" in compatibility["integration_error"]["message"]
-    native = json.loads((output_dir / mpe.NATIVE_REPORT_FILENAME).read_text())
+    native = json.loads((output_dir / full.NATIVE_REPORT_FILENAME).read_text())
     assert native["failure_count"] == 1
     assert "integration_error" not in native
 
@@ -283,7 +284,7 @@ def test_publish_failure_does_not_replace_existing_native_report(
 ) -> None:
     output_dir = tmp_path / "output"
     output_dir.mkdir()
-    native_path = output_dir / mpe.NATIVE_REPORT_FILENAME
+    native_path = output_dir / full.NATIVE_REPORT_FILENAME
     native_path.write_text('{"stock": true}\n', encoding="utf-8")
 
     mpe.publish_failure(
