@@ -231,6 +231,15 @@ def test_compile_cache_mounts_the_volume_and_points_engine_caches_at_one_dir_per
     assert len({Path(path).parent for path in shown}) == 1
     assert all(Path(path).is_dir() and Path(path).is_relative_to(tmp_path) for path in shown)
 
+    monkeypatch.setattr("infx.launch.drivers.srt.config.COMPILE_CACHE_TARGET", str(tmp_path / "unmounted"))
+    preamble = render(record, job())["default_bash_preamble"]
+    host = subprocess.run(
+        ["bash", "-c", preamble + "\n" + 'echo "${TRITON_CACHE_DIR}"'],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    assert (host.stdout.strip(), host.stderr) == ("/tmp/t", "")
+    assert not (tmp_path / "unmounted").exists()
+
 
 def test_compile_cache_refuses_a_node_local_volume():
     record = cluster(

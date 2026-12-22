@@ -204,11 +204,16 @@ COMPILE_CACHE_DIRS = {
 
 
 def compile_cache_preamble(image: str) -> str:
-    """Bash that points the engine caches at ``image``'s directory in the shared compile cache."""
+    """Bash that points the engine caches at ``image``'s directory in the shared compile cache.
+
+    The cluster preamble also runs in host steps, where the cache is not mounted.
+    """
     root = f"{COMPILE_CACHE_TARGET}/{hashlib.sha256(image.encode()).hexdigest()[:16]}"
     dirs = {name: f"{root}/{leaf}" for name, leaf in COMPILE_CACHE_DIRS.items()}
-    lines = [f"mkdir -p {' '.join(shlex.quote(path) for path in dirs.values())}"]
+    lines = [f"if [ -d {shlex.quote(COMPILE_CACHE_TARGET)} ]; then"]
+    lines.append(f"mkdir -p {' '.join(shlex.quote(path) for path in dirs.values())}")
     lines += [f"export {name}={shlex.quote(path)}" for name, path in dirs.items()]
+    lines.append("fi")
     return "\n".join(lines)
 
 
