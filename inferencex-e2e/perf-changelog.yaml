@@ -15230,3 +15230,14 @@
   description:
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 12% higher than published on 7 of 8 points. No serving parameter changes."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5898
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-sglang-agentic-dspark-dep8
+  scenario-type: [agentic-coding]
+  description:
+    - "Add DeepSeek-V4.1-Flash MI355X SGLang DEP8 AgentX points at concurrency 256, 384 and 512 (TP8, EP8, attention DP8) on lmsysorg/sglang-rocm:v1.0.1-rocm724-mi35x (sgl-project/sglang v1.0.1, pinned by digest)."
+    - "Routed experts run through aiter MegaMoE over EP8 (moe-a2a-backend megamoe). language-model-only skips the V4.1 vision tower, whose check refuses a MoE all-to-all backend on HIP; AgentX is text only. Decoder SWA bounded replay is off: this image refuses it with DP attention and MegaMoE on HIP."
+    - "prefill-decode-interval 96 / 80 / 48 at concurrency 256 / 384 / 512, chunked-prefill-size 131072 (16k a rank), shortest-prefill-first, swa-prefix-tails 6144, no KV offloading: the device pool holds the 1 h working set."
+    - "HSA_ENABLE_SDMA=0 and GPU_FORCE_BLIT_COPY_SIZE=1048576: ROCr's copy engines and blit queue deadlocked DEP8 under load."
+    - "sgl-router session_aware on x-smg-routing-key, as the TP2 DP-attention points."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXXX
