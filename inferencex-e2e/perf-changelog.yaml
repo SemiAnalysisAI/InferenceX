@@ -15236,4 +15236,4 @@
   scenario-type: [agentic-coding]
   description:
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With the Dynamo frontend's deepseek_v41 reasoning parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. In the published run P90 E2E latency reads 3.5% and 3.8% below the end of the HTTP response at concurrencies 2000 and 3200. No serving parameter changes."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/PENDING
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5957
