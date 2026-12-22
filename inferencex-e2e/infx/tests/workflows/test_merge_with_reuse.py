@@ -1073,13 +1073,17 @@ USED = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
 
 
 def staged(
-    status, minutes=-5, *, requested=None, run=RUN, login="github-actions[bot]", prefix=""
+    status, minutes=-5, *, requested=None, request_id=None, attempt=1, run=RUN, login="github-actions[bot]", prefix=""
 ):
     """Build a staging comment last changed *minutes* after /use; no *status* is in flight.
 
     Its staging was requested *requested* minutes after /use, by default when it last changed.
     """
     marker = f"<!-- stage-results run={run} status={status} -->\n" if status else ""
+    if request_id is None and (requested if requested is not None else minutes) >= 0:
+        request_id = 81
+    if request_id:
+        marker += f"<!-- stage-request run={run} attempt={attempt} comment={request_id} -->\n"
     return SimpleNamespace(
         user=SimpleNamespace(login=login) if login else None,
         body=f"{prefix}{marker}@dev staging [run {run}](https://github.com/example/run)",
@@ -1102,7 +1106,7 @@ def merge_reused_run(comments, later=None, checks=0, last=None, **kwargs):
     pull.get_issue_comments.side_effect = lambda: (
         last if last and clock[0] >= 1120 else later if later and clock[0] >= 1030 else comments
     )
-    pull.create_issue_comment.return_value = SimpleNamespace(created_at=USED)
+    pull.create_issue_comment.return_value = SimpleNamespace(created_at=USED, id=81)
     git_ops = make_mock_git_ops(sha=sha)
     helper = "infx.workflows.merge_with_reuse"
 
@@ -1178,6 +1182,14 @@ class TestMergePrStagingCheck:
         "earlier-staging-rewritten-after-the-use-staging-rejected": (
             [staged("succeeded")], [staged("rejected", 1), staged("succeeded", 2, requested=-5)],
             {}, 1, 30,
+        ),
+        "same-second-other-request-finishes-last": (
+            [], [staged("rejected", 1), staged("succeeded", 2, requested=0, request_id=80)],
+            {}, 1, 30,
+        ),
+        "wrong-attempt-cannot-end-wait": (
+            [], [staged("succeeded", 1, attempt=2)],
+            {"last": [staged("rejected", 2)]}, 1, 120,
         ),
         "skip-flag": ([], [staged("rejected", 1)], {"skip_staging_check": True}, 0, 0),
     }
@@ -1565,6 +1577,7 @@ class TestMergePrFullFlow:
             "--allow-empty",
             "-m",
             "chore: refresh PR #7 for sweep reuse [skip-sweep]",
+            "-m", "Sweep-Request: 42/2",
         )
 
 
@@ -1586,7 +1599,7 @@ def test_merge_happens_only_after_every_gate_for_every_outcome_combination(capsy
         pull.update.side_effect = lambda: setattr(pull.head, "sha", next(head_values))
         pull.create_issue_comment.side_effect = lambda body: (
             events.append(body),
-            SimpleNamespace(created_at=USED),
+            SimpleNamespace(created_at=USED, id=81),
         )[1]
         pull.merge.side_effect = lambda **kw: (
             events.append(("merge", kw["sha"])),

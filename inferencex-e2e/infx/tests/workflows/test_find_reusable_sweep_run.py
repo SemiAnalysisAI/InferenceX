@@ -8,6 +8,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -278,6 +279,8 @@ def test_main_checks_source_before_skipping_pr_synchronize(
         raise AssertionError(path)
 
     def fake_github_api(repo, path, token, params=None):
+        if path == "/commits/abc123":
+            return {"commit": {"message": "ordinary sync"}}
         assert path == "/pulls/1321"
         return {"labels": [], "head": {"ref": "feature-branch"}}
 
@@ -337,6 +340,7 @@ def test_main_allows_pr_synchronize_without_reuse_authorization(
             },
         ]
 
+    monkeypatch.setattr(reuse.github, "api", lambda *_: {"commit": {"message": "ordinary sync"}})
     output_path = tmp_path / "outputs"
     monkeypatch.setenv("GITHUB_TOKEN", "token")
     monkeypatch.setattr(reuse.github, "paginate", fake_paginated_github_api)
@@ -726,6 +730,8 @@ def test_main_no_arg_picks_run_for_older_pr_commit(monkeypatch, tmp_path) -> Non
     }
 
     def fake_github_api(repo, path, token, params=None):
+        if path == "/commits/f862cb8b126e2437ee793951919f40c23bba3a6f":
+            return {"commit": {"message": "ordinary sync"}}
         if path == "/pulls/1347":
             return {
                 "labels": [{"name": "full-sweep-enabled"}],
@@ -906,3 +912,28 @@ def test_a_run_id_pins_only_from_its_commands_own_line(command, run_id, gap, lin
         # A bare /use pins nothing, and the id on a later line is just text.
         expected = (False, None) if command == "/use" else (True, None)
     assert reuse.parse_reuse_command(body, custom) == expected
+
+
+@pytest.mark.parametrize(
+    "other", [{"id": 202, "run_attempt": 1}, {"id": 101, "run_attempt": 2}, None]
+)
+def test_sync_gate_rejects_changed_selection_even_if_use_is_restored(monkeypatch, other):
+    args = SimpleNamespace(
+        event_name="pull_request", event_action="synchronize", repo="example/project",
+        pr_number=7, commit_sha=HEAD,
+        pinned_run_command="/reuse-sweep-run", workflow_id="run-sweep.yml",
+        reuse_incompatible_label="",
+    )
+
+    def api(repo, path, token):
+        assert path == f"/commits/{HEAD}"
+        return {"commit": {"message": "sync\n\nSweep-Request: 101/1"}}
+
+    monkeypatch.setattr(reuse.github, "api", api)
+    monkeypatch.setattr(reuse, "source_head_sha", lambda *_: "source")
+    restored = {"id": 101, "run_attempt": 1}
+    with patch.object(reuse, "requested_run", side_effect=[other, restored]):
+        with pytest.raises(RuntimeError, match="Sweep-Request"):
+            reuse.decide(args, "token")
+        result = reuse.decide(args, "token")
+    assert (result["reuse-source-run-id"], result["reuse-source-run-attempt"]) == ("101", "1")

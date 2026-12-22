@@ -42,7 +42,7 @@ from .prepare_perf_changelog_merge import (
     resolve_conflict_bytes,
 )
 from .reuse import ReusePin, pin_message, requested_run
-from .stage_results_callback import STATUS_MARKER
+from .stage_results_callback import STATUS_MARKER, stage_request
 from .sweep_runs import (
     FULL_SWEEP_LABELS,
     artifact_names,
@@ -85,8 +85,6 @@ except ImportError:
 _WORKFLOWS_AVAILABLE = gitpython is not None
 
 if TYPE_CHECKING:
-    from datetime import datetime
-
     from github.PullRequest import PullRequest
     from github.Repository import Repository
 
@@ -288,24 +286,23 @@ class GitOps:
 
 
 def staging_status(
-    pull: PullRequest, run_id: int, since: datetime | None = None
+    pull: PullRequest, pin: ReusePin, request_id: int | None = None
 ) -> tuple[str | None, str | None, bool]:
-    """Return the staging result that decides *run_id*, its comment URL, and whether it is final.
-
-    A staging whose bot comment was created at or after *since* staged the run's attempt then.
-    Its newest success or rejection decides and is final; otherwise the newest success or
-    rejection of any staging decides, else the newest ``failed``, ordered by last change.
-    """
-    results = sorted(
-        (
-            (comment.updated_at, marker[2], comment.html_url, since and comment.created_at >= since)
-            for comment in pull.get_issue_comments()
-            if getattr(comment.user, "login", None) == BOT_LOGIN
-            and (marker := STATUS_MARKER.match(comment.body or ""))
-            and int(marker[1]) == run_id
-        ),
-        key=lambda result: result[0],
-    )
+    """Prefer the exact /use request. Legacy results may inform fallback but never end polling."""
+    results = []
+    for comment in pull.get_issue_comments():
+        if getattr(comment.user, "login", None) != BOT_LOGIN:
+            continue
+        body = comment.body or ""
+        marker = STATUS_MARKER.match(body)
+        if not marker or int(marker[1]) != pin.run_id:
+            continue
+        request = stage_request(body, str(pin.run_id))
+        if request and int(request[2]) != pin.run_attempt:
+            continue
+        own = request is not None and int(request[3]) == request_id
+        results.append((comment.updated_at, marker[2], comment.html_url, own))
+    results.sort(key=lambda result: result[0])
     decisive = [result for result in results if result[1] != "failed"]
     own = [result for result in decisive if result[3]]
     _, status, url, _ = (own or decisive or results or [(None, None, None, None)])[-1]
@@ -330,15 +327,15 @@ def report_staging(
     return 0
 
 
-def wait_for_staging(pull: PullRequest, run_id: int, since: datetime, deadline: float) -> None:
-    """Poll until a staging of *run_id* requested at or after *since* succeeds or is rejected.
+def wait_for_staging(pull: PullRequest, pin: ReusePin, request_id: int, deadline: float) -> None:
+    """Poll until this /use request succeeds or is rejected.
 
     Stops once *deadline* (monotonic) passes.
     """
-    log(f"Waiting for the staging of run {run_id} that /use started")
-    while not staging_status(pull, run_id, since)[2]:
+    log(f"Waiting for the staging of run {pin.run_id} that /use started")
+    while not staging_status(pull, pin, request_id)[2]:
         if time.monotonic() >= deadline:
-            log(f"The staging of run {run_id} that /use started did not complete in time")
+            log(f"The staging of run {pin.run_id} that /use started did not complete in time")
             return
         time.sleep(STAGING_POLL_SECONDS)
 
@@ -755,7 +752,7 @@ def _merge_pr_inner(
         return die(f"PR #{pr} has no successful reusable run-sweep.yml run on a current commit")
 
     if not skip_staging_check:
-        staged, comment_url, _ = staging_status(pull, pin.run_id)
+        staged, comment_url, _ = staging_status(pull, pin)
         if report_staging(staged, comment_url, pin.run_id, pr):
             return 1
 
@@ -795,12 +792,15 @@ def _merge_pr_inner(
         else:
             git_ops.commit("-m", f"fix: canonicalize PR #{pr} changelog link [skip-sweep]")
 
-    if pre_merge == git_ops.rev_parse():
-        git_ops.commit(
-            "--allow-empty",
-            "-m",
-            f"chore: refresh PR #{pr} for sweep reuse [skip-sweep]",
-        )
+    # Use a dedicated head even when merging main or repairing the changelog made a commit.
+    # The gate compares this immutable request with the run selected from mutable comments.
+    git_ops.commit(
+        "--allow-empty",
+        "-m",
+        f"chore: refresh PR #{pr} for sweep reuse [skip-sweep]",
+        "-m",
+        f"Sweep-Request: {pin.run_id}/{pin.run_attempt}",
+    )
 
     post_merge = git_ops.rev_parse()
 
@@ -832,15 +832,14 @@ def _merge_pr_inner(
 
     # /use started a staging of the pinned attempt; an earlier success may be another attempt's.
     if not skip_staging_check:
-        wait_for_staging(pull, pin.run_id, use_comment.created_at, staging_deadline)
+        wait_for_staging(pull, pin, use_comment.id, staging_deadline)
 
     pull.update()
     current_head = pull.head.sha
     if current_head != post_merge:
         return die(f"PR head changed to {current_head[:8]}; expected {post_merge[:8]}")
 
-    # The reuse gate resolved this same request between the sync push and here. An unchanged
-    # run and attempt at both ends means the gate checked the pin the commit records.
+    # The gate checked the sync commit. Also require the request to remain valid now.
     try:
         requested = requested_run(repo, pr, token)
     except RuntimeError as exc:
@@ -853,7 +852,7 @@ def _merge_pr_inner(
 
     # Read last, so a rejection that arrived during the checks or the recheck stops the merge.
     if not skip_staging_check:
-        staged, comment_url, _ = staging_status(pull, pin.run_id, use_comment.created_at)
+        staged, comment_url, _ = staging_status(pull, pin, use_comment.id)
         rerun = " The PR branch already has the sync commit, so rerun this helper after the fix."
         if report_staging(staged, comment_url, pin.run_id, pr, rerun):
             return 1

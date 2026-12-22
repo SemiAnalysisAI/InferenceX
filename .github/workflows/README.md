@@ -341,14 +341,18 @@ that stages the run again and lists any names the app could not map.
 
 `uv run --extra workflows python -m infx.workflows.merge_with_reuse <pr-number>` is the supported merge path for reuse.
 It merges `main`, preserves changelog bytes, fixes an appended `XXX` PR link,
-pushes a synchronization commit, waits for checks, then squash-merges. It also reads staging:
+pushes a synchronization commit, waits for checks, then squash-merges. The sync commit
+records `Sweep-Request: <run_id>/<attempt>`. The reuse gate checks the selection against
+that commit and fails if it differs or is missing, even if someone later restores the
+original `/use`. The helper also checks staging:
 
 - A run whose staging listed unmapped names is refused until a later staging of it
   succeeds. Other staging failures do not stop the merge.
 - The helper waits up to `STAGING_TIMEOUT_SECONDS` (default 600) for a success or rejection
-  from a staging requested at or after its `/use`, which stages the pinned attempt, and reads
-  it right before the merge.
-- Without that result, the newest earlier staging decides.
+  matching its `/use` comment ID, run and attempt. It checks again just before merging.
+- If that result is unavailable, the latest success or rejection for the same attempt
+  decides. Older comments without attempt metadata remain eligible for this fallback
+  but cannot end the wait early.
 - `--skip-staging-check` skips both.
 
 The squash commit keeps GitHub's default message and ends with three trailers that pin
