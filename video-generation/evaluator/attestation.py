@@ -94,6 +94,12 @@ _SAMPLING = re.compile(r"^\[[^\]\n]*\] Sampling params:\n((?:[ \t]+\w+: .*\n)*)"
 _FIELD = re.compile(r"^[ \t]+(\w+): (.*)$", re.M)
 _PROGRESS = re.compile(r"(\d+)/(\d+) \[")
 _STAGE = re.compile(r"\[(\w+)\] finished in (\d+\.\d+) seconds")
+# SGLang builds with request privacy (sgl-project/sglang#51786) no longer log output_file_path,
+# so a Sampling params block does not name its job. The client polling the job it created is
+# then the only line that does; it follows the block until the next request's block.
+_POLLED_JOB = re.compile(
+    r"GET /v1/videos/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:/\w+)? HTTP"
+)
 # Logged sampling field -> plan.generation key; the seed comes from the client record.
 _PLAN_FIELDS = {
     "width": "width",
@@ -321,8 +327,14 @@ def _sglang_served(text: str) -> Served:
     for index, block in enumerate(blocks):
         fields = dict(_FIELD.findall(block.group(1)))
         end = blocks[index + 1].start() if index + 1 < len(blocks) else len(text)
+        region = text[block.end() : end]
         job = PurePosixPath(fields.get("output_file_path", "")).stem
-        by_job.setdefault(job, []).append((fields, text[block.end() : end], ()))
+        if not job:
+            # Bind by polling only when exactly one job is polled in the region, so
+            # overlapping requests stay unbound and fail instead of being guessed.
+            polled = set(_POLLED_JOB.findall(region))
+            job = polled.pop() if len(polled) == 1 else ""
+        by_job.setdefault(job, []).append((fields, region, ()))
     return by_job
 
 

@@ -1,12 +1,19 @@
 """Tests for batched eval score and manifest validation."""
 
+import io
 import json
+import math
 import sys
+import tempfile
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
+import yaml
+from hypothesis import given, strategies as st
 
-from infx.evals.validate_scores import main as validate_scores_main
+from infx.evals.validate_scores import load_config, main as validate_scores_main
 from infx.evals.validate_scores import validate_batch_manifest
 
 
@@ -434,3 +441,95 @@ def test_validate_scores_fails_a_result_file_with_no_checked_metric(
         "FAIL: [conc=4] no metrics matched 'declared task metrics' in "
         f"{tmp_path / 'results_test_conc4.json'}"
     ) in captured.err
+
+
+RESULT_FILES = {
+    "pass": (b'{"results": {"gsm8k": {"exact_match,strict-match": 0.9}}}', True),
+    "low": (b'{"results": {"gsm8k": {"exact_match,strict-match": 0.1}}}', False),
+    "nan": (b'{"results": {"gsm8k": {"exact_match,strict-match": NaN}}}', False),
+    "inf": (b'{"results": {"gsm8k": {"exact_match,strict-match": Infinity}}}', False),
+    "bool": (b'{"results": {"gsm8k": {"exact_match,strict-match": true}}}', False),
+    "no-metric": (b'{"results": {"gsm8k": {"acc,none": 0.9}}}', False),
+    "list": (b"[1]", False),
+    "null-results": (b'{"results": null}', False),
+    "truncated": (b'{"results": {"gsm8k": ', False),
+}
+
+
+@given(st.lists(st.sampled_from(sorted(RESULT_FILES)), min_size=1, max_size=5))
+def test_score_validation_passes_only_when_every_result_file_passes(kinds) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "thresholds.yaml").write_text("default:\n  gsm8k: 0.5\n")
+        for index, kind in enumerate(kinds):
+            (root / f"results_{index}.json").write_bytes(RESULT_FILES[kind][0])
+        argv = [
+            "validate_scores.py", "--thresholds", str(root / "thresholds.yaml"),
+            "--meta-env", str(root / "meta_env.json"), "--results-glob", str(root / "results*.json"),
+        ]
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(sys, "argv", argv), redirect_stdout(out), redirect_stderr(err):
+            code = validate_scores_main()
+    assert code == (0 if all(RESULT_FILES[kind][1] for kind in kinds) else 1)
+    assert out.getvalue().count("PASS: gsm8k") == kinds.count("pass")
+
+
+THRESHOLD_VALUES = st.recursive(
+    st.none() | st.booleans() | st.integers(-2, 2) | st.floats() | st.sampled_from(["0.9", ""]),
+    lambda children: st.lists(children, max_size=2)
+    | st.dictionaries(st.sampled_from(["gsm8k", "dsr1", "default", "models"]), children, max_size=3),
+    max_leaves=8,
+)
+THRESHOLD_DOCUMENTS = st.dictionaries(
+    st.sampled_from(["default", "models", "model", "gsm8k"]), THRESHOLD_VALUES, max_size=3
+) | THRESHOLD_VALUES
+
+
+@given(THRESHOLD_DOCUMENTS)
+def test_threshold_files_load_to_finite_numbers_or_fail_with_a_load_error(document) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "thresholds.yaml"
+        path.write_text(yaml.safe_dump(document))
+        try:
+            sections = load_config(str(path))
+        except ValueError:
+            (Path(tmp) / "results.json").write_bytes(RESULT_FILES["pass"][0])
+            argv = [
+                "validate_scores.py", "--thresholds", str(path),
+                "--meta-env", str(Path(tmp) / "meta_env.json"),
+                "--results-glob", str(Path(tmp) / "results.json"),
+            ]
+            with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()), redirect_stderr(
+                io.StringIO()
+            ):
+                assert validate_scores_main() == 1
+            return
+    is_document = isinstance(document, dict) and {"default", "models"} & document.keys()
+    assert not (is_document and document.keys() - {"default", "models"})
+    tables = [sections["default"], *sections["models"].values()]
+    assert all(isinstance(table, dict) for table in tables)
+    assert all(
+        type(value) in {int, float} and math.isfinite(value)
+        for table in tables
+        for value in table.values()
+    )
+
+
+FINITE_TABLE = st.dictionaries(
+    st.sampled_from(["gsm8k", "mmlu"]), st.floats(0, 1) | st.integers(0, 1), max_size=2
+)
+
+
+@given(
+    default=st.none() | FINITE_TABLE,
+    models=st.none() | st.dictionaries(st.sampled_from(["dsr1", "kimik3"]), st.none() | FINITE_TABLE),
+)
+def test_empty_threshold_sections_load_as_empty_tables(default, models) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "thresholds.yaml"
+        path.write_text(yaml.safe_dump({"default": default, "models": models}))
+        sections = load_config(str(path))
+    assert sections == {
+        "default": default or {},
+        "models": {prefix: tasks or {} for prefix, tasks in (models or {}).items()},
+    }

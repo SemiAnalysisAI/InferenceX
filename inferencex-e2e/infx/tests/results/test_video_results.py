@@ -110,6 +110,7 @@ def test_aggregate_summarises_engine_peak_memory_over_valid_measured_clips():
         aggregate = video.build_aggregate(
             {**RUN, "configuration": {"runtime": runtime}, "records": records}, BENCH,
             concurrency=4, gpu_count=4, identity=IDENTITY, run_path="run.json", run_sha256="0" * 64,
+            ci={},
         )  # fmt: skip
         return {key: value for key, value in aggregate.items() if key.startswith("engine_peak")}
 

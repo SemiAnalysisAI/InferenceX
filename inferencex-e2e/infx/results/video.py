@@ -25,11 +25,11 @@ from pathlib import Path
 from typing import Any
 
 from infx.bench.video import cell_dir, read_object, run_complete, window_file
+from infx.core.scenario import VIDEO_GENERATION
 from infx.results.power import multinode
 from infx.results.power.audit import audit_summary
 from infx.results.power.common import _write_json_atomic
 
-SCENARIO_TYPE = "video-generation"
 SERVICE = "video-server"
 VIDEO_DIR = "video"
 POWER_DIR = "power"
@@ -38,6 +38,18 @@ PEAK_MEMORY_SCOPE = {
     "sglang": "SGLang's own peak memory usage figure for the request; devices covered not stated",
     "vllm-omni": "primary rank's caching-allocator high-water mark for the request",
 }
+SUMMARY_FIELDS = (
+    "scheduled", "completed", "valid", "failed", "technical_success_rate",
+    "latency_median_seconds", "latency_mean_seconds", "latency_max_seconds",
+)  # fmt: skip
+WINDOW_FIELDS = (
+    "benchmark_start_time_unix", "benchmark_end_time_unix", "duration", "energy_normalization",
+)  # fmt: skip
+# What the point summary repeats of each cell's patched aggregate.
+CELL_FIELDS = (
+    "power_valid", "latency_median_seconds", "valid_clips_per_second", "avg_total_gpu_power_w",
+    "joules_per_successful_query",
+)  # fmt: skip
 
 
 def _sha256(path: Path) -> str:
@@ -86,6 +98,7 @@ def build_aggregate(
     identity: Mapping[str, str],
     run_path: str,
     run_sha256: str,
+    ci: Mapping[str, str | None],
 ) -> dict[str, Any]:
     """The flat per-concurrency result the dashboard and power validator consume."""
     summary = run.get("summary") or {}
@@ -96,7 +109,7 @@ def build_aggregate(
     runtime = (run.get("configuration") or {}).get("runtime")
     return {
         "schema_version": 1,
-        "scenario_type": SCENARIO_TYPE,
+        "scenario_type": VIDEO_GENERATION,
         "evidence_kind": "srt_slurm_h3_service",
         **{key: identity.get(key) for key in IDENTITY},
         "model_id": plan.get("model_id"),
@@ -111,14 +124,7 @@ def build_aggregate(
         "generation": plan.get("generation"),
         "max_concurrency": concurrency,
         "serving_mode": serving.get("mode"),
-        "scheduled": summary.get("scheduled"),
-        "completed": summary.get("completed"),
-        "valid": summary.get("valid"),
-        "failed": summary.get("failed"),
-        "technical_success_rate": summary.get("technical_success_rate"),
-        "latency_median_seconds": summary.get("latency_median_seconds"),
-        "latency_mean_seconds": summary.get("latency_mean_seconds"),
-        "latency_max_seconds": summary.get("latency_max_seconds"),
+        **{key: summary.get(key) for key in SUMMARY_FIELDS},
         "client_ready_p50_seconds": (serving.get("client_ready_latency_seconds") or {}).get("p50"),
         "valid_clips_per_second": valid_per_second,
         "clips_per_hour": valid_per_second * 3600
@@ -129,18 +135,11 @@ def build_aggregate(
         "valid_video_seconds_per_second": serving.get("valid_video_seconds_per_second"),
         "measurement_wall_seconds": measurement.get("wall_seconds"),
         **_engine_peak_memory(run, runtime),
-        "benchmark_start_time_unix": bench.get("benchmark_start_time_unix"),
-        "benchmark_end_time_unix": bench.get("benchmark_end_time_unix"),
-        "duration": bench.get("duration"),
-        "energy_normalization": bench.get("energy_normalization"),
+        **{key: bench.get(key) for key in WINDOW_FIELDS},
         "run_status": run.get("status"),
         "run_path": run_path,
         "run_sha256": run_sha256,
-        "ci": {
-            "run_id": os.environ.get("GITHUB_RUN_ID"),
-            "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
-            "runner_name": os.environ.get("RUNNER_NAME"),
-        },
+        "ci": dict(ci),
     }
 
 
@@ -163,6 +162,11 @@ def run(
         print(f"[video] unusable server GPU identity: {error}", file=sys.stderr)
         server_gpu_uuids = ()
     rc = 0
+    ci = {
+        "run_id": os.environ.get("GITHUB_RUN_ID"),
+        "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+        "runner_name": os.environ.get("RUNNER_NAME"),
+    }
     cells: dict[str, Any] = {}
     for concurrency in concurrencies:
         cell = logs_root / VIDEO_DIR / cell_dir(concurrency)
@@ -175,7 +179,7 @@ def run(
             aggregate = build_aggregate(
                 cell_run, read_object(bench), concurrency=concurrency, gpu_count=gpu_count,
                 identity=identity, run_path=run_path.relative_to(logs_root).as_posix(),
-                run_sha256=_sha256(run_path),
+                run_sha256=_sha256(run_path), ci=ci,
             )  # fmt: skip
         except (OSError, ValueError) as error:
             print(f"[video] c{concurrency}: unusable video result: {error}", file=sys.stderr)
@@ -188,7 +192,7 @@ def run(
             prefill_gpus=0, decode_gpus=0, aggregate_gpus=0, service_gpus={service: gpu_count},
             expected_producer_sha=expected_producer_sha, logs_root=logs_root,
             server_gpu_uuids=server_gpu_uuids, validation_result=sidecar,
-            require_power=True,
+            require_power=True, hardware=identity.get("cluster"),
         )  # fmt: skip
         patched = read_object(agg)
         patched.update(audit_summary(read_object(sidecar), sidecar.name))
@@ -204,16 +208,12 @@ def run(
             "status": "complete" if complete else "incomplete",
             "result": agg.name,
             "power_validation": sidecar.name,
-            "power_valid": patched.get("power_valid"),
-            "latency_median_seconds": patched.get("latency_median_seconds"),
-            "valid_clips_per_second": patched.get("valid_clips_per_second"),
-            "avg_total_gpu_power_w": patched.get("avg_total_gpu_power_w"),
-            "joules_per_successful_query": patched.get("joules_per_successful_query"),
+            **{key: patched.get(key) for key in CELL_FIELDS},
         }
         rc = rc or step or int(not complete)
     summary = {
         "schema_version": 1,
-        "scenario_type": SCENARIO_TYPE,
+        "scenario_type": VIDEO_GENERATION,
         **{key: identity.get(key) for key in IDENTITY},
         "num_gpus": gpu_count,
         "concurrencies": [int(c) for c in concurrencies],

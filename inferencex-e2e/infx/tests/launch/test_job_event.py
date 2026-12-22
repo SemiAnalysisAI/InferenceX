@@ -4,7 +4,6 @@ import json
 
 import pytest
 
-from infx.launch import event as job_event
 from infx.launch.evidence import error_detail
 from infx.launch.event import JobError, JobEvent, JobEventBuilder, Topology, annotation
 from infx.results.agentic import build_result
@@ -21,27 +20,31 @@ def test_annotation_escapes_workflow_command_data_and_title():
     )
 
 
-def test_an_agentic_point_records_no_sequence_lengths_and_its_pinned_versions(tmp_path, monkeypatch):
-    requirements = tmp_path / "requirements.txt"
-    requirements.write_text("agentx-harness==9.8.7\ndatasets>=4.7.0\n")
-    monkeypatch.setattr(job_event, "REQUIREMENTS", requirements)
+def test_an_agentic_point_records_no_sequence_lengths_and_its_pinned_versions(tmp_path):
+    versions = tmp_path / "configs/agentx-harness-versions.yaml"
+    versions.parent.mkdir()
+    versions.write_text('default: "~=1.1.1"\nlegacy: {madeup: "~=1.0.14"}\n')
     digest = "sha256:" + "ab" * 32
     env = {
         "SCENARIO_TYPE": "agentic-coding", "ISL": "0", "OSL": "0", "IS_MULTINODE": "true",
         "IMAGE": f"lmsysorg/sglang:dev@{digest}", "NODE_COUNT": "3", "PREFILL_NUM_WORKERS": "2",
         "PREFILL_TP": "4", "PREFILL_EP": "4", "PREFILL_DP_ATTN": "true", "DECODE_NUM_WORKERS": "1",
         "DECODE_TP": "8", "DECODE_EP": "8", "DECODE_DP_ATTN": "false", "PR_NUMBER": "3807",
-        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_EVENT_NAME": "pull_request", "MODEL_PREFIX": "madeup",
+        "GITHUB_WORKSPACE": str(tmp_path),
     }  # fmt: skip
     record = JobEventBuilder.begin(env).event
     assert (record.isl, record.osl) == (None, None)
-    assert (record.versions.agentx_harness, record.versions.image_digest) == ("9.8.7", digest)
+    assert (record.versions.agentx_harness, record.versions.image_digest) == ("~=1.0.14", digest)
     assert record.topology.model_dump() == {
         "tp": None, "ep": None, "pp": None, "dp_attn": None, "gpu_count": None, "node_count": 3,
         "prefill": {"num_workers": 2, "tp": 4, "ep": 4, "dp_attn": True},
         "decode": {"num_workers": 1, "tp": 8, "ep": 8, "dp_attn": False},
     }  # fmt: skip
     assert (record.github.pr_number, record.github.event_name) == (3807, "pull_request")
+
+    unlisted = JobEventBuilder.begin({**env, "MODEL_PREFIX": "other"}).event
+    assert unlisted.versions.agentx_harness == "~=1.1.1"
 
     fixed = JobEventBuilder.begin({**env, "SCENARIO_TYPE": "fixed-seq-len", "ISL": "8192"}).event
     assert (fixed.isl, fixed.versions.agentx_harness) == (8192, None)
@@ -74,7 +77,7 @@ def agentx_aggregate() -> dict:
         "records_warmup_dropped": 0, "records_error_dropped": 1, "error_categories": {},
     }  # fmt: skip
     env = {"TP": "2", "GPU_COUNT": "2", "CONC": "4", "KV_OFFLOADING": "none", "FRAMEWORK": "vllm"}
-    return build_result(records, {}, {}, env, request_accounting=accounting)
+    return build_result(records, {}, env, request_accounting=accounting)
 
 
 @pytest.mark.parametrize(("files", "gpu_count", "expected"), [
