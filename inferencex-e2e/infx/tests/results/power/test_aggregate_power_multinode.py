@@ -1360,8 +1360,10 @@ class TestNvSwitchPower:
                 "nvswitch_sample_gap_exceeded",
             ),
             (lambda host, switch, ts: switch == 1 and ts >= 1050.0, "nvswitch_window_not_bracketed"),
+            # The switch never appears, so nothing observed tells the node it is short one.
+            (lambda host, switch, ts: host == "node-d" and switch == 3, "nvswitch_switch_count_mismatch"),
         ],
-        ids=["host", "gap", "bracket"],
+        ids=["host", "gap", "bracket", "switch-never-reported"],
     )
     def test_incomplete_coverage_withholds_switch_watts_only(self, tmp_path, drop, reason):
         pkg = build_package(tmp_path)

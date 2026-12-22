@@ -10,7 +10,7 @@ import csv
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from .common import (
     MAX_SAMPLE_GAP_SECONDS,
@@ -33,13 +33,20 @@ _HEADER = (
     *_RAILS,
 )
 _SCHEMA_VERSION = 1
-# The rails that make up one switch's power, by the HGX node's GPU (NVIDIA, DCGM issue 324):
-# NVLink 5 switches report VDD alone, NVLink 4 switches split across all three.
-RAILS_BY_GPU = {
-    "H100": _RAILS,
-    "H200": _RAILS,
-    "B200": _RAILS[:1],
-    "B300": _RAILS[:1],
+
+
+class SwitchPlatform(NamedTuple):
+    rails: tuple[str, ...]
+    switches: int
+
+
+# One HGX node's NVSwitch chips (power_model's HGX boards) and the rails that make up one
+# switch's power (NVIDIA, DCGM issue 324): NVLink 5 reports VDD alone, NVLink 4 all three.
+PLATFORM_BY_GPU = {
+    "H100": SwitchPlatform(_RAILS, 4),
+    "H200": SwitchPlatform(_RAILS, 4),
+    "B200": SwitchPlatform(_RAILS[:1], 2),
+    "B300": SwitchPlatform(_RAILS[:1], 2),
 }
 
 
@@ -117,12 +124,12 @@ def read_nvswitch_samples(path: Path) -> tuple[tuple[SwitchRow, ...], tuple[str,
     return tuple(rows), tuple(reasons)
 
 
-def _platform_rails(rows: list[SwitchRow]) -> tuple[str, ...] | None:
-    """The rails one host's switches report, from its GPU model; None when unknown or mixed."""
+def _platform(rows: list[SwitchRow]) -> SwitchPlatform | None:
+    """One host's switch platform, from its GPU model; None when unknown or mixed."""
     found = {
-        rails
+        platform
         for row in rows
-        for gpu, rails in RAILS_BY_GPU.items()
+        for gpu, platform in PLATFORM_BY_GPU.items()
         if gpu in row.gpu_model.upper().split()
     }
     models = {row.gpu_model for row in rows}
@@ -146,14 +153,18 @@ def _host_energy(
     for row in rows:
         by_switch.setdefault(row.switch, []).append(row)
     entry: dict[str, Any] = {"switch_count": len(by_switch), "gpu_model": rows[0].gpu_model}
-    rails = _platform_rails(rows)
-    if rails is None:
+    platform = _platform(rows)
+    if platform is None:
         return entry, "nvswitch_platform_unknown"
-    entry["rails"] = "+".join(rail.removesuffix("_w") for rail in rails)
+    entry["rails"] = "+".join(rail.removesuffix("_w") for rail in platform.rails)
+    entry["expected_switch_count"] = platform.switches
+    # A switch the exporter never lists has no row, so only the platform count catches it.
+    if len(by_switch) != platform.switches:
+        return entry, "nvswitch_switch_count_mismatch"
     energy = 0.0
     widest = 0.0
     for switch_rows in by_switch.values():
-        samples = _switch_samples(switch_rows, rails)
+        samples = _switch_samples(switch_rows, platform.rails)
         if not samples:
             return entry, "nvswitch_power_unreported"
         gap = max_sample_gap([time for time, _ in samples], start, end)
@@ -187,9 +198,9 @@ def validate_nvswitch_leg(
     for row in rows:
         by_host.setdefault(row.hostname, []).append(row)
     audit.reported = any(
-        _switch_samples(host_rows, rails)
+        _switch_samples(host_rows, platform.rails)
         for host, host_rows in by_host.items()
-        if host in planned and (rails := _platform_rails(host_rows)) is not None
+        if host in planned and (platform := _platform(host_rows)) is not None
     )
     audit.invalidate(*sample_reasons)
     keys = [(row.hostname, row.switch, row.timestamp_unix) for row in rows]
