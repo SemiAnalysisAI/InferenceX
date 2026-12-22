@@ -15129,4 +15129,4 @@
   description:
     - "Add Muse Spark Open NVFP4 AgentX aggregated and disaggregated variants on Vera Rubin NVL72 using Dynamo 1.7.1 and the digest-pinned TensorRT-LLM musespark-open-1.4.0a0.dev202612212026 release image."
     - "Use DFlash2 speculative decoding with the checkpoint chat template, rejection sampling, FP8 KV cache, and native host-DRAM KV offload; include a shared-expert decode layout with online expert load balancing."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5912
