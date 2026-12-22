@@ -190,6 +190,7 @@ Before accepting an updated curve, reviewers should verify:
 | Kimi K3.1 Pro | DFLASH (RadixArk draft, block verify) | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block.yaml) |
 | Kimi K3.1 Pro | DFLASH (RadixArk v2 draft, block verify) | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block.yaml) |
 | Kimi K3.1 Pro | DFLASH (RadixArk v2 draft, standard verify) | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-default.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-default.yaml) |
+| Kimi K3.1 Pro | DFLASH (Celeris CSplash draft on vLLM, probabilistic draft, block verify; 7 draft tokens only) | [`kimi-k3.1-pro__dflash__kimi-k3.1-pro-csplash__probabilistic-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-pro-csplash__probabilistic-block.yaml) |
 | MiniMax-M3.1-Flash | DSpark (probabilistic draft, block verify) | [`minimax-m3.1-flash__dspark__native__probabilistic-block.yaml`](minimax-m3.1-flash__dspark__native__probabilistic-block.yaml) |
 | MiniMax-M3.1-Flash | DSpark (greedy draft, standard verify) | [`minimax-m3.1-flash__dspark__native__greedy-default.yaml`](minimax-m3.1-flash__dspark__native__greedy-default.yaml) |
 | MiniMax-M3 | EAGLE3 | [`minimax-m3__eagle3__minimax-m3-eagle3__default-default.yaml`](minimax-m3__eagle3__minimax-m3-eagle3__default-default.yaml) |
@@ -275,3 +276,5 @@ python -m infx.golden_al_distribution lookup kimik3 dspark 7 --draft-sample-meth
 - [InferenceX multi-node synthetic-acceptance bring-up](https://github.com/SemiAnalysisAI/InferenceX/pull/1789)
 
 DeepSeek V4.1 Flash includes measured draft lengths 1–5 for thinking off/on. The same image rejected lengths 6–8 before serving in [run 34494319147](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/34494319147); no AL values are assigned to those lengths.
+
+Kimi K3.1 Pro with the Celeris CSplash draft has one measured draft length, 7. The same image failed to start the server at lengths 1–6 in [run 50418124683](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/50418124683); no AL values are assigned to those lengths.
