@@ -15198,3 +15198,11 @@
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 25% higher than published on 13 of 13 points. No serving parameter changes."
     - "Declare the existing HiCache host pool, which the planner now requires: hicache-size 180 GB per TP rank, 720 GB at TP4."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5892
+
+- config-keys:
+    - musespark-fp4-mi355x-tokenspeed-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 25% higher than published on 11 of 11 points. No serving parameter changes."
+    - "Declare the existing host KV store, which the planner now requires: kvstore-size 360 GB per GPU, 1440 GB on the four-GPU points."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5893
