@@ -104,6 +104,34 @@ override_tp4_c44_mr4:
       KV_OFFLOADING: dram
       KV_OFFLOAD_DRAM_SIZE: '1400GB'
 
+override_tp4_c68_mr7:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        chunked-prefill-size: 32768
+        max-running-requests: 7
+        cuda-graph-max-bs-decode: 7
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7]
+        mem-fraction-static: 0.89
+        min-free-slots-delay: 4
+        prefill-decode-interval: 5
+        enable-prefill-delayer: true
+        prefill-delayer-mode: coalesce
+        prefill-delayer-fill-ratio: 0.65
+        prefill-delayer-stall-ticks: 8
+        prefill-delayer-ttft-ticks: 24
+        enable-hierarchical-cache: true
+        hicache-size: 350
+        hicache-write-policy: write_back
+      env:
+        HSA_USERPTR_FOR_PAGED_MEM: '1'
+  benchmark:
+    env:
+      CONC: '68'
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '1400GB'
+
 override_tp4_c46_mr8:
   roles:
     agg:

@@ -15123,8 +15123,10 @@
 
 - config-keys:
     - minimaxm31flash-fp4-mi355x-sglang-agentic-dspark
+    - minimaxm31flash-fp4-mi355x-sglang-disagg-agentic-dspark
   scenario-type: [agentic-coding]
   description:
-    - "Run MiniMax-M3.1-Flash on MI355X with AMD Quark MXFP4, TP4 and seven-token DSpark. Pin SGLang 4621f79b and sgl-amd-mono 6fe9b998 in the ROCm 10 image."
-    - "Use write-back HiCache at C16, C44, C46, C104 and C112 with 1, 4, 8, 32 and 60 active requests respectively. Use 128 GB per rank at C16, 240 GB at C46 and C104, and 350 GB at C44 and C112. Coalesce prefills at C44 and C104."
+    - "Run MiniMax-M3.1-Flash on MI355X with AMD Quark MXFP4 and seven-token DSpark. Pin SGLang 4621f79b and sgl-amd-mono 6fe9b998 in the ROCm 10 image."
+    - "Use TP4 with write-back HiCache at C16, C44, C68, C46, C104 and C112 with 1, 4, 7, 8, 32 and 60 active requests respectively."
+    - "Add one TP4 prefill worker and two TP4 decode workers across two nodes at C160, C200 and C240. Cap each decode worker at 24, 30 and 36 requests respectively. Use 96 GB of HiCache per prefill rank and a DRAM-only Mooncake Store."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5804
