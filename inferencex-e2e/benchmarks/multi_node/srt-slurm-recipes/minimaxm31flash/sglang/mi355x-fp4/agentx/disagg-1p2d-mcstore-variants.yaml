@@ -69,7 +69,7 @@ base:
         hicache-write-policy: write_through
         hicache-mem-layout: page_first
         hicache-storage-backend: mooncake
-        hicache-host-memory-mode: cache
+        hicache-host-memory-mode: buffer_only
         hicache-storage-prefetch-policy: timeout
         hicache-storage-prefetch-retry-max-attempts: 64
       env:
@@ -118,8 +118,8 @@ base:
           RDMAV_FORK_SAFE: '1'
         MOONCAKE_LOCAL_HOSTNAME: '{node}'
         MOONCAKE_TE_META_DATA_SERVER: P2PHANDSHAKE
-        MOONCAKE_MASTER: '{"0":"127.0.0.1:26051","1":"127.0.0.1:26052","2":"127.0.0.1:26053","3":"127.0.0.1:26054"}'
-        MOONCAKE_DEVICE: '{"0":"rdma0","1":"rdma1","2":"rdma2","3":"rdma3"}'
+        MOONCAKE_MASTER: '{{"0":"127.0.0.1:26051","1":"127.0.0.1:26052","2":"127.0.0.1:26053","3":"127.0.0.1:26054"}}'
+        MOONCAKE_DEVICE: '{{"0":"rdma0","1":"rdma1","2":"rdma2","3":"rdma3"}}'
         MOONCAKE_GLOBAL_SEGMENT_SIZE: '0'
         MOONCAKE_LOCAL_BUFFER_SIZE: '67108864'
         SGLANG_HICACHE_MOONCAKE_REUSE_TE: '0'
