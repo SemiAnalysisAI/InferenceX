@@ -134,12 +134,12 @@ base:
 override_tp1_c256:
   roles:
     agg:
-      env:
+      env: &huffman_env
         TOKENSPEED_FUSED_NVFP4_ROUTING: '1'
         TOKENSPEED_HOST_CACHE_GRID_CAP: '128'
         TOKENSPEED_PLE_HOST_CACHE_SLOTS: '524288'
         TOKENSPEED_QWEN_FLAT_KV: '1'
-      args:
+      args: &huffman_args
         cudagraph-capture-sizes: [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 127, 128]
         decode-log-interval: 40
         enable-ple-hot-cache: true
@@ -161,45 +161,61 @@ override_tp1_c256:
         short-prefill-wait-seconds: 900
         stream-interval: 20
   benchmark:
-    env:
+    env: &huffman_client
       CONC: '256'
       KV_OFFLOAD_DRAM_SIZE: '280GB'
       AIPERF_MAX_CONTEXT_LENGTH: '262144'
 
+override_tp1_throughput_c256:
+  roles:
+    agg:
+      env: *huffman_env
+      args:
+        <<: *huffman_args
+        prefill-decode-interval: 15
+        prefill-interval-min-decoding: 44
+  benchmark:
+    env:
+      <<: *huffman_client
+      CONC: '256'
+
 override_tp1_c248:
   roles:
     agg:
-      env:
-        TOKENSPEED_FUSED_NVFP4_ROUTING: '1'
-        TOKENSPEED_HOST_CACHE_GRID_CAP: '128'
-        TOKENSPEED_PLE_HOST_CACHE_SLOTS: '524288'
-        TOKENSPEED_QWEN_FLAT_KV: '1'
+      env: *huffman_env
       args:
-        cudagraph-capture-sizes: [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 127, 128]
-        decode-log-interval: 40
-        enable-ple-hot-cache: true
-        enable-short-prefill-first: true
-        gdn-verify-backend: flashinfer
-        gpu-memory-utilization: 0.943
-        kvstore-evict-tail-checkpoints-first: true
-        kvstore-huffman-config: '{"group_id":"full_attention","packing":21,"online":{"groups_per_kind":16,"target_pages":96},"chunk_blocks":64}'
-        kvstore-size: 280
-        language-model-only: true
-        max-consecutive-prefill-rounds: 1
-        max-cudagraph-capture-size: 128
-        max-num-seqs: 128
-        moe-backend: flashinfer_hybrid
+        <<: *huffman_args
         prefill-decode-interval: 56
-        prefill-graph-max-tokens: 8192
         prefill-interval-min-decoding: 24
-        short-prefill-aging: wait-time
-        short-prefill-wait-seconds: 900
-        stream-interval: 20
   benchmark:
     env:
+      <<: *huffman_client
       CONC: '248'
+
+override_tp1_c128:
+  roles:
+    agg:
+      env: *huffman_env
+      args:
+        <<: *huffman_args
+        prefill-decode-interval: 30
+        prefill-interval-min-decoding: 0
+  benchmark:
+    env:
+      <<: *huffman_client
+      CONC: '128'
+
+override_tp1_c12:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 2
+        max-cudagraph-capture-size: 2
+        kvstore-size: 280
+  benchmark:
+    env:
+      CONC: '12'
       KV_OFFLOAD_DRAM_SIZE: '280GB'
-      AIPERF_MAX_CONTEXT_LENGTH: '262144'
 
 override_tp1_c34:
   roles:

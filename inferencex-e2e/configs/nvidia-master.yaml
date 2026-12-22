@@ -10938,9 +10938,27 @@ qwen3.8next-fp4-vr200-tokenspeed-agentic-mtp:
         spec-decoding: mtp
         kv-offloading: dram
         kv-offload-backend: { name: kvstore }
+        conc-list: [12]
+        srt-recipe: agg-mtp3-kvstore-variants.yaml:override_tp1_c12
+      - gpus-per-worker: 1
+        tp: 1
+        ep: 1
+        dp-attn: false
+        spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: kvstore }
         conc-list: [34]
         srt-recipe: agg-mtp3-kvstore-variants.yaml:override_tp1_c34
     - search-space:
+      - gpus-per-worker: 1
+        tp: 1
+        ep: 1
+        dp-attn: false
+        spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: kvstore }
+        conc-list: [128]
+        srt-recipe: agg-mtp3-kvstore-variants.yaml:override_tp1_c128
       - gpus-per-worker: 1
         tp: 1
         ep: 1
@@ -10959,6 +10977,15 @@ qwen3.8next-fp4-vr200-tokenspeed-agentic-mtp:
         kv-offload-backend: { name: kvstore }
         conc-list: [256]
         srt-recipe: agg-mtp3-kvstore-variants.yaml:override_tp1_c256
+      - gpus-per-worker: 1
+        tp: 1
+        ep: 1
+        dp-attn: false
+        spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: kvstore }
+        conc-list: [256]
+        srt-recipe: agg-mtp3-kvstore-variants.yaml:override_tp1_throughput_c256
 
 qwen3.8next-fp4-vr200-tokenspeed-agentic-mtp-disagg:
   image: ghcr.io/lightseekorg/tokenspeed-runner:cu134-torch-2.14.0-flashinfer-0.7.2@sha256:ac52e9279314dd7faa2ad3074f168186ebb84358ad1987db8df5be151e503b0c
