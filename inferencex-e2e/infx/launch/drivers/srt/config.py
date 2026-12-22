@@ -194,8 +194,9 @@ def render(cluster: Cluster, job: SrtJob) -> dict[str, Any]:
 COMPILE_CACHE_TARGET = "/infx_compile_cache"
 # Engine caches that key their entries by kernel, graph and compiler version, so jobs of one
 # image can share them. A recipe's own env for these names is exported after the preamble.
+# XDG_CACHE_HOME stays per job: it would also move HF_HOME and remote-code modules.
 COMPILE_CACHE_DIRS = {
-    "XDG_CACHE_HOME": "xdg",
+    "AMD_COMGR_CACHE_DIR": "comgr",
     "TRITON_CACHE_DIR": "triton",
     "TORCHINDUCTOR_CACHE_DIR": "inductor",
     "VLLM_CACHE_ROOT": "vllm",
