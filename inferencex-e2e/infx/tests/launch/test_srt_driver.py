@@ -32,6 +32,7 @@ from infx.tests.launch.fake_slurm import (
     launch,
     lines,
     make_workspace,
+    replace_fake,
     runner_for,
     sandbox_runner_config,
     srtctl_calls,
@@ -41,6 +42,8 @@ sys.path.insert(0, str(ROOT / "utils/srt-slurm/src"))
 from srtctl.core.config import resolve_config_with_defaults  # noqa: E402
 from srtctl.core.overrides import apply_overrides_to_recipe, parse_overrides  # noqa: E402
 from srtctl.core.schema import ClusterConfig  # noqa: E402
+
+pytestmark = pytest.mark.repo_data
 
 POINT_RECIPE = {
     "schema": 2,
@@ -175,6 +178,7 @@ def test_single_node_point_stages_workflow_artifacts(harness):
         harness, "h100-cw", FAKE_STATE="COMPLETED|0:0|gpu-01|1791547200|1791548100|1791551700",
         GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="o/r", JOB_CHECK_RUN_ID="117051802632",
         GITHUB_EVENT_NAME="workflow_dispatch", TEST_NAME="wide event", BENCHMARK_REF="feat/x",
+        GITHUB_RUN_ATTEMPT="3",
     )  # fmt: skip
     records = yaml.safe_load(harness.config.read_text())
     records["clusters"]["h100-cw"]["slurm"]["srt-slurm"]["fabric"] = {"socket-ifname": ["eth9"]}
@@ -198,7 +202,7 @@ def test_single_node_point_stages_workflow_artifacts(harness):
     assert recipe["roles"]["agg"]["env"] == {"NCCL_SOCKET_IFNAME": "eth9"}
     assert {"--json", "--yes", "--output", "benchmark.stream_output=true", WORKDIR} <= set(argv)
     assert (call["env"]["INFMAX_WORKSPACE"], call["env"]["VIRTUAL_ENV"]) == (str(workspace), None)
-    assert call["env"]["RUNNER_NAME"] == f"inferencex-{env['RUNNER_NAME']}"
+    assert call["env"]["RUNNER_NAME"] == f"inferencex-{env['RUNNER_NAME']}-9001-3"
     assert "/hf" in srtslurm(workspace)["default_mounts"].values()
     applied = [line.split()[-1] for line in lines(harness.logs, "git") if line.split()[2:3] == ["apply"]]
     assert applied == [str(workspace / "runners/srt-slurm/patches/001-fixture.patch")]
@@ -206,7 +210,8 @@ def test_single_node_point_stages_workflow_artifacts(harness):
 
     event = job_event(workspace)
     expected = {
-        "cluster": "h100-cw", "launch_path": "srt-single", "recipe": "recipe.yaml:zip_override_conc[0]",
+        "cluster": "h100-cw", "runner": env["RUNNER_NAME"], "launch_path": "srt-single",
+        "recipe": "recipe.yaml:zip_override_conc[0]",
         "slurm_job_id": "42", "outcome": "success", "error": None,
     }  # fmt: skip
     assert {key: event[key] for key in expected} == expected
@@ -362,8 +367,9 @@ def test_single_node_eval_requires_a_successful_eval(harness):
     assert_ok(launch(env, harness.config, harness.workspace))
     exit_file = next(harness.workspace.glob("srt-single.*/outputs/42/logs/infx-eval-exit-code"))
     harness.logs.joinpath("srtctl.jsonl").unlink()
-    srtctl = Path(harness.env["PATH"].split(os.pathsep)[0]) / "srtctl"
-    srtctl.write_text(srtctl.read_text().replace('write_text("0\\n")', 'write_text("3\\n")'))
+    fakes = Path(harness.env["PATH"].split(os.pathsep)[0])
+    srtctl = (fakes / "srtctl").read_text()
+    replace_fake(fakes, "srtctl", srtctl.replace('write_text("0\\n")', 'write_text("3\\n")'))
     result = launch(env, harness.config, harness.workspace)
     assert result.returncode == 1
     assert "eval did not succeed" in result.stderr
@@ -563,7 +569,7 @@ def test_multinode_lane_stages_workflow_artifacts(harness, monkeypatch, cluster_
     assert call["env"]["SERVED_MODEL_NAME"] == lab["served"]
 
     bound = yaml.safe_load(Path(submitted).read_text())
-    assert bound["name"] == call["env"]["RUNNER_NAME"] == f"inferencex-{runner}"
+    assert bound["name"] == call["env"]["RUNNER_NAME"] == f"inferencex-{runner}-9001-1"
     dist = {"dist-timeout": 1800} if lab["dist_timeout"] else {}
     assert bound["roles"]["prefill"]["args"] == {"tensor-parallel-size": 8, "watchdog-timeout": 600, **dist}
     assert bound["model"] == {"path": "hf:org/Model", "container": "test:tag", "precision": "fp8"}
@@ -885,6 +891,7 @@ def test_b300_flash_agentx_reenters_inside_a_batch_allocation(harness):
     assert_ok(launch(env, harness.config, harness.workspace))
 
     [submit] = lines(harness.logs, "sbatch")
+    assert f"--job-name=inferencex-{env['RUNNER_NAME']}-9001-1" in submit.split()
     assert {"--nodes=1", "--ntasks=1", f"--chdir={harness.workspace}", "--time=10"} <= set(submit.split())
     assert (harness.logs / "batch-rc").read_text() == "0"
     aggregate = json.loads((harness.workspace / "point-identity.json").read_text())
@@ -1028,8 +1035,60 @@ def test_an_agentic_eval_runs_the_acceptance_gate_as_its_benchmark_stage(harness
     workspace = harness.workspace
     assert (workspace / "results_gsm8k.json").read_text() == "{}"
     verdict = json.loads((workspace / f"al_gate_{env['RESULT_FILENAME']}.json").read_text())
-    assert verdict == {"status": "below", "result_filename": env["RESULT_FILENAME"]}
+    assert verdict == {"status": "pass", "result_filename": env["RESULT_FILENAME"]}
     assert not (workspace / "al_gate").exists()
+
+
+def test_an_agentic_eval_fails_when_the_acceptance_gate_mismatches(harness):
+    dataset = harness.workspace / GATE_DATASET
+    dataset.parent.mkdir()
+    dataset.write_text("{}\n")
+    env = lane_env(
+        harness, "gb300-nv", DRAFTING_LANE, MODEL_PREFIX="dsv4", PRECISION="fp4",
+        FRAMEWORK="dynamo-vllm", MODEL="deepseek-ai/DeepSeek-V4-Pro", IS_AGENTIC="1",
+        SPEC_DECODING="mtp", ISL="0", OSL="0", EVAL_ONLY="true", FAKE_RESULTS="gate",
+        FAKE_AL_GATE_STATUS="below", EVAL_CONC="4", AL_GATE_DATASET=GATE_DATASET,
+    )  # fmt: skip
+    result = launch(env, harness.config, harness.workspace)
+    assert result.returncode == 1
+    assert "AL gate failed (below)" in result.stderr
+
+    verdict = json.loads((harness.workspace / f"al_gate_{env['RESULT_FILENAME']}.json").read_text())
+    assert verdict == {"status": "below", "result_filename": env["RESULT_FILENAME"]}
+
+
+def test_an_agentic_eval_fails_before_launch_when_no_golden_curve_matches(harness):
+    dataset = harness.workspace / GATE_DATASET
+    dataset.parent.mkdir()
+    dataset.write_text("{}\n")
+    mismatched_lane = LANE_FRAGMENT.replace(
+        "  decode:\n    nodes: 1\n    workers: 1\n    gpus: 8\n    args:\n",
+        "  decode:\n    nodes: 1\n    workers: 1\n    gpus: 8\n    args:\n"
+        '      speculative-config: \'{"method": "mtp", "num_speculative_tokens": 3, "rejection_sample_method": "block"}\'\n',
+    )
+    env = lane_env(
+        harness, "gb300-nv", mismatched_lane, MODEL_PREFIX="dsv4", PRECISION="fp4",
+        FRAMEWORK="dynamo-vllm", MODEL="deepseek-ai/DeepSeek-V4-Pro", IS_AGENTIC="1",
+        SPEC_DECODING="mtp", ISL="0", OSL="0", EVAL_ONLY="true", FAKE_RESULTS="gate",
+        EVAL_CONC="4", AL_GATE_DATASET=GATE_DATASET,
+    )  # fmt: skip
+    result = launch(env, harness.config, harness.workspace)
+    assert result.returncode != 0
+    assert srtctl_calls(harness.logs) == []
+    assert "speedbench-al.yml" in result.stderr
+
+
+def test_an_agentic_eval_fails_before_launch_when_configured_prompts_are_missing(harness):
+    env = lane_env(
+        harness, "gb300-nv", DRAFTING_LANE, MODEL_PREFIX="dsv4", PRECISION="fp4",
+        FRAMEWORK="dynamo-vllm", MODEL="deepseek-ai/DeepSeek-V4-Pro", IS_AGENTIC="1",
+        SPEC_DECODING="mtp", ISL="0", OSL="0", EVAL_ONLY="true", FAKE_RESULTS="gate",
+        EVAL_CONC="4", AL_GATE_DATASET=GATE_DATASET,
+    )  # fmt: skip
+    result = launch(env, harness.config, harness.workspace)
+    assert result.returncode != 0
+    assert srtctl_calls(harness.logs) == []
+    assert "blocking AL gate requires staged SPEED-Bench prompts" in result.stderr
 
 
 def test_an_agentic_eval_without_staged_prompts_runs_alone_and_records_why(harness):
@@ -1062,7 +1121,7 @@ def test_bundle_variants_preserve_node_reservations_and_map_master_workers(harne
     argv = call["argv"]
     bound = yaml.safe_load((Path(call["cwd"]) / argv[argv.index("--file") + 1]).read_text())
     args = {"tensor-parallel-size": 8, "watchdog-timeout": 600, "dist-timeout": 1800}
-    assert bound["name"] == call["env"]["RUNNER_NAME"] == "inferencex-lab-a_00"
+    assert bound["name"] == call["env"]["RUNNER_NAME"] == "inferencex-lab-a_00-9001-1"
     assert bound["roles"] == {
         role: {"nodes": nodes, "workers": 1, "gpus": 8, "args": args,
                "srun_options": {"mem": "8000M"}}
@@ -1143,7 +1202,7 @@ def test_a_power_point_on_a_rapl_cluster_binds_the_exporter_and_grants_its_count
 
 def test_a_setup_step_killed_by_a_signal_exits_128_plus_the_signal(harness):
     fakes = Path(harness.env["PATH"].split(os.pathsep)[0])
-    (fakes / "make").write_text("#!/bin/bash\nkill -KILL $$\n")
+    replace_fake(fakes, "make", "#!/bin/bash\nkill -KILL $$\n")
     env = lane_env(
         harness, "h200-dgxc", MODEL_PREFIX="dsr1", PRECISION="fp8", FRAMEWORK="dynamo-sglang",
         MODEL="deepseek-ai/DeepSeek-R1-0528",

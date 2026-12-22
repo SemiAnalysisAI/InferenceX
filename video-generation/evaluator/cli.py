@@ -81,6 +81,13 @@ def _mvp_command(arguments: argparse.Namespace) -> int:
             print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
             return 0
 
+        if arguments.command == "preview-check":
+            from .preview import check_preview
+
+            result = check_preview(arguments.bundle)
+            print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
+            return 0 if result["status"] == "valid" else 1
+
         if arguments.command == "inspect-media":
             from .media import analyze_media
 
@@ -144,6 +151,12 @@ def _parser() -> argparse.ArgumentParser:
     score.add_argument("--run-id", required=True, help="GitHub run that stores the bundles")
     score.add_argument("--source-revision", required=True, help="git commit of this scorer")
     score.add_argument("--output", required=True, type=Path, help="new attachment directory")
+
+    preview = subparsers.add_parser(
+        "preview-check",
+        help="check a vendor preview bundle (manifest.json plus <chips>/run.json) before import",
+    )
+    preview.add_argument("bundle", type=Path, help="the bundle directory, named by its id")
 
     inspect = subparsers.add_parser(
         "inspect-media", help="fully decode a file and measure technical media integrity"

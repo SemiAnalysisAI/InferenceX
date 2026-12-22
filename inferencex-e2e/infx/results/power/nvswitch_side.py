@@ -17,8 +17,8 @@ from .common import (
     SideLegAudit,
     _append_reason,
     _integrate_device,
-    _max_sample_gap,
     audit_metrics,
+    max_sample_gap,
 )
 
 NVSWITCH_SAMPLES_FILENAME = "nvswitch_samples.csv"
@@ -156,7 +156,7 @@ def _host_energy(
         samples = _switch_samples(switch_rows, rails)
         if not samples:
             return entry, "nvswitch_power_unreported"
-        gap = _max_sample_gap(samples, start, end)
+        gap = max_sample_gap([time for time, _ in samples], start, end)
         if gap is None:
             return entry, "nvswitch_window_not_bracketed"
         widest = max(widest, gap)

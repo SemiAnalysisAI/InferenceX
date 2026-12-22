@@ -20,7 +20,6 @@ from infx.clusters.slurm import SlurmSettings
 from infx.config import repository_root
 from infx.launch import policy
 from infx.launch.backends.base import BackendError, JobStatus
-from infx.launch.backends.slurm import srtctl_job_name
 from infx.launch.context import Launch, LaunchError
 from infx.launch.drivers.srt import collect, config, lanes, models, power, submit
 from infx.launch.drivers.srt.checkout import (
@@ -38,7 +37,6 @@ from infx.launch.drivers.srt.recipe import (
     staged_recipe,
 )
 from infx.launch.drivers.srt.run import SrtRun, require, slurm_backend
-from infx.launch.memory import gpu_share_mib
 from infx.launch.request import (
     BATCH_REENTRY_ENV,
     MultiNodeRequest,
@@ -46,6 +44,7 @@ from infx.launch.request import (
     SingleNodeRequest,
     VideoRequest,
 )
+from infx.srt_slurm.memory import gpu_share_mib
 from infx.srt_slurm.video import PACKAGE_MOUNT, video_package
 from infx.srt_slurm.workload import (
     BOUND_RECIPE,
@@ -339,7 +338,7 @@ def run_multinode(launch: Launch) -> int:
             run, checkout, staged, recipe, gpu_power, cpu_source, client_env
         ):
             return rc
-        prepare_recipe(Path(recipe), srtctl_job_name(request.runner_name), run.srt.dist_timeout_s)
+        prepare_recipe(Path(recipe), run.backend.srtctl_job_name, run.srt.dist_timeout_s)
         submit.request_al_gate(run)
         arguments = submit.multinode_arguments(run, lane, recipe, overrides, preflight=preflight)
         manifest = run.workspace / submit.MULTINODE_SUBMISSION

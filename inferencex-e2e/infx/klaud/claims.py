@@ -107,7 +107,9 @@ def claim_family(repository: str, candidate: OwnedCandidate, parent: int) -> boo
 def release_family(repository: str, candidate: OwnedCandidate, parent: int) -> None:
     """Delete the candidate's family claim if run ``parent`` owns exactly that candidate.
 
-    A claim another pass deleted first (HTTP 404 or 422) counts as released.
+    The deletion applies only while the ref still names the claim this call read, so a stale
+    release never deletes a newer claim. A claim another pass released or replaced first counts
+    as released; a refused deletion that left this claim in place raises.
     """
     name = family_name(candidate)
     value = ref(repository, name)
@@ -116,10 +118,12 @@ def release_family(repository: str, candidate: OwnedCandidate, parent: int) -> N
     ownership = Ownership.model_validate(record(repository, value))
     if ownership.run_id != parent or ownership.candidates != [candidate]:
         return
+    sha = value["object"]["sha"]
     try:
-        github.write(repository, "git/refs/heads/" + name, "DELETE")
-    except subprocess.CalledProcessError as error:
-        if github.http_status(error) not in (404, 422):
+        github.delete_ref(repository, name, sha)
+    except subprocess.CalledProcessError:
+        current = ref(repository, name)
+        if current and current["object"]["sha"] == sha:
             raise
 
 

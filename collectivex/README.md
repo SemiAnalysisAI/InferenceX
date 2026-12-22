@@ -7,9 +7,11 @@ result file per case into `results/` on the cluster that ran it. A second suite,
 copies through the same matrix and pool launchers.
 
 The intent is to benchmark what production does: each library runs the configuration a serving
-engine selects for it, with no tuning sweep. Configurations no engine can select today (UCCL-EP,
-NCCL EP `normal` mode and NCCL EP FP8) still run, as library rows labelled `candidate`. The intent
-covers configuration only: the workload is synthetic, with no expert compute and uniform routing.
+engine selects for it, with no tuning sweep. Configurations no engine can select today (DeepEP V2
+low-latency at this shape, DeepEP V2.6, UCCL-EP, NCCL EP `normal` mode and NCCL EP FP8) still run
+as library rows labelled `candidate`.
+The workload is synthetic, with no expert compute. Its shape is Kimi K3.1 Pro's and its routing
+replays that model's expert choices on SPEED-Bench coding prompts.
 
 CollectiveX runs through the [CollectiveX Sweep](#running-in-ci) workflow or by hand on each pool
 (see [Running By Hand](#running-by-hand)). Uploading the
@@ -33,25 +35,30 @@ runs the decode and prefill ladders; `low-latency` runs decode, plus prefill for
 
 | Backend | Engine selector (`maturity`) | `normal` | `low-latency` |
 |---|---|---|---|
-| `deepep-v2` | vLLM `--all2all-backend deepep_v2`, SGLang `--moe-a2a-backend deepep` (`production`) | EP8, EP16: H100, H200, B200, B300, GB200, GB300 | EP8: H100. EP8, EP16: H200, B200, GB200, GB300 |
-| `mori` | vLLM `--all2all-backend mori_*`, SGLang `--moe-a2a-backend mori` (`production`) | EP8, EP16: MI300X, MI325X, MI355X | EP16: MI300X, MI325X, MI355X |
-| `uccl-ep` | none; engines load it as a drop-in `deep_ep` under vLLM's DeepEP backends (`candidate`) | EP8: H100, H200, B200, MI300X, MI325X, MI355X. EP16: H100, H200, B200, MI300X, MI325X | EP8: B200. EP8, EP16: H100, H200. EP16: MI300X, MI325X |
+| `deepep-v2` | vLLM `--all2all-backend deepep_v2`, SGLang `--moe-a2a-backend deepep` (`production` in normal mode; `candidate` in low-latency, whose kernels take top-16 only with our build patch) | EP8, EP16: H100, H200, B200, B300, GB200, GB300 | EP8: H100. EP8, EP16: H200, B200, GB200, GB300 |
+| `deepep-v26` | none yet; no engine image builds DeepEP V2.6 (`candidate`) | EP8, EP16: H200, B200, GB200, GB300 | none; V2.5 removed the legacy low-latency kernels |
+| `mori` | vLLM `--all2all-backend mori_*`, SGLang `--moe-a2a-backend mori` (`production`) | EP8, EP16: MI300X, MI325X, MI355X (EP16 decode only) | EP16: MI300X, MI325X, MI355X |
+| `uccl-ep` | none; engines load it as a drop-in `deep_ep` under vLLM's DeepEP backends (`candidate`) | EP8: H100, H200, B200, MI300X, MI325X, MI355X. EP16: H100, H200, B200, MI300X, MI325X | EP8: B200. EP8, EP16: H100, H200 |
 | `nccl-ep` | TensorRT-LLM `NcclEP` (`production` for low-latency rank-major BF16 where it matches, `candidate` otherwise) | EP8, EP16: H100, H200, B200, B300, GB200, GB300 | EP8: B300. EP8, EP16: H100, H200, B200, GB200, GB300 |
 | `flashinfer-ep` | vLLM `--all2all-backend flashinfer_nvlink_one_sided` (`production`) | EP8: H100, H200, B200, B300. EP8, EP16: GB200, GB300 | none |
 
 Every backend runs a BF16 dispatch control and an FP8 dispatch; nccl-ep's FP8 is its internal
-DS_FP8E3M4 recipe, low-latency prefill and decode. Combine is always BF16. Coverage is uniform routing only.
+DS_FP8E3M4 recipe, low-latency prefill and decode. Caller-quantized FP8 rows time the engine's own
+quantizer (vLLM's `per_token_group_quant_fp8`, AITER's `per_1x128` for MoRI) and fail rather than
+substitute another ([Precision](docs/methodology.md#precision)). Combine is always BF16. Coverage is one routing,
+`speedbench-coding` ([how it was captured](bench/traces/README.md)).
 
-Eleven of the registered EP cases are unmeasured in the published run: MI355X MoRI EP16, H100 EP16
-prefill for DeepEP V2 and NCCL EP low-latency, and MI325X UCCL-EP low-latency EP16 FP8.
-[docs/methodology.md](docs/methodology.md#unmeasured-cases) gives each reason.
+See [UCCL-EP limitations](docs/methodology.md#uccl-ep) and [unmeasured cases](docs/methodology.md#unmeasured-cases).
 
-`results/cases.json` is the committed copy of the full matrix: 282 requested cases, of which 254 are
-runnable EP cases, 18 are swap-blocks cases (two per pool) and 10 are unsupported EP cells (UCCL-EP
-EP16 on MI355X and FlashInfer EP16 on H100, H200, B200 and B300, once per phase; FlashInfer's MNNVL
-workspace needs every rank inside one NVLink domain).
-A cell is listed as unsupported only when its backend runs on that SKU at another EP size, and
-low-latency adds only runnable cells, so a missing low-latency cell (DeepEP V2 on B300, for example)
+`results/cases.json` lists 574 cases for the dashboard. The 310 live cases comprise 280 runnable
+Kimi EP cases (including 32 DeepEP V2.6 rows), 18 swap-blocks cases (two per pool) and 12 unsupported
+EP cases. The other 264 are archived DeepSeek-V4-Pro cases (254 runnable and 10 unsupported).
+The scheduler only runs live cases.
+
+Both MoRI EP16 prefill precisions are unsupported on MI355X. The other unsupported cells are
+UCCL-EP EP16 on MI355X and FlashInfer EP16 on H100, H200, B200 and B300, once per phase.
+FlashInfer's MNNVL workspace needs every rank inside one NVLink domain.
+Low-latency adds only runnable cells, so a missing low-latency cell (DeepEP V2 on B300, for example)
 appears nowhere; [docs/methodology.md](docs/methodology.md#backends) gives each reason. The NCCL EP
 contract, row identity and wheel pin are in [docs/nccl-ep.md](docs/nccl-ep.md).
 
@@ -101,6 +108,7 @@ result:
 | `CX_FP8_CONSUME=dequant` | `native` | stages every FP8 pair inside the chain, a verification hatch |
 | `COLLX_NCCL_LL_LAYOUT=expert-major` | `rank-major` | runs nccl-ep low-latency on its expert-major layout |
 | `COLLX_NCCL_LL_ZERO_COPY=0` | `1` | stages nccl-ep low-latency dispatch, TensorRT-LLM's graphed path before #20631 (drops `-zc`; a library row) |
+| `COLLX_NCCL_HT_FUSED=1` | `0` | asks nccl-ep normal mode for fused metadata exchange inside one domain (`-fmeta`, not `-routed`); the pinned wheel rejects it |
 | `COLLX_ALIGN_SPIN_US` | `2000` | the per-sample rank-alignment spin |
 
 `COLLX_TIME` (allocation minutes: 300 per EP shard and 45 per swap-blocks shard unless set),
@@ -112,8 +120,12 @@ later step already goes through `srun --jobid`.
 
 Results record the commit they were measured at, so `run.sh` refuses to start while tracked files
 under `collectivex/` (outside `results/`) have uncommitted edits. `--allow-dirty` runs anyway and
-marks the results `source_dirty`, so they cannot be published. `results/<sku>/` is gitignored. To
-publish, copy the pool's `results/<sku>/` and `results/cases.json` off the cluster and, from an
+marks the results `source_dirty`, so they cannot be published. `results/<sku>/` is gitignored.
+
+**Publish from a fresh `results/<sku>/` directory**, or stage only files from the commit you
+measured (`provenance.source_sha` for EP, `runtime.source_sha` for swap-blocks). The workload
+change gives every EP case a new ID, so a Kimi sweep leaves old DeepSeek files in place. Copy
+the staged pool directory and the matching `results/cases.json` off the cluster. From an
 InferenceX-app checkout with `DATABASE_COLLECTIVEX_WRITE_URL` set, run
 `bun run admin:db:ingest:collectivex --dir <copy>/results`. It lays the uploaded files over the
 latest stored run, replacing those cases, and stores the result as a new run. It rejects a file that
@@ -133,8 +145,8 @@ An upload names the merged PRs it publishes: `admin:db:ingest:collectivex --dir 
 measures and each change the runs that measured it, with the before and after results of every case
 it selects.
 
-`results/cases.json` stays committed; a unit test fails when it no longer matches the configs, so
-regenerate it whenever they change:
+CI checks the committed `results/cases.json` against the full matrix and archive. Regenerate it
+when either changes. Use `--out` for a filtered execution matrix.
 
 ```bash
 python3 collectivex/sweep_matrix.py --suites ep,swap-blocks --cases-json collectivex/results/cases.json
@@ -175,22 +187,19 @@ needs its own `squash_dir` or `storage_roots` as well: each shard creates its ba
 
 Every non-MNNVL EP16 placement requires `rdma_devices`, the operator-approved scale-out devices.
 The other network fields are `socket_ifname`, `ib_gid_index`, `rdma_service_level`,
-`rdma_traffic_class`, `rail_isolated`, `rdma_fabric`, `rdma_relaxed_ordering`, `rdma_gbs`,
-`uccl_rdma_recv_tokens`, `host_verbs_provider`, `deepep_efa_fork` and `single_node_rdma_devices`. Without `socket_ifname` each node's default-route interface carries the
+`rdma_traffic_class`, `rail_isolated`, `rdma_fabric`, `rdma_relaxed_ordering`, `nvshmem_nic_auto`, `rdma_gbs`,
+`uccl_relaxed_ordering`, `uccl_rdma_recv_tokens`, `uccl_inflight_bytes`, `host_verbs_provider`, `deepep_efa_fork`, `mori_socket_control` and `single_node_rdma_devices`. Without `socket_ifname` each node's default-route interface carries the
 cross-node sockets (h100-dgxc, h200-dgxc, b300). HCAs are never guessed, and every scale-out node must
 show its socket interface up and an active port on each listed device before backend setup; the
 methodology's [Execution Isolation](docs/methodology.md#execution-isolation) says what each field
 drives.
 
-Enroot imports the image once per pool (once per node where the squash dir is node-local, as on
-mi355x) into a squash keyed by image tag and platform; the tag's
-manifest digest in its container registry, resolved at launch, decides when it is stale, and
-`COLLX_IMAGE_REFRESH=1` forces a re-import. An image owned by another account is reused when
-readable and current, but never replaced or deleted; the launcher stops with an error instead.
-Backends the image does not ship (DeepEP V2 and UCCL-EP, built at their source pins in
-`runtime/common.sh`, the `nccl-extensions` wheels, FlashInfer at vLLM's pin, and aws-ofi-nccl
-where an EFA host needs it)
-are cached in a cluster-local backend cache that reaches the container only as `/cx-cache`.
+Enroot caches images by tag and platform per pool (per node for node-local storage on mi355x).
+A registry digest change detected at launch or `COLLX_IMAGE_REFRESH=1` triggers re-import.
+Another account's readable, current squash can be reused. Replacement or deletion stops the launch.
+The cluster-local [backend cache](docs/methodology.md#image-pinning-and-build-isolation) mounts
+only at `/cx-cache` (DeepEP and UCCL-EP pins in `runtime/common.sh`, `nccl-extensions` wheels,
+FlashInfer at vLLM's pin and aws-ofi-nccl where EFA requires it).
 
 ## Local Checks
 
@@ -201,5 +210,4 @@ for f in collectivex/run.sh collectivex/runtime/*.sh collectivex/launchers/*.sh;
 collectivex/run.sh h200-dgxc --dry-run   # each shard's environment, without allocating
 ```
 
-Core paths are `run.sh`, `configs/`, `sweep_matrix.py`, `bench/`, `runtime/`, `launchers/`,
-`results/cases.json` and `tests/`. `summarize.py` and `bandwidth.py` read results and gate nothing.
+`summarize.py` and `bandwidth.py` read results and gate nothing.
