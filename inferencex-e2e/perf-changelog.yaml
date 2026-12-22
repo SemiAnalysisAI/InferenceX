@@ -15145,4 +15145,4 @@
   scenario-type: [agentic-coding]
   description:
     - "Add disaggregated MiniMax-M3.1-Flash NVFP4 AgentX configurations on Vera Rubin NVL72 with Dynamo, TensorRT-LLM, DSpark and Mooncake KV offload."
-  pr-link: XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5922
