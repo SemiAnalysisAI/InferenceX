@@ -345,8 +345,9 @@ pushes a synchronization commit, waits for checks, then squash-merges. It also r
 
 - A run whose staging listed unmapped names is refused until a later staging of it
   succeeds. Other staging failures do not stop the merge.
-- Unless the run already staged cleanly, the helper waits for the staging its `/use`
-  starts, up to `STAGING_TIMEOUT_SECONDS` (default 600), and merges if none answers.
+- The helper waits up to `STAGING_TIMEOUT_SECONDS` (default 600) for the staging its
+  `/use` starts, which stages the pinned attempt, and reads its result right before the merge.
+- Without that result, the newest earlier staging decides.
 - `--skip-staging-check` skips both.
 
 The squash commit keeps GitHub's default message and ends with three trailers that pin

@@ -1072,13 +1072,19 @@ RUN = 48904915180
 USED = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
 
 
-def staged(status, minutes=-5, *, run=RUN, login="github-actions[bot]", prefix=""):
-    """Build a staging comment last changed *minutes* after /use; no *status* is in flight."""
+def staged(
+    status, minutes=-5, *, requested=None, run=RUN, login="github-actions[bot]", prefix=""
+):
+    """Build a staging comment last changed *minutes* after /use; no *status* is in flight.
+
+    Its staging was requested *requested* minutes after /use, by default when it last changed.
+    """
     marker = f"<!-- stage-results run={run} status={status} -->\n" if status else ""
     return SimpleNamespace(
         user=SimpleNamespace(login=login) if login else None,
         body=f"{prefix}{marker}@dev staging [run {run}](https://github.com/example/run)",
         html_url=f"https://github.com/example/repo/pull/7#issuecomment-{status}",
+        created_at=USED + timedelta(minutes=minutes if requested is None else requested),
         updated_at=USED + timedelta(minutes=minutes),
     )
 
@@ -1150,12 +1156,18 @@ class TestMergePrStagingCheck:
         "failed-in-the-second-of-use": (
             [staged("failed")], [staged("failed"), staged("failed", 0)], {}, 0, 30
         ),
-        "rejected-just-before-use": ([], [staged("rejected", -1)], {}, 1, 30),
+        "rejected-just-before-use": ([], [staged("rejected", -1)], {}, 1, 300),
         "rejected-while-checks-outlast-the-timeout": (
             [], [staged("rejected", 1)], {"checks": 700}, 1, 700
         ),
         "no-answer-before-the-timeout": ([staged("failed")], None, {"checks": 150}, 0, 300),
-        "already-staged-cleanly": ([staged("succeeded")], [staged("rejected", 1)], {}, 0, 0),
+        "rejected-during-checks-after-an-earlier-success": (
+            [staged("succeeded")], [staged("succeeded"), staged("rejected", 1)], {"checks": 60}, 1, 60
+        ),
+        "earlier-staging-rewritten-after-the-use-staging-rejected": (
+            [staged("succeeded")], [staged("rejected", 1), staged("succeeded", 2, requested=-5)],
+            {}, 1, 30,
+        ),
         "skip-flag": ([], [staged("rejected", 1)], {"skip_staging_check": True}, 0, 0),
     }
 

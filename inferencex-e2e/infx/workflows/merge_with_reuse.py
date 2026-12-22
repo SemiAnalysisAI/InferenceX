@@ -292,13 +292,14 @@ def staging_status(
 ) -> tuple[str | None, str | None, bool]:
     """Return the staging result that decides *run_id*, its comment URL, and whether one answered.
 
-    Results are ordered by when their bot comment last changed. The newest ``rejected`` or
-    ``succeeded`` decides, else the newest ``failed``. One answered when the newest result is at
-    or after *since*.
+    A staging requested at or after *since*, whose bot comment was created then, staged the
+    run's attempt at that time. The newest ``rejected`` or ``succeeded`` result of such a staging
+    decides; without one, the newest of any staging, else the newest ``failed``. Results are
+    ordered by when their bot comment last changed. One answered when such a staging completed.
     """
     results = sorted(
         (
-            (comment.updated_at, marker[2], comment.html_url)
+            (comment.updated_at, marker[2], comment.html_url, since and comment.created_at >= since)
             for comment in pull.get_issue_comments()
             if getattr(comment.user, "login", None) == BOT_LOGIN
             and (marker := STATUS_MARKER.match(comment.body or ""))
@@ -307,8 +308,9 @@ def staging_status(
         key=lambda result: result[0],
     )
     decisive = [result for result in results if result[1] != "failed"]
-    _, status, url = (decisive or results or [(None, None, None)])[-1]
-    return status, url, bool(since and results and results[-1][0] >= since)
+    own = [result for result in decisive if result[3]]
+    _, status, url, _ = (own or decisive or results or [(None, None, None, None)])[-1]
+    return status, url, any(result[3] for result in results)
 
 
 def report_staging(
@@ -329,21 +331,16 @@ def report_staging(
     return 0
 
 
-def wait_for_staging(
-    pull: PullRequest, run_id: int, since: datetime, deadline: float
-) -> tuple[str | None, str | None] | None:
-    """Poll until a staging of *run_id* decides it or completes at or after *since*.
+def wait_for_staging(pull: PullRequest, run_id: int, since: datetime, deadline: float) -> None:
+    """Poll until a staging of *run_id* requested at or after *since* completes.
 
-    Returns the deciding result and its comment URL, or None once *deadline* (monotonic) passes.
+    Stops once *deadline* (monotonic) passes.
     """
     log(f"Waiting for the staging of run {run_id} that /use started")
-    while True:
-        status, url, answered = staging_status(pull, run_id, since)
-        if answered or status in ("rejected", "succeeded"):
-            return status, url
+    while not staging_status(pull, run_id, since)[2]:
         if time.monotonic() >= deadline:
-            log(f"No staging of run {run_id} completed in time; merging without its result")
-            return None
+            log(f"The staging of run {run_id} that /use started did not complete in time")
+            return
         time.sleep(STAGING_POLL_SECONDS)
 
 
@@ -758,7 +755,6 @@ def _merge_pr_inner(
             )
         return die(f"PR #{pr} has no successful reusable run-sweep.yml run on a current commit")
 
-    staged = None
     if not skip_staging_check:
         staged, comment_url, _ = staging_status(pull, pin.run_id)
         if report_staging(staged, comment_url, pin.run_id, pr):
@@ -835,13 +831,9 @@ def _merge_pr_inner(
     if rc != 0:
         return rc
 
-    # /use started a staging of this run. Unless the run already staged cleanly, its result is
-    # the first that can reject this run's data, so the merge waits for it.
-    if not skip_staging_check and staged != "succeeded":
-        result = wait_for_staging(pull, pin.run_id, use_comment.created_at, staging_deadline)
-        rerun = " The PR branch already has the sync commit, so rerun this helper after the fix."
-        if result and report_staging(*result, pin.run_id, pr, rerun):
-            return 1
+    # /use started a staging of the pinned attempt; an earlier success may be another attempt's.
+    if not skip_staging_check:
+        wait_for_staging(pull, pin.run_id, use_comment.created_at, staging_deadline)
 
     pull.update()
     current_head = pull.head.sha
@@ -859,6 +851,13 @@ def _merge_pr_inner(
             f"PR #{pr} reuse request no longer selects run {pin.run_id} attempt "
             f"{pin.run_attempt}; its checks did not validate the run this merge would pin"
         )
+
+    # Read last, so a rejection that arrived during the checks or the recheck stops the merge.
+    if not skip_staging_check:
+        staged, comment_url, _ = staging_status(pull, pin.run_id, use_comment.created_at)
+        rerun = " The PR branch already has the sync commit, so rerun this helper after the fix."
+        if report_staging(staged, comment_url, pin.run_id, pr, rerun):
+            return 1
 
     log(f"Squash-merging PR #{pr} into main, pinning run {pin.run_id} attempt {pin.run_attempt}")
     try:
