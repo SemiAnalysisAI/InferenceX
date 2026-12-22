@@ -235,6 +235,12 @@ override_3p4d:
   roles:
     prefill:
       nodes: 3
+      env:
+        DYN_SGLANG_LATE_BIND_DECODE: '1'
+        SGLANG_PD_LATE_BIND: '1'
+        SGLANG_PD_LATE_BIND_POINT: complete
+      args:
+        optimistic-prefill-attempts: 1
     decode:
       nodes: 4
   benchmark:
