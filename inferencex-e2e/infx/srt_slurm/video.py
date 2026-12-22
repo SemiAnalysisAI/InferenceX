@@ -352,6 +352,7 @@ _REVIEWED = {
             "PYTHONUNBUFFERED": None,
             "ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),
             "SGLANG_USE_AITER": None,
+            "VIDEO_PREFETCH_MODEL": None,
             "VIDEO_RUNTIME_REVISION": None,
             "VIDEO_SERVER_PORT": None,
         },

@@ -43,6 +43,10 @@ services:
       - --warmup-num-frames
       - "21"
       - --disable-conditioning-cache
+      # The v1.0.1 image does not log the seed by default; the work attestation compares it.
+      - --log-requests
+      - --log-requests-level
+      - "1"
       - --performance-mode
       - speed
       - --host
@@ -54,6 +58,6 @@ services:
       - --dit-cpu-offload
       - "false"
     env:
-      VIDEO_RUNTIME_REVISION: 297e54fd105e974cdf401e5b4d20253a22c16f90
+      VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
     readiness:
       timeout_seconds: 3600
