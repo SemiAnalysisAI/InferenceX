@@ -118,7 +118,7 @@ roles:
       weight-loader-drop-cache-after-load: false
       model-loader-extra-config: '{"enable_multithread_load":true}'
       hicache-host-pin-stagger-secs: 0
-      qsa-indexer-dtype: auto
+      qsa-indexer-dtype: fp8_e4m3
     gpus: 1
   decode:
     nodes: colocate
@@ -228,5 +228,5 @@ roles:
       disaggregation-mode: decode
       router-mode: kv
       router-decode-active-request-weight: '10000'
-      qsa-indexer-dtype: auto
+      qsa-indexer-dtype: fp8_e4m3
     gpus: 1

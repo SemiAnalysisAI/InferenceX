@@ -102,7 +102,7 @@ base:
         enable-cache-report: true
         reasoning-parser: auto
         watchdog-timeout: 1800
-        qsa-indexer-dtype: auto
+        qsa-indexer-dtype: fp8_e4m3
         prefill-max-requests: 16
         strip-thinking-cache: true
         ple-offload-shared-name: c2040r-ple
@@ -170,7 +170,7 @@ base:
         stream-interval: 50
         decode-log-interval: 10
         watchdog-timeout: 1800
-        qsa-indexer-dtype: auto
+        qsa-indexer-dtype: fp8_e4m3
         attn-dp-size: 4
         ep-size: 4
         moe-a2a-backend: none

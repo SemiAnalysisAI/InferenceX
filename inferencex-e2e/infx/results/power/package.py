@@ -104,6 +104,7 @@ class SampleRow:
     gpu_index: int
     gpu_uuid: str
     power_w: float
+    gpu_util_pct: float | None = None
 
     @property
     def key(self) -> tuple[int, str, int]:
@@ -278,6 +279,7 @@ def _parse_sample_row(raw: list[str], expected_version: int) -> SampleRow | None
         scrape_seq = int(raw[2])
         gpu_index = int(raw[4])
         power_w = float(raw[6])
+        gpu_util_pct = float(raw[7]) if expected_version >= 2 and raw[7] else None
         if expected_version >= 2:
             for cell, maximum in zip(raw[7:9], (100.0, 1.0), strict=False):
                 if cell:
@@ -304,6 +306,7 @@ def _parse_sample_row(raw: list[str], expected_version: int) -> SampleRow | None
         gpu_index=gpu_index,
         gpu_uuid=gpu_uuid,
         power_w=power_w,
+        gpu_util_pct=gpu_util_pct,
     )
 
 
