@@ -115,17 +115,15 @@ base:
         UCX_ROCM_COPY_DMABUF: 'no'
         PYTHONUNBUFFERED: '1'
 
-override_1p1d_tp4_c128_pb16k:
-  name: dsv41flash-fp4-mi325x-vllm-disagg-agentic-dspark-1p1d-tp4-c128_pb16k
-
-# Engram tables in decode VRAM halve the decode KV pool and raise TTFT, but lift P90 interactivity.
-override_1p1d_tp4_c128_pb16k_vram:
-  name: dsv41flash-fp4-mi325x-vllm-disagg-agentic-dspark-1p1d-tp4-c128_pb16k_vram
+# MLA KV is replicated across TP ranks, so DP4 holds about 8x the decode KV of TP4 on the same GPUs.
+override_1p1d_dep4_c128_pb16k:
+  name: dsv41flash-fp4-mi325x-vllm-disagg-agentic-dspark-1p1d-dep4-c128_pb16k
   roles:
     decode:
       args:
+        tensor-parallel-size: 1
+        data-parallel-size: 4
+        enable-expert-parallel: true
+        monokernel: null
         engram-config: '{"cpu_offload":false}'
-        gpu-memory-utilization: 0.95
-        max-num-seqs: 112
-        max-num-batched-tokens: 1120
-        max-cudagraph-capture-size: 672
+        speculative-config: '{"method":"dspark","num_speculative_tokens":3,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":false}'
