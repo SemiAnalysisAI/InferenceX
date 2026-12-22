@@ -593,11 +593,12 @@ override_tp8_c256_dep:
         SGLANG_OPT_CUDA_GRAPH_FILL_FAST_PATH: '1'
         SGLANG_OPT_SMALL_FIELD_COPY_VECTORIZED: '1'
         # MegaMoE token capacity a rank (prefill / decode), a rank barrier around it, and the MORI symmetric heap it
-        # allocates from.
+        # allocates from. 24 GiB: with the shared expert inside the MegaMoE call (sgl-project/sglang#56082) the
+        # server does not start with 15 GiB.
         SGLANG_AMD_FLYDSL_MEGA_MOE_MTPR: '16384'
         SGLANG_AMD_FLYDSL_MEGA_MOE_DECODE_MTPR: '1024'
         SGLANG_AITER_MEGA_RANK_SYNC: '1'
-        MORI_SHMEM_HEAP_SIZE: '15032385536'
+        MORI_SHMEM_HEAP_SIZE: '25769803776'
   benchmark:
     env:
       CONC: '256'
