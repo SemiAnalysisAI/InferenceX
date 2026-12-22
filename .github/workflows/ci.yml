@@ -41,7 +41,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           working-directory: inferencex-e2e
           cache-suffix: Lint
@@ -102,7 +102,7 @@ jobs:
 
       - name: Set up uv
         if: matrix.tier == 'data' || steps.change.outputs.code == 'true'
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           working-directory: inferencex-e2e
           cache-suffix: Tests
@@ -117,6 +117,13 @@ jobs:
           git submodule update --init inferencex-e2e/utils/srt-slurm
           uv sync --project inferencex-e2e --locked --all-extras --group test --no-editable
           echo "$GITHUB_WORKSPACE/inferencex-e2e/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Check AgentX harness selection
+        if: github.event_name == 'pull_request' && matrix.tier == 'data' && matrix.shard == '1/2'
+        working-directory: inferencex-e2e
+        run: |
+          set -eo pipefail
+          git show HEAD^1:inferencex-e2e/configs/agentx-harness-versions.yaml | python -m infx.workflows.check_harness_pins
 
       - name: Check CollectiveX coverage manifest
         if: matrix.tier == 'data' && matrix.shard == '1/2' && steps.change.outputs.code == 'true'

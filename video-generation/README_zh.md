@@ -62,9 +62,11 @@
 
 ## 参考 PSNR
 
-[Video Quality](../.github/workflows/video-quality.yml) 在 Run Sweep 结束后，
-以 Diffusers 参考视频为基准，为每段测量视频计算 PSNR。参考视频按
-[固定依赖与生成命令](reference/README.md)离线生成，与服务延迟测试分开。该任务在
+[Video Quality](../.github/workflows/video-quality.yml) 将本仓库 Run Sweep 和
+[经批准的外部 PR sweep](SUBMITTING.md#reference-quality-psnr) 的测量视频与
+Diffusers 参考视频比较。
+
+参考视频按[固定依赖与生成命令](reference/README.md)离线生成，不计入服务延迟。该任务在
 GitHub 托管的 runner 上运行 main 分支的代码，sweep 的 `h3-results-*` 产物只作为
 数据读取。
 

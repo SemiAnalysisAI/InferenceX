@@ -70,6 +70,7 @@ class Package:
         expected_cpu=False,
         declared_gpus=None,
         service_gpus=None,
+        hardware="cluster:gb300-nv",
     ):
         return apm.run(
             self.power_dir,
@@ -85,6 +86,7 @@ class Package:
             expected_cpu=expected_cpu,
             declared_gpus=declared_gpus,
             service_gpus=service_gpus,
+            hardware=hardware,
         )
 
     def agg(self):
@@ -659,6 +661,30 @@ class TestSampleGates:
         sidecar = assert_invalid(pkg, "package_recompute_invalid")
         assert any("sample_gap_exceeded" in failure for failure in sidecar["failures"])
 
+    @pytest.mark.parametrize(
+        "zero_at, valid",
+        [
+            # Every reading inside the window is 0 W; the positive ones outside still bracket it.
+            (lambda ts: WINDOW_START < ts < WINDOW_END, False),
+            # One lost reading is interpolated across and leaves the energy unchanged.
+            (lambda ts: ts == 1030.0, True),
+        ],
+        ids=["zero_window", "one_lost_reading"],
+    )
+    def test_zero_watt_readings_are_no_samples(self, tmp_path, zero_at, valid):
+        watts = {(host, idx): w for host, idx, _role, _het, w in DEVICES}
+        pkg = build_package(
+            tmp_path,
+            power_fn=lambda host, idx, ts: (
+                0.0 if (host, idx) == ("node-p", 0) and zero_at(ts) else watts[host, idx]
+            ),
+        )
+        if valid:
+            assert pkg.run(require_power=True) == 0
+            assert pkg.agg() == _reference_agg(tmp_path)
+        else:
+            assert_invalid(pkg, "zero_power_reading")
+
     def test_non_bracketing_device_rejected(self, tmp_path):
         pkg = build_package(tmp_path)
 
@@ -1040,11 +1066,41 @@ class TestCpuSidePower:
             "reason_codes": [],
         }
 
+    @pytest.mark.parametrize(
+        "hardware, kind, valid",
+        [
+            # Real label shapes: RUNNER_TYPE (fixed-seq), agentic "hw", srt cluster id (video).
+            ("gb200", "grace_socket", 1),
+            ("cluster:gb300-nv", "grace_socket", 1),
+            ("gb200-nv-new", "grace_socket", 1),
+            ("cluster:vr200-nv", "vera_socket", 1),
+            ("h100", None, 0),
+            (None, None, 0),
+        ],
+    )
+    def test_acpi_socket_kind_follows_the_hardware(self, tmp_path, hardware, kind, valid):
+        from infx.results.power.audit import audit_summary
+
+        pkg = build_package(tmp_path)
+        add_cpu_package(pkg, _cpu_rows())
+        assert pkg.run(hardware=hardware) == 0
+        assert pkg.agg()["cpu_power_valid"] == valid
+        cpu = pkg.sidecar()["cpu"]
+        assert cpu["sensor_kind"] == kind
+        assert cpu["reason_codes"] == ([] if valid else ["cpu_socket_kind_unknown"])
+        summary = audit_summary(pkg.sidecar(), "power_validation.json")["power_audit"]["cpu"]
+        assert summary.get("sensor_kind") == kind
+
     def test_rapl_package_emits_cpu_keys_without_rails(self, tmp_path):
         from infx.results.power.audit import audit_summary
 
         pkg = build_package(tmp_path)
-        add_cpu_package(pkg, _cpu_rows({host: {"rapl": RAPL_W} for host in CPU_HOSTS}))
+        rows = _cpu_rows({host: {"rapl": RAPL_W} for host in CPU_HOSTS})
+        # RAPL averages an energy counter: a 0 W reading and its catch-up keep the energy.
+        for row in rows:
+            if row[2] == "node-d" and row[5] == 0 and float(row[1]) in (1030.0, 1031.0):
+                row[6] = repr(0.0 if float(row[1]) == 1030.0 else 2 * RAPL_W)
+        add_cpu_package(pkg, rows)
         assert pkg.run(require_power=True, expected_cpu=True) == 0
 
         agg = pkg.agg()
@@ -1166,6 +1222,11 @@ class TestCpuSidePower:
             if not (row[2] == host and row[5] == socket and predicate(float(row[1])))
         ]
 
+    def _zero(self, rows, predicate):
+        for row in rows:
+            if row[2] == "node-d" and row[5] == 0 and predicate(float(row[1])):
+                row[6] = repr(0.0)
+
     @pytest.fixture
     def tampered(self, request, tmp_path):
         kind = request.param
@@ -1176,6 +1237,12 @@ class TestCpuSidePower:
             rows = self._drop(rows, "node-p", 1, lambda ts: True)
         elif kind == "gap":
             rows = self._drop(rows, "node-d", 0, lambda ts: 1020.0 <= ts <= 1024.0)
+        elif kind == "zero":
+            # Every reading inside the window is 0 W; the positive ones outside still bracket it.
+            self._zero(rows, lambda ts: WINDOW_START < ts < WINDOW_END)
+        elif kind == "gap_and_zero":
+            rows = self._drop(rows, "node-d", 0, lambda ts: 1020.0 <= ts <= 1024.0)
+            self._zero(rows, lambda ts: ts == FIRST_TS)
         elif kind == "mixed":
             rows = _cpu_rows({"node-d": {"grace": None}, "node-p": {"dcgm": DCGM_W}})
         elif kind == "mixed_meters":
@@ -1193,6 +1260,8 @@ class TestCpuSidePower:
         [
             ("socket", "cpu_socket_count_mismatch"),
             ("gap", "cpu_sample_gap_exceeded"),
+            ("zero", "cpu_zero_power_reading"),
+            ("gap_and_zero", "cpu_sample_gap_exceeded"),
             ("mixed", "cpu_socket_count_mismatch"),
             ("mixed_meters", "cpu_samples_malformed"),
             ("malformed", "cpu_samples_malformed"),

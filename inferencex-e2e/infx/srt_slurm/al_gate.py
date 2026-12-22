@@ -1,9 +1,10 @@
-"""Plan and summarize the report-only SPEED-Bench acceptance gate of AgentX speculative evals.
+"""Plan and summarize the blocking SPEED-Bench acceptance gate of AgentX speculative evals.
 
 An agentic eval job whose generation role drafts replays the golden curve's SPEED-Bench
 collection before its eval, against the same server: srt-slurm runs the gate as the job's
 benchmark stage, which alone receives the workers' metrics endpoints, and the eval as its
-post-benchmark eval. The gate never fails the job.
+post-benchmark eval. Missing or mismatched curves fail before submission; runtime AL
+mismatches fail the job.
 """
 
 from __future__ import annotations
@@ -17,11 +18,13 @@ from typing import Any
 
 from infx.core.cluster import CLUSTER_LABEL_PREFIX
 from infx.core.engines import ENGINES
-from infx.golden_al_distribution import GOLDEN_DIR, curve_name, load_curve
-from infx.srt_slurm.synthetic_acceptance import generation_role, spec_parameters, verifier
+from infx.golden_al_distribution import GOLDEN_DIR, load_curve
+from infx.srt_slurm.spec_identity import COLLECT_RECOMMENDATION, require_matching_curve
+from infx.srt_slurm.synthetic_acceptance import generation_role, spec_parameters
 
 COMMAND = "bash /infmax-workspace/benchmarks/srt_al_gate.sh"
 OUTPUT_DIR = "/logs"
+DEFAULT_TIMEOUT_S = "1800"
 # srt-slurm runs the benchmark stage, then the eval, only without EVAL_ONLY.
 SRT_ENVIRONMENT = {"EVAL_ONLY": "false", "RUN_EVAL": "true"}
 EXEMPT_FRAMEWORKS = {
@@ -79,17 +82,28 @@ def plan(
         return None
     if framework == "dynamo-vllm" and leader_only_metrics(role, recipe, environment):
         return skipped(LEADER_ONLY_METRICS, environment)
-    try:
-        verify = verifier(role, engine).value
-        name = curve_name(environment["MODEL_PREFIX"], spec, golden_dir, verify)
-        curve = load_curve(name, golden_dir)
-        tokens = spec.get("num_speculative_tokens")
-        golden = curve.acceptance(environment["THINKING_MODE"], tokens)
-    except (KeyError, TypeError, ValueError) as error:
-        return skipped(f"no golden AL: {error}", environment)
-    if curve.collection is None:
-        return skipped(f"golden curve {curve.name} records no collection to replay", environment)
-    return {"curve": curve.name, "draft_tokens": tokens, "golden_acceptance_length": golden}
+    thinking = environment["THINKING_MODE"]
+    name, golden = require_matching_curve(
+        environment["MODEL_PREFIX"], role, framework, thinking, golden_dir, allow_adaptive=False
+    )
+    curve = load_curve(name, golden_dir)
+    tokens = spec.get("num_speculative_tokens")
+    modes = (curve.collection or {}).get("modes") or {}
+    if thinking not in modes:
+        raise ValueError(
+            f"golden curve {curve.name} records no {thinking} collection to replay. "
+            f"{COLLECT_RECOMMENDATION}"
+        )
+    result: dict[str, Any] = {
+        "curve": curve.name,
+        "draft_tokens": tokens,
+        "golden_acceptance_length": golden,
+    }
+    benchmark_env = (recipe.get("benchmark") or {}).get("env") or {}
+    tokenizer_path = (role.get("args") or {}).get("tokenizer-path")
+    if tokenizer_path and not benchmark_env.get("TOKENIZER"):
+        result["tokenizer"] = str(tokenizer_path)
+    return result
 
 
 def skipped(reason: str, environment: Mapping[str, str]) -> dict[str, Any]:
@@ -101,7 +115,7 @@ def skipped(reason: str, environment: Mapping[str, str]) -> dict[str, Any]:
         "eval_suite": environment.get("EVAL_SUITE"),
         "status": "skipped",
         "error": reason,
-        "report_only": True,
+        "report_only": False,
     }
 
 
@@ -117,12 +131,14 @@ def overrides(gate: Mapping[str, Any], environment: Mapping[str, str]) -> list[s
         "AL_GATE_DRAFT_TOKENS": str(gate["draft_tokens"]),
         "AL_GATE_DATASET": environment["AL_GATE_DATASET"],
         "AL_GATE_OUTPUT_DIR": OUTPUT_DIR,
+        "AL_GATE_TIMEOUT_S": environment.get("AL_GATE_TIMEOUT_S") or DEFAULT_TIMEOUT_S,
         "THINKING_MODE": environment["THINKING_MODE"],
         **{
             name: environment[name]
             for name in ("EVAL_FRAMEWORK", "EVAL_SUITE")
             if environment.get(name)
         },
+        **({"TOKENIZER": gate["tokenizer"]} if gate.get("tokenizer") else {}),
     }
     arguments = [
         "--set", 'benchmark.type="custom"',
@@ -142,7 +158,7 @@ def summarize(results: list[Mapping[str, Any]]) -> str:
     if not results:
         return ""
     lines = [
-        "## Speculative acceptance gate (report-only)",
+        "## Speculative acceptance gate",
         "",
         (
             "Measured with real verification on the eval's server; "

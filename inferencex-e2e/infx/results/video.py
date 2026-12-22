@@ -163,7 +163,7 @@ def run(
             prefill_gpus=0, decode_gpus=0, aggregate_gpus=0, service_gpus={service: gpu_count},
             expected_producer_sha=expected_producer_sha, logs_root=logs_root,
             server_gpu_uuids=server_gpu_uuids, validation_result=sidecar,
-            require_power=True,
+            require_power=True, hardware=identity.get("cluster"),
         )  # fmt: skip
         patched = read_object(agg)
         patched.update(audit_summary(read_object(sidecar), sidecar.name))

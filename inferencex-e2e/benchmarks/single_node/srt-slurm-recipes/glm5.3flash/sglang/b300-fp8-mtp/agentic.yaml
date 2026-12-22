@@ -30,6 +30,10 @@ base:
         tool-call-parser: auto
         watchdog-timeout: 1800
         enable-metrics: true
+        # The pinned image defaults this model to extra_buffer_lazy at checkpoint level 2;
+        # these keep an eager state checkpoint at every prefill chunk.
+        mamba-radix-cache-strategy: extra_buffer
+        hybrid-cache-checkpoints-level: 3
       env:
         PYTHONNOUSERSITE: '1'
         # Both default off in the pinned image; explicit so the shipped draft head keeps its stored precision.
@@ -79,6 +83,10 @@ override_dram:
         hicache-host-memory-fraction: 0.76
         # SGLang resets admission to 48 under EAGLE when unset; 96 is the measured-safe cap.
         max-running-requests: 96
+        # Unset resolves to 0.25 for this model in the pinned image.
+        mamba-full-memory-ratio: 0.9
   benchmark:
     env:
       KV_OFFLOADING: dram
+      # Logged host pools per rank: 254.14 GB KV + 79.51 GB Mamba + 16.38 GB DSA indexer; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2800GB'

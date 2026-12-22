@@ -69,10 +69,13 @@ H3 contract under the `release-v1` and `release-v2` selectors:
 
 ## Reference PSNR
 
-[Video Quality](../.github/workflows/video-quality.yml) scores every measured clip
-of a finished Run Sweep against the Diffusers references, which are generated
-offline, apart from serving latency, with the [pinned environment and generation
-command](reference/README.md). The job runs main's code on a GitHub-hosted runner
+[Video Quality](../.github/workflows/video-quality.yml) compares measured clips from
+Run Sweep in this repository and [trusted external PR sweeps](SUBMITTING.md#reference-quality-psnr)
+with Diffusers references.
+
+References are generated offline, outside the latency measurement, with the
+[pinned environment and generation command](reference/README.md).
+The job runs main's code on a GitHub-hosted runner
 and reads the sweep's `h3-results-*` artifacts only as data.
 
 Each [descriptor](reference/README.md#descriptors) covers one workload, a spec and
