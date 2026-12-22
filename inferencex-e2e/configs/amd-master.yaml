@@ -1533,7 +1533,7 @@ dsv41flash-fp4-mi355x-sglang-agentic-dspark:
       - { gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: mtp, conc-list: [128, 256], srt-recipe: agentic.yaml }
 
 dsv41flash-fp4-mi355x-sglang-agentic-dspark-dep8:
-  image: lmsysorg/sglang-rocm:v1.0.1-rocm724-mi35x@sha256:860f5f8cbf2183578a74240151cc6236b10ea6044e7813ae16943c4afdc0be80
+  image: lmsysorg/sglang-rocm:v1.0.1-rocm10-mi35x@sha256:4e9eb683dd1ae06943b672474f01cdd34941a6b4ead0c9829ee38104d15775dd
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:mi355x-amds
