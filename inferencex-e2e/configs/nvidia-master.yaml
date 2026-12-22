@@ -8957,7 +8957,7 @@ glm5.3flash-fp4-gb200-sglang-agentic-mtp:
       - { gpus-per-worker: 4, tp: 4, ep: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [24, 32, 40, 48], srt-recipe: agentic.yaml }
 
 h3-bf16-a100-sglang-video:
-  image: lmsysorg/sglang:v0.5.23@sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5
+  image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:a100-cw
@@ -9005,7 +9005,7 @@ h3-bf16-a100-vllm-omni-video:
             conc-list: [1]
 
 h3-bf16-h100-sglang-video:
-  image: lmsysorg/sglang:v0.5.23@sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5
+  image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:h100-dsxe
@@ -9053,7 +9053,7 @@ h3-bf16-h100-vllm-omni-video:
             conc-list: [1]
 
 h3-bf16-h200-sglang-video:
-  image: lmsysorg/sglang:v1.0.0@sha256:e48aa4d5616bcd0c6e817a91625b0664148b389be8d542fc987021ac8a0a2475
+  image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:h200-dgxc
@@ -9107,7 +9107,7 @@ h3-bf16-h200-vllm-omni-video:
             conc-list: [1]
 
 h3-bf16-b200-sglang-video:
-  image: lmsysorg/sglang:v0.5.23@sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5
+  image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:b200-nscale
@@ -9317,7 +9317,7 @@ wan22-bf16-h100-vllm-omni-video:
             conc-list: [1]
 
 wan22-bf16-h200-sglang-video:
-  image: lmsysorg/sglang:v1.0.0@sha256:e48aa4d5616bcd0c6e817a91625b0664148b389be8d542fc987021ac8a0a2475
+  image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:h200-dgxc
@@ -9341,7 +9341,7 @@ wan22-bf16-h200-sglang-video:
             conc-list: [1]
 
 wan22-bf16-h100-sglang-video:
-  image: lmsysorg/sglang:v0.5.23@sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5
+  image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:h100-dsxe
@@ -9356,6 +9356,60 @@ wan22-bf16-h100-sglang-video:
         search-space:
           - gpus: 4
             srt-recipe: video/agg-ulysses4.yaml
+            conc-list: [1]
+          - gpus: 8
+            srt-recipe: video/agg-cfg2-ulysses4.yaml
+            conc-list: [1]
+
+wan22-bf16-b200-sglang-video:
+  image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
+  model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
+  model-prefix: wan22
+  runner: cluster:b200-nscale
+  precision: bf16
+  framework: sglang
+  multinode: false
+  srt-recipe-dir: wan22/sglang/b200-bf16
+  scenarios:
+    video-generation:
+      - spec: wan22-v2.yaml
+        set: release-v1
+        search-space:
+          - gpus: 1
+            srt-recipe: video/agg-tp1.yaml
+            conc-list: [1]
+          - gpus: 2
+            srt-recipe: video/agg-cfg2.yaml
+            conc-list: [1]
+          - gpus: 4
+            srt-recipe: video/agg-cfg2-ulysses2.yaml
+            conc-list: [1]
+          - gpus: 8
+            srt-recipe: video/agg-cfg2-ulysses4.yaml
+            conc-list: [1]
+
+wan22-bf16-b300-sglang-video:
+  image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
+  model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
+  model-prefix: wan22
+  runner: cluster:b300-dsxe
+  precision: bf16
+  framework: sglang
+  multinode: false
+  srt-recipe-dir: wan22/sglang/b300-bf16
+  scenarios:
+    video-generation:
+      - spec: wan22-v2.yaml
+        set: release-v1
+        search-space:
+          - gpus: 1
+            srt-recipe: video/agg-tp1.yaml
+            conc-list: [1]
+          - gpus: 2
+            srt-recipe: video/agg-cfg2.yaml
+            conc-list: [1]
+          - gpus: 4
+            srt-recipe: video/agg-cfg2-ulysses2.yaml
             conc-list: [1]
           - gpus: 8
             srt-recipe: video/agg-cfg2-ulysses4.yaml
