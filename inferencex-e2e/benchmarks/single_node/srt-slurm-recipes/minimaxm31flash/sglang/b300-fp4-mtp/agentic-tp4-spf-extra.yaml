@@ -71,6 +71,8 @@ zip_override_tp4_dram_spf_interval32:
     env:
       CONC: ['20', '44', '52', '60']
       KV_OFFLOADING: dram
+      # hicache-size 290 GB per TP rank, four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1160GB'
 
 # At conc 16 the working set fits in HBM; host offload only adds overhead.
 override_tp4_c16_spf_interval32:
