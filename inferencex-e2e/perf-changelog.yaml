@@ -15135,7 +15135,7 @@
     - dsv41flash-fp4-h200-sglang-agentic-dspark
   scenario-type: [agentic-coding]
   description:
-    - "Run ten DeepSeek-V4.1-Flash AgentX points on H200 with SGLang 8e80e534, DeepGEMM b23aba83 and five-token DSpark block verification. Keep KV on GPU throughout."
+    - "Run ten DeepSeek-V4.1-Flash AgentX points on H200 with SGLang c48d6733 (8e80e534 with MXFP4 Humming alignment), DeepGEMM b23aba83 and five-token DSpark block verification. Keep KV on GPU throughout."
     - "Use Humming with MXFP4 experts and dynamic FP8 activations in groups of 128 at TP4 C1/C4/C8/C16 and TP8 C1/C2, both with EP1. Place Engram on the host at TP4 and use GPU peer reads at TP8."
     - "Use MegaMoE with attention DP4 and EP4 at C32/C64 and attention DP8 and EP8 at C128/C200, with host Engram and session-aware routing."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5434
