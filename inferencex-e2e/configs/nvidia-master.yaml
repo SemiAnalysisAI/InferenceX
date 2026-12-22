@@ -11035,3 +11035,114 @@ musespark-fp4-vr200-dynamo-trt-agentic-dflash2-disagg:
           pp: 1
           ep: 16
           dp-attn: true
+
+minimaxm31flash-fp4-vr-nvl72-dynamo-trt-agentic-disagg-dep-mooncake-dspark:
+  image: &m31_perf4_vr_ssd nvcr.io/nvidia/tensorrt-llm/release:feat-m31-flash-perf4-vr-ssd-1.4.0rc5.dev202612221130@sha256:21d6f2be1b723150a6d4f0cf917d56e7771f0a0043946624ea01fc03439458f3
+  model: MiniMaxAI/MiniMax-M3.1-Flash
+  model-prefix: minimaxm31flash
+  runner: cluster:vr200-nv
+  precision: fp4
+  framework: dynamo-trt
+  router: { name: dynamo-router, version: "1.7.0.dev20261028" }
+  kv-p2p-transfer: nixl
+  multinode: true
+  disagg: true
+  srt-recipe-dir: minimaxm31flash/trtllm/vr-nvl72-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: 0.3.14rc3 }
+        conc-list: [760]
+        srt-recipe: disagg-dynamo-dep-mooncake-variants.yaml:override_disagg_3p1d_dp2_dp8_mtp7_c760
+        prefill: { num-worker: 3, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: mtp
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: 0.3.14rc3 }
+        conc-list: [520]
+        srt-recipe: disagg-dynamo-dep-mooncake-variants.yaml:override_disagg_2p1d_dp2_dp8_mtp7_c520
+        prefill: { num-worker: 2, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: mtp
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: 0.3.14rc3 }
+        conc-list: [800]
+        srt-recipe: disagg-dynamo-dep-mooncake-variants.yaml:override_disagg_4p1d_dp2_dp32_mtp7_c800
+        prefill: { num-worker: 4, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 32, tp: 32, ep: 32, dp-attn: true }
+      - spec-decoding: mtp
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: 0.3.14rc3 }
+        conc-list: [1400]
+        srt-recipe: disagg-dynamo-dep-mooncake-variants.yaml:override_disagg_6p1d_dp2_dp32_mtp7_c1400
+        prefill: { num-worker: 6, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 32, tp: 32, ep: 32, dp-attn: true }
+
+minimaxm31flash-fp4-vr-nvl72-dynamo-trt-agentic-disagg-tep-mooncake-dspark:
+  image: *m31_perf4_vr_ssd
+  model: MiniMaxAI/MiniMax-M3.1-Flash
+  model-prefix: minimaxm31flash
+  runner: cluster:vr200-nv
+  precision: fp4
+  framework: dynamo-trt
+  router: { name: dynamo-router, version: "1.7.0.dev20261028" }
+  kv-p2p-transfer: nixl
+  multinode: true
+  disagg: true
+  srt-recipe-dir: minimaxm31flash/trtllm/vr-nvl72-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: 0.3.14rc3 }
+        conc-list: [28]
+        srt-recipe: disagg-dynamo-tep-mooncake-variants.yaml:override_disagg_1p2d_tep2_tp8_mtp7_c28
+        prefill: { num-worker: 1, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: false }
+        decode: { num-worker: 2, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false }
+      - spec-decoding: mtp
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: 0.3.14rc3 }
+        conc-list: [60]
+        srt-recipe: disagg-dynamo-tep-mooncake-variants.yaml:override_disagg_1p4d_tep2_tp4_mtp7_c60
+        prefill: { num-worker: 1, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: false }
+        decode: { num-worker: 4, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
+
+minimaxm31flash-fp4-vr-nvl72-dynamo-trt-agentic-disagg-ssd-mooncake-dspark:
+  image: *m31_perf4_vr_ssd
+  model: MiniMaxAI/MiniMax-M3.1-Flash
+  model-prefix: minimaxm31flash
+  runner: cluster:vr200-nv
+  precision: fp4
+  framework: dynamo-trt
+  router: { name: dynamo-router, version: "1.7.0.dev20261028" }
+  kv-p2p-transfer: nixl
+  multinode: true
+  disagg: true
+  srt-recipe-dir: minimaxm31flash/trtllm/vr-nvl72-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        power: true
+        cpu-power: true
+        kv-offloading: [dram, nvme]
+        kv-offload-backend: { name: mooncake, version: 0.3.14rc3 }
+        conc-list: [1300]
+        srt-recipe: disagg-dynamo-ssd-mooncake-variants.yaml:override_disagg_3p1d_dp2_dp8_mtp7_c1300
+        prefill: { num-worker: 3, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }

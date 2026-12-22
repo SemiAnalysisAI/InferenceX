@@ -1,0 +1,540 @@
+schema: 2
+base:
+  environment:
+    CUDA_CACHE_PATH: /tmp/srt-node-disk/minimax-cuda
+    UV_CACHE_DIR: /tmp/srt-node-disk/minimax-uv
+    DYN_TOKEN_IDS_AS_BYTES: '1'
+    DYN_REQUEST_PLANE_CODEC: msgpack
+    DYN_LIFECYCLE_TRACE_ENABLED: '0'
+    OTEL_EXPORT_ENABLED: '0'
+    PIP_CONFIG_FILE: /dev/null
+    PIP_INDEX_URL: https://pypi.org/simple
+    PIP_EXTRA_INDEX_URL: https://pypi.nvidia.com
+    SRT_NODE_DISK_DIR: /tmp
+    SRT_NODE_DISK_MIN_FREE_GB: '200'
+    SRT_NODE_DISK_LINK_ROOT: /tmp
+  identity:
+    frameworks:
+      dynamo: 1.7.0.dev20261028
+  dynamo:
+    install: true
+    source:
+      wheel: 1.7.0.dev20261028
+    request_plane: tcp
+  observability:
+    enabled: false
+    enable_otel: false
+    nsys:
+      enabled: false
+    tachometer:
+      enabled: false
+      default_exporters: false
+      dcgm_exporter: null
+      node_exporter: null
+      process_exporter: null
+  resources:
+    gpu_type: vr200
+    gpus_per_node: 4
+  engine:
+    type: trtllm
+    served_model_name: MiniMaxAI/MiniMax-M3.1-Flash
+    numa_cpu_bind: true
+    numa_memory_bind: local
+    publish_metrics: true
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    args:
+      router-mode: kv
+    env:
+      ETCD_LEASE_TTL: '120'
+      DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: '3600'
+      DYN_TOKENIZER: fastokens
+      DYN_TOKENIZER_CACHE_BYTES: '8589934592'
+      DYN_REQUEST_PLANE: tcp
+      DYN_TCP_REQUEST_TIMEOUT: '120'
+      DYN_FRONTEND_ENABLE_KV_EVENTS: '0'
+      HF_HUB_OFFLINE: '1'
+      TRANSFORMERS_OFFLINE: '1'
+      PYTHONNOUSERSITE: '1'
+    placement:
+      node: dedicated
+  health_check:
+    max_attempts: 900
+    interval_seconds: 10
+  benchmark:
+    stream_output: true
+    env:
+      AIPERF_DYNAMO_SESSION_TIMEOUT_SECONDS: '3600'
+      AIPERF_EXPERIMENTAL_FAST: '0'
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: trtllm_kv_cache_utilization
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+      TOKENIZER: /model
+      WEKA_LOADER_OVERRIDE: semianalysis_cc_traces_weka_062126
+    placement:
+      node: dedicated
+  srun_options:
+    mem: '0'
+  slurm:
+    time_limit: 02:29:00
+  extra_mount:
+  - /tmp/srt-node-disk-${SLURM_JOB_ID}:/tmp/srt-node-disk
+  host_setup:
+    commands:
+    - python3 "$SRTCTL_SOURCE_DIR/configs/minimaxm31-node-disk.py" prepare
+    teardown:
+    - python3 "$SRTCTL_SOURCE_DIR/configs/minimaxm31-node-disk.py" cleanup
+    nodes: all
+    timeout_seconds: 600
+  roles:
+    prefill:
+      gpus: 2
+      gpu_indices:
+      - 0
+      - 2
+      env:
+        MATCH_ROLE: prefill
+        TRTLLM_M31_DISABLE_BUNDLED_PINS: '1'
+        TRTLLM_M31_DISABLE_SOFTPIN: '1'
+        TRTLLM_HANG_DETECTION_TIMEOUT: '1800'
+        TLLM_LOG_LEVEL: INFO
+        TLLM_PROFILE_LOG_RANKS: all
+        TLLM_ENABLE_CACHE_TRANSFER_PERF_INFO: '1'
+        TRTLLM_NIXL_ENABLE_TELEMETRY: '1'
+        HF_HUB_OFFLINE: '1'
+        TRANSFORMERS_OFFLINE: '1'
+        TQDM_DISABLE: '1'
+        HF_HUB_DISABLE_PROGRESS_BARS: '1'
+        ENROOT_ALLOW_DEV: 'yes'
+        PYTHONNOUSERSITE: '1'
+        MIMALLOC_PURGE_DELAY: '0'
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        TRTLLM_SERVER_DISABLE_GC: '1'
+        TRTLLM_WORKER_DISABLE_GC: '1'
+        NCCL_GRAPH_MIXING_SUPPORT: '0'
+        TRTLLM_KV_TRANSFER_NUM_THREADS: '4'
+        UCX_NET_DEVICES: eth0
+        UCX_CUDA_IPC_ENABLE_MNNVL: y
+        UCX_MEMTYPE_CACHE: n
+        UCX_RNDV_PIPELINE_ERROR_HANDLING: y
+        MC_GID_INDEX: '0'
+        TLLM_PREFIX_TOKEN_CACHE: '1'
+        TLLM_PREFIX_TOKEN_CACHE_MAX_CHARS: '1073741824'
+        TLLM_ROUTER_SPILL_LOG: '1'
+        TLLM_DISABLE_ALLREDUCE_AUTOTUNE: '1'
+        TRTLLM_SERVE_ENABLE_MSGSPEC: '1'
+        TRTLLM_NIXL_BOUNCE_ENABLE: '1'
+        TRTLLM_NIXL_BOUNCE_ARENA_SIZE_BYTES: 1GiB
+        TRTLLM_NIXL_BOUNCE_MAX_CHUNK_SIZE_BYTES: 32MiB
+        TRTLLM_NIXL_BOUNCE_MAX_INFLIGHT_CHUNKS_PER_REQUEST: '8'
+        TRTLLM_NIXL_BOUNCE_COPY_STREAM_COUNT: '2'
+        TRTLLM_NIXL_BOUNCE_SCATTER_WORKER_COUNT: '4'
+        TRTLLM_NIXL_BOUNCE_MIN_DESCRIPTOR_COUNT: '1024'
+        TRTLLM_NIXL_BOUNCE_MAX_AVERAGE_DESCRIPTOR_SIZE_BYTES: 16KiB
+        TRTLLM_NIXL_BOUNCE_ENABLE_EAGER_GATHER: '1'
+        TRTLLM_NIXL_BOUNCE_USE_NIXL_NOTIFICATIONS: '0'
+        TRTLLM_NIXL_BOUNCE_USE_ZERO_COPY_ARGUMENTS: '1'
+        OMPI_MCA_pml: ob1
+        FLASHINFER_NO_DOWNLOAD: '1'
+        TLLM_CTX_APPEND_RESERVE_SJF_REPROBE: '1000000000'
+        TLLM_CTX_APPEND_RESERVE: '8064'
+        TLLM_PREFIX_TOKEN_CACHE_ENTRIES: '2048'
+        NCCL_MAX_CTAS: '64'
+        NCCL_MIN_CTAS: '64'
+        MM_SPARSE_ATTN_AOT_CACHE: /tmp/srt-node-disk/m31-jitc/mm_sparse_attn
+        TLLM_ADP_ROUTER_MATCH_RATE_THRESHOLD: '0.10'
+        PYTHONPYCACHEPREFIX: /tmp/srt-node-disk/pycache
+        TRITON_CACHE_DIR: /tmp/srt-node-disk/m31-jitc/triton
+        FLASHINFER_WORKSPACE_BASE: /tmp/srt-node-disk/m31-jitc/fi
+        TORCH_EXTENSIONS_DIR: /tmp/srt-node-disk/m31-jitc/torch_ext
+        TLLM_KV_TIER_STATS_LOG_S: '30'
+        TLLM_CTX_APPEND_RESERVE_ADAPTIVE: '1'
+        TLLM_CTX_APPEND_RESERVE_SJF: '1'
+        TORCHINDUCTOR_CACHE_DIR: /tmp/srt-node-disk/m31-jitc/inductor
+        XDG_CACHE_HOME: /tmp/srt-node-disk/m31-jitc/xdg
+        CUTE_DSL_CACHE_DIR: /tmp/srt-node-disk/m31-jitc/trtllm/cute_dsl
+        DG_JIT_CACHE_DIR: /tmp/srt-node-disk/m31-jitc/trtllm/deep_gemm
+        TRTLLM_DG_CACHE_DIR: /tmp/srt-node-disk/m31-jitc/trtllm/trtllm_deep_gemm
+        MINFER_FMHA_CACHE_DIR: /tmp/srt-node-disk/m31-jitc/minfer/fmha_sm100
+        TLLM_NUMA_AWARE_WORKER_AFFINITY: '1'
+        HF_MODULES_CACHE: /tmp/srt-node-disk/m31-hf/modules
+        HF_DATASETS_OFFLINE: '1'
+        TLLM_EXECUTOR_BATCH_RESP_IN_AWAIT: '1'
+        TLLM_EXECUTOR_USE_FILE_SOCKET: '1'
+        MOONCAKE_STORE_BACKEND: cpp
+        MC_USE_TENT: '0'
+        MC_USE_TEV1: '0'
+        WITH_NVIDIA_PEERMEM: '0'
+        TRTLLM_M31_DISABLE_CTXFILL: '1'
+        DYN_ROUTER_MODE: kv
+        DYN_ROUTER_SESSION_AFFINITY_TTL_SECS: '14400'
+        DYN_ENGINE_CONV_AFFINITY: '1'
+        DYN_REASONING_PARSER: minimax_m3
+        DYN_TOOL_CALL_PARSER: minimax_m3
+        DYN_CUSTOM_JINJA_TEMPLATE: /model/chat_template.jinja
+        UCX_PROTO_INFO: y
+        TLLM_CTX_SRPT_STORE_AWARE: '1'
+        TLLM_CTX_SRPT_AGE_FROM_ARRIVAL: '1'
+        TLLM_CTX_SRPT_MAX_WAIT_S: '120'
+        TLLM_CTX_SRPT_MAX_WAIT_PASSES: '600'
+        TLLM_CTX_SRPT_AGED_SLOTS: '1'
+        MC_ENABLE_PARALLEL_REG_MR: '0'
+        MC_MS_AUTO_DISC: '0'
+        TRTLLM_M31_STORE_EGM: '1'
+        SLURM_GPUS_ON_NODE: '2'
+      args:
+        allreduce_strategy: AUTO
+        num_postprocess_workers: 4
+        cuda_graph_config: null
+        kv_cache_config:
+          enable_block_reuse: true
+          enable_disagg_completion_reservation: true
+          host_cache_size: 0
+          dtype: nvfp4
+          tokens_per_block: 128
+          use_kv_cache_manager_v2: true
+          disk_cache_size: 0
+          free_gpu_memory_fraction: 0.95
+          block_reuse_config:
+            policy: per_conversation
+          iteration_stats_interval: 20
+        enable_chunked_prefill: true
+        return_perf_metrics: true
+        moe_config:
+          backend: TRTLLM
+          use_low_precision_moe_combine: false
+        scheduler_config:
+          capacity_scheduler_policy: GUARANTEED_NO_EVICT
+          context_scheduling_policy: shortest_uncached_first
+        cache_transceiver_config:
+          backend: NIXL
+          transceiver_runtime: PYTHON
+          kv_transfer_timeout_ms: 600000
+          kv_cache_bounce_size_mb: 1024
+          agent_bounce_buffer_enable: true
+        sparse_attention_config:
+          algorithm: minimax_m3
+          implementation: msa
+          indexer_kv_dtype: fp8
+          sparse_disable_index_value: true
+          fuse_qkv_index_projection: true
+        speculative_config:
+          speculative_model: /model/dspark
+          decoding_type: DSpark
+          max_draft_len: 7
+          block_size: 7
+          use_rejection_sampling: true
+          rejection_sample_method: block
+          advanced_sampling_mode: no_topk
+          attention_backend: TRTLLM
+        stream_interval: 20
+        reasoning_parser: minimax_m3
+        pipeline_parallel_size: 1
+        trust_remote_code: true
+        max_seq_len: 1048576
+        print_iter_log: true
+        enable_autotuner: true
+        modeling_v2: require
+        enable_tokenization_cache: true
+        enable_iter_perf_stats: true
+        prefill_cuda_graph_backend: breakable
+        generation_config: auto
+        postprocess_tokenizer_dir: /model
+        tensor_parallel_size: 2
+        moe_expert_parallel_size: 2
+        iter_perf_stats_interval: 20
+        kv_connector_config:
+          connector: mooncake-store
+          context_only: true
+        store_host_donor:
+          numa_nodes:
+          - 0
+          - 1
+          startup_size_per_node: 0
+          late_size_per_node: auto
+          late_delay_seconds: 0.0
+          late_auto:
+            host_budget_per_gpu: 339.2GiB
+            store_per_gpu: 240GiB
+            process_peak_per_gpu: 40GiB
+            head_process_peak_per_gpu: 68.1GiB
+            margin_per_gpu: 2560MiB
+        max_batch_size: 32
+        max_num_tokens: 16384
+        gpus_per_node: 4
+        disable_overlap_scheduler: false
+        prefill_capture_num_tokens:
+        - 1
+        - 2
+        - 4
+        - 8
+        - 16
+        - 32
+        - 64
+        - 128
+        - 256
+        - 512
+        - 768
+        - 1024
+        - 1280
+        - 1536
+        - 1792
+        - 2048
+        - 2304
+        - 2560
+        - 2816
+        - 3072
+        - 3328
+        - 3584
+        - 3840
+        - 4096
+      mooncake_store_config:
+        role: both
+        global_segment_size: 257698037760
+        async_load: true
+        stage_through_host: true
+      nodes: 1
+      workers: 1
+    decode:
+      env:
+        MATCH_ROLE: decode
+        TRTLLM_M31_DISABLE_BUNDLED_PINS: '1'
+        TRTLLM_M31_DISABLE_FORCEVEC_CUDA: '1'
+        TRTLLM_M31_DISABLE_GEN_COMPLETION_RESV: '1'
+        TRTLLM_M31_DISAGG_INIT_RELEASE: '1'
+        TRTLLM_HANG_DETECTION_TIMEOUT: '1800'
+        TLLM_LOG_LEVEL: INFO
+        TLLM_PROFILE_LOG_RANKS: all
+        TLLM_ENABLE_CACHE_TRANSFER_PERF_INFO: '1'
+        TRTLLM_NIXL_ENABLE_TELEMETRY: '1'
+        HF_HUB_OFFLINE: '1'
+        TRANSFORMERS_OFFLINE: '1'
+        TQDM_DISABLE: '1'
+        HF_HUB_DISABLE_PROGRESS_BARS: '1'
+        ENROOT_ALLOW_DEV: 'yes'
+        PYTHONNOUSERSITE: '1'
+        MIMALLOC_PURGE_DELAY: '0'
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        TRTLLM_SERVER_DISABLE_GC: '1'
+        TRTLLM_WORKER_DISABLE_GC: '1'
+        NCCL_GRAPH_MIXING_SUPPORT: '0'
+        TRTLLM_KV_TRANSFER_NUM_THREADS: '4'
+        UCX_NET_DEVICES: eth0
+        UCX_CUDA_IPC_ENABLE_MNNVL: y
+        UCX_MEMTYPE_CACHE: n
+        UCX_RNDV_PIPELINE_ERROR_HANDLING: y
+        MC_GID_INDEX: '0'
+        TLLM_PREFIX_TOKEN_CACHE: '1'
+        TLLM_PREFIX_TOKEN_CACHE_MAX_CHARS: '268435456'
+        TLLM_ROUTER_SPILL_LOG: '1'
+        TLLM_DISABLE_ALLREDUCE_AUTOTUNE: '1'
+        TRTLLM_SERVE_ENABLE_MSGSPEC: '1'
+        TRTLLM_NIXL_BOUNCE_ENABLE: '1'
+        TRTLLM_NIXL_BOUNCE_ARENA_SIZE_BYTES: 1GiB
+        TRTLLM_NIXL_BOUNCE_MAX_CHUNK_SIZE_BYTES: 32MiB
+        TRTLLM_NIXL_BOUNCE_MAX_INFLIGHT_CHUNKS_PER_REQUEST: '8'
+        TRTLLM_NIXL_BOUNCE_COPY_STREAM_COUNT: '8'
+        TRTLLM_NIXL_BOUNCE_SCATTER_WORKER_COUNT: '4'
+        TRTLLM_NIXL_BOUNCE_MIN_DESCRIPTOR_COUNT: '1024'
+        TRTLLM_NIXL_BOUNCE_MAX_AVERAGE_DESCRIPTOR_SIZE_BYTES: 16KiB
+        TRTLLM_NIXL_BOUNCE_ENABLE_EAGER_GATHER: '1'
+        TRTLLM_NIXL_BOUNCE_USE_NIXL_NOTIFICATIONS: '0'
+        TRTLLM_NIXL_BOUNCE_USE_ZERO_COPY_ARGUMENTS: '1'
+        FLASHINFER_NO_DOWNLOAD: '1'
+        TLLM_KV_TIER_STATS_LOG_S: '30'
+        TRTLLM_MSA_DISABLE_DENSE_FA4: '1'
+        MM_SPARSE_ATTN_AOT_CACHE: /tmp/srt-node-disk/m31-jitc/mm_sparse_attn
+        TRTLLM_ENABLE_TRTLLMGEN_MOE_ROUTING_RENORM_PDL: '0'
+        TRTLLM_ENABLE_PDL: '1'
+        XDG_CACHE_HOME: /tmp/srt-node-disk/jit-cache/xdg
+        CUTE_DSL_CACHE_DIR: /tmp/srt-node-disk/jit-cache/xdg/tensorrt_llm/cute_dsl
+        DG_JIT_CACHE_DIR: /tmp/srt-node-disk/jit-cache/xdg/tensorrt_llm/deep_gemm
+        TRTLLM_DG_CACHE_DIR: /tmp/srt-node-disk/jit-cache/xdg/tensorrt_llm/trtllm_deep_gemm
+        MINFER_FMHA_CACHE_DIR: /tmp/srt-node-disk/m31-jitc/minfer/fmha_sm100
+        PYTHONPYCACHEPREFIX: /tmp/srt-node-disk/pycache
+        TRITON_CACHE_DIR: /tmp/srt-node-disk/m31-jitc/triton
+        FLASHINFER_WORKSPACE_BASE: /tmp/srt-node-disk/m31-jitc/fi
+        TORCH_EXTENSIONS_DIR: /tmp/srt-node-disk/m31-jitc/torch_ext
+        TLLM_CTX_APPEND_RESERVE: '2048'
+        TLLM_CTX_APPEND_RESERVE_ADAPTIVE: '1'
+        TLLM_CTX_APPEND_RESERVE_SJF: '0'
+        TORCHINDUCTOR_CACHE_DIR: /tmp/srt-node-disk/m31-jitc/inductor
+        TLLM_NUMA_AWARE_WORKER_AFFINITY: '1'
+        HF_MODULES_CACHE: /tmp/srt-node-disk/m31-hf/modules
+        HF_DATASETS_OFFLINE: '1'
+        TLLM_EXECUTOR_BATCH_RESP_IN_AWAIT: '1'
+        TLLM_EXECUTOR_USE_FILE_SOCKET: '1'
+        MOONCAKE_STORE_BACKEND: cpp
+        MC_USE_TENT: '0'
+        MC_USE_TEV1: '0'
+        WITH_NVIDIA_PEERMEM: '0'
+        DYN_ROUTER_MODE: least-loaded
+        DYN_ENGINE_CONV_AFFINITY: '1'
+        DYN_REASONING_PARSER: minimax_m3
+        DYN_TOOL_CALL_PARSER: minimax_m3
+        DYN_CUSTOM_JINJA_TEMPLATE: /model/chat_template.jinja
+        UCX_PROTO_INFO: y
+        TRTLLM_M31_DISABLE_HS_PIN: '1'
+        MC_ENABLE_PARALLEL_REG_MR: '0'
+        MC_MS_AUTO_DISC: '0'
+        TRTLLM_M31_STORE_EGM: '1'
+      args:
+        enable_iter_perf_stats: true
+        enable_lm_head_tp_in_adp: false
+        num_postprocess_workers: 4
+        cuda_graph_config:
+          enable_padding: true
+          batch_sizes:
+          - 1
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.9
+          enable_block_reuse: false
+          avg_seq_len: 220000
+          dtype: nvfp4
+          tokens_per_block: 128
+          use_kv_cache_manager_v2: true
+          host_cache_size: 0
+          disk_cache_size: 0
+          block_reuse_config:
+            policy: per_conversation
+          iteration_stats_interval: 20
+        return_perf_metrics: true
+        moe_config:
+          backend: TRTLLM
+          use_low_precision_moe_combine: false
+        scheduler_config:
+          capacity_scheduler_policy: MAX_UTILIZATION
+        cache_transceiver_config:
+          backend: NIXL
+          transceiver_runtime: PYTHON
+          kv_transfer_timeout_ms: 600000
+          kv_cache_bounce_size_mb: 1024
+          agent_bounce_buffer_enable: true
+        sparse_attention_config:
+          algorithm: minimax_m3
+          implementation: msa
+          indexer_kv_dtype: fp8
+          sparse_disable_index_value: true
+          fuse_qkv_index_projection: true
+        speculative_config:
+          advanced_sampling_mode: no_topk
+          attention_backend: TRTLLM
+          block_size: 7
+          decoding_type: DSpark
+          max_draft_len: 7
+          speculative_model: /model/dspark
+          use_rejection_sampling: true
+          rejection_sample_method: block
+        stream_interval: 20
+        reasoning_parser: minimax_m3
+        pipeline_parallel_size: 1
+        trust_remote_code: true
+        max_seq_len: 1048576
+        print_iter_log: true
+        enable_autotuner: true
+        modeling_v2: require
+        generation_config: auto
+        postprocess_tokenizer_dir: /model
+        allreduce_strategy: AUTO
+        moe_expert_parallel_size: 1
+        iter_perf_stats_interval: 20
+        store_host_donor:
+          numa_nodes:
+          - 0
+          - 1
+          late_mode: auto
+          late_delay_seconds: 0.0
+          startup_size_per_node: 960GiB
+          late_size_per_node: 160GiB
+        max_num_tokens: 120
+        gpus_per_node: 4
+        enable_chunked_prefill: false
+        max_batch_size: 1
+      nodes: 4
+  telemetry:
+    collect_interval_ms: 1000
+    startup_timeout_seconds: 180.0
+    storage_subdir: power
+  reuse_container: false
+  services:
+  - name: mooncake-master
+    type: mooncake-master
+    placement:
+      node: head
+    critical: true
+    args:
+    - --default_kv_lease_ttl=60000
+    - --eviction_ratio=0.01
+    - --allocation_strategy=random
+    - --enable_metric_reporting=true
+    - --eviction_high_watermark_ratio=0.96
+    - --tenant_eviction_high_watermark_ratio=0.96
+    env:
+      GLOG_logtostderr: '1'
+      GLOG_v: '0'
+      MOONCAKE_STORE_BACKEND: cpp
+    options:
+      store_config:
+        metadata_server: P2PHANDSHAKE
+        protocol: nvlink
+        global_segment_size: 0
+        local_buffer_size: 1GiB
+        transfer_batch_size: 512
+        stage_through_host: true
+        staging_buffer_bytes: 2GiB
+        role: both
+        model_key: minimax-m3-1-flash-vv2-nvfp4kv-fp8indexk-tp8mc-v1
+        device_name: ''
+  - name: otel-collector
+    type: otel-collector
+    enabled: false
+override_disagg_1p2d_tep2_tp8_mtp7_c28:
+  name: dynamo-disagg-1p2d-tep2-tp8-mtp7-c28
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 5072GiB
+  roles:
+    prefill:
+      mooncake_store_config:
+        async_load_workers: 4
+    decode:
+      env:
+        OMPI_MCA_pml: ucx
+        TRTLLM_M31_DISABLE_TP8_CAUSAL_DRAFT: '1'
+        OMPI_MCA_coll: ^ucc,hcoll
+        MPI_UCX_TLS: rc,ud,sm,self
+        MPI_UCX_NET_DEVICES: mlx5_0:1,mlx5_6:1
+        MPI_UCX_RNDV_THRESH: inf
+      args:
+        tensor_parallel_size: 8
+      workers: 2
+      gpus: 8
+override_disagg_1p4d_tep2_tp4_mtp7_c60:
+  name: dynamo-disagg-1p4d-tep2-tp4-mtp7-c60
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 5072GiB
+  roles:
+    prefill:
+      env:
+        TRTLLM_M31_DISABLE_KVPREFETCH_N1: '1'
+        TRTLLM_M31_EGM_LOAD_STREAMS: '1'
+      args:
+        store_host_donor:
+          late_auto:
+            store_per_gpu: 224GiB
+      mooncake_store_config:
+        global_segment_size: 240518168576
+        async_load_workers: 2
+    decode:
+      env:
+        OMPI_MCA_pml: ob1
+        TRTLLM_M31_DISABLE_TAIL_FORCEVEC: '1'
+        TRTLLM_M31_ENABLE_TP4_GUMBEL_DRAFT: '1'
+        TRTLLM_M31_DISABLE_DRAFT_PROB1: '1'
+        OMP_NUM_THREADS: '1'
+      args:
+        tensor_parallel_size: 4
+      workers: 4
+      gpus: 4
