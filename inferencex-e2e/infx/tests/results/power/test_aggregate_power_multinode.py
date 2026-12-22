@@ -1348,7 +1348,12 @@ class TestIdleWindow:
             ({"power_fn": lambda h, i, ts: ts - 800.0 if ts < WINDOW_START else _idle_power(h, i, ts)},
              "idle_not_settled"),
             ({"power_fn": lambda h, i, ts: 0.0 if (h, i) == ("node-d", 0) and ts < WINDOW_START
-              else _idle_power(h, i, ts)}, "idle_gpu_power_not_positive"),
+              else _idle_power(h, i, ts)}, "idle_zero_power_reading"),
+            # The window edges fall between samples, so interpolation across them adds energy.
+            ({"power_fn": lambda h, i, ts: 0.0 if (h, i) == ("node-d", 0)
+              and IDLE_START + 16 <= ts <= IDLE_END else _idle_power(h, i, ts),
+              "window": {"start": IDLE_START + 0.5, "end": IDLE_END + 0.5}},
+             "idle_zero_power_reading"),
             ({"power_fn": lambda h, i, ts: 1e307 if ts < 990 else _idle_power(h, i, ts)},
              "non_finite_power_metric"),
             ({"window": {"start": 945.0, "end": 1005.0}}, "idle_window_overlaps_benchmark"),
@@ -1361,8 +1366,8 @@ class TestIdleWindow:
             ({"window": {"settle_seconds": 0}}, "idle_window_too_short"),
         ],
         ids=["requests-inside", "warmup-bursts", "short-load-bursts", "still-falling", "one-gpu-at-zero",
-             "overflowing-idle-power", "overlaps-warmup", "settle-too-long", "sample-loss",
-             "no-utilization", "one-utilization-reading",
+             "zero-between-edge-samples", "overflowing-idle-power", "overlaps-warmup",
+             "settle-too-long", "sample-loss", "no-utilization", "one-utilization-reading",
              "utilization-on-under-90-percent", "short-settled-span", "no-settle"],
     )
     def test_failed_gate_withholds_idle_numbers_and_leaves_serving_power(self, tmp_path, setup, reason):

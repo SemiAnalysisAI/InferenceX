@@ -177,17 +177,22 @@ def validate_idle_leg(
 
     settled = start + settle
     expected_samples = MIN_SAMPLE_FRACTION * (end - settled) / sample_interval_s
-    for gpu in gpus:
-        times = tuple(sample[0] for sample in gpu.samples)
-        gap = max_sample_gap(times, start, end)
-        if gap is None:
+    # A powered GPU never reads 0 W, so a 0 W row is a sensor that is not reporting: no sample.
+    powered = [[sample for sample in gpu.samples if sample[1] > 0] for gpu in gpus]
+    for gpu, samples in zip(gpus, powered, strict=True):
+        sampled_gap = max_sample_gap(tuple(sample[0] for sample in gpu.samples), start, end)
+        if sampled_gap is None:
             audit.invalidate("idle_window_not_bracketed")
             continue
-        inside = [sample for sample in gpu.samples if settled <= sample[0] <= end]
-        audit.per_gpu_sample_count[gpu.label] = len(inside)
-        audit.per_gpu_max_sample_gap_s[gpu.label] = gap
-        if gap > MAX_SAMPLE_GAP_SECONDS:
+        gap = max_sample_gap(tuple(sample[0] for sample in samples), start, end)
+        if sampled_gap > MAX_SAMPLE_GAP_SECONDS:
             audit.invalidate("idle_sample_gap_exceeded")
+        elif gap is None or gap > MAX_SAMPLE_GAP_SECONDS:
+            audit.invalidate("idle_zero_power_reading")
+        if gap is not None:
+            audit.per_gpu_max_sample_gap_s[gpu.label] = gap
+        inside = [sample for sample in samples if settled <= sample[0] <= end]
+        audit.per_gpu_sample_count[gpu.label] = len(inside)
         if len(inside) < expected_samples:
             audit.invalidate("idle_sample_loss_exceeded")
         utils = [util for _, _, util in inside if util is not None]
@@ -202,16 +207,13 @@ def validate_idle_leg(
         return audit
 
     middle = (settled + end) / 2
-    watts = [[(time, power) for time, power, _ in gpu.samples] for gpu in gpus]
+    watts = [[(time, power) for time, power, _ in samples] for samples in powered]
     halves = [
         sum(_integrate_device(series, start_unix=left, end_unix=right) for series in watts)
         / (right - left)
         for left, right in ((settled, middle), (middle, end))
     ]
     audit.settled_halves_avg_total_gpu_power_w = halves
-    # The halves compare totals, which pass a GPU that reads 0 W for the whole window.
-    if any(_integrate_device(series, start_unix=settled, end_unix=end) <= 0 for series in watts):
-        audit.invalidate("idle_gpu_power_not_positive")
     total_w = sum(halves) / 2
     if abs(halves[0] - halves[1]) > MAX_SETTLED_HALVES_DIFFERENCE * total_w:
         audit.invalidate("idle_not_settled")
