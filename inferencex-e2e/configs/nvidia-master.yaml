@@ -9268,7 +9268,7 @@ h3-bf16-b200-vllm-omni-video:
             conc-list: [1]
 
 h3-bf16-b200-trt-video:
-  image: nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc8.dev202612190008@sha256:9a6e29fbf6b4187215067c012043a42408e100261b02344aecfa7cda2e81b4af
+  image: nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc9.dev202612230007@sha256:62de8fd11ce4c3b29a9b3425b3be4127d9bd373b8049a84017da5f09517100b2
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:b200-nscale
