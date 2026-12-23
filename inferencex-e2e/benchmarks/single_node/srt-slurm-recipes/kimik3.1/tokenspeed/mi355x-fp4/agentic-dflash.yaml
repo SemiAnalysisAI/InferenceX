@@ -126,10 +126,11 @@ override_tp8_c4:
         max-num-seqs: 1
         max-cudagraph-capture-size: 1
         cudagraph-capture-sizes: [1]
-        disable-prefill-graph: true
-        chunked-prefill-size: 8192
-        max-prefill-tokens: 8192
-        gpu-memory-utilization: 0.90
+        prefill-graph-capture-sizes: [256, 512, 1024, 1536, 2048, 3072]
+        prefill-graph-max-tokens: 3072
+        chunked-prefill-size: 16384
+        max-prefill-tokens: 16384
+        gpu-memory-utilization: 0.89
         linear-attn-history-capacity: 12
         speculative-num-steps: 7
         speculative-num-draft-tokens: 8

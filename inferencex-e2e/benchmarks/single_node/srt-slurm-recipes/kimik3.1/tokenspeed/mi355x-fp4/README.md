@@ -80,7 +80,7 @@ uses the `plain` reasoning and tool-call parsers. The worker uses
 | AgentX concurrency | Layout | Active sequences per decoder | Extra KV transfer slots | Drafts per step | Prefill chunk |
 | ---: | --- | ---: | ---: | ---: | ---: |
 | 1 | Single node | 1 | — | 7 | 16,384 |
-| 4 | Single node | 1 | — | 7 | 8,192 |
+| 4 | Single node | 1 | — | 7 | 16,384 |
 | 48 | Single node | 32 | — | 5 | 16,384 |
 | 40 | 1 prefill and 2 decode nodes | 8 | 6 | 5 | 16,384 |
 | 48 | 1 prefill and 2 decode nodes | 10 | 6 | 5 | 16,384 |
@@ -89,7 +89,7 @@ uses the `plain` reasoning and tool-call parsers. The worker uses
 
 Each worker uses eight MI355X GPUs with TP8 and EP1. At concurrency 1 and
 4, the single-node recipe replicates KV across ranks and disables Host L2.
-C1 captures prefill graphs up to 3,072 tokens. C4 uses eager prefill.
+C1 and C4 capture prefill graphs through 3,072 tokens.
 At concurrency 48, the single node uses DCP8, a 128 GB Host L2 per GPU and
 wait-rounds aging. The disaggregated recipe uses a 176 GB Host L2 per
 prefill GPU and transfers KV to two DCP8 workers through Mooncake. The
