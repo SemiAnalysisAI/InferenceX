@@ -15230,3 +15230,11 @@
   description:
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 12% higher than published on 7 of 8 points. No serving parameter changes."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5898
+
+- config-keys:
+    - glm5.3-fp4-mi355x-atom-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3 MXFP4 (AttnFP8) on MI355X via ATOM: rocm/atom-dev:nightly_202612171111-plugin, which is nightly_202612171111 (ATOM main fd34c4eba) plus the source-free plugin_poc release wheel atom_plugin-0.1.13.dev36+gfd34c4eba.p37df95d, following the ROCm/ATOM#4738 AgentX recipe (nine points). TP8 with native MTP at three draft tokens; concurrency 1, 2 and 4 run the plugin's GLM mono decode, 8, 16, 24, 32, 48 and 64 run decode context parallel 8 with mono off (GPU memory utilization 0.90, --max-num-seqs twice the concurrency). Weights as shipped, no online quantization; quick all-reduce off."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5729
