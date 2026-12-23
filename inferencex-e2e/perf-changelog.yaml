@@ -15230,3 +15230,12 @@
   description:
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 12% higher than published on 7 of 8 points. No serving parameter changes."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5898
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-vllm-agentic-ab-cold-r1
+    - dsv41flash-fp4-mi355x-vllm-agentic-ab-cold-r2
+    - dsv41flash-fp4-mi355x-vllm-agentic-ab-warm-prime
+  scenario-type: [agentic-coding]
+  description:
+    - "Compile-cache A/B, phase 1 (scratch, not for merge): two cold-cache replicas and one job that primes the shared per-image cache on MI355X DeepSeek-V4.1-Flash vLLM TP2 c16."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5962
