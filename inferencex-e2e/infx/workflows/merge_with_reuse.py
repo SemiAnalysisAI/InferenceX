@@ -3,7 +3,9 @@
 Merge ``origin/main`` into the PR branch (a ``perf-changelog.yaml`` conflict is
 resolved by keeping main's entries and re-appending the PR's with the canonical
 PR URL), post ``/use <run_id>``, push a sync commit so the reuse gate sees
-the authorization on the new head, then squash-merge with admin bypass.
+the authorization on the new head, then squash-merge with admin bypass. The squash
+commit message pins the run, its attempt and the merged head; Merge Ingest publishes
+only that pin.
 
 From the repository root::
 
@@ -39,7 +41,8 @@ from .prepare_perf_changelog_merge import (
     canonicalize_appended_links,
     resolve_conflict_bytes,
 )
-from .stage_results_callback import STATUS_MARKER
+from .reuse import ReusePin, pin_message, requested_run
+from .stage_results_callback import STATUS_MARKER, stage_request
 from .sweep_runs import (
     FULL_SWEEP_LABELS,
     artifact_names,
@@ -82,8 +85,6 @@ except ImportError:
 _WORKFLOWS_AVAILABLE = gitpython is not None
 
 if TYPE_CHECKING:
-    from datetime import datetime
-
     from github.PullRequest import PullRequest
     from github.Repository import Repository
 
@@ -285,27 +286,27 @@ class GitOps:
 
 
 def staging_status(
-    pull: PullRequest, run_id: int, since: datetime | None = None
+    pull: PullRequest, pin: ReusePin, request_id: int | None = None
 ) -> tuple[str | None, str | None, bool]:
-    """Return the staging result that decides *run_id*, its comment URL, and whether one answered.
-
-    Results are ordered by when their bot comment last changed. The newest ``rejected`` or
-    ``succeeded`` decides, else the newest ``failed``. One answered when the newest result is at
-    or after *since*.
-    """
-    results = sorted(
-        (
-            (comment.updated_at, marker[2], comment.html_url)
-            for comment in pull.get_issue_comments()
-            if getattr(comment.user, "login", None) == BOT_LOGIN
-            and (marker := STATUS_MARKER.match(comment.body or ""))
-            and int(marker[1]) == run_id
-        ),
-        key=lambda result: result[0],
-    )
+    """Prefer the exact /use request. Legacy results may inform fallback but never end polling."""
+    results = []
+    for comment in pull.get_issue_comments():
+        if getattr(comment.user, "login", None) != BOT_LOGIN:
+            continue
+        body = comment.body or ""
+        marker = STATUS_MARKER.match(body)
+        if not marker or int(marker[1]) != pin.run_id:
+            continue
+        request = stage_request(body, str(pin.run_id))
+        if request and int(request[2]) != pin.run_attempt:
+            continue
+        own = request is not None and int(request[3]) == request_id
+        results.append((comment.updated_at, marker[2], comment.html_url, own))
+    results.sort(key=lambda result: result[0])
     decisive = [result for result in results if result[1] != "failed"]
-    _, status, url = (decisive or results or [(None, None, None)])[-1]
-    return status, url, bool(since and results and results[-1][0] >= since)
+    own = [result for result in decisive if result[3]]
+    _, status, url, _ = (own or decisive or results or [(None, None, None, None)])[-1]
+    return status, url, bool(own)
 
 
 def report_staging(
@@ -326,21 +327,16 @@ def report_staging(
     return 0
 
 
-def wait_for_staging(
-    pull: PullRequest, run_id: int, since: datetime, deadline: float
-) -> tuple[str | None, str | None] | None:
-    """Poll until a staging of *run_id* decides it or completes at or after *since*.
+def wait_for_staging(pull: PullRequest, pin: ReusePin, request_id: int, deadline: float) -> None:
+    """Poll until this /use request succeeds or is rejected.
 
-    Returns the deciding result and its comment URL, or None once *deadline* (monotonic) passes.
+    Stops once *deadline* (monotonic) passes.
     """
-    log(f"Waiting for the staging of run {run_id} that /use started")
-    while True:
-        status, url, answered = staging_status(pull, run_id, since)
-        if answered or status in ("rejected", "succeeded"):
-            return status, url
+    log(f"Waiting for the staging of run {pin.run_id} that /use started")
+    while not staging_status(pull, pin, request_id)[2]:
         if time.monotonic() >= deadline:
-            log(f"No staging of run {run_id} completed in time; merging without its result")
-            return None
+            log(f"The staging of run {pin.run_id} that /use started did not complete in time")
+            return
         time.sleep(STAGING_POLL_SECONDS)
 
 
@@ -350,13 +346,14 @@ def find_eligible_run(
     head_branch: str,
     token: str,
     run_id: int | None = None,
-) -> int | None:
+) -> ReusePin | None:
     """Find a successful run-sweep.yml run with reusable artifacts on a PR commit.
 
     With *run_id*, only that run is considered, and it may sit on a commit no
     longer in the PR (for example after a force-pushed rebuild): it must still
     be a successful run-sweep.yml run of this PR's branch with reusable
-    artifacts. Returns the run ID, or None if no eligible run exists.
+    artifacts. Returns the run at its current attempt, or None if no eligible
+    run exists.
     """
     pr_shas: set[str] = set()
     if run_id is None:
@@ -375,8 +372,24 @@ def find_eligible_run(
             continue
         names = artifact_names(repo, int(run["id"]), token)
         if has_reusable_result_artifacts(names):
-            return int(run["id"])
+            return ReusePin.of(run)
     return None
+
+
+def default_squash_body(gh: Github, repo: str, pr: int) -> str:
+    """Return the body GitHub writes by default when squash-merging ``pr``.
+
+    Under the repository's ``COMMIT_MESSAGES`` default it holds the PR's commit messages and
+    ``Co-authored-by`` trailers, which a ``commit_message`` passed to the merge would replace.
+    """
+    owner, name = repo.split("/", 1)
+    _, data = gh.requester.graphql_query(
+        "query($owner: String!, $name: String!, $number: Int!) {"
+        " repository(owner: $owner, name: $name) {"
+        " pullRequest(number: $number) { viewerMergeBodyText(mergeType: SQUASH) } } }",
+        {"owner": owner, "name": name, "number": pr},
+    )
+    return str(data["data"]["repository"]["pullRequest"]["viewerMergeBodyText"])
 
 
 def _check_run_recency(cr: object) -> tuple:
@@ -729,8 +742,8 @@ def _merge_pr_inner(
             f"PR #{pr} uses {', '.join(incompatible)}, which is not eligible for artifact reuse"
         )
 
-    eligible_run = find_eligible_run(repo, pr, head_branch, token, run_id=run_id)
-    if eligible_run is None:
+    pin = find_eligible_run(repo, pr, head_branch, token, run_id=run_id)
+    if pin is None:
         if run_id is not None:
             return die(
                 f"Run {run_id} is not a successful run-sweep.yml run of PR #{pr}'s branch "
@@ -738,10 +751,9 @@ def _merge_pr_inner(
             )
         return die(f"PR #{pr} has no successful reusable run-sweep.yml run on a current commit")
 
-    staged = None
     if not skip_staging_check:
-        staged, comment_url, _ = staging_status(pull, eligible_run)
-        if report_staging(staged, comment_url, eligible_run, pr):
+        staged, comment_url, _ = staging_status(pull, pin)
+        if report_staging(staged, comment_url, pin.run_id, pr):
             return 1
 
     state.local_branch = f"pr-{pr}-reuse-{os.getpid()}"
@@ -780,17 +792,20 @@ def _merge_pr_inner(
         else:
             git_ops.commit("-m", f"fix: canonicalize PR #{pr} changelog link [skip-sweep]")
 
-    if pre_merge == git_ops.rev_parse():
-        git_ops.commit(
-            "--allow-empty",
-            "-m",
-            f"chore: refresh PR #{pr} for sweep reuse [skip-sweep]",
-        )
+    # Use a dedicated head even when merging main or repairing the changelog made a commit.
+    # The gate compares this immutable request with the run selected from mutable comments.
+    git_ops.commit(
+        "--allow-empty",
+        "-m",
+        f"chore: refresh PR #{pr} for sweep reuse [skip-sweep]",
+        "-m",
+        f"Sweep-Request: {pin.run_id}/{pin.run_attempt}",
+    )
 
     post_merge = git_ops.rev_parse()
 
-    log(f"Posting /use {eligible_run} on PR #{pr}")
-    use_comment = pull.create_issue_comment(f"/use {eligible_run}")
+    log(f"Posting /use {pin.run_id} on PR #{pr}")
+    use_comment = pull.create_issue_comment(f"/use {pin.run_id}")
     staging_deadline = time.monotonic() + staging_timeout
     ok("Comment posted")
 
@@ -815,22 +830,40 @@ def _merge_pr_inner(
     if rc != 0:
         return rc
 
-    # /use started a staging of this run. Unless the run already staged cleanly, its result is
-    # the first that can reject this run's data, so the merge waits for it.
-    if not skip_staging_check and staged != "succeeded":
-        result = wait_for_staging(pull, eligible_run, use_comment.created_at, staging_deadline)
-        rerun = " The PR branch already has the sync commit, so rerun this helper after the fix."
-        if result and report_staging(*result, eligible_run, pr, rerun):
-            return 1
+    # /use started a staging of the pinned attempt; an earlier success may be another attempt's.
+    if not skip_staging_check:
+        wait_for_staging(pull, pin, use_comment.id, staging_deadline)
 
     pull.update()
     current_head = pull.head.sha
     if current_head != post_merge:
         return die(f"PR head changed to {current_head[:8]}; expected {post_merge[:8]}")
 
-    log(f"Squash-merging PR #{pr} into main")
+    # The gate checked the sync commit. Also require the request to remain valid now.
     try:
-        merge_status = pull.merge(merge_method="squash", sha=post_merge)
+        requested = requested_run(repo, pr, token)
+    except RuntimeError as exc:
+        return die(f"PR #{pr} reuse request no longer validates: {exc}")
+    if requested is None or ReusePin.of(requested) != pin:
+        return die(
+            f"PR #{pr} reuse request no longer selects run {pin.run_id} attempt "
+            f"{pin.run_attempt}; its checks did not validate the run this merge would pin"
+        )
+
+    # Read last, so a rejection that arrived during the checks or the recheck stops the merge.
+    if not skip_staging_check:
+        staged, comment_url, _ = staging_status(pull, pin, use_comment.id)
+        rerun = " The PR branch already has the sync commit, so rerun this helper after the fix."
+        if report_staging(staged, comment_url, pin.run_id, pr, rerun):
+            return 1
+
+    log(f"Squash-merging PR #{pr} into main, pinning run {pin.run_id} attempt {pin.run_attempt}")
+    try:
+        merge_status = pull.merge(
+            merge_method="squash",
+            sha=post_merge,
+            commit_message=pin_message(default_squash_body(gh, repo, pr), pin, post_merge),
+        )
     except GithubException as exc:
         api_message = (
             exc.data.get("message", str(exc.status))
@@ -845,7 +878,7 @@ def _merge_pr_inner(
     merge_sha = merge_status.sha
     ok(
         f"PR #{pr} merged as {merge_sha[:8]} -- "
-        f"the push-to-main run will reuse the prior successful sweep."
+        f"the push-to-main run will reuse run {pin.run_id} attempt {pin.run_attempt}."
     )
     return 0
 
