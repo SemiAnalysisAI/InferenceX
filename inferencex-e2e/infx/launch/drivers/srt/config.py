@@ -210,12 +210,14 @@ COMPILE_CACHE_DIRS = {
 
 
 def compile_cache_preamble(image: str) -> str:
-    """Bash that points the engine caches at ``image``'s directory in the shared compile cache.
+    """Bash that gives this step its own copy of ``image``'s directory in the shared compile cache.
 
-    The cluster preamble also runs in host steps, where the cache is not mounted.
+    Servers must not run on the shared directory: Triton and DeepGEMM crash when another node
+    replaces or publishes an entry they are reading over NFS. The cluster preamble also runs in
+    host steps, where the cache is not mounted.
     """
-    root = f"{COMPILE_CACHE_TARGET}/{hashlib.sha256(image.encode()).hexdigest()[:16]}"
-    dirs = {name: f"{root}/{leaf}" for name, leaf in COMPILE_CACHE_DIRS.items()}
+    source = f"{COMPILE_CACHE_TARGET}/{hashlib.sha256(image.encode()).hexdigest()[:16]}"
+    log = '"/logs/compile-cache-$SLURM_STEP_ID.txt"'
     lines = [f"if [ -d {shlex.quote(COMPILE_CACHE_TARGET)} ]; then"]
     lines.append(f"mkdir -p {' '.join(shlex.quote(path) for path in dirs.values())}")
     lines += [f"export {name}={shlex.quote(path)}" for name, path in dirs.items()]
