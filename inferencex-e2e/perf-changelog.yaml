@@ -15230,3 +15230,11 @@
   description:
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 12% higher than published on 7 of 8 points. No serving parameter changes."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5898
+
+- config-keys:
+    - glm5.3-fp8-h200-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3 FP8 H200 SGLang AgentX on lmsysorg/sglang:v0.5.23-cu130: TP8 EP1, EAGLE MTP 3-1-4, FP8 E4M3 KV cache (page size 64), and HiCache (135.00 GB KV + 7.56 GB DSA indexer per rank, 1140GB total, direct write-back) across concurrencies 1, 2, 4, 6, 8, 12, and 24; c1-c8 use flashmla_sparse prefill + flashmla_kv decode with chunked-prefill-size 8192 at mem-fraction-static 0.88 (~602K KV tokens; c1-c4 keep default fcfs while c6/c8 set schedule-policy lpm and prefill-decode-interval 16 to reduce decode interleaving), and c12/c24 switch to SM90 flashmla_sparse_q8 prefill with chunked-prefill-size 4096, prefill CUDA graphs disabled, and expandable_segments at mem-fraction-static 0.92 (~715K KV tokens), pairing schedule-policy lpm (avoiding v0.5.23 shortest-prefill-first chunked-continuation OOM, sgl-project/sglang#50955) with prefill-delayer coalescing and bounded admission (12 at c12, 20 at c24)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5417

@@ -11035,3 +11035,17 @@ musespark-fp4-vr200-dynamo-trt-agentic-dflash2-disagg:
           pp: 1
           ep: 16
           dp-attn: true
+
+glm5.3-fp8-h200-sglang-agentic-mtp:
+  image: lmsysorg/sglang:v0.5.23-cu130@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f
+  model: zai-org/GLM-5.3
+  model-prefix: glm5.3
+  runner: cluster:h200-dgxc
+  precision: fp8
+  framework: sglang
+  multinode: false
+  srt-recipe-dir: glm5.3/sglang/h200-fp8-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [1, 2, 4, 6, 8, 12, 24], srt-recipe: agentic.yaml }
