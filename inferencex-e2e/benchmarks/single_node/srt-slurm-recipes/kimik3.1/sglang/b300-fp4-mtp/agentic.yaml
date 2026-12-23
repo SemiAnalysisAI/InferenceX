@@ -23,11 +23,17 @@ base:
         weight-loader-prefetch-checkpoints: true
         model-loader-extra-config: '{"enable_multithread_load": true}'
         kv-cache-dtype: fp8_e4m3
+        # The prims_ts default on B300 runs out of GPU memory in its prefill exchange at c70.
+        dsa-prefill-backend: flashmla_kv
+        dsa-decode-backend: flashmla_kv
         page-size: 64
         # Week-1 AgentX precision rules require FP32 KDA recurrent state.
         mamba-ssm-dtype: float32
         mamba-radix-cache-strategy: extra_buffer
         mamba-track-interval: 256
+        # Level 2 skips per-chunk KDA checkpoints, and any per-path cap also evicts their
+        # host copies; both make AgentX turns prefill cached tokens again.
+        hybrid-cache-checkpoints-level: 3
         chunked-prefill-size: 16384
         max-prefill-tokens: 16384
         mem-fraction-static: 0.85
@@ -46,7 +52,6 @@ base:
         hicache-size: 230
         hicache-io-backend: direct
         hicache-mem-layout: page_first_direct
-        mamba-max-states-per-path: 1
         watchdog-timeout: 3600
         enable-metrics: true
       env:
@@ -63,6 +68,8 @@ base:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
       KV_OFFLOADING: dram
+      # Host pools per rank: 121.18 GB KV + 108.86 GB Mamba + 24.38 GB DSA indexer; 8 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2035GB'
 
 # One variant per point; admission is 2x CONC. DFLASH's speculative-num-draft-tokens is the
 # verification width, the drafts plus one: 7 drafts through c8, 6 at c16, then 5 and 4 as the
