@@ -38,6 +38,7 @@ from infx.tests.historical_revision import (
     commit_history,
     forbid_current_config_parsing,
 )
+from infx.tests.klaud.actors import actor_user
 from infx.tests.srt_recipes import VIDEO_RECIPE, shared_blocks, single_node_fragment
 
 
@@ -411,7 +412,7 @@ def test_cooldown_ages_each_candidates_newest_artifact_including_resumed_session
     # The infrastructure cooldown plus the waves in which an older planner run may still resume.
     assert queries == [
         "actions/workflows/klaud-plan.yml/runs?event=schedule&created=>=2026-10-06",
-        "actions/workflows/klaud-plan.yml/runs?event=workflow_dispatch&actor=Klaud-Cold"
+        "actions/workflows/klaud-plan.yml/runs?event=workflow_dispatch&actor=butter-robot-infx"
         "&created=>=2026-10-06",
     ]
 
@@ -463,49 +464,39 @@ def test_overlap_index_keeps_only_klaud_candidate_prs():
     assert [pr["number"] for pr in planner.klaud_pulls(pulls)] == [3, 4]
 
 
-def test_capacity_is_idle_headroom_on_clusters_without_waiting_human_jobs():
+def test_capacity_is_the_schedulable_nodes_of_every_cluster_whatever_runs_or_waits():
     now = "2026-10-15T00:05:00Z"
 
     def metric(name, schedulable, allocated):
         return {"clusterLabel": f"cluster:{name}", "schedulableNodes": schedulable,
                 "allocatedNodes": allocated}
 
-    def job(name, clusters, nodes, runner=None):
-        return {"name": name, "clusterIds": [f"cluster:{cluster}" for cluster in clusters],
-                "nodeCount": nodes, "runnerName": runner, "queuedAt": now}
-
     metrics = [
-        metric("idle", 4, 0), metric("human", 10, 2), metric("shared", 10, 2), metric("full", 6, 4),
-        metric("over", 6, 5), metric("admitted", 8, 6), metric("unlabeled", 3, 1),
+        metric("idle", 4, 0), metric("busy", 10, 10), metric("waited", 6, 5),
         metric("drained", 0, 0), metric("corrupt", 10, -1),
     ]
     queue = [
-        job("sweep / p1 | klaud | dsr1 fp8", ["human"], 1),
-        job("sweep / klaud | p3 | dsr1 fp8", ["shared"], 3),
-        job("Klaud | p3 | dsr1 fp4", ["shared", "full", "over"], 2),
-        job("sweep / p1 | dsr1 fp4", ["admitted"], 2, runner="admitted_00"),
-        job("sweep / klaud | p3 | dsr1 fp4", ["admitted"], 2, runner="admitted_02"),
-        job("e2e / klaud | p3 | dsr1 fp8", ["unlabeled"], None),
-    ]
+        {"name": "sweep / p1 | dsr1 fp8", "clusterIds": ["cluster:busy"], "nodeCount": 8,
+         "runnerName": None, "queuedAt": now},
+        {"name": "sweep / klaud | p3 | dsr1 fp4", "clusterIds": ["cluster:waited"], "nodeCount": 2,
+         "runnerName": None, "queuedAt": "2026-10-14T00:00:00Z"},
+    ]  # fmt: skip
 
-    def headroom(metrics=metrics, queue=queue, snapshot_at="2026-10-15T00:00:00Z",
-                 generated_at=now, stalled=False):
+    def sizes(metrics=metrics, snapshot_at="2026-10-15T00:00:00Z", generated_at=now,
+              stalled=False):
         payload = {"kind": "inferencex.status.scheduler", "generatedAt": generated_at, "data": {
             "available": True, "snapshot": {"snapshotAt": snapshot_at, "stalled": stalled,
                                             "packingMetrics": metrics, "queue": queue},
         }}
         feed = Feed(url=api.ENDPOINTS["scheduler"], retrieved_at=now, sha256="0" * 64,
                     payload=payload)
-        capacity = api.cluster_capacity(feed, api.Policy(), api.utc(now))
-        return None if capacity is None else capacity.headroom({})
+        return api.cluster_capacity(feed, api.Policy(), api.utc(now))
 
-    assert headroom() == {"idle": 4, "shared": 3, "admitted": 2, "unlabeled": 1}
-    assert headroom(snapshot_at="2026-10-14T23:59:59Z") is None
-    assert headroom(generated_at="2026-10-15T00:02:59Z") is None
-    assert headroom(stalled=True) is None
-    assert headroom(metrics=[*metrics, metric("idle", 4, 0)]) is None
-    for malformed in ({"nodeCount": 0}, {"clusterIds": "cluster:idle"}, {"runnerName": 7}):
-        assert headroom(queue=[*queue, {**queue[1], **malformed}]) is None
+    assert sizes() == {"idle": 4, "busy": 10, "waited": 6, "drained": 0}
+    assert sizes(snapshot_at="2026-10-14T23:59:59Z") is None
+    assert sizes(generated_at="2026-10-15T00:02:59Z") is None
+    assert sizes(stalled=True) is None
+    assert sizes(metrics=[*metrics, metric("idle", 4, 0)]) is None
 
 
 @pytest.mark.parametrize(("run_status", "reconcile_status", "taken"), [
@@ -598,7 +589,7 @@ def test_sweep_frees_klaud_work_only_after_its_session_and_final_sweep_end(
 
     def pull(name, number, *, draft=True):
         return {
-            "number": number, "draft": draft, "user": {"login": "Klaud-Cold"},
+            "number": number, "draft": draft, "user": actor_user(),
             "head": {"ref": f"klaud/auto-{ids[name]}", "repo": {"full_name": "example/project"}},
             "created_at": "2026-10-15T00:00:00Z", "merged_at": None,
         }  # fmt: skip
@@ -607,13 +598,13 @@ def test_sweep_frees_klaud_work_only_after_its_session_and_final_sweep_end(
         pull("dead", 1), pull("session", 2), pull("sweeping", 3), pull("human", 5),
         pull("ready", 6, draft=False),
     ]  # fmt: skip
-    closed = {"leftover": (7, "Klaud-Cold"), "closed-by-human": (8, "maintainer")}
+    closed = {"leftover": (7, "butter-robot-infx"), "closed-by-human": (8, "maintainer")}
     smoke = {"dead": 501, "ready": 502}
 
     def items(_repository, path, _key=None):
         if path.startswith("actions/workflows/e2e-tests.yml/runs?status=queued"):
             return [{"id": run, "display_title": f"e2e Test - klaud-99-{ids[name]}",
-                     "actor": {"login": "Klaud-Cold"}} for name, run in smoke.items()]
+                     "actor": actor_user()} for name, run in smoke.items()]
         if path.startswith("actions/workflows/run-sweep.yml/runs?status=in_progress"):
             return [{"head_branch": f"klaud/auto-{ids['sweeping']}"}]
         if path.startswith("actions/workflows/klaud-plan.yml/runs?status=in_progress"):
@@ -631,7 +622,7 @@ def test_sweep_frees_klaud_work_only_after_its_session_and_final_sweep_end(
             return [pull(name, closed[name][0])]
         if path.startswith("pulls/"):
             author = "maintainer" if path.startswith("pulls/5/") else "github-actions[bot]"
-            return [{"committer": {"login": author}}]
+            return [{"committer": actor_user(author)}]
         if path == "git/matching-refs/heads/klaud/auto-":
             return [{"ref": f"refs/heads/klaud/auto-{ids[name]}", "object": {"sha": name}}
                     for name in ("dead", "session", "leftover", "closed-by-human")]
@@ -646,7 +637,7 @@ def test_sweep_frees_klaud_work_only_after_its_session_and_final_sweep_end(
             return {"status": "in_progress" if active else "completed",
                     "conclusion": None if active else "cancelled"}
         number = int(path.split("/")[1])
-        return {"closed_by": {"login": next(c for n, c in closed.values() if n == number)}}
+        return {"closed_by": actor_user(next(c for n, c in closed.values() if n == number))}
 
     writes, released = [], []
     monkeypatch.setenv("GITHUB_RUN_ID", "1000")
@@ -712,12 +703,12 @@ def ended_session_sweep(monkeypatch, *, attempt=1, jobs=(), conclusion="cancelle
               "created_at": stamp(start),
               "updated_at": stamp(start + timedelta(hours=6 * attempts))}
     pull = {"number": 7, "state": state, "draft": True, "merged_at": None,
-            "user": {"login": "Klaud-Cold"}, "created_at": "2026-10-14T01:00:00Z",
+            "user": actor_user(), "created_at": "2026-10-14T01:00:00Z",
             "labels": [{"name": "full-sweep-fail-fast"}],
             "head": {"ref": branch, "sha": "c" * 40, "repo": {"full_name": "example/project"}}}
     sweep = {"id": 9, "event": "pull_request", "head_sha": "c" * 40, "run_attempt": attempt,
              "status": "completed" if conclusion else "in_progress", "conclusion": conclusion,
-             "actor": {"login": "Klaud-Cold"}, "created_at": "2026-10-14T02:00:00Z",
+             "actor": actor_user(), "created_at": "2026-10-14T02:00:00Z",
              "run_started_at": "2026-10-14T20:00:00Z", "updated_at": "2026-10-15T00:00:00Z",
              "head_repository": {"full_name": "example/project"}, "pull_requests": [{"number": 7}]}
 
@@ -764,7 +755,7 @@ def ended_session_sweep(monkeypatch, *, attempt=1, jobs=(), conclusion="cancelle
     ]}
     resume_runs = []
 
-    def start_resume(number, outcome=None, run_id=None, actor="Klaud-Cold", hours=None):
+    def start_resume(number, outcome=None, run_id=None, actor="butter-robot-infx", hours=None):
         """Add resume run ``run_id`` (4200 + ``number`` by default), dispatched by ``actor``
         ``hours`` after 2026-10-14 00:00 UTC (the next free 6-hour slot by default), for session
         ``number``; its job ended ``outcome``."""
@@ -774,7 +765,7 @@ def ended_session_sweep(monkeypatch, *, attempt=1, jobs=(), conclusion="cancelle
         ended = {"ungranted": "failure", "gated-off": "success"}.get(outcome, outcome)
         resume_runs.append({
             "id": run_id, "display_title": lifecycle.resume_title(42, candidate.id, number),
-            "head_branch": "main", "event": "workflow_dispatch", "actor": {"login": actor},
+            "head_branch": "main", "event": "workflow_dispatch", "actor": actor_user(actor),
             "run_attempt": 1, "status": "in_progress" if outcome is None else "completed",
             "conclusion": ended, "created_at": stamp(began),
             "updated_at": stamp(began + timedelta(hours=6)),
@@ -828,7 +819,7 @@ def ended_session_sweep(monkeypatch, *, attempt=1, jobs=(), conclusion="cancelle
         raise AssertionError(path)
 
     reads = {"actions/runs/42": parent, "pulls/7": pull,
-             "issues/7": {"closed_by": {"login": "Klaud-Cold"}},
+             "issues/7": {"closed_by": actor_user()},
              "actions/runs/42/attempts/1": {"updated_at": stamp(start + timedelta(hours=6))},
              f"actions/runs/9/attempts/{attempt}": {"run_started_at": "2026-10-14T20:00:00Z"}}
     world = SimpleNamespace(
@@ -840,7 +831,7 @@ def ended_session_sweep(monkeypatch, *, attempt=1, jobs=(), conclusion="cancelle
     def write(_repository, path, method, payload=None):
         world.writes.append((method, path))
         if (method, path) == ("POST", "issues/7/comments"):
-            comments.append({"id": 100 + len(world.writes), "user": {"login": "Klaud-Cold"},
+            comments.append({"id": 100 + len(world.writes), "user": actor_user(),
                              "body": payload["body"]})
             return comments[-1]
         if (method, path) == DISPATCH:
@@ -868,6 +859,21 @@ def ended_session_sweep(monkeypatch, *, attempt=1, jobs=(), conclusion="cancelle
     monkeypatch.setattr(claims, "clear_deferred", lambda _r, run, owned, number: (
         world.deferred.remove((run, owned, number))))
     return world
+
+
+def test_candidate_recovery_follows_account_id_across_a_rename(monkeypatch):
+    world = ended_session_sweep(monkeypatch)
+    world.pull["user"] = {"id": 256449835, "login": "renamed-account"}
+    assert world.session.pull()["number"] == 7
+
+
+@pytest.mark.parametrize("author_id", [None, 42, "256449835"])
+def test_candidate_recovery_never_trusts_the_login_alone(monkeypatch, author_id):
+    world = ended_session_sweep(monkeypatch)
+    world.pull["user"] = {"id": author_id, "login": "butter-robot-infx"}
+    with pytest.raises(github.VerificationError, match="Candidate ownership mismatch"):
+        world.session.pull()
+    assert not world.writes
 
 
 @pytest.mark.parametrize(("now", "attempt", "jobs", "state", "waiting", "rerun"), [
@@ -1165,13 +1171,13 @@ NOW = lifecycle.utc("2026-10-15T01:00:00Z")
 def recorded(session, marker="klaud-outcome:"):
     """A Klaud comment recording ``UNEXPECTED_ERROR`` under ``session``'s ``marker``."""
     record = {"head": "c" * 40, "outcome": UNEXPECTED_ERROR.model_dump(by_alias=True)}
-    return {"id": 1, "user": {"login": "Klaud-Cold"}, "body": (
+    return {"id": 1, "user": actor_user(), "body": (
         session.marker.replace("klaud-outcome:", marker) + json.dumps(record) + "\n-->\nDone.")}
 
 
-def grant_comment(world, number, author="Klaud-Cold"):
+def grant_comment(world, number, author="butter-robot-infx"):
     """A PR comment granting the world's candidate session ``number`` of planner run 42."""
-    return {"id": 50 + number, "user": {"login": author}, "body": (
+    return {"id": 50 + number, "user": actor_user(author), "body": (
         parking.resume_marker(42, world.session.candidate.id, number) + "\nResumed.")}
 
 
@@ -1196,7 +1202,7 @@ def resume_check(tmp_path, monkeypatch, world, number, attempt=1, run=None, sess
 
 def park_comment(world, number, runs=(9,)):
     """A Klaud comment recording that the world's session ``number`` parked on ``runs``."""
-    return {"id": 70 + number, "user": {"login": "Klaud-Cold"}, "body": (
+    return {"id": 70 + number, "user": actor_user(), "body": (
         parking.park_marker(42, world.session.candidate.id, number)
         + json.dumps({"runs": list(runs)}) + "\n-->\nParked.")}
 
@@ -1314,7 +1320,7 @@ def test_recovery_reruns_the_preempted_final_sweep_or_a_newer_targeted_run(
     run = {
         "id": 11, "event": "workflow_dispatch", "head_sha": "a" * 40, "run_attempt": 1,
         "display_title": f"e2e Test - klaud-42-{world.session.candidate.id}",
-        "actor": {"login": "Klaud-Cold"}, "head_repository": {"full_name": "example/project"},
+        "actor": actor_user(), "head_repository": {"full_name": "example/project"},
         "status": "completed", "conclusion": targeted,
         "created_at": "2026-10-14T04:00:00Z", "run_started_at": "2026-10-14T04:00:00Z",
         "updated_at": "2026-10-15T00:00:00Z",
@@ -1354,7 +1360,7 @@ def test_recovery_resumes_a_candidate_whose_job_ended_while_its_planner_run_cont
 
 def report_comment(world, run):
     """A Klaud attempt report on the world's PR for attempt 1 of owned run ``run``."""
-    return {"id": 90 + run, "user": {"login": "Klaud-Cold"},
+    return {"id": 90 + run, "user": actor_user(),
             "body": reporting.marker(world.session, f"run-{run}-1") + "{}\n-->\nQueued."}
 
 
@@ -1488,7 +1494,7 @@ def test_only_an_agent_whose_log_shows_no_tool_call_counts_as_unstarted(tmp_path
 def close_by(world, closer):
     """Mark the world's PR closed by ``closer``."""
     world.pull["state"] = "closed"
-    world.reads["issues/7"] = {"closed_by": {"login": closer}}
+    world.reads["issues/7"] = {"closed_by": actor_user(closer)}
 
 
 @pytest.mark.parametrize("change", [
@@ -1510,7 +1516,7 @@ def test_recovery_never_resumes_a_closed_or_recorded_pr(monkeypatch, change):
 @pytest.mark.parametrize(("conclusion", "closer", "outcome"), [
     pytest.param(None, "maintainer", "closed-by-maintainer", id="running"),
     pytest.param("failure", "maintainer", "closed-by-maintainer", id="finished"),
-    pytest.param("failure", "Klaud-Cold", "no-outcome", id="closed-by-klaud"),
+    pytest.param("failure", "butter-robot-infx", "no-outcome", id="closed-by-klaud"),
 ])  # fmt: skip
 def test_a_maintainer_closing_the_pr_finishes_the_candidate_as_closed_by_maintainer(
     monkeypatch, conclusion, closer, outcome
@@ -1604,7 +1610,7 @@ def outcome_comment(session, outcome, marker="klaud-outcome:", reason=None):
     }
     return {
         "id": 1,
-        "user": {"login": "Klaud-Cold"},
+        "user": actor_user(),
         "body": (
             session.marker.replace("klaud-outcome:", marker) + json.dumps(record) + "\n-->\nDone."
         ),
@@ -1649,7 +1655,7 @@ def test_status_label_follows_outcome_park_and_owned_runs(monkeypatch, conclusio
 def test_outcomes_recorded_under_old_names_read_back_under_current_ones(monkeypatch, old, new):
     world = ended_session_sweep(monkeypatch, sessions=("failure",))
     record = {**UNEXPECTED_ERROR.model_dump(by_alias=True), "outcome": old, "phase": "cleanup"}
-    world.comments.append({"id": 1, "user": {"login": "Klaud-Cold"}, "body": (
+    world.comments.append({"id": 1, "user": actor_user(), "body": (
         world.session.marker + json.dumps({"head": "c" * 40, "outcome": record}) + "\n-->\n.")})
 
     assert world.session.report(world.pull)["outcome"]["outcome"] == new
@@ -1910,7 +1916,7 @@ def test_a_resume_run_starts_only_the_session_recovery_granted_it(
     if change != "ungranted":
         world.comments.append(grant_comment(
             world, number * 10 if change == "other-session" else number,
-            author="maintainer" if change == "forged" else "Klaud-Cold"))
+            author="maintainer" if change == "forged" else "butter-robot-infx"))
     if change == "outcome-recorded":
         world.comments.append(recorded(world.session))
     if change == "maintainer-closed":
@@ -1974,7 +1980,7 @@ def test_select_continues_after_one_baseline_state_failure(tmp_path, monkeypatch
     ]
     (tmp_path / "candidates.json").write_text(json.dumps(contexts))
     (tmp_path / "cluster-state.json").write_text(
-        json.dumps({"committed-demand": {}, "infra-backoff": [], "finished-backlog": {}})
+        json.dumps({"infra-backoff": [], "finished-backlog": {}})
     )
     review = {
         "decisions": [
@@ -2007,8 +2013,7 @@ def test_select_continues_after_one_baseline_state_failure(tmp_path, monkeypatch
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/project")
     monkeypatch.setenv("GITHUB_RUN_ID", "42")
     monkeypatch.setenv("KLAUD_PR_REVIEW", json.dumps(review))
-    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
-        idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}))
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: {"cluster-a": 1})
     monkeypatch.setattr(baselines, "resolve_baseline", resolve)
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: {"single_node": {"all": []}})
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
@@ -2030,13 +2035,13 @@ def test_select_continues_after_one_baseline_state_failure(tmp_path, monkeypatch
     assert selected["baseline-model"] == "Model"
 
 
-@pytest.mark.parametrize(("headroom", "selected", "deferred"), [
+@pytest.mark.parametrize(("size", "selected", "deferred"), [
     ({"h100-dsxe": 2, "h200-dgxc": 1}, ["exact", "elsewhere"], ["spanning"]),
-    ({"h100-cw": 1, "h100-dsxe": 2, "h200-dgxc": 1}, ["spanning", "elsewhere"], ["exact"]),
-    ({"h100-cw": 1, "h100-dsxe": 3, "h200-dgxc": 1}, ["spanning", "exact", "elsewhere"], []),
-])  # fmt: skip
-def test_select_needs_headroom_on_every_target_cluster_and_shares_it_within_a_wave(
-    tmp_path, monkeypatch, headroom, selected, deferred
+    ({"h100-cw": 1, "h100-dsxe": 1, "h200-dgxc": 1}, ["spanning", "elsewhere"], ["exact"]),
+    ({"h100-cw": 1, "h100-dsxe": 2, "h200-dgxc": 1}, ["spanning", "exact", "elsewhere"], []),
+], ids=["target-cluster-unknown", "job-wider-than-cluster", "one-cluster-twice"])  # fmt: skip
+def test_select_needs_every_target_cluster_to_hold_the_largest_job_and_shares_clusters(
+    tmp_path, monkeypatch, size, selected, deferred
 ):
     ids = {"spanning": "1" * 16 + "-" + "2" * 16, "exact": "3" * 16 + "-" + "4" * 16,
            "elsewhere": "5" * 16 + "-" + "6" * 16}
@@ -2050,7 +2055,7 @@ def test_select_needs_headroom_on_every_target_cluster_and_shares_it_within_a_wa
     ]  # fmt: skip
     (tmp_path / "candidates.json").write_text(json.dumps(contexts))
     (tmp_path / "cluster-state.json").write_text(
-        json.dumps({"committed-demand": {}, "infra-backoff": [], "finished-backlog": {}})
+        json.dumps({"infra-backoff": [], "finished-backlog": {}})
     )
     (tmp_path / "producers.json").write_text("{}\n")
     review = {"decisions": [
@@ -2069,8 +2074,7 @@ def test_select_needs_headroom_on_every_target_cluster_and_shares_it_within_a_wa
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/project")
     monkeypatch.setenv("GITHUB_RUN_ID", "42")
     monkeypatch.setenv("KLAUD_PR_REVIEW", json.dumps(review))
-    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
-        idle=dict(headroom), queued={}, size=dict(headroom)))
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: size)
     monkeypatch.setattr(baselines, "resolve_baseline", resolve)
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: {"single_node": {"all": []}})
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
@@ -2106,7 +2110,7 @@ def test_select_leaves_the_slots_of_running_and_resumed_sessions_to_them(
     ]  # fmt: skip
     (tmp_path / "candidates.json").write_text(json.dumps(contexts))
     (tmp_path / "cluster-state.json").write_text(
-        json.dumps({"committed-demand": {}, "infra-backoff": [], "finished-backlog": {}})
+        json.dumps({"infra-backoff": [], "finished-backlog": {}})
     )
     (tmp_path / "producers.json").write_text("{}\n")
     review = {"decisions": [
@@ -2129,8 +2133,7 @@ def test_select_leaves_the_slots_of_running_and_resumed_sessions_to_them(
                         ("GITHUB_STEP_SUMMARY", str(summary))):
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
-    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
-        idle={"cluster-a": 3}, queued={}, size={"cluster-a": 3}))
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: {"cluster-a": 3})
     monkeypatch.setattr(github, "api_budget", lambda: budget)
     monkeypatch.setattr(baselines, "resolve_baseline", resolve)
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: {"single_node": {"all": []}})
@@ -2594,7 +2597,7 @@ def test_select_freezes_a_mixed_image_curve_or_defers_a_key_without_published_po
     }]))  # fmt: skip
     (tmp_path / "producers.json").write_text(json.dumps({MIXED_FAMILY: producers}))
     (tmp_path / "cluster-state.json").write_text(
-        json.dumps({"committed-demand": {}, "infra-backoff": [], "finished-backlog": {}})
+        json.dumps({"infra-backoff": [], "finished-backlog": {}})
     )
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/project")
     monkeypatch.setenv("GITHUB_RUN_ID", "42")
@@ -2602,8 +2605,7 @@ def test_select_freezes_a_mixed_image_curve_or_defers_a_key_without_published_po
         "candidate-id": CANDIDATE_ID, "decision": "proceed", "family": MIXED_FAMILY,
         "pull-requests": [], "reason": "No overlap",
     }]}))  # fmt: skip
-    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
-        idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}))  # fmt: skip
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: {"cluster-a": 1})
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: matrix)
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
 
@@ -2914,8 +2916,7 @@ def review_candidate(directory, monkeypatch, source):
           "sweep-node-demand": 1}]
     ))
     (directory / "cluster-state.json").write_text(json.dumps({
-        "committed-demand": {}, "infra-backoff": [], "headroom": {"cluster-a": 1},
-        "size": {"cluster-a": 1}, "finished-backlog": {}}))  # fmt: skip
+        "infra-backoff": [], "size": {"cluster-a": 1}, "finished-backlog": {}}))
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/project")
     monkeypatch.setenv("GITHUB_RUN_ID", "42")
     monkeypatch.setenv("KLAUD_PR_REVIEW", json.dumps({"decisions": [{
@@ -2947,8 +2948,7 @@ def test_select_builds_baselines_from_regenerated_producers_without_starting_a_p
         raise AssertionError(f"select started {args!r}")
 
     monkeypatch.setattr(subprocess, "Popen", no_process)
-    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
-        idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}))
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: {"cluster-a": 1})
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
 
     wave.select(directory, 5)
@@ -2981,8 +2981,7 @@ def test_select_defers_a_baseline_the_current_family_no_longer_generates(tmp_pat
     def no_claim(*_args):
         raise AssertionError("a deferred candidate must not be claimed")
 
-    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
-        idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}))
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: {"cluster-a": 1})
     monkeypatch.setattr(claims, "claim_family", no_claim)
 
     wave.select(directory, 5)
@@ -3023,10 +3022,7 @@ def test_select_defers_a_baseline_whose_agentx_corpus_is_unpublished(
 
         monkeypatch.setattr(api, "fetch", without_ids)
     wave.regenerate_producers(directory, 5)
-    monkeypatch.setattr(
-        wave, "fetch_capacity",
-        lambda _policy: api.Capacity(idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}),
-    )
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: {"cluster-a": 1})
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
 
     wave.select(directory, 5)
@@ -3184,8 +3180,7 @@ def test_select_exempts_only_points_models_md_retired_after_the_baseline(
     directory = tmp_path / "klaud"
     review_candidate(directory, monkeypatch, source)
     (directory / "producers.json").write_text(json.dumps({FAMILY: producers}))
-    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
-        idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}))
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: {"cluster-a": 1})
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
 
     wave.select(directory, 5)
@@ -3408,7 +3403,7 @@ def test_finish_and_recovery_rederive_retirements_before_readiness(monkeypatch):
         session.validation({"id": 9, "head_sha": "c" * 40, "run_attempt": 1})
 
 
-def attempt_comment(number, en, zh, *, author="Klaud-Cold", parent=42, candidate=CANDIDATE_ID,
+def attempt_comment(number, en, zh, *, author="butter-robot-infx", parent=42, candidate=CANDIDATE_ID,
                     run=9, chunked=False):
     record = schemas.Attempt(
         kind="initial", number=0, head="c" * 40, image="example/image:next", run_id=run,
@@ -3417,7 +3412,7 @@ def attempt_comment(number, en, zh, *, author="Klaud-Cold", parent=42, candidate
         benchmarks_passed=0, evals_expected=0, evals_passed=0, points=[],
     ).model_dump(by_alias=True)
     data = {"record": record, "chunks": [f"run-{run}-1-part-1-{'0' * 16}"]} if chunked else record
-    return {"id": number, "user": {"login": author}, "body": (
+    return {"id": number, "user": actor_user(author), "body": (
         f"<!-- klaud-report:{parent}:{candidate}:run-{run}-1\n{json.dumps(data)}\n-->\nRendered.")}
 
 
@@ -3557,7 +3552,7 @@ def test_closing_report_states_why_from_the_latest_own_attempt(
         attempt_comment(3, *other, author="maintainer"),
         attempt_comment(4, *other, parent=41),
         attempt_comment(5, *other, candidate="3" * 16 + "-" + "4" * 16),
-        {"id": 6, "user": {"login": "Klaud-Cold"}, "body": (
+        {"id": 6, "user": actor_user(), "body": (
             f"<!-- klaud-report:42:{CANDIDATE_ID}:run-9-1-part-1-{'0' * 16}\n"
             '{"points": [], "evals": []}\n-->\nRendered.')},
     ]
@@ -3600,8 +3595,8 @@ def test_every_candidate_pr_body_says_how_to_stop_the_candidate(monkeypatch):
 def test_the_planner_holds_a_family_for_a_week_after_a_maintainer_closes_its_pr(monkeypatch):
     now = holds.datetime(2026, 10, 25, tzinfo=holds.UTC)
 
-    def pull(number, family, closed, *, merged=False, author="Klaud-Cold", branch=None, labels=()):
-        return {"number": number, "user": {"login": author}, "closed_at": closed,
+    def pull(number, family, closed, *, merged=False, author="butter-robot-infx", branch=None, labels=()):
+        return {"number": number, "user": actor_user(author), "closed_at": closed,
                 "updated_at": closed, "merged_at": closed if merged else None,
                 "labels": [{"name": name} for name in labels],
                 "head": {"ref": branch or f"klaud/auto-{family * 16}-{'0' * 16}"}}
@@ -3619,7 +3614,7 @@ def test_the_planner_holds_a_family_for_a_week_after_a_maintainer_closes_its_pr(
         pull(200, "1", "2026-10-18T00:00:01Z"),
         pull(201, "2", "2026-10-17T23:59:59Z"),
     ]
-    closers = {1: "maintainer", 2: "Klaud-Cold", 4: "maintainer", 6: "maintainer", 10: "maintainer",
+    closers = {1: "maintainer", 2: "butter-robot-infx", 4: "maintainer", 6: "maintainer", 10: "maintainer",
                200: "maintainer", 201: "maintainer"}
     pages = []
 
@@ -3628,7 +3623,7 @@ def test_the_planner_holds_a_family_for_a_week_after_a_maintainer_closes_its_pr(
             pages.append(int(path.rsplit("=", 1)[1]))
             return {1: first, 2: second}[pages[-1]]
         if path.startswith("issues/"):
-            return {"closed_by": {"login": closers[int(path.split("/")[1])]}}
+            return {"closed_by": actor_user(closers[int(path.split("/")[1])])}
         raise AssertionError(path)
 
     monkeypatch.setattr(github, "read", read)
@@ -3812,7 +3807,7 @@ def test_historical_families_ignore_leftover_nested_results(tmp_path, family_con
     }
 
 
-def test_choose_needs_node_demand_on_every_target_cluster_and_skips_unresolved_runners(
+def test_a_curve_needs_its_largest_job_on_every_target_cluster_and_skips_unresolved_runners(
     tmp_path, family_configs, capsys
 ):
     master, runners = family_configs
@@ -3875,20 +3870,15 @@ def test_choose_needs_node_demand_on_every_target_cluster_and_skips_unresolved_r
         "osl": None, "image": "example/image:stable", "date": "2026-09-19",
     }  # fmt: skip
     items = [{"source-status": "baseline", "source-id": "1", "source": source,
-              "benchmark-age-days": 0}]
+              "benchmark-age-days": 14}]
 
-    def chosen(headroom):
-        return sorted(
-            (candidate["family"].removeprefix("configs/nvidia-master.yaml:"),
-             candidate["clusters"], candidate["node-demand"])
-            for candidate in planner.choose(items, headroom, set(), families)
-        )
+    [candidate] = planner.choose(items, set(), families)
 
-    assert chosen({"h100-dsxe": 4}) == []
-    assert chosen({"h100-cw": 3, "h100-dsxe": 4}) == []
-    assert chosen({"h100-cw": 4, "h100-dsxe": 4}) == [
-        ("exact,wide", ["h100-cw", "h100-dsxe"], 4),
-    ]
+    assert (candidate["family"], candidate["clusters"], candidate["node-demand"]) == (
+        "configs/nvidia-master.yaml:exact,wide", ["h100-cw", "h100-dsxe"], 4)  # fmt: skip
+    assert not planner.startable(candidate, {"h100-dsxe": 4})
+    assert not planner.startable(candidate, {"h100-cw": 3, "h100-dsxe": 4})
+    assert planner.startable(candidate, {"h100-cw": 4, "h100-dsxe": 4})
 
 
 def write_curve(root, record, *, mtp_image="example/image:stable", mtp_file="nvidia-master.yaml"):
@@ -3998,9 +3988,9 @@ def test_a_mixed_image_curve_yields_one_candidate_from_its_newest_observation(
     older = mixed_observation("mtp", False, "example/image:next", "2026-08-01")
     published = [agg, disagg, mtp, older] if stable_published else [mtp, older]
     items = [{"source-status": "baseline", "source-id": str(index), "source": source,
-              "benchmark-age-days": 1} for index, source in enumerate(published)]  # fmt: skip
+              "benchmark-age-days": 15} for index, source in enumerate(published)]  # fmt: skip
 
-    candidates = planner.choose(items, {"h100-cw": 3, "h100-dsxe": 3}, set(), families)
+    candidates = planner.choose(items, set(), families)
 
     mixed = (
         {"sources": {"agg": disagg, "disagg": disagg, "mtp": mtp}, "unbaselined-keys": {}}
@@ -4044,9 +4034,9 @@ def test_a_single_key_branch_or_claim_occupies_its_curve(occupant, chosen):
     }
     occupied = {occupant.format(**names)} if occupant else set()
     items = [{"source-status": "baseline", "source-id": "1", "source": source,
-              "benchmark-age-days": 0}]  # fmt: skip
+              "benchmark-age-days": 14}]  # fmt: skip
 
-    candidates = planner.choose(items, {"h100-cw": 1}, occupied, families)
+    candidates = planner.choose(items, occupied, families)
 
     assert [candidate["family"] for candidate in candidates] == ([curve] if chosen else [])
 
@@ -4070,11 +4060,10 @@ def test_plan_blocks_a_curve_sharing_a_key_with_a_blocked_or_held_family(
     monkeypatch.setattr(klaud.subprocess, "check_output", lambda *_a, **_k: "a" * 40 + "\n")
     monkeypatch.setattr(planner, "fetch_catalog", lambda _policy: ([{
         "source-status": "baseline", "source-id": "1", "source": source,
-        "benchmark-age-days": 0}], []))  # fmt: skip
+        "benchmark-age-days": 14}], []))  # fmt: skip
     monkeypatch.setattr(planner, "display_models", lambda: {"dsr1": "DeepSeek-R1-0528"})
     monkeypatch.setattr(github, "read", lambda *_a, **_k: [[]])
-    monkeypatch.setattr(planner, "fetch_capacity", lambda _policy: api.Capacity(
-        idle={"h100-cw": 1}, queued={}, size={"h100-cw": 1}))
+    monkeypatch.setattr(planner, "fetch_capacity", lambda _policy: {"h100-cw": 1})
     monkeypatch.setattr(planner, "live_families", lambda _root: families)
     monkeypatch.setattr(claims, "family_owners", lambda _r: [Ownership(run_id=7, candidates=[
         OwnedCandidate(id=CANDIDATE_ID, family="configs/nvidia-master.yaml:claimed,more",
@@ -4351,8 +4340,8 @@ def test_attempt_rejects_unnumbered_infrastructure_retries():
 
 CLOSED_PULLS = st.lists(st.fixed_dictionaries({
     "family": st.sampled_from("abc"), "image": st.sampled_from("01"),
-    "author": st.sampled_from(["Klaud-Cold", "maintainer"]), "merged": st.booleans(),
-    "closer": st.sampled_from(["Klaud-Cold", "maintainer"]), "days": st.integers(0, 9),
+    "author": st.sampled_from(["butter-robot-infx", "maintainer"]), "merged": st.booleans(),
+    "closer": st.sampled_from(["butter-robot-infx", "maintainer"]), "days": st.integers(0, 9),
     "requeued": st.booleans(),
 }), max_size=10)  # fmt: skip
 
@@ -4361,7 +4350,7 @@ CLOSED_PULLS = st.lists(st.fixed_dictionaries({
 def test_a_requeued_close_never_holds_its_family(drawn):
     now = holds.datetime(2026, 10, 25, tzinfo=holds.UTC)
     pulls = [
-        {"number": number, "user": {"login": pull["author"]},
+        {"number": number, "user": actor_user(pull["author"]),
          "closed_at": stamp(now - timedelta(days=pull["days"])),
          "updated_at": stamp(now - timedelta(days=pull["days"])),
          "merged_at": "2026-10-01T00:00:00Z" if pull["merged"] else None,
@@ -4374,7 +4363,7 @@ def test_a_requeued_close_never_holds_its_family(drawn):
         def read(_repository, path):
             if path.startswith("pulls?state=closed&"):
                 return listed
-            return {"closed_by": {"login": drawn[int(path.split("/")[1]) - 1]["closer"]}}
+            return {"closed_by": actor_user(drawn[int(path.split("/")[1]) - 1]["closer"])}
 
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(github, "read", read)
@@ -4387,7 +4376,7 @@ def test_a_requeued_close_never_holds_its_family(drawn):
     assert requeued == {
         pull["head"]["ref"].removeprefix("klaud/auto-")
         for pull, drawn_pull in zip(pulls, drawn, strict=True)
-        if drawn_pull["requeued"] and drawn_pull["author"] == "Klaud-Cold"
+        if drawn_pull["requeued"] and drawn_pull["author"] == "butter-robot-infx"
         and not drawn_pull["merged"] and drawn_pull["days"] <= 7
     }  # fmt: skip
 
@@ -4906,36 +4895,28 @@ def test_a_session_gate_starts_only_first_attempts_and_later_sessions_before_rea
         assert output.read_text() == f"run={str(planner and attempt == 1).lower()}\nresume=false\n"
 
 
-CHOICE_CLUSTERS = ("h100-cw", "h100-dsxe", "h100-nv")
+@given(ages=st.dictionaries(st.from_regex(r"[a-z]{1,8}", fullmatch=True), st.integers(0, 60),
+                            max_size=6),
+       reverse=st.booleans())  # fmt: skip
+def test_choose_offers_every_family_and_none_before_one_benchmarked_longer_ago(ages, reverse):
+    def source(model):
+        return {
+            "model": model, "hardware": "h100", "framework": "sglang", "precision": "fp8",
+            "spec_method": "none", "disagg": False, "benchmark_type": "agentic_traces",
+            "isl": None, "osl": None, "image": "example/image:stable", "date": "2026-09-19",
+        }  # fmt: skip
 
+    items = [{"source-status": "baseline", "source-id": name, "source": source(name),
+              "benchmark-age-days": age} for name, age in ages.items()]  # fmt: skip
+    index = {discovery.observation_key(source(name)): {
+        f"configs/nvidia-master.yaml:{name}": discovery.Family(frozenset({"h100-cw"}), 1, 1, False)
+    } for name in ages}  # fmt: skip
 
-@given(families=st.dictionaries(
-    st.from_regex(r"[a-z]{1,8}", fullmatch=True),
-    st.tuples(st.sets(st.sampled_from(CHOICE_CLUSTERS), min_size=1), st.integers(1, 8)),
-    max_size=6),
-    headroom=st.dictionaries(st.sampled_from(CHOICE_CLUSTERS), st.integers(0, 8)))  # fmt: skip
-def test_choose_offers_a_family_only_when_every_target_cluster_has_room_for_it(
-    families, headroom
-):
-    source = {
-        "model": "dsr1", "hardware": "h100", "framework": "sglang", "precision": "fp8",
-        "spec_method": "none", "disagg": False, "benchmark_type": "agentic_traces", "isl": None,
-        "osl": None, "image": "example/image:stable", "date": "2026-09-19",
-    }  # fmt: skip
-    items = [{"source-status": "baseline", "source-id": "1", "source": source,
-              "benchmark-age-days": 0}]  # fmt: skip
-    index = {discovery.observation_key(source): {
-        f"configs/nvidia-master.yaml:{name}": discovery.Family(frozenset(clusters), demand, demand,
-                                                           False)
-        for name, (clusters, demand) in families.items()
-    }}  # fmt: skip
+    candidates = planner.choose(items[::-1] if reverse else items, set(), index)
+    chosen = [candidate["family"].rsplit(":", 1)[1] for candidate in candidates]
 
-    chosen = planner.choose(items, headroom, set(), index)
-
-    assert sorted(candidate["family"] for candidate in chosen) == sorted(
-        f"configs/nvidia-master.yaml:{name}" for name, (clusters, demand) in families.items()
-        if all(headroom.get(cluster, 0) >= demand for cluster in clusters)
-    )  # fmt: skip
+    assert sorted(chosen) == sorted(ages)
+    assert all(ages[earlier] >= ages[later] for earlier, later in zip(chosen, chosen[1:]))
 
 
 @settings(max_examples=30)
@@ -4972,4 +4953,3 @@ def test_diagnostics_verify_a_park_only_when_the_agent_step_succeeded_right_afte
         assert diagnostics["candidate-outcome"] is None
     else:
         assert diagnostics["candidate-outcome"]["outcome"] == "no-outcome"
-

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import importlib.metadata
 import os
 import shlex
 import sys
@@ -12,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from infx.bench import env as inputs, proc, server
+from infx.bench import env as inputs, idle_window, proc, server
 from infx.bench.agentic.replay import (
     REQUIRED as REPLAY_REQUIRED,
     ReplayConfig,
@@ -46,6 +47,7 @@ class Plan:
     chat_budget: tuple[int, int] | None
     """``(timeout, stabilization)`` seconds when an eval-only job waits for the chat route."""
     power: PowerMode
+    idle_seconds: int
     require_power: bool
     required_metric_prefix: str | None
 
@@ -73,6 +75,7 @@ class Plan:
             result_filename=result_filename,
             chat_budget=server.chat_route_budget(env) if eval_only else None,
             power=_power_mode(switches, env),
+            idle_seconds=idle_window.requested_seconds(env),
             require_power=switches.get("REQUIRE_POWER") in POWER_FLAGS,
             required_metric_prefix=inputs.optional("AIPERF_REQUIRED_SERVER_METRIC_PREFIX", env),
         )
@@ -143,6 +146,9 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
         "RESULT_FILENAME": plan.result_filename,
         "AGENTIC_OUTPUT_DIR": str(plan.output_dir),
         "PYTHONPATH": proc.pythonpath(environ),
+        "HF_HUB_DISABLE_PROGRESS_BARS": "1",
+        "HF_HUB_DISABLE_UPDATE_CHECK": "1",
+        "HF_DATASETS_DISABLE_PROGRESS_BARS": "1",
     }
     rc = _download_traces(cfg, runtime, env)
     if rc:
@@ -153,11 +159,16 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
 
     plan.result_dir.mkdir(parents=True, exist_ok=True)
     print(f"Running agentic concurrency {cfg.concurrency} on this server deployment", flush=True)
+    if plan.power == "window":
+        idle_window.hold(plan.result_dir, plan.idle_seconds)
     rc = _open_power_window(plan, python, env)
     if rc:
         return rc
     argv = replay_argv(cfg, runtime.agentx)
     (plan.result_dir / "benchmark_command.txt").write_text(f"{shlex.join(argv)}\n")
+    # The venv install is quiet, so this file is the record of what it resolved.
+    packages = {f"{dist.name}=={dist.version}" for dist in importlib.metadata.distributions()}
+    (plan.result_dir / "client_packages.txt").write_text("\n".join(sorted(packages)) + "\n")
     log = plan.result_dir / "benchmark.log"
     with proc.RelaySignals() as signals:
         replay_rc = 0 if signals.received else proc.tee(argv, log, env)

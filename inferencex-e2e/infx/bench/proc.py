@@ -33,8 +33,10 @@ def echo(argv: Sequence[str | os.PathLike[str]], env: Mapping[str, str] | None =
     """Print ``+ <argv>`` to stderr, masking the values of credential variables.
 
     Names like ``TOKENS`` and ``TOKENIZER`` hold counts and paths, so they are not masked.
+    Paths under the working directory are printed relative to it.
     """
-    text = shlex.join(map(os.fspath, argv))
+    cwd = f"{Path.cwd()}/"
+    text = shlex.join(os.fspath(arg).removeprefix(cwd) for arg in argv)
     secrets = {
         value
         for source in (os.environ, env or {})

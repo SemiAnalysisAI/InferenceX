@@ -8,6 +8,7 @@ import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from infx import yamlio
+from infx.agentx_harness import HARNESS_VERSIONS, harness_version
 from infx.clusters import RunnerInventory
 from infx.core.cluster import CLUSTER_LABEL_PREFIX
 from infx.srt_slurm.labels import label_mismatches
@@ -662,6 +663,39 @@ class VideoGenerationSearchSpaceEntry(BaseModel):
     conc_list: VideoConcList
 
 
+class VideoNotRun(BaseModel):
+    """One GPU count a video config deliberately does not run, and why."""
+
+    model_config = KEBAB
+
+    gpus: Positive
+    reason: Literal["exceeds-gpu-memory", "exceeds-request-time-limit", "unsupported-by-engine"]
+    note: Name
+
+
+def _not_run_unscheduled(self: Any) -> Any:
+    """Raise ValueError when a GPU count is declared not run twice, or is also scheduled."""
+    declared = [entry.gpus for entry in self.not_run]
+    scheduled = sorted({entry.gpus for entry in self.search_space}.intersection(declared))
+    if scheduled:
+        raise ValueError(f"'not-run' lists GPU counts 'search-space' schedules: {scheduled}")
+    if len(set(declared)) != len(declared):
+        raise ValueError(f"'not-run' lists a GPU count twice: {declared}")
+    return self
+
+
+class VideoNotRunEntry(VideoNotRun):
+    """A plan's copy of one declaration, naming its deployment as a video result names its cell."""
+
+    model: str
+    precision: str
+    framework: str
+    # A plan object holding both runner and framework is a job to scheduler_facts.
+    cluster: str
+    spec: VideoSpec
+    video_set: VideoSet = Field(alias="set")
+
+
 class VideoGenerationConfig(BaseModel):
     """One selected set of the video YAML workload and the deployments that serve it."""
 
@@ -670,6 +704,9 @@ class VideoGenerationConfig(BaseModel):
     spec: VideoSpec
     video_set: VideoSet = Field(alias="set")
     search_space: list[VideoGenerationSearchSpaceEntry]
+    not_run: list[VideoNotRun] = Field(default_factory=list)
+
+    validate_not_run = after(_not_run_unscheduled)
 
 
 def _at_least_one_scenario(self: Any) -> Any:
@@ -969,13 +1006,18 @@ def _check_recipe_labels(config: BaseModel, recipes: dict[str, Any]) -> None:
 
 
 def validate_master_config(master_configs: dict, root: Path) -> dict:
-    """Return the master configs, raising ValueError if an entry or its recipes are invalid."""
+    """Return the master configs, raising ValueError if an entry or its recipes are invalid, or
+    an AgentX entry's model prefix has no agentx-harness version under ``root``."""
     recipes: dict[str, Any] = {}
+    # A checkout from before the versions file existed has none to check.
+    versioned = (root / HARNESS_VERSIONS).is_file()
     for key, config in _master_entries(master_configs).items():
         try:
             for reference in _references(config):
                 _check_srt_recipe(root, reference, recipes)
             _check_recipe_labels(config, recipes)
+            if versioned and config.scenarios.agentic_coding:
+                harness_version(config.model_prefix, root)
         except ValueError as e:
             raise ValueError(f"Master config entry '{key}' failed validation:\n{e}") from e
     return master_configs
@@ -1079,6 +1121,7 @@ class ChangelogMatrixEntry(BaseModel):
     agentic_evals: list[SingleNodeAgenticMatrixEntry] = Field(default_factory=list)
     multinode_evals: list[MultiNodeMatrixEntry] = Field(default_factory=list)
     multinode_agentic_evals: list[MultiNodeAgenticMatrixEntry] = Field(default_factory=list)
+    video_not_run: list[VideoNotRunEntry] = Field(default_factory=list)
     changelog_metadata: ChangelogMetadata
 
 

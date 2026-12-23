@@ -179,11 +179,13 @@ distributed weight-data parallel group. It defaults to 1 (disabled). For DWDP,
 false. `num-worker` counts groups, not ranks: two workers with `dwdp-size: 8`
 must also declare `gpus-per-worker: 8`, allocating 16 prefill GPUs. Decode workers cannot enable DWDP.
 
-The native TensorRT-LLM recipe must enable the corresponding DWDP mode and match
+The native engine recipe must enable the corresponding DWDP mode and match
 the declared group layout. This field records topology and sizes allocations;
 it does not inject backend launch flags or enable a benchmark recipe. Results
 carry `prefill_dwdp_size` when greater than 1; TP remains 1. Existing result
 identities are unchanged when DWDP is disabled.
+For TokenSpeed, keep the recipe’s `data-parallel-size` and
+`moe-weight-sharing-size` unchanged; they describe the native execution group.
 
 See NVIDIA's [DWDP implementation notes](https://raw.githubusercontent.com/NVIDIA/TensorRT-LLM/main/docs/source/blogs/tech_blog/blog19_DWDP_Distributed_Weight_Data_Parallelism_for_High_Performance_LLM_Inference_on_NVL72.md).
 
@@ -322,7 +324,7 @@ schema; unknown keys fail.
   measurement fails the job under `REQUIRE_POWER=1` and otherwise records an invalid
   verdict without energy metrics. NVIDIA clusters run `dcgm-exporter`; AMD clusters use
   srt-slurm's
-  [`kind: custom` schema](https://github.com/NVIDIA/srt-slurm/blob/ecadb98b869fd2820708ce2f1a3c42ec18a1fa3f/docs/power-telemetry.md#gpu-exporter-labels-and-metrics),
+  [`kind: custom` schema](https://github.com/NVIDIA/srt-slurm/blob/3c7032156d3c8650a3e02d80afeca11ed1dd23f2/docs/power-telemetry.md#gpu-exporter-labels-and-metrics),
   which requires `gpu_labels` and `gpu_metrics` and rejects unknown keys such as the
   former `power_profile`. The AMD exporter reads
   [`runners/srt-slurm/exporters/amd-power.json`](../runners/srt-slurm/exporters/amd-power.json);

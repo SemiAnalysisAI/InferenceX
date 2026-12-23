@@ -3,9 +3,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from infx.klaud import api, baselines, claims, github, hooks, lifecycle, parking, planner
+from infx.bot_identity import BOT_LOGIN
+from infx.klaud import baselines, claims, github, hooks, lifecycle, parking, planner
 from infx.klaud import recovery, reporting, validation, wave
-from infx.klaud.models import BOT, CandidateOutcome, OwnedCandidate, Ownership
+from infx.klaud.models import CandidateOutcome, OwnedCandidate, Ownership
+from infx.tests.klaud.actors import actor_user
 
 CANDIDATE = "1" * 16 + "-" + "2" * 16
 REPOSITORY = "example/project"
@@ -77,7 +79,7 @@ def selection_inputs(tmp_path, monkeypatch, state):
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     calls = []
-    capacity = api.Capacity(idle={"a": 4}, queued={}, size={"a": 4})
+    capacity = {"a": 4}
     monkeypatch.setattr(
         wave, "fetch_capacity", lambda _policy: calls.append("capacity") or capacity
     )
@@ -98,7 +100,7 @@ def test_a_cluster_state_without_backoff_fails_selection_before_the_capacity_rea
 
 
 def test_a_baseline_error_without_a_message_still_defers_its_candidate(tmp_path, monkeypatch):
-    state = {"committed-demand": {}, "infra-backoff": [], "finished-backlog": {}}
+    state = {"infra-backoff": [], "finished-backlog": {}}
     calls = selection_inputs(tmp_path, monkeypatch, state)
 
     def resolve(*_args):
@@ -115,14 +117,14 @@ def test_a_baseline_error_without_a_message_still_defers_its_candidate(tmp_path,
     assert selection["baseline-deferral-reasons"] == {CANDIDATE: ""}
 
 
-def bot_comment(body, comment_id=1, user=BOT):
-    return {"id": comment_id, "user": {"login": user}, "body": body}
+def bot_comment(body, comment_id=1, user=BOT_LOGIN):
+    return {"id": comment_id, "user": actor_user(user), "body": body}
 
 
 def candidate_session(comments=()):
     """A fake session of CANDIDATE in planner run 42 whose PR 7 carries ``comments``."""
     pull = {"number": 7, "state": "open", "draft": True, "merged_at": None,
-            "user": {"login": BOT}, "head": {"repo": {"full_name": REPOSITORY}, "sha": "c" * 40}}  # fmt: skip
+            "user": actor_user(BOT_LOGIN), "head": {"repo": {"full_name": REPOSITORY}, "sha": "c" * 40}}  # fmt: skip
     return SimpleNamespace(
         repository=REPOSITORY, parent={"id": 42}, candidate=SimpleNamespace(id=CANDIDATE),
         pulls=lambda: [pull], pull=lambda: pull, runs=list, report=lambda _pull: None,
@@ -157,7 +159,7 @@ def test_a_park_without_rerun_details_still_saves_diagnostics_without_a_step_sum
 def test_an_attempt_report_without_an_id_fails_before_the_next_step_is_read(monkeypatch):
     session, pull = candidate_session()
     body = reporting.marker(session, "run-9-1") + json.dumps({"next": {"en": "a", "zh": "b"}})
-    monkeypatch.setattr(github, "items", lambda *_args: [{"user": {"login": BOT}, "body": body}])
+    monkeypatch.setattr(github, "items", lambda *_args: [{"user": actor_user(BOT_LOGIN), "body": body}])
 
     with pytest.raises(KeyError, match="id"):
         reporting.latest_next(session, pull)
