@@ -15403,3 +15403,13 @@
   description:
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 2.6% lower and P90 interactivity an estimated 1.0% lower than published across the 9 published points. No serving parameter changes."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5940
+
+- config-keys:
+    - kimik3.1-fp4-b200-dynamo-vllm-agentic-csplash-tp8pp2-agg
+  scenario-type: [agentic-coding]
+  append-only: true
+  description:
+    - "Add Kimi-K3.1-Pro B200 TP8 PP2 CSplash points at concurrency 3 and 6 with the same 16-sequence limit and decode graphs as the other low-load points."
+    - "Add sliding-window draft KV variants at concurrency 24 and 32. At concurrency 24, also test EP8 with DeepGEMM MegaMoE to improve interactivity."
+    - "Add a concurrency 40 B200 TP8 PP2 CSplash point with sliding-window draft KV allocation, keeping the 64-sequence limit, host offload and seven-token verification setup."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5881
