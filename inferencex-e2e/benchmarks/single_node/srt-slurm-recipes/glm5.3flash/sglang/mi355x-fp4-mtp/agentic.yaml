@@ -1,7 +1,3 @@
-# GLM-5.3-Flash MXFP4 (AMD Quark) on four MI355X GPUs with upstream SGLang: TP4/EP1,
-# native MTP. KDA state is kept in BF16 with three checkpoints per request. Concurrency
-# 1-8 runs the gfx950 monokernel with MTP 3/1/4; concurrency 16-48 runs ReplaySSM with
-# MTP 5/1/6 and HBM-only KV; concurrency 64 adds a host-memory KV tier (HiCache).
 base:
   schema: 2
   name: glm5.3flash-fp4-mi355x-sglang-agentic
@@ -66,10 +62,9 @@ override_tp4_c1:
   roles:
     agg:
       args:
-        # The Flash monokernel expects a BF16 KV pool and a power-of-two draft
-        # width, so MTP runs 3/1/4 here; ReplaySSM stays off.
+        # Without ReplaySSM the monokernel covers verify steps of up to 16 rows, four requests at MTP 3/1/4.
         enable-amd-monokernel: true
-        kv-cache-dtype: bfloat16
+        kv-cache-dtype: fp8_e4m3
         speculative-num-steps: 3
         speculative-num-draft-tokens: 4
         mamba-full-memory-ratio: 0.9
@@ -84,10 +79,9 @@ override_tp4_c2:
   roles:
     agg:
       args:
-        # The Flash monokernel expects a BF16 KV pool and a power-of-two draft
-        # width, so MTP runs 3/1/4 here; ReplaySSM stays off.
+        # Without ReplaySSM the monokernel covers verify steps of up to 16 rows, four requests at MTP 3/1/4.
         enable-amd-monokernel: true
-        kv-cache-dtype: bfloat16
+        kv-cache-dtype: fp8_e4m3
         speculative-num-steps: 3
         speculative-num-draft-tokens: 4
         mamba-full-memory-ratio: 0.9
@@ -102,10 +96,9 @@ override_tp4_c8:
   roles:
     agg:
       args:
-        # The Flash monokernel expects a BF16 KV pool and a power-of-two draft
-        # width, so MTP runs 3/1/4 here; ReplaySSM stays off.
+        # Without ReplaySSM the monokernel covers verify steps of up to 16 rows, four requests at MTP 3/1/4.
         enable-amd-monokernel: true
-        kv-cache-dtype: bfloat16
+        kv-cache-dtype: fp8_e4m3
         speculative-num-steps: 3
         speculative-num-draft-tokens: 4
         mamba-full-memory-ratio: 0.9
@@ -120,6 +113,8 @@ override_tp4_c16:
   roles:
     agg:
       args:
+        # With ReplaySSM the monokernel covers MTP 5/1/6 verify steps of 3 to 32 requests, at TP4 only.
+        enable-amd-monokernel: true
         enable-linear-replayssm-spec: true
         kv-cache-dtype: fp8_e4m3
         speculative-num-steps: 5
@@ -136,6 +131,8 @@ override_tp4_c24:
   roles:
     agg:
       args:
+        # With ReplaySSM the monokernel covers MTP 5/1/6 verify steps of 3 to 32 requests, at TP4 only.
+        enable-amd-monokernel: true
         enable-linear-replayssm-spec: true
         kv-cache-dtype: fp8_e4m3
         speculative-num-steps: 5
@@ -152,6 +149,8 @@ override_tp4_c32:
   roles:
     agg:
       args:
+        # With ReplaySSM the monokernel covers MTP 5/1/6 verify steps of 3 to 32 requests, at TP4 only.
+        enable-amd-monokernel: true
         enable-linear-replayssm-spec: true
         kv-cache-dtype: fp8_e4m3
         speculative-num-steps: 5

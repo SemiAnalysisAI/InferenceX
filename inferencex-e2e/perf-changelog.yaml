@@ -15230,3 +15230,13 @@
   description:
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 12% higher than published on 7 of 8 points. No serving parameter changes."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5898
+
+- config-keys:
+    - glm5.3flash-fp4-mi355x-sglang-agentic-mtp
+    - glm5.3flash-fp8-mi355x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "FP4: move the concurrency 1 to 8 monokernel points from BF16 to FP8 KV cache, and enable the monokernel's ReplaySSM launch at concurrency 16 to 32."
+    - "FP8: move from TP4/EP4 to TP4/EP1 with BF16 KDA state, breakable prefill CUDA graphs and 16384-token prefill chunks. Concurrency 1 to 8 runs the monokernel with MTP 3/1/4; concurrency 16 to 64 runs ReplaySSM with MTP 5/1/6, with the monokernel up to 32."
+    - "FP8: run concurrency 40 and 48 with HBM-only KV and add concurrency 64 with a 216 GB per rank write-back HiCache tier."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
