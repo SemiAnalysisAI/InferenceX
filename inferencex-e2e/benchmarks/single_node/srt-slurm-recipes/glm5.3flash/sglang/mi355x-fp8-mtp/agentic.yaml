@@ -51,6 +51,11 @@ base:
         watchdog-timeout: 1800
         dist-timeout: 600
         enable-metrics: true
+        # The pinned image defaults this model to extra_buffer_lazy, checkpoint level 2 and a
+        # 0.25 state share; these keep an eager checkpoint at every prefill chunk.
+        mamba-radix-cache-strategy: extra_buffer
+        hybrid-cache-checkpoints-level: 3
+        mamba-full-memory-ratio: 0.9
       env:
         PYTHONNOUSERSITE: '1'
         # Outlast AIPerf's pooled connections past Uvicorn's keep-alive.
@@ -118,6 +123,8 @@ override_tp4_c40_hicache:
     env:
       CONC: '40'
       KV_OFFLOADING: dram
+      # Allocated host pools per rank: 113.10 GB KV + 66.94 GB KDA state + 7.29 GB DSA indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '749GB'
 
 override_tp4_c48_hicache:
   roles:
@@ -130,3 +137,5 @@ override_tp4_c48_hicache:
     env:
       CONC: '48'
       KV_OFFLOADING: dram
+      # Allocated host pools per rank: 113.10 GB KV + 66.94 GB KDA state + 7.29 GB DSA indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '749GB'
