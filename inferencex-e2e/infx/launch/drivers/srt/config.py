@@ -219,9 +219,14 @@ def compile_cache_preamble(image: str) -> str:
     source = f"{COMPILE_CACHE_TARGET}/{hashlib.sha256(image.encode()).hexdigest()[:16]}"
     log = '"/logs/compile-cache-$SLURM_STEP_ID.txt"'
     lines = [f"if [ -d {shlex.quote(COMPILE_CACHE_TARGET)} ]; then"]
-    lines.append(f"mkdir -p {' '.join(shlex.quote(path) for path in dirs.values())}")
-    lines += [f"export {name}={shlex.quote(path)}" for name, path in dirs.items()]
-    lines.append(f'(du -sk {root}/* > "/logs/compile-cache-$SLURM_STEP_ID.txt" 2>/dev/null &)')
+    lines.append('compile_cache="$HOME/.cache/infx_compile_cache.$SLURM_STEP_ID"')
+    lines.append(f"date +'copy start %s' > {log}")
+    lines.append(
+        f'mkdir -p "$compile_cache" && cp -R {shlex.quote(source)}/. "$compile_cache" || exit 1'
+    )
+    lines.append(f"date +'copy end %s' >> {log}")
+    lines.append(f'du -sk "$compile_cache"/* >> {log}')
+    lines += [f'export {name}="$compile_cache/{leaf}"' for name, leaf in COMPILE_CACHE_DIRS.items()]
     lines.append("fi")
     return "\n".join(lines)
 
