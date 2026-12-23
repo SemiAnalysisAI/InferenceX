@@ -54,9 +54,9 @@ def disable_output_parsers(recipe: dict[str, Any]) -> None:
     """Turn off every reasoning and tool-call parser in a bound ``recipe``, in place.
 
     Omitting the flag turns a parser off except where the server then picks the model's own:
-    vllm-rs takes ``none`` and SMG the ``plain`` table. SGLang has no such value, so requests to
-    a model it parses anyway set ``separate_reasoning`` false and carry no tools, which sends
-    every token as content.
+    vllm-rs takes ``none`` and SMG the ``plain`` table. SGLang has no such value: requests to a
+    model it parses anyway set ``separate_reasoning`` false, so reasoning streams as content.
+    AgentX requests carry no tools, which leaves its tool-call parser idle.
     """
     dynamo = recipe.get("dynamo") or {}
     _drop_flags(dynamo.get("sidecar_args") or [], tuple(f"--{name}" for name in DYNAMO_PARSERS))
