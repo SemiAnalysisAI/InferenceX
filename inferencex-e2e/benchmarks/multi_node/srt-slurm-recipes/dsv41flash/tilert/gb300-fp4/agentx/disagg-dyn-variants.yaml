@@ -28,7 +28,7 @@ base:
     gpus_per_node: 4
   environment:
     PYTHONHASHSEED: "0"
-    TILERT_VERSION: "0.2.3.post1"
+    TILERT_VERSION: "0.2.3.post2"
     # Dynamo discovery for every Dynamo process of the job (frontend, prefill workers, decode
     # fronts): etcd, srt-slurm's default, served by the job's own etcd service below. Set it to
     # "file" to switch the whole job to file discovery under DYN_FILE_KV (a directory in the
@@ -178,6 +178,9 @@ base:
         # InferenceX sets TILERT_SIMULATE_ACC_LEN / TILERT_SIMULATE_ACC_METHOD from these two keys.
         with-mtp: true
         num-mtp: 5
+        # The parser the decode registers with the Dynamo frontend, which reads it from the decode
+        # and not from the prefill. Throughput launches drop this key and run without a parser.
+        reasoning-parser: deepseek_v41
   frontend:
     type: dynamo
     # The frontend runs in the job's main image (the vLLM image above) and pip-installs
