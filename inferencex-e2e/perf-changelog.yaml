@@ -15365,3 +15365,11 @@
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 2.4% lower and P90 interactivity an estimated 1.5% lower than published across the 18 published points. No serving parameter changes."
     - "Declare the existing HiCache host pools on the DRAM-offload points, which the planner now requires: the per-rank pools the published run logged times four ranks, 712 GB on FP8 and 720 GB on FP4."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5951
+
+- config-keys:
+    - qwen3.8next-fp4-rtx6000pro-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add first-ever SM120 workstation (cluster:rtx6000pro-exo, 4x RTX PRO 6000 Blackwell Max-Q 96 GiB) AgentX recipes for RadixArk/Qwen3.8-Flash-Next-NVFP4 across concurrencies [2, 6, 8, 12, 32, 40, 64] using TP4xEP4 (c2/6/8/12) and DEP4 (c32/40/64, sglang-router consistent-hashing session affinity) with HiCache (12 GB/rank, 48GB total on c8/32/40/64; disabled on c2/6/12): pair flashinfer_cutlass NVFP4/BF16 MoE + FP4 GEMM, TP4-sharded GPU-resident FP8 PLE N-gram table (--no-ple-offload-embedding), SM120 QSA + GDN ReplaySSM NEXTN MTP, and SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE=0."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5419
