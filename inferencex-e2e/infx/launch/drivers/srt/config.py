@@ -219,6 +219,7 @@ def compile_cache_preamble(image: str) -> str:
     lines = [f"if [ -d {shlex.quote(COMPILE_CACHE_TARGET)} ]; then"]
     lines.append(f"mkdir -p {' '.join(shlex.quote(path) for path in dirs.values())}")
     lines += [f"export {name}={shlex.quote(path)}" for name, path in dirs.items()]
+    lines.append(f'(du -sk {root}/* > "/logs/compile-cache-$SLURM_STEP_ID.txt" 2>/dev/null &)')
     lines.append("fi")
     return "\n".join(lines)
 
