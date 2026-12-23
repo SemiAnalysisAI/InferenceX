@@ -510,10 +510,9 @@ override_tp2_c256_dep:
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
 
-# DEP8: attention DP on 8 ranks, routed experts over EP8 through aiter MegaMoE. V4.1 refuses a MoE all-to-all backend
-# on HIP while its vision tower is built; AgentX is text only, so language-model-only skips the tower. This image
-# refuses decoder SWA bounded replay with DP attention + MegaMoE on HIP, so DEP8 turns it off. A rank's device pool
-# holds the 1 h AgentX working set, so there is no host KV tier.
+# DEP8: attention DP on 8 ranks, routed experts over EP8 through aiter MegaMoE. AgentX is text only, so
+# language-model-only skips the V4.1 vision tower. A rank's device pool holds the 1 h AgentX working set, so there is
+# no host KV tier.
 override_tp8_c256_dep:
   frontend: &dep8_frontend
     # sgl-router sends `routed_dp_rank`; session_aware pins a session to one rank. Its 180 s stream-idle and 600 s
@@ -535,7 +534,7 @@ override_tp8_c256_dep:
         enable-dp-lm-head: true
         moe-a2a-backend: megamoe
         language-model-only: true
-        enable-decoder-swa-bounded-replay: false
+        enable-decoder-swa-bounded-replay: true
         # The shared expert runs on each rank (SGLANG_SHARED_EXPERT_TP1), not fused into the routed experts.
         enforce-shared-experts-fusion: false
         # One engram host table a node, shared by the 8 ranks.
