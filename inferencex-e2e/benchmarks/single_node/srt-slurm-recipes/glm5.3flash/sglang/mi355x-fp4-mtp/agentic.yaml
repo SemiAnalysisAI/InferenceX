@@ -75,7 +75,7 @@ override_tp4_c1:
       CONC: '1'
       KV_OFFLOADING: none
 
-override_tp4_c2:
+override_tp4_c4:
   roles:
     agg:
       args:
@@ -89,7 +89,7 @@ override_tp4_c2:
         cuda-graph-max-bs-decode: 8
   benchmark:
     env:
-      CONC: '2'
+      CONC: '4'
       KV_OFFLOADING: none
 
 override_tp4_c8:
@@ -194,28 +194,3 @@ override_tp4_c48:
     env:
       CONC: '48'
       KV_OFFLOADING: none
-
-override_tp4_c64_hicache:
-  roles:
-    agg:
-      args:
-        enable-linear-replayssm-spec: true
-        kv-cache-dtype: fp8_e4m3
-        speculative-num-steps: 5
-        speculative-num-draft-tokens: 6
-        # A smaller state pool leaves HBM for KV; evicted KV spills to host
-        # memory (216 GB per rank, about 864 GB for the TP4 server).
-        mamba-full-memory-ratio: 0.5
-        max-running-requests: 80
-        cuda-graph-max-bs-decode: 80
-        enable-hierarchical-cache: true
-        hicache-size: 216
-        hicache-write-policy: write_back
-        hicache-io-backend: kernel
-        hicache-mem-layout: page_first
-  benchmark:
-    env:
-      CONC: '64'
-      KV_OFFLOADING: dram
-      # Allocated host pools per rank: 139.35 GB KV + 8.98 GB DSA indexer + 76.66 GB Mamba; four ranks.
-      KV_OFFLOAD_DRAM_SIZE: '900GB'
