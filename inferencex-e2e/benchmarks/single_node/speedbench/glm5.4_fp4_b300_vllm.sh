@@ -106,8 +106,11 @@ fi
 
 echo "=== Downloading SPEED-Bench dataset ==="
 # Pin the image's Hugging Face stack: an unconstrained install can pull huggingface-hub 2.x,
-# which transformers 5.x rejects, and then no server starts.
-pip install -q -c <(pip freeze | grep -iE '^(huggingface[-_]hub|transformers|tokenizers)==') datasets tiktoken
+# which transformers 5.x rejects, and then no server starts. pyarrow 27 (shipped in the
+# glm54 image) fails to read livecodebench test.jsonl with "CAPACITY: This parser can't
+# support a document that big"; pin it below 27 as #5876 does for the AgentX client.
+pip install -q -c <(pip freeze | grep -iE '^(huggingface[-_]hub|transformers|tokenizers)==') datasets tiktoken 'pyarrow<27'
+python3 -c 'import pyarrow; print("pyarrow", pyarrow.__version__)'
 curl -LsSf https://raw.githubusercontent.com/NVIDIA-NeMo/Skills/5ac8609a56ac941540b10c92e68d556e6343cd4c/nemo_skills/dataset/speed-bench/prepare.py \
   | python3 - --config qualitative --output_dir "$SPEEDBENCH_DIR"
 
