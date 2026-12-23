@@ -118,6 +118,8 @@ override_tp8_c8_hicache:
     env:
       CONC: '8'
       KV_OFFLOADING: dram
+      # Host pools per rank at hicache-ratio 1.5: 219.23 GB KV + 13.99 GB DSA indexer; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1866GB'
 
 override_tp8_c12_hicache:
   roles:
@@ -136,6 +138,8 @@ override_tp8_c12_hicache:
     env:
       CONC: '12'
       KV_OFFLOADING: dram
+      # Host pools per rank at hicache-ratio 1.5: 219.23 GB KV + 13.99 GB DSA indexer; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1866GB'
 
 override_tp8_c16_hicache:
   roles:
@@ -154,3 +158,5 @@ override_tp8_c16_hicache:
     env:
       CONC: '16'
       KV_OFFLOADING: dram
+      # Host pools per rank at hicache-ratio 1.5: 219.23 GB KV + 13.99 GB DSA indexer; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1866GB'
