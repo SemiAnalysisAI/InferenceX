@@ -493,8 +493,11 @@ def _trt_served(text: str) -> Served:
         # A job named twice, or an engine request logged twice, stays unbound and fails.
         for line in denoised.get(named[0], []) if len(named) == 1 else []:
             # _requests reads logged values as text and the step counts as a progress fragment.
+            # Only whole counts make one: _PROGRESS would match the tail of "-49" or "0.49".
             fields = {name: json.dumps(value) for name, value in line.items()}
-            progress = f"{fields.get('completed')}/{fields.get('total')} ["
+            completed, total = line.get("completed"), line.get("total")
+            whole = all(type(count) is int and count >= 0 for count in (completed, total))
+            progress = f"{completed}/{total} [" if whole else ""
             by_job.setdefault(job, []).append((fields, progress, ()))
     return by_job
 

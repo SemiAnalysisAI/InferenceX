@@ -566,6 +566,9 @@ def test_trt_attestation_fails_when_the_engine_did_not_load_the_declared_model(
     [
         ({"num_inference_steps": 26, "completed": 25, "total": 25}, {"request.parameters", "request.denoise_steps"}),
         ({"completed": 48}, {"request.denoise_steps"}),
+        # Neither is a whole count, though its text ends in the declared one.
+        ({"completed": -49}, {"request.denoise_steps"}),
+        ({"completed": 0.49}, {"request.denoise_steps"}),
         ({"seed": 12}, {"request.parameters"}),
         ({"num_frames": 107}, {"request.parameters"}),
     ],
