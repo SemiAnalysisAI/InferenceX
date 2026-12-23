@@ -1,0 +1,403 @@
+base:
+  schema: 2
+  name: dsv41flash-fp4-mi355x-vllm-agentic-ab-cold-r1
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine:
+    type: vllm
+    connector: null
+  # The engine may take the full VLLM_ENGINE_READY_TIMEOUT_S to become ready.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 360
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+        language-model-only: true
+        tokenizer-mode: deepseek_v41
+        tool-call-parser: deepseek_v41
+        enable-auto-tool-choice: true
+        reasoning-parser: deepseek_v41
+        # The plain name lets the CK a8w4 MoE kernel win vLLM's priority list;
+        # aiter_triton_mxfp4_bf16 would force the W4A16 Triton kernel.
+        moe-backend: aiter
+        gpu-memory-utilization: 0.9
+        # Enables vllm-project/vllm#58671's ROCm paged MXFP4 sparse-logits
+        # indexer kernel instead of the dense fp8 indexer path.
+        attention-config: '{"indexer_kv_dtype":"mxfp4","indexer_sparse_logits":true}'
+        # Auto-resolution picks 64 (min across backends); force 128, which
+        # the indexer and SparseMLA actually prefer.
+        block-size: 128
+        # Five-token DSpark with probabilistic drafting. Throughput runs replace
+        # block rejection with the golden acceptance length. Adaptive
+        # verification trims requests on device, which the ROCm DeepSeek-V4
+        # indexer does not support.
+        speculative-config: '{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":false}'
+        max-model-len: 1048576
+        # Mono decode kernels (vllm-project/vllm#60397, #61082, #62131): two
+        # persistent launches a layer on all 40 backbone layers and the three
+        # DSpark draft layers for decode steps of up to 48 rows (c8 with five
+        # drafts); larger steps take the regular path.
+        monokernel: true
+        # The image ships the amd_kernels bridge with every route on by default. Only the DEP8 points (override_dep8_*)
+        # turn it on; every other point keeps the stock vLLM path it was tuned and validated on.
+        kernel-config: '{"amd_kernels":{"enabled":false}}'
+        disable-uvicorn-access-log: true
+      env:
+        # Compile-cache A/B, cold arm: point every compile cache at an empty
+        # per-replica directory so this job compiles from scratch.
+        AMD_COMGR_CACHE_DIR: /tmp/infx-ab-cold-8d63af95-r1/comgr
+        TRITON_CACHE_DIR: /tmp/infx-ab-cold-8d63af95-r1/triton
+        TORCHINDUCTOR_CACHE_DIR: /tmp/infx-ab-cold-8d63af95-r1/inductor
+        VLLM_CACHE_ROOT: /tmp/infx-ab-cold-8d63af95-r1/vllm
+        VLLM_ROCM_USE_AITER: '1'
+        VLLM_ROCM_USE_AITER_MOE: '1'
+        # Disable integer QuickReduce for every variant, including TP8.
+        VLLM_ROCM_QUICK_REDUCE_QUANTIZATION: NONE
+        AITER_TRITON_LOG_LEVEL: ERROR
+        VLLM_ROCM_USE_AITER_TRITON_SPARSE_MLA: 'True'
+        # DeepseekV41ForCausalLM is not torch-compiled upstream; breakable
+        # graphs keep FULL_AND_PIECEWISE capture working.
+        VLLM_USE_BREAKABLE_CUDAGRAPH: '1'
+        OMP_NUM_THREADS: '1'
+        VLLM_USE_RUST_FRONTEND: '1'
+        PYTHONUNBUFFERED: '1'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+
+# One variant per point, concurrency 1 through 64 on both TP arms (c128 and
+# c192 excluded). Engram tables move to pinned host memory at TP2, where
+# resident tables leave too little KV. For p90 interactivity, TP4 c1-c2 and
+# TP2 c1-c4 run one sequence at a time with 32768-token prefill chunks, and
+# TP2 c8 caps at 2 with 8192-token chunks. Graph capture there is
+# max-num-seqs x (1 + 5 drafts), rounded up to vLLM's capture grid (8, 16);
+# a size off the grid is truncated and larger steps run eagerly. All other
+# points capture up to 1024 with the upstream 16384-token chunks, except
+# c16 and c32, which run 8192-token chunks and admit at most 4 (c16) or 8
+# (c32) running sequences.
+override_tp4_c1:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        engram-config: '{"cpu_offload":false}'
+        max-cudagraph-capture-size: 8
+        max-num-batched-tokens: 32768
+        max-num-seqs: 1
+  benchmark:
+    env:
+      CONC: '1'
+
+override_tp4_c4:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        engram-config: '{"cpu_offload":false}'
+        max-cudagraph-capture-size: 1024
+        max-num-batched-tokens: 16384
+  benchmark:
+    env:
+      CONC: '4'
+
+override_tp4_c8:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        engram-config: '{"cpu_offload":false}'
+        max-cudagraph-capture-size: 1024
+        max-num-batched-tokens: 16384
+  benchmark:
+    env:
+      CONC: '8'
+
+override_tp4_c16:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        engram-config: '{"cpu_offload":false}'
+        max-cudagraph-capture-size: 1024
+        max-num-batched-tokens: 8192
+        max-num-seqs: 4
+  benchmark:
+    env:
+      CONC: '16'
+
+override_tp4_c32:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        engram-config: '{"cpu_offload":false}'
+        max-cudagraph-capture-size: 1024
+        max-num-batched-tokens: 8192
+        max-num-seqs: 8
+  benchmark:
+    env:
+      CONC: '32'
+
+override_tp4_c64:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        engram-config: '{"cpu_offload":false}'
+        max-cudagraph-capture-size: 1024
+        max-num-batched-tokens: 16384
+  benchmark:
+    env:
+      CONC: '64'
+
+# TP8 c1 mirrors TP4 c1: one sequence at a time, Engram tables GPU-resident.
+override_tp8_c1:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 8
+        engram-config: '{"cpu_offload":false}'
+        max-cudagraph-capture-size: 8
+        max-num-batched-tokens: 32768
+        max-num-seqs: 1
+  benchmark:
+    env:
+      CONC: '1'
+
+override_tp2_c4:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        engram-config: '{"cpu_offload":true}'
+        max-cudagraph-capture-size: 8
+        max-num-batched-tokens: 32768
+        max-num-seqs: 1
+  benchmark:
+    env:
+      CONC: '4'
+
+override_tp2_c8:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        engram-config: '{"cpu_offload":true}'
+        max-cudagraph-capture-size: 16
+        max-num-batched-tokens: 8192
+        max-num-seqs: 2
+  benchmark:
+    env:
+      CONC: '8'
+
+override_tp2_c16:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        engram-config: '{"cpu_offload":true}'
+        max-cudagraph-capture-size: 1024
+        max-num-batched-tokens: 8192
+        max-num-seqs: 4
+  benchmark:
+    env:
+      CONC: '16'
+
+override_dep8_c256:
+  frontend:
+    type: vllm-router
+    args:
+      policy: consistent_hash
+      prometheus-host: 127.0.0.1
+      prometheus-port: 18000
+      request-timeout-secs: 14400
+      disable-retries: true
+  setup_script: vllm-router.sh
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        data-parallel-size: 8
+        enable-expert-parallel: true
+        all2all-backend: mori
+        moe-backend: aiter_mega_moe
+        engram-config: '{"cpu_offload":false,"embedding_across_dp":true}'
+        max-num-seqs: 128
+        max-num-batched-tokens: 32768
+        # Cross-DP prefill hold (vllm-project/vllm#66927); it requires the default prefill-schedule-interval of 1.
+        enable-prefill-hold: true
+        prefill-hold-ttft-weight: 0.15
+        prefill-hold-max-wait: 1.5
+        long-prefill-token-threshold: 8192
+        max-cudagraph-capture-size: 1024
+        # Per-tensor-scale FP8 KV cache for sparse MLA (vllm-project/vllm#66036).
+        kv-cache-dtype: fp8_e4m3
+        # Every amd_kernels route on.
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
+        # lpt_2d EPLB (vllm-project/vllm#74254) moves expert replicas by the recorded decode and prefill load.
+        enable-eplb: true
+        eplb-config: '{"policy":"lpt_2d","num_redundant_experts":8,"window_size":1000,"step_interval":1000}'
+        # Mono decode is off for the data-parallel layout.
+        monokernel: null
+      env:
+        MORI_SHMEM_HEAP_SIZE: 64G
+        VLLM_RPC_TIMEOUT: '600000'
+        VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '1'
+        # EPLB moves experts within the node over NIXL; keep its UCX transports off the RDMA NICs.
+        UCX_TLS: self,sm,rocm_copy,rocm_ipc,tcp
+  benchmark:
+    env:
+      CONC: '256'
+
+override_dep8_c512:
+  frontend:
+    type: vllm-router
+    args:
+      policy: consistent_hash
+      prometheus-host: 127.0.0.1
+      prometheus-port: 18000
+      request-timeout-secs: 14400
+      disable-retries: true
+  setup_script: vllm-router.sh
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        data-parallel-size: 8
+        enable-expert-parallel: true
+        all2all-backend: mori
+        moe-backend: aiter_mega_moe
+        engram-config: '{"cpu_offload":false,"embedding_across_dp":true}'
+        max-num-seqs: 128
+        max-num-batched-tokens: 32768
+        # Cross-DP prefill hold (vllm-project/vllm#66927); it requires the default prefill-schedule-interval of 1.
+        enable-prefill-hold: true
+        prefill-hold-ttft-weight: 0.16
+        prefill-hold-max-wait: 1.0
+        long-prefill-token-threshold: 8192
+        max-cudagraph-capture-size: 1024
+        # Per-tensor-scale FP8 KV cache for sparse MLA (vllm-project/vllm#66036).
+        kv-cache-dtype: fp8_e4m3
+        # Every amd_kernels route on.
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
+        # lpt_2d EPLB (vllm-project/vllm#74254) moves expert replicas by the recorded decode and prefill load.
+        enable-eplb: true
+        eplb-config: '{"policy":"lpt_2d","num_redundant_experts":8,"window_size":1000,"step_interval":1000}'
+        # Mono decode is off for the data-parallel layout.
+        monokernel: null
+      env:
+        MORI_SHMEM_HEAP_SIZE: 64G
+        VLLM_RPC_TIMEOUT: '600000'
+        VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '1'
+        # EPLB moves experts within the node over NIXL; keep its UCX transports off the RDMA NICs.
+        UCX_TLS: self,sm,rocm_copy,rocm_ipc,tcp
+  benchmark:
+    env:
+      CONC: '512'
+
+override_dep8_c1024:
+  frontend:
+    type: vllm-router
+    args:
+      policy: consistent_hash
+      prometheus-host: 127.0.0.1
+      prometheus-port: 18000
+      request-timeout-secs: 14400
+      disable-retries: true
+      # Accept-queue depth for the warm-up burst of new connections (vllm-project/router#712, in 0.1.18.1); the kernel caps it at net.core.somaxconn.
+      listen-backlog: 4096
+  setup_script: vllm-router.sh
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        data-parallel-size: 8
+        enable-expert-parallel: true
+        all2all-backend: mori
+        moe-backend: aiter_mega_moe
+        engram-config: '{"cpu_offload":false,"embedding_across_dp":true}'
+        max-num-seqs: 160
+        max-num-batched-tokens: 32768
+        # Cross-DP prefill hold (vllm-project/vllm#66927); it requires the default prefill-schedule-interval of 1.
+        enable-prefill-hold: true
+        prefill-hold-ttft-weight: 0.16
+        prefill-hold-max-wait: 3.0
+        long-prefill-token-threshold: 8192
+        max-cudagraph-capture-size: 1024
+        # Per-tensor-scale FP8 KV cache for sparse MLA (vllm-project/vllm#66036).
+        kv-cache-dtype: fp8_e4m3
+        # Every amd_kernels route on.
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
+        # lpt_2d EPLB (vllm-project/vllm#74254) moves expert replicas by the recorded decode and prefill load.
+        enable-eplb: true
+        eplb-config: '{"policy":"lpt_2d","num_redundant_experts":8,"window_size":1000,"step_interval":1000}'
+        # Mono decode is off for the data-parallel layout.
+        monokernel: null
+      env:
+        MORI_SHMEM_HEAP_SIZE: 64G
+        VLLM_RPC_TIMEOUT: '600000'
+        VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '1'
+        # EPLB moves experts within the node over NIXL; keep its UCX transports off the RDMA NICs.
+        UCX_TLS: self,sm,rocm_copy,rocm_ipc,tcp
+  benchmark:
+    env:
+      CONC: '1024'
+
+override_dep8_c1280:
+  frontend:
+    type: vllm-router
+    args:
+      policy: consistent_hash
+      prometheus-host: 127.0.0.1
+      prometheus-port: 18000
+      request-timeout-secs: 14400
+      disable-retries: true
+      # Accept-queue depth for the warm-up burst of new connections (vllm-project/router#712, in 0.1.18.1); the kernel caps it at net.core.somaxconn.
+      listen-backlog: 4096
+  setup_script: vllm-router.sh
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        data-parallel-size: 8
+        enable-expert-parallel: true
+        all2all-backend: mori
+        moe-backend: aiter_mega_moe
+        engram-config: '{"cpu_offload":false,"embedding_across_dp":true}'
+        max-num-seqs: 160
+        max-num-batched-tokens: 32768
+        # Cross-DP prefill hold (vllm-project/vllm#66927); it requires the default prefill-schedule-interval of 1.
+        enable-prefill-hold: true
+        prefill-hold-ttft-weight: 0.16
+        prefill-hold-max-wait: 3.0
+        long-prefill-token-threshold: 8192
+        max-cudagraph-capture-size: 1024
+        # Per-tensor-scale FP8 KV cache for sparse MLA (vllm-project/vllm#66036).
+        kv-cache-dtype: fp8_e4m3
+        # Every amd_kernels route on.
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
+        # lpt_2d EPLB (vllm-project/vllm#74254) moves expert replicas by the recorded decode and prefill load.
+        enable-eplb: true
+        eplb-config: '{"policy":"lpt_2d","num_redundant_experts":8,"window_size":1000,"step_interval":1000}'
+        # Mono decode is off for the data-parallel layout.
+        monokernel: null
+      env:
+        MORI_SHMEM_HEAP_SIZE: 64G
+        VLLM_RPC_TIMEOUT: '600000'
+        VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '1'
+        # EPLB moves experts within the node over NIXL; keep its UCX transports off the RDMA NICs.
+        UCX_TLS: self,sm,rocm_copy,rocm_ipc,tcp
+  benchmark:
+    env:
+      CONC: '1280'
