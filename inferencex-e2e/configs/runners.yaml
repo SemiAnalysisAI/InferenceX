@@ -1004,6 +1004,7 @@ clusters:
         shared-hf-hub-cache: {path: /it-share/hf-hub-cache}
         aiperf-cache: {path: /it-share/aiperf-cache}
         it-share-data: {path: /it-share/data}
+        compile-cache: {path: /it-share/gharunners2/srt-slurm/compile-cache}
       squash:
         dir: /it-share/gharunners2/srt-slurm/containers
         visibility: shared
@@ -1033,6 +1034,7 @@ clusters:
           aiperf-cache: /aiperf_mmap_cache
         volume-mounts:
           shared-hf-hub-cache: /hf_hub_cache/hub
+        compile-cache: compile-cache
         mounts:
           /dev/kfd: /dev/kfd
           /dev/dri: /dev/dri
