@@ -15316,6 +15316,13 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5936
 
 - config-keys:
+    - kimik3.1-fp4-mi355x-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 3.8% lower and P90 interactivity an estimated 0.6% lower than published across the 8 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5943
+
+- config-keys:
     - dsv41flash-fp4-mi355x-sglang-agentic-dspark-dep8
   scenario-type: [agentic-coding]
   description:
@@ -15324,4 +15331,4 @@
     - "prefill-decode-interval 96 / 80 / 48 at concurrency 256 / 384 / 512, chunked-prefill-size 131072 (16k a rank), shortest-prefill-first, swa-prefix-tails 6144, no KV offloading: the device pool holds the 1 h working set."
     - "HSA_ENABLE_SDMA=0 and GPU_FORCE_BLIT_COPY_SIZE=1048576: ROCr's copy engines and blit queue deadlocked DEP8 under load. MORI_SHMEM_HEAP_SIZE 24 GiB: with the shared expert inside the MegaMoE call (sgl-project/sglang#56082) the server does not start with 15 GiB."
     - "sgl-router session_aware on x-smg-routing-key, as the TP2 DP-attention points."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5970
