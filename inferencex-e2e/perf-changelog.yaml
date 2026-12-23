@@ -15365,3 +15365,16 @@
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 2.4% lower and P90 interactivity an estimated 1.5% lower than published across the 18 published points. No serving parameter changes."
     - "Declare the existing HiCache host pools on the DRAM-offload points, which the planner now requires: the per-rank pools the published run logged times four ranks, 712 GB on FP8 and 720 GB on FP4."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5951
+
+- config-keys:
+    - dsv41flash-fp4-gb200-tokenspeed-agentic-dspark-agg
+    - dsv41flash-fp4-gb200-tokenspeed-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Run the three aggregated TP4 points at concurrency 4, 8 and 12 with SMG active-request limits of 1, 2 and 3, respectively."
+    - "Set GB200 TokenSpeed AgentX concurrency to 3840/3840/5600/7600 for 12P+32D, 12P+16D, 16P+16D and 20P+16D, respectively. Use 18/48/88/144 active decode slots per rank, match CUDA Graph capture sizes to those limits and allow 256 additional resident requests per decode rank."
+    - "Enable proactive KV cache eviction on prefill workers at all four disaggregated points, with a 0.95 occupancy target and a 0.5 recovery fraction."
+    - "Schedule shorter prefills first on the four disaggregated points. Promote requests after 60 seconds of waiting and let running chunks yield up to 16,384 tokens to waiting prompts."
+    - "Use sampled DSpark drafts with FlashInfer and per-request random streams. Evals and the acceptance gate use block verification. Throughput runs keep the sampled drafts and apply the matching golden acceptance length to the aggregated worker or the decode worker in disaggregated deployments."
+    - "Run all seven GB200 points on TokenSpeed 0.1.1.post20261223 (584a04e98), with matching Engine and CUDA 13.0 Kernel wheels, FlashInfer 0.7.8 and SMG 1.17.1.post20261217. Configure the SMG frontend with the deepseek_v4.1 reasoning and tool parsers for evaluations."
+  pr-link: XXX
