@@ -15230,3 +15230,14 @@
   description:
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 12% higher than published on 7 of 8 points. No serving parameter changes."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5898
+
+- config-keys:
+    - qwen3.8next-fp8-mi355x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261203 to lmsysorg/sglang-rocm-nightly:v1.0.1-rocm10-mi35x-20261219, pinned by digest (SGLang 7ee124b5, sgl-amd-mono 37ea81e8 via sgl-project/sglang#59323)."
+    - "The new image enables the fused FlyDSL GDN prefill kernel automatically under the existing linear-attn-prefill-backend flydsl and bfloat16 SSM state settings (sgl-project/sglang#44103), replaces packed HIP QSA decode/verify with in-place Split-K sparse attention (sgl-project/sglang#55190), uses in-place paged sparse prefill for cached-prefix extend (sgl-project/sglang#56491), adds tiled GDN ReplaySSM compact commit (sgl-project/sglang#51053), and fixes TileLang v0.1.14 QSA prefill indexer codegen on ROCm (sgl-project/sglang#58076) along with HiCache and Mamba state fixes (sgl-project/sglang#56863, #58790, #50631)."
+    - "Enable SGLANG_ROCM_OPT_QWEN4_FUSED_HC=1 on every point to fold decode-sized (<=128 rows) hyper-connection RMSNorm and inject GEMV into the FlyDSL mix kernel (sgl-project/sglang#48648)."
+    - "Enable the native FP8 AMD monokernel for MTP target verify and draft at C1 and C2 only (sgl-project/sgl-amd-mono#299). The kernel handles up to two requests per batch; larger batches use the standard SGLang path."
+    - "Replace the C8/C12/C16 no-offload points with HiCache points at C10/C16/C20/C24/C28/C32/C48 using max-mamba-cache-size 192, mamba-track-interval 262144, hybrid-cache-checkpoints-level 3, strip-thinking-cache and mem-fraction-static 0.85, which raises the KV pool from 3.08M to 4.33M tokens. C10/C16/C20/C28 cap max-running-requests at 4/6/8/12 to trade TTFT for interactivity."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5746

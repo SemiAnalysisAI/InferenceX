@@ -22,7 +22,6 @@ base:
         data-parallel-size: 1
         expert-parallel-size: 1
         attention-backend: aiter
-        # GDN prefill only; decode and MTP verify stay on Triton.
         linear-attn-prefill-backend: flydsl
         page-size: 64
         kv-cache-dtype: auto
@@ -50,6 +49,8 @@ base:
         SGLANG_ENABLE_SPEC_V2: '1'
         # Use mem-fraction-static as given instead of the aiter backend's 0.85 scaling.
         SGLANG_AITER_HONOR_EXPLICIT_MEM_FRACTION: '1'
+        # Fold decode-sized (<=128 rows) hyper-connection norm and inject GEMV into FlyDSL mix (sglang#48648).
+        SGLANG_ROCM_OPT_QWEN4_FUSED_HC: '1'
   benchmark:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
@@ -61,6 +62,7 @@ override_tp1_c1:
       args:
         tensor-parallel-size: 1
         expert-parallel-size: 1
+        enable-amd-monokernel: true
         max-running-requests: 2
         cuda-graph-max-bs-decode: 2
         hybrid-cache-checkpoints-level: 3
@@ -75,6 +77,7 @@ override_tp1_c2:
       args:
         tensor-parallel-size: 1
         expert-parallel-size: 1
+        enable-amd-monokernel: true
         max-running-requests: 4
         cuda-graph-max-bs-decode: 4
         hybrid-cache-checkpoints-level: 3
@@ -97,50 +100,89 @@ override_tp1_c4:
       CONC: '4'
       KV_OFFLOADING: none
 
-override_tp1_c8:
+override_tp1_c10_hicache:
   roles:
     agg:
       args:
         tensor-parallel-size: 1
         expert-parallel-size: 1
-        max-running-requests: 16
-        cuda-graph-max-bs-decode: 16
+        # Admitting fewer than CONC requests trades TTFT for per-user decode speed.
+        max-running-requests: 4
+        cuda-graph-max-bs-decode: 4
         enable-linear-replayssm-spec: true
         kv-cache-dtype: fp8_e4m3
+        mem-fraction-static: 0.85
+        max-mamba-cache-size: 192
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 262144
+        hybrid-cache-checkpoints-level: 3
+        strip-thinking-cache: true
+        enable-hierarchical-cache: true
+        hicache-size: 298
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
   benchmark:
     env:
-      CONC: '8'
-      KV_OFFLOADING: none
+      CONC: '10'
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '298GB'
 
-override_tp1_c12:
+override_tp1_c16_hicache:
   roles:
     agg:
       args:
         tensor-parallel-size: 1
         expert-parallel-size: 1
-        max-running-requests: 24
-        cuda-graph-max-bs-decode: 24
+        # Admitting fewer than CONC requests trades TTFT for per-user decode speed.
+        max-running-requests: 6
+        cuda-graph-max-bs-decode: 6
         enable-linear-replayssm-spec: true
         kv-cache-dtype: fp8_e4m3
-  benchmark:
-    env:
-      CONC: '12'
-      KV_OFFLOADING: none
-
-override_tp1_c16:
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 1
-        expert-parallel-size: 1
-        max-running-requests: 32
-        cuda-graph-max-bs-decode: 32
-        enable-linear-replayssm-spec: true
-        kv-cache-dtype: fp8_e4m3
+        mem-fraction-static: 0.85
+        max-mamba-cache-size: 192
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 262144
+        hybrid-cache-checkpoints-level: 3
+        strip-thinking-cache: true
+        enable-hierarchical-cache: true
+        hicache-size: 298
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
   benchmark:
     env:
       CONC: '16'
-      KV_OFFLOADING: none
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '298GB'
+
+override_tp1_c20_hicache:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        expert-parallel-size: 1
+        # Admitting fewer than CONC requests trades TTFT for per-user decode speed.
+        max-running-requests: 8
+        cuda-graph-max-bs-decode: 8
+        enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
+        mem-fraction-static: 0.85
+        max-mamba-cache-size: 192
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 262144
+        hybrid-cache-checkpoints-level: 3
+        strip-thinking-cache: true
+        enable-hierarchical-cache: true
+        hicache-size: 298
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+  benchmark:
+    env:
+      CONC: '20'
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '298GB'
 
 override_tp1_c24_hicache:
   roles:
@@ -152,8 +194,12 @@ override_tp1_c24_hicache:
         cuda-graph-max-bs-decode: 48
         enable-linear-replayssm-spec: true
         kv-cache-dtype: fp8_e4m3
+        mem-fraction-static: 0.85
+        max-mamba-cache-size: 192
         mamba-radix-cache-strategy: extra_buffer_lazy
-        mamba-track-interval: 256
+        mamba-track-interval: 262144
+        hybrid-cache-checkpoints-level: 3
+        strip-thinking-cache: true
         enable-hierarchical-cache: true
         hicache-size: 298
         hicache-io-backend: kernel
@@ -165,6 +211,61 @@ override_tp1_c24_hicache:
       KV_OFFLOADING: dram
       KV_OFFLOAD_DRAM_SIZE: '298GB'
 
+override_tp1_c28_hicache:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        expert-parallel-size: 1
+        # Admitting fewer than CONC requests trades TTFT for per-user decode speed.
+        max-running-requests: 12
+        cuda-graph-max-bs-decode: 12
+        enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
+        mem-fraction-static: 0.85
+        max-mamba-cache-size: 192
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 262144
+        hybrid-cache-checkpoints-level: 3
+        strip-thinking-cache: true
+        enable-hierarchical-cache: true
+        hicache-size: 298
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+  benchmark:
+    env:
+      CONC: '28'
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '298GB'
+
+override_tp1_c32_hicache:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        expert-parallel-size: 1
+        max-running-requests: 64
+        cuda-graph-max-bs-decode: 64
+        enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
+        mem-fraction-static: 0.85
+        max-mamba-cache-size: 192
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 262144
+        hybrid-cache-checkpoints-level: 3
+        strip-thinking-cache: true
+        enable-hierarchical-cache: true
+        hicache-size: 298
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+  benchmark:
+    env:
+      CONC: '32'
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '298GB'
+
 override_tp1_c48_hicache:
   roles:
     agg:
@@ -173,11 +274,14 @@ override_tp1_c48_hicache:
         expert-parallel-size: 1
         max-running-requests: 96
         cuda-graph-max-bs-decode: 96
-        max-mamba-cache-size: 448
         enable-linear-replayssm-spec: true
         kv-cache-dtype: fp8_e4m3
+        mem-fraction-static: 0.85
+        max-mamba-cache-size: 192
         mamba-radix-cache-strategy: extra_buffer_lazy
-        mamba-track-interval: 256
+        mamba-track-interval: 262144
+        hybrid-cache-checkpoints-level: 3
+        strip-thinking-cache: true
         enable-hierarchical-cache: true
         hicache-size: 298
         hicache-io-backend: kernel
