@@ -54,16 +54,7 @@ override_tp4_c4_hicache:
     agg:
       args:
         tensor-parallel-size: 4
-        # The monokernel needs every expert on each rank.
-        expert-parallel-size: 1
-        # Its NextN draft needs a power-of-two draft width, so MTP runs 3/1/4.
-        enable-amd-monokernel: true
-        speculative-num-steps: 3
-        speculative-num-draft-tokens: 4
-        # A new prefill waits for this many decode steps, but only while at least min-bs requests
-        # run; below that it is admitted at once, since the wait costs more TTFT than it saves.
-        prefill-decode-interval: 64
-        prefill-decode-interval-min-bs: 2
+        expert-parallel-size: 4
         max-running-requests: 8
         cuda-graph-max-bs-decode: 8
         enable-hierarchical-cache: true
@@ -80,14 +71,7 @@ override_tp4_c8_hicache:
     agg:
       args:
         tensor-parallel-size: 4
-        # The monokernel needs every expert on each rank.
-        expert-parallel-size: 1
-        # Its NextN draft needs a power-of-two draft width, so MTP runs 3/1/4.
-        enable-amd-monokernel: true
-        speculative-num-steps: 3
-        speculative-num-draft-tokens: 4
-        prefill-decode-interval: 128
-        prefill-decode-interval-min-bs: 2
+        expert-parallel-size: 4
         max-running-requests: 16
         cuda-graph-max-bs-decode: 16
         enable-hierarchical-cache: true
@@ -104,14 +88,7 @@ override_tp4_c10_hicache:
     agg:
       args:
         tensor-parallel-size: 4
-        # The monokernel needs every expert on each rank.
-        expert-parallel-size: 1
-        # Its NextN draft needs a power-of-two draft width, so MTP runs 3/1/4.
-        enable-amd-monokernel: true
-        speculative-num-steps: 3
-        speculative-num-draft-tokens: 4
-        prefill-decode-interval: 128
-        prefill-decode-interval-min-bs: 2
+        expert-parallel-size: 4
         max-running-requests: 20
         cuda-graph-max-bs-decode: 20
         enable-hierarchical-cache: true
@@ -128,14 +105,7 @@ override_tp4_c12_hicache:
     agg:
       args:
         tensor-parallel-size: 4
-        # The monokernel needs every expert on each rank.
-        expert-parallel-size: 1
-        # Its NextN draft needs a power-of-two draft width, so MTP runs 3/1/4.
-        enable-amd-monokernel: true
-        speculative-num-steps: 3
-        speculative-num-draft-tokens: 4
-        prefill-decode-interval: 128
-        prefill-decode-interval-min-bs: 3
+        expert-parallel-size: 4
         max-running-requests: 24
         cuda-graph-max-bs-decode: 24
         enable-hierarchical-cache: true
@@ -279,9 +249,10 @@ override_tp8_c1:
       args:
         tensor-parallel-size: 8
         expert-parallel-size: 1
-        enable-amd-monokernel: true
-        speculative-num-steps: 3
-        speculative-num-draft-tokens: 4
+        moe-runner-backend: gluon
+        speculative-moe-runner-backend: auto
+        # SGLang #48397 fixes Gluon FP32 partial stores beyond 2 GiB.
+        chunked-prefill-size: 32768
         max-running-requests: 2
         cuda-graph-max-bs-decode: 2
   benchmark:
@@ -295,30 +266,13 @@ override_tp8_c2:
       args:
         tensor-parallel-size: 8
         expert-parallel-size: 1
-        enable-amd-monokernel: true
-        speculative-num-steps: 3
-        speculative-num-draft-tokens: 4
+        moe-runner-backend: gluon
+        speculative-moe-runner-backend: auto
+        # SGLang #48397 fixes Gluon FP32 partial stores beyond 2 GiB.
+        chunked-prefill-size: 32768
         max-running-requests: 4
         cuda-graph-max-bs-decode: 4
   benchmark:
     env:
       CONC: '2'
-      KV_OFFLOADING: none
-
-override_tp8_c4:
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 8
-        expert-parallel-size: 1
-        enable-amd-monokernel: true
-        speculative-num-steps: 3
-        speculative-num-draft-tokens: 4
-        prefill-decode-interval: 64
-        prefill-decode-interval-min-bs: 2
-        max-running-requests: 8
-        cuda-graph-max-bs-decode: 8
-  benchmark:
-    env:
-      CONC: '4'
       KV_OFFLOADING: none

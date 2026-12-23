@@ -56,7 +56,18 @@ override_tp4_c4_hicache:
     agg:
       args:
         tensor-parallel-size: 4
-        expert-parallel-size: 4
+        # The monokernel needs every expert on each rank.
+        expert-parallel-size: 1
+        # Its NextN draft needs a power-of-two draft width, so MTP runs 3/1/4, and the
+        # monokernel accepts only the aiter/auto MoE runner.
+        enable-amd-monokernel: true
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        moe-runner-backend: auto
+        # A new prefill waits for this many decode steps, but only while at least min-bs requests
+        # run; below that it is admitted at once, since the wait costs more TTFT than it saves.
+        prefill-decode-interval: 64
+        prefill-decode-interval-min-bs: 2
         max-running-requests: 8
         cuda-graph-max-bs-decode: 8
         cuda-graph-backend-prefill: breakable
@@ -77,7 +88,16 @@ override_tp4_c8_hicache:
     agg:
       args:
         tensor-parallel-size: 4
-        expert-parallel-size: 4
+        # The monokernel needs every expert on each rank.
+        expert-parallel-size: 1
+        # Its NextN draft needs a power-of-two draft width, so MTP runs 3/1/4, and the
+        # monokernel accepts only the aiter/auto MoE runner.
+        enable-amd-monokernel: true
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        moe-runner-backend: auto
+        prefill-decode-interval: 128
+        prefill-decode-interval-min-bs: 2
         max-running-requests: 16
         cuda-graph-max-bs-decode: 16
         cuda-graph-backend-prefill: breakable
@@ -96,7 +116,16 @@ override_tp4_c10_hicache:
     agg:
       args:
         tensor-parallel-size: 4
-        expert-parallel-size: 4
+        # The monokernel needs every expert on each rank.
+        expert-parallel-size: 1
+        # Its NextN draft needs a power-of-two draft width, so MTP runs 3/1/4, and the
+        # monokernel accepts only the aiter/auto MoE runner.
+        enable-amd-monokernel: true
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        moe-runner-backend: auto
+        prefill-decode-interval: 128
+        prefill-decode-interval-min-bs: 2
         max-running-requests: 20
         cuda-graph-max-bs-decode: 20
         cuda-graph-backend-prefill: breakable
@@ -115,7 +144,16 @@ override_tp4_c12_hicache:
     agg:
       args:
         tensor-parallel-size: 4
-        expert-parallel-size: 4
+        # The monokernel needs every expert on each rank.
+        expert-parallel-size: 1
+        # Its NextN draft needs a power-of-two draft width, so MTP runs 3/1/4, and the
+        # monokernel accepts only the aiter/auto MoE runner.
+        enable-amd-monokernel: true
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        moe-runner-backend: auto
+        prefill-decode-interval: 128
+        prefill-decode-interval-min-bs: 3
         max-running-requests: 24
         cuda-graph-max-bs-decode: 24
         cuda-graph-backend-prefill: breakable

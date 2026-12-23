@@ -15513,13 +15513,12 @@
   append-only: true
 
 - config-keys:
-    - glm5.2-fp4-mi355x-sglang-agentic-mtp
+    - glm5.3-fp4-mi355x-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
   description:
-    - "Move to lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261213 (digest-pinned; the same image rocm/sgl-dev publishes under that tag). Its sgl-amd-mono serves the GLM-5.2 Quark MXFP4 checkpoint (sgl-amd-mono #126, #123, #110) and takes verify steps of up to 12 rows at TP4 and TP8 (sgl-amd-mono #133 with its follow-ups): MXFP8 activations for the MXFP4 experts, HiCache on the MXFP4 checkpoint, owner-rank TP reduce on long rows. SGLang and AITER are not patched."
-    - "TP4 HiCache at concurrency 4, 8, 10 and 12 moves to EP1 on the monokernel (--enable-amd-monokernel) with MTP 3/1/4 and a prefill hold: --prefill-decode-interval 64 with --prefill-decode-interval-min-bs 2 at concurrency 4, 128 with min-bs 2 at 8 and 10, 128 with min-bs 3 at 12. The host tier (180 GB a rank, write_through) and 2x CONC admission are unchanged."
-    - "The dense TP4/EP4 arm takes concurrency 16 back, next to 14, and runs it on MTP 5/1/6 as before. Its point and the DCP4 point at the same concurrency both run, and the curve takes whichever wins."
-    - "TP8/EP1 replaces the Gluon target MoE with the monokernel and MTP 3/1/4 at concurrency 1 and 2, and adds concurrency 4 with --prefill-decode-interval 64 and min-bs 2; admission and the decode graph batch are 2x CONC."
-    - "The DCP4 arm is unchanged."
+    - "Move to lmsysorg/sglang-rocm-nightly:v1.0.1-rocm10-mi35x-20261223. Its sgl-amd-mono serves the GLM-5.3 Quark MXFP4 checkpoint (sgl-amd-mono #126) and takes verify steps of up to 12 rows at TP4 and 16 at TP8 (sgl-amd-mono #133 with its follow-ups): the sliced top-k, the owner-rank TP reduce on long rows and HiCache on the MXFP4 checkpoint. SGLang and AITER are not patched."
+    - "TP4 HiCache at concurrency 4, 8, 10 and 12 moves to EP1 on the monokernel (--enable-amd-monokernel) with MTP 3/1/4 and a prefill hold: --prefill-decode-interval 64 with --prefill-decode-interval-min-bs 2 at concurrency 4, 128 with min-bs 2 at 8 and 10, 128 with min-bs 3 at 12. The host tier (180 GB a rank, write_back) and 2x CONC admission are unchanged."
+    - "The dense TP4/EP4 arm keeps concurrency 14, 16 and 20 on MTP 5/1/6 as before, where most verify steps exceed the 12 rows the monokernel launches at TP4."
+    - "The TP8/EP1 arm at concurrency 1, 2 and 4 is unchanged; it already runs the monokernel with MTP 3/1/4."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5381
