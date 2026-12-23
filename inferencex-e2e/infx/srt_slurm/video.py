@@ -342,7 +342,15 @@ _REVIEWED = {
             "--flow-shift": None,
             # Copies SGLANG.dense_attention in attestation.py, which infx has no import path to.
             "--attention-backend": frozenset(
-                {"fa", "fa2", "torch_sdpa", "torch_cudnn_sdpa", "dynamic_cudnn_sdpa", "aiter"}
+                {
+                    "fa",
+                    "fa2",
+                    "flashinfer_cute_dsl",
+                    "torch_sdpa",
+                    "torch_cudnn_sdpa",
+                    "dynamic_cudnn_sdpa",
+                    "aiter",
+                }
             ),
         },
         env={
@@ -437,10 +445,11 @@ _REVIEWED_MODELS = {
 _NO_ADDITIONS = _ReviewedModel(flags={name: {} for name in _REVIEWED}, vllm_omni_default_on=())
 
 # The flags each precision a row declares must pass, per engine, so the label names what ran: an
-# fp8 row has to quantize and a bf16 row may not. vLLM-Omni's --quantization fp8 converts the BF16
-# checkpoint's DiT linears to FP8 when it loads them.
+# fp8 row has to quantize and a bf16 row may not. Both engines' --quantization fp8 converts the
+# BF16 checkpoint's DiT linears to FP8 online at load while attention, text encoder and VAE stay
+# BF16.
 _PRECISION_FLAGS: dict[str, dict[str, dict[str, str]]] = {
-    "sglang": {"bf16": {}},
+    "sglang": {"bf16": {}, "fp8": {"--quantization": "fp8"}},
     "vllm-omni": {"bf16": {}, "fp8": {"--quantization": "fp8"}},
 }
 

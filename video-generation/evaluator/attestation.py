@@ -31,6 +31,7 @@ class Policy:
     """What one runtime's log must show for its measurement to count as the declared work."""
 
     required_args: Mapping[str, Any]
+    quantization_by_precision: Mapping[str, str | None]
     recorded_args: tuple[str, ...]
     dense_attention: frozenset[str]
     dit_dtypes: Mapping[str, str]
@@ -38,8 +39,8 @@ class Policy:
 
 
 SGLANG = Policy(
-    # Step caching, quantization, per-component precision overrides and LoRA change the work;
-    # disabled conditioning reuse is a declared fairness rule.
+    # Step caching, undeclared quantization, per-component precision overrides and LoRA change the
+    # work; disabled conditioning reuse is a declared fairness rule.
     required_args={
         "cache_dit_config": None,
         "quantization": None,
@@ -48,6 +49,7 @@ SGLANG = Policy(
         "lora_path": None,
         "disable_conditioning_cache": True,
     },
+    quantization_by_precision={"bf16": None, "fp8": "fp8"},
     # The logged arguments are the resolved ones: performance_mode may have chosen offload or
     # FSDP from the GPU count and free memory. Placement is allowed but counts in latency.
     recorded_args=(
@@ -70,13 +72,23 @@ SGLANG = Policy(
         "ring_degree",
         "cfg_parallel_degree",
     ),
-    # AttentionBackendEnum at sgl-project/sglang@297e54fd105e974cdf401e5b4d20253a22c16f90
+    # AttentionBackendEnum at sgl-project/sglang@5aff33ce75b12134055466ba607cb056ad8ed855
     # (python/sglang/multimodal_gen/runtime/platforms/interface.py) less its sparse,
     # SageAttention, FP8 and no-attention members.
     dense_attention=frozenset(
-        {"fa", "fa2", "torch_sdpa", "torch_cudnn_sdpa", "dynamic_cudnn_sdpa", "aiter"}
+        {
+            "fa",
+            "fa2",
+            "flashinfer_cute_dsl",
+            "torch_sdpa",
+            "torch_cudnn_sdpa",
+            "dynamic_cudnn_sdpa",
+            "aiter",
+        }
     ),
-    dit_dtypes={"bf16": "torch.bfloat16"},
+    # Online --quantization fp8 resolves target param_dtype to None in SGLang's transformer loader
+    # before post-load per-channel FP8 quantization, whereas BF16 loads as torch.bfloat16.
+    dit_dtypes={"bf16": "torch.bfloat16", "fp8": "None"},
     # What SGLang logs when it mounts cache-dit on one transformer or on two.
     # SGLANG_CACHE_DIT_ENABLED and per-request cache-dit leave server_args.cache_dit_config
     # null, so the log line is the only evidence.
@@ -206,9 +218,17 @@ def _server(policy: Policy, text: str, precision: str) -> dict:
     lines = _SERVER_ARGS.findall(text)
     args = _json_object(lines[0]) if len(lines) == 1 else None
     present = args or {}
-    required = policy.required_args
-    features_off = args is not None and all(
-        key in args and args[key] == value for key, value in required.items()
+    supported_quant = precision in policy.quantization_by_precision
+    expected_quant = (
+        policy.quantization_by_precision[precision]
+        if supported_quant
+        else f"<unsupported:{precision}>"
+    )
+    required = {**policy.required_args, "quantization": expected_quant}
+    features_off = (
+        args is not None
+        and supported_quant
+        and all(key in args and args[key] == value for key, value in required.items())
     )
     backends = _attention_backends(text)
     dtypes = sorted(set(_DIT_LOAD.findall(text)))
@@ -230,7 +250,8 @@ def _server(policy: Policy, text: str, precision: str) -> dict:
             features_off,
             {key: present[key] for key in required if key in present},
             dict(required),
-            "no step cache, quantization, precision override or LoRA; conditioning cache disabled",
+            "no step cache, undeclared quantization, precision override or LoRA; "
+            "conditioning cache disabled",
         ),
         _check(
             "server.optimizations",

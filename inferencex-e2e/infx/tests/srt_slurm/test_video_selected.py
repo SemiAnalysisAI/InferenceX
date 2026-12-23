@@ -222,9 +222,24 @@ def test_an_fp8_row_must_quantize_on_an_engine_that_reviewed_fp8(native_fragment
     server["args"][-1] = "fp8"
     assert video.prepare(write(raw), fp8, root=ROOT)["model"]["precision"] == "fp8"
 
-    server.update(args=sglang_args, env={"VIDEO_RUNTIME_REVISION": "b" * 40})
-    with pytest.raises(ValueError, match="SGLang video rows have no reviewed fp8 precision"):
-        video.prepare(write(raw), {**fp8, "FRAMEWORK": "sglang"}, root=ROOT)
+    server.update(args=list(sglang_args), env={"VIDEO_RUNTIME_REVISION": "b" * 40})
+    sglang_fp8 = {**fp8, "FRAMEWORK": "sglang"}
+    with pytest.raises(ValueError, match="SGLang rows must set --quantization"):
+        video.prepare(write(raw), sglang_fp8, root=ROOT)
+
+    server["args"] += ["--quantization", "int8"]
+    with pytest.raises(ValueError, match="flag --quantization='int8' is not a reviewed value"):
+        video.prepare(write(raw), sglang_fp8, root=ROOT)
+
+    server["args"][-1] = "fp8"
+    assert video.prepare(write(raw), sglang_fp8, root=ROOT)["model"]["precision"] == "fp8"
+
+    backend_idx = server["args"].index("--attention-backend")
+    server["args"][backend_idx + 1] = "flashinfer_cute_dsl"
+    assert video.prepare(write(raw), sglang_fp8, root=ROOT)["model"]["precision"] == "fp8"
+
+    with pytest.raises(ValueError, match="SGLang video rows have no reviewed fp4 precision"):
+        video.prepare(write(raw), {**ENV, "PRECISION": "fp4", "FRAMEWORK": "sglang"}, root=ROOT)
 
 
 @pytest.mark.repo_data

@@ -1,0 +1,66 @@
+schema: 2
+name: wan22-sglang-agg-cfg2-ulysses4
+
+resources:
+  gpu_type: b300
+
+services:
+  - name: video-server
+    args:
+      - --model-view
+      - snapshot
+      - --
+      - /opt/sglang/bin/python3
+      - -m
+      - evaluator.srt_selected
+      - serve
+      - --model-type
+      - diffusion
+      - --model-path
+      - "{model_path}"
+      - --model-id
+      - "{model_id}"
+      - --revision
+      - "{model_revision}"
+      - --num-gpus
+      - "{gpus_per_node}"
+      # Deployment only: CFG branches on two GPU groups, Ulysses sequence parallelism within each.
+      - --cfg-parallel-size
+      - "2"
+      - --ulysses-degree
+      - "4"
+      - --tp-size
+      - "1"
+      - --encoder-parallel
+      - auto
+      # SGLang takes the UniPC shift from this flag and ignores the request field.
+      - --flow-shift
+      - "12.0"
+      - --warmup-resolutions
+      - 1280x720
+      - --disable-conditioning-cache
+      # SGLang builds with request privacy do not log the seed by default; work attestation compares it.
+      - --log-requests
+      - --log-requests-level
+      - "1"
+      - --performance-mode
+      - speed
+      # Precision only: SGLang quantizes DiT linears to FP8 online at load (per-channel
+      # weights, dynamic per-token activations); attention, text encoder and VAE stay BF16.
+      - --quantization
+      - fp8
+      - --host
+      - 0.0.0.0
+      - --port
+      - "30283"
+      - --enable-torch-compile
+      - "false"
+      - --dit-cpu-offload
+      - "false"
+    env:
+      VIDEO_RUNTIME_REVISION: 5aff33ce75b12134055466ba607cb056ad8ed855
+      # b300-dsxe serves Wan from the runner-home HF cache on a network filesystem, where the
+      # shard mmap loader reads at ~12 MB/s; one sequential pass first fills the page cache.
+      VIDEO_PREFETCH_MODEL: "1"
+    readiness:
+      timeout_seconds: 3600

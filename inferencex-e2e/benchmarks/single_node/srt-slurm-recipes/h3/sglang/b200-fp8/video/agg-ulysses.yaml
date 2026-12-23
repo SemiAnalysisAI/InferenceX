@@ -1,0 +1,59 @@
+schema: 2
+name: h3-sglang-agg-ulysses
+
+resources:
+  gpu_type: b200
+
+services:
+  - name: video-server
+    args:
+      - --model-view
+      - snapshot
+      - --
+      - /opt/sglang/bin/python3
+      - -m
+      - evaluator.srt_selected
+      - serve
+      - --model-type
+      - diffusion
+      - --model-path
+      - "{model_path}"
+      - --model-id
+      - "{model_id}"
+      - --revision
+      - "{model_revision}"
+      - --model-variant
+      - fl2va
+      - --num-gpus
+      - "{gpus_per_node}"
+      - --ulysses-degree
+      - "{gpus_per_node}"
+      - --tp-size
+      - "1"
+      - --encoder-parallel
+      - auto
+      - --warmup-resolutions
+      - 1344x768
+      - --disable-conditioning-cache
+      # SGLang builds with request privacy do not log the seed by default; work attestation compares it.
+      - --log-requests
+      - --log-requests-level
+      - "1"
+      - --performance-mode
+      - speed
+      # Precision only: SGLang quantizes DiT linears to FP8 online at load (per-channel
+      # weights, dynamic per-token activations); attention, text encoder and VAE stay BF16.
+      - --quantization
+      - fp8
+      - --host
+      - 0.0.0.0
+      - --port
+      - "30283"
+      - --enable-torch-compile
+      - "false"
+      - --dit-cpu-offload
+      - "false"
+    env:
+      VIDEO_RUNTIME_REVISION: 5aff33ce75b12134055466ba607cb056ad8ed855
+    readiness:
+      timeout_seconds: 1800
