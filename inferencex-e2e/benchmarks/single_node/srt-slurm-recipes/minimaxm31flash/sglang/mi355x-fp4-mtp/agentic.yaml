@@ -57,15 +57,15 @@ base:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
 
-override_tp4_c16_lowc:
+override_tp4_c16_mr16:
   roles:
     agg:
       args:
         tensor-parallel-size: 4
         chunked-prefill-size: 32768
-        max-running-requests: 1
-        cuda-graph-max-bs-decode: 1
-        cuda-graph-bs-decode: [1]
+        max-running-requests: 16
+        cuda-graph-max-bs-decode: 16
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
         mem-fraction-static: 0.89
         enable-hierarchical-cache: true
         hicache-size: 128
@@ -76,23 +76,17 @@ override_tp4_c16_lowc:
       KV_OFFLOADING: dram
       KV_OFFLOAD_DRAM_SIZE: '512GB'
 
-override_tp4_c44_mr4:
+override_tp4_c44_mr32:
   roles:
     agg:
       args:
         tensor-parallel-size: 4
         chunked-prefill-size: 32768
-        max-running-requests: 4
-        cuda-graph-max-bs-decode: 4
-        cuda-graph-bs-decode: [1, 2, 3, 4]
+        max-running-requests: 32
+        cuda-graph-max-bs-decode: 32
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30, 32]
         mem-fraction-static: 0.89
-        min-free-slots-delay: 2
         prefill-decode-interval: 5
-        enable-prefill-delayer: true
-        prefill-delayer-mode: coalesce
-        prefill-delayer-fill-ratio: 0.65
-        prefill-delayer-stall-ticks: 8
-        prefill-delayer-ttft-ticks: 24
         enable-hierarchical-cache: true
         hicache-size: 350
         hicache-write-policy: write_back
@@ -104,23 +98,17 @@ override_tp4_c44_mr4:
       KV_OFFLOADING: dram
       KV_OFFLOAD_DRAM_SIZE: '1400GB'
 
-override_tp4_c68_mr7:
+override_tp4_c68_mr48:
   roles:
     agg:
       args:
         tensor-parallel-size: 4
         chunked-prefill-size: 32768
-        max-running-requests: 7
-        cuda-graph-max-bs-decode: 7
-        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7]
+        max-running-requests: 48
+        cuda-graph-max-bs-decode: 48
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30, 32, 36, 40, 44, 48]
         mem-fraction-static: 0.89
-        min-free-slots-delay: 4
         prefill-decode-interval: 5
-        enable-prefill-delayer: true
-        prefill-delayer-mode: coalesce
-        prefill-delayer-fill-ratio: 0.65
-        prefill-delayer-stall-ticks: 8
-        prefill-delayer-ttft-ticks: 24
         enable-hierarchical-cache: true
         hicache-size: 350
         hicache-write-policy: write_back
@@ -132,15 +120,15 @@ override_tp4_c68_mr7:
       KV_OFFLOADING: dram
       KV_OFFLOAD_DRAM_SIZE: '1400GB'
 
-override_tp4_c46_mr8:
+override_tp4_c46_mr32:
   roles:
     agg:
       args:
         tensor-parallel-size: 4
         chunked-prefill-size: 4096
-        max-running-requests: 8
-        cuda-graph-max-bs-decode: 8
-        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8]
+        max-running-requests: 32
+        cuda-graph-max-bs-decode: 32
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30, 32]
         mem-fraction-static: 0.89
         prefill-decode-interval: 8
         enable-hierarchical-cache: true
