@@ -15270,6 +15270,13 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5953
 
 - config-keys:
+    - minimaxm31flash-fp4-h200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. The nightly-8999434 sweep of #5862 ran before #5878 and was not published. With the late first chunk removed from that sweep, median TTFT is an estimated 2.4% lower and P90 interactivity an estimated 2.5% lower across the 8 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5955
+
+- config-keys:
     - dsv41flash-fp4-gb300-dynamo-trt-agentic-dspark-disagg
   scenario-type:
     - agentic-coding
