@@ -1533,7 +1533,7 @@ dsv41flash-fp4-mi355x-sglang-agentic-dspark:
       - { gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: mtp, conc-list: [128, 256], srt-recipe: agentic.yaml }
 
 musespark-fp4-mi355x-sglang-agentic-dflash:
-  image: lmsysorg/sglang-rocm-nightly:xxx@sha256:xxx
+  image: lmsysorg/sglang-rocm-nightly:v1.0.1-rocm10-mi35x-20261223@sha256:bb74c1b97ea2ae39e47616a69478b17df6910a98200a1382cbd1e4f4383c175c
   model: amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4
   model-prefix: musespark
   runner: cluster:mi355x-amds
