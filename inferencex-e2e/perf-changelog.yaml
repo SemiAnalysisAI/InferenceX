@@ -15330,4 +15330,4 @@
     - "TP4/EP4: sweep concurrency 24, 32, 36, 38, 40, 44 and 48 (was 24, 28, 36, 48 and 58). Wait 96 decode steps between prefill chunks at concurrency 32 and 38, 192 at 40 and 48 at 44, and cap running requests at 64 at concurrency 48."
     - "TP8/EP8: drop concurrency 28, schedule the monokernel's experts statically at 17 and move 32 to fcfs scheduling."
     - "Stream interval 60 at every point except concurrency 1."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5974
