@@ -8390,7 +8390,7 @@ qwen3.8next-fp4-gb300-dynamo-sglang-agentic-mtp-agg:
         power: true
 
 musespark-fp4-gb300-sglang-agentic-dflash:
-  image: lmsysorg/sglang:nightly-dev-cu13-20261030-302b78cc
+  image: lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1
   model: meta-models/Muse-Spark-Open-816B-A42B-NVFP4
   model-prefix: musespark
   runner: cluster:gb300-nv
