@@ -1499,7 +1499,7 @@ glm5.3flash-fp4-mi355x-tokenspeed-agentic-mtp:
   precision: fp4
   framework: tokenspeed
   multinode: false
-  router: { name: smg, version: 1.16.0.post20261205 }
+  router: { name: smg, version: 1.17.1.post20261217 }
   srt-recipe-dir: glm5.3flash/tokenspeed/mi355x-fp4/agentx
   scenarios:
     agentic-coding:
@@ -1512,6 +1512,9 @@ glm5.3flash-fp4-mi355x-tokenspeed-agentic-mtp:
       - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: agg-variants.yaml:override_tp4_c32 }
       - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [40], srt-recipe: agg-variants.yaml:override_tp4_c40 }
       - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [48], srt-recipe: agg-variants.yaml:override_tp4_c48 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [56], srt-recipe: agg-variants.yaml:override_tp4_c56 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [64], srt-recipe: agg-variants.yaml:override_tp4_c64 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [72], srt-recipe: agg-variants.yaml:override_tp4_c72 }
 
 # SGLang ROCm 10 MI35X release image. TP2/EP1 up to c32, TP4/EP1 up to c16,
 # DP2 attention with TP MoE at c32 and c64 (c32 overlaps TP2). Host Engram on all.

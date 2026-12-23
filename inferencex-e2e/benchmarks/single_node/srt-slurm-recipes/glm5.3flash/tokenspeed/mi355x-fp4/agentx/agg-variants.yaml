@@ -7,11 +7,11 @@ base:
       revision: b5688f25491202978c19c4d036eef579f61bbe07
     container: {}
     frameworks:
-      tokenspeed: 0.1.1.post20261215
-      tokenspeed-kernel: 0.1.5.post20261215
-      tokenspeed-kernel-amd: 0.1.4.post20261215
+      tokenspeed: 0.1.1.post20261222
+      tokenspeed-kernel: 0.1.5.post20261222
+      tokenspeed-kernel-amd: 0.1.4.post20261222
       tokenspeed-scheduler: 0.1.58
-      tokenspeed-engine: 0.1.1.post20261215
+      tokenspeed-engine: 0.1.1.post20261222
   resources:
     gpu_type: mi355x
     gpus_per_node: 8
@@ -26,11 +26,11 @@ base:
   frontend:
     type: smg
     enable_multiple_frontends: false
-    # srtctl runs SMG directly: these are the gateway settings `ts serve` applies to GLM-5.3-Flash
-    # when the engine is given the passthrough reasoning parser.
+    # srtctl runs SMG directly. SMG takes Symphony format names: plain passes the engine's text
+    # through unparsed, as the engine runs the passthrough reasoning parser.
     args:
-      reasoning-parser: passthrough
-      tool-call-parser: glm47_moe
+      reasoning-parser: plain
+      tool-call-parser: plain
       policy: passthrough
       disable-circuit-breaker: true
       disable-retries: true
@@ -41,10 +41,10 @@ base:
   engine: tokenspeed
   setup_script: tokenspeed-nightly-rocm.sh
   environment:
-    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261215/tokenspeed-0.1.1.post20261215-py3-none-any.whl#sha256=4651d931a69567d7212c8a649d27b56a77e4486e21d55e1aa3b37251341df3aa
-    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261215-rocm72/tokenspeed_kernel-0.1.5.post20261215-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=10a6eae74581e4bd4d78e3823ac3d2851590efb7e75df6fe678a14012ca528b4
-    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261215/tokenspeed_kernel_amd-0.1.4.post20261215-py3-none-any.whl#sha256=916d5a6eaf6ed2d2bd233a976ecc0c99bd2ffc2fb5034b24880e8682dadacb67
-    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261215/tokenspeed_engine-0.1.1.post20261215-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=b19dba318d23e1f0eece816f90ce959833ec90cec19b44724d97639ca00210ab
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261222/tokenspeed-0.1.1.post20261222-py3-none-any.whl#sha256=6c513d897777287b5ebf2140e8de780c99dd6647556dfafa7e670658f2e1e197
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261222-rocm72/tokenspeed_kernel-0.1.5.post20261222-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=670a3b80f4f344d0464c3b782bc8c958d39bb6353b99c4433f1af1fa29046550
+    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261222/tokenspeed_kernel_amd-0.1.4.post20261222-py3-none-any.whl#sha256=8cdb609f31baddc06e308538399359aaab30bbf00fed7dc4d6bdb6a1d50ec091
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261222/tokenspeed_engine-0.1.1.post20261222-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=2d7bfbec44460c606bf05801101a39aa26dfb8f48f2ebe7b265fedd305c85bf9
     TOKENSPEED_SCHEDULER_VERSION: 0.1.58
   roles:
     agg:
@@ -108,6 +108,12 @@ override_tp4_c1:
         cudagraph-capture-sizes: [1, 2]
         speculative-num-steps: 5
         speculative-num-draft-tokens: 6
+        # Decode steps of one or two requests run each MoE layer's FFN half as one persistent
+        # kernel launch per GPU; larger steps keep the regular kernels.
+        decode-monokernel: true
+        # The draft steps project through an FP8 weight-only copy of the LM head (E4M3 rows,
+        # one FP32 scale per vocabulary row); the target's verify keeps the BF16 head.
+        speculative-draft-lm-head-quantization: fp8_weight_only
   benchmark:
     env:
       CONC: '1'
@@ -122,6 +128,8 @@ override_tp4_c2:
         cudagraph-capture-sizes: [1, 2, 4]
         speculative-num-steps: 5
         speculative-num-draft-tokens: 6
+        decode-monokernel: true
+        speculative-draft-lm-head-quantization: fp8_weight_only
   benchmark:
     env:
       CONC: '2'
@@ -139,6 +147,8 @@ override_tp4_c8:
         # Prefill chunks share a forward with the running requests' decode step instead of
         # stalling it for a separate prefill round.
         enable-mixed-batch: true
+        decode-monokernel: true
+        speculative-draft-lm-head-quantization: fp8_weight_only
   benchmark:
     env:
       CONC: '8'
@@ -154,6 +164,8 @@ override_tp4_c16:
         speculative-num-steps: 4
         speculative-num-draft-tokens: 5
         enable-mixed-batch: true
+        decode-monokernel: true
+        speculative-draft-lm-head-quantization: fp8_weight_only
   benchmark:
     env:
       CONC: '16'
@@ -217,3 +229,48 @@ override_tp4_c48:
   benchmark:
     env:
       CONC: '48'
+
+override_tp4_c56:
+  roles:
+    agg:
+      args:
+        attn-tp-size: 4
+        max-num-seqs: 112
+        max-cudagraph-capture-size: 112
+        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112]
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        enable-mixed-batch: true
+  benchmark:
+    env:
+      CONC: '56'
+
+override_tp4_c64:
+  roles:
+    agg:
+      args:
+        attn-tp-size: 4
+        max-num-seqs: 128
+        max-cudagraph-capture-size: 128
+        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128]
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        enable-mixed-batch: true
+  benchmark:
+    env:
+      CONC: '64'
+
+override_tp4_c72:
+  roles:
+    agg:
+      args:
+        attn-tp-size: 4
+        max-num-seqs: 144
+        max-cudagraph-capture-size: 144
+        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144]
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        enable-mixed-batch: true
+  benchmark:
+    env:
+      CONC: '72'
