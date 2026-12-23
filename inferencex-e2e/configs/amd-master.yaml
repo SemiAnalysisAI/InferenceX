@@ -1134,7 +1134,7 @@ ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels:
 # Seven-token DSpark (bundled draft); synthetic acceptance follows
 # infx/golden_al_distribution/minimax-m3.1-flash__dspark__native__probabilistic-block.yaml.
 minimaxm31flash-fp4-mi355x-sglang-agentic-dspark:
-  image: lmsysorg/sglang-rocm:v1.0.1-rocm720-mi35x@sha256:7d7150418254e5d1fec47493c72d5ca797bfa210adb4a69395ec4829716de170
+  image: lmsysorg/sglang-rocm:v1.0.1-rocm10-mi35x@sha256:4e9eb683dd1ae06943b672474f01cdd34941a6b4ead0c9829ee38104d15775dd
   model: MiniMaxAI/MiniMax-M3.1-Flash
   model-prefix: minimaxm31flash
   runner: cluster:mi355x-amds
