@@ -15230,3 +15230,20 @@
   description:
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 12% higher than published on 7 of 8 points. No serving parameter changes."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5898
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-disagg-atomesh
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun the MI355X vLLM DeepSeek-V4.1-Flash single-node keys dsv41flash-fp4-mi355x-vllm-agentic-dspark, -dspark-tp8-c1 and -dspark-dep8 together with the new PD-disaggregated key -dspark-disagg-atomesh in one sweep, so the single-node and PD points form one curve on one image (vllm/vllm-openai-rocm:nightly-124544149d2b97548cbac09ded95dbe51da9255f@sha256:fa6a0f2be0cde031fd4969c6df9538cc35804bcb0de27a9e4c4587aff61a566d). The single-node configs and recipes are exactly as merged in #5416; this PR does not change them."
+    - "Add DeepSeek-V4.1-Flash PD-disaggregated AgentX on MI355X (dsv41flash-fp4-mi355x-vllm-agentic-dspark-disagg-atomesh) with the ATOMesh router atomesh 0.2.0 (release atomesh-v0.2.0, wheel atomesh-0.2.0-py3-none-manylinux_2_34_x86_64.whl built from ROCm/ATOM 14d02e3bf, which includes ROCm/ATOM#4284), installed into the model image by the setup script atomesh-router.sh; dp_sticky on prefill and decode. Prefill runs one vLLM server per DP rank (data-parallel-external-lb), decode one DEP8 worker on its own node; FP8 E4M3 KV over MooncakeConnector (RDMA); DSpark with 5 draft tokens at the golden AL."
+    - "PD points: 2xDEP2 + DEP8 (12 GPUs on three nodes) at concurrency 512 and 768; 3xDEP2 + DEP8 (14 GPUs on four nodes) at 1024 and 1280; 2xDEP4 + DEP8 (16 GPUs on three nodes) at 2048. Decode runs max-num-seqs 72 with one CUDA graph per running-request count at 512-1280, and max-num-seqs 128 with capture sizes up to 768 at 2048."
+    - "Every PD prefill runs MegaMoE (aiter_mega_moe, vllm-project/vllm#67584) over MoRI all2all with MORI_SHMEM_HEAP_SIZE 16G, 16384 batched tokens, gpu-memory-utilization 0.80 and amd_kernels off, which removes the prefill queueing the AITER MoE prefill showed in TTFT. Each prefill worker gets its own node (resources.spread_workers, GPUs 0-1 or 0-3): AITER MegaMoE puts its buffers on cuda:<EP rank>, which a rank server's --device-ids matches only when its worker starts at GPU 0. No PD point leaves a 6-of-8 GPU set on a prefill node."
+    - "Every PD point: prefill with Engram on host and a SimpleCPUOffloadConnector host KV tier of 150 GB per rank (eager store with LRU eviction; KV_OFFLOAD_DRAM_SIZE 600GB for 2xDEP2, 900GB for 3xDEP2, 1200GB for 2xDEP4); decode with aiter_mega_moe, every amd_kernels route, lpt_2d EPLB, Engram embedding_across_dp and MoRI all2all."
+    - "The AgentX warm-up grace is 3600 s: its primers rebuild every lane's ~130K-token prefix from cold caches, which comes close to the 1800 s AgentX default at the highest concurrencies. The srt-slurm submodule pin includes NVIDIA/srt-slurm#678 (bfa81cb8a: per-rank vLLM prefill servers behind ATOMesh, setup script in the router container)."
+    - "PD draft data type unchanged: the DSpark draft (mtp.0-2 in the target checkpoint) runs as shipped (MXFP4 routed experts, a8w4) with the per-tensor fp8_e4m3 KV cache of both PD roles; with EPLB on, the draft MoE layers join the rearrangement (vllm-project/vllm#74531), which moves expert replicas between GPUs without changing their weights or computation."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5603
