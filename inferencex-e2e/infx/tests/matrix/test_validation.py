@@ -1639,7 +1639,7 @@ def test_matrix_rows_accept_only_kebab_case_keys(
 
 
 @pytest.mark.parametrize(("versions", "error"), [
-    ('default: "~=1.1.1"\nlegacy: {dsv4: "==1.0.14"}\n', None),
+    ('default: "~=1.1.1"\nlegacy: {dsv4: "~=1.0.14"}\n', None),
     ('default: "~=1.1.1"\nlegacy: {}\n', None),
     ('legacy: {}\n', "agentx-harness-versions.yaml"),
     ('default: 1.1\nlegacy: {}\n', "agentx-harness-versions.yaml"),
