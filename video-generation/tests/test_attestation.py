@@ -571,6 +571,8 @@ def test_trt_attestation_fails_when_the_engine_did_not_load_the_declared_model(
         ({"completed": 0.49}, {"request.denoise_steps"}),
         ({"seed": 12}, {"request.parameters"}),
         ({"num_frames": 107}, {"request.parameters"}),
+        # A number logged as a JSON string is not that number.
+        ({"num_frames": "124"}, {"request.parameters"}),
     ],
 )  # fmt: skip
 def test_trt_attestation_fails_when_a_request_did_not_do_the_declared_work(tmp_path, fault, failed):
