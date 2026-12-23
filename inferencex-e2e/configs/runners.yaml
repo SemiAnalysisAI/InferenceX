@@ -507,6 +507,7 @@ clusters:
       volumes:
         hf-hub-cache: {path: /models/gharunners/hf-hub-cache}
         aiperf-cache: {path: /home/sa-shared/gharunners/ai-perf-cache}
+        compile-cache: {path: /home/sa-shared/gharunners/compile-cache-ab}
         models: {path: /models}
       squash:
         dir: /data/containers
@@ -532,6 +533,7 @@ clusters:
         fabric:
           socket-ifname: [eth0]
         job-tag: h200
+        compile-cache: compile-cache
         gpus-per-node-directive: true
         segment-directive: false
         container-aliases: [dynamo-trtllm, dynamo-sglang, dynamo-vllm, latest]
@@ -907,12 +909,14 @@ clusters:
       volumes:
         hf-hub-cache: {path: /raid/inferencex/models/hub, visibility: node-local}
         aiperf-cache: {path: /raid/inferencex/aiperf-mmap-cache, visibility: node-local}
+        compile-cache: {path: /home/ext-cjquilici/inferencex-mi300x-amd/compile-cache-ab}
       squash:
         dir: /raid/inferencex/squash
         visibility: node-local
         import: all-nodes
         lock-timeout-s: 600
       srt-slurm:
+        compile-cache: compile-cache
         workspace-mounts: &amd-exporter-config
           runners/srt-slurm/exporters/amd-power.json: /etc/metrics/config.json
         network-interface: ""

@@ -197,8 +197,14 @@ COMPILE_CACHE_TARGET = "/infx_compile_cache"
 # XDG_CACHE_HOME stays per job: it would also move HF_HOME and remote-code modules.
 COMPILE_CACHE_DIRS = {
     "AMD_COMGR_CACHE_DIR": "comgr",
-    "TRITON_CACHE_DIR": "triton",
+    "FLASHINFER_WORKSPACE_BASE": "flashinfer",
+    "FLYDSL_RUNTIME_CACHE_DIR": "flydsl",
+    "SGLANG_CUTE_AOT_CACHE_DIR": "sglang_cute_aot",
+    "SGLANG_DG_CACHE_DIR": "sglang_deep_gemm",
+    "SGLANG_JIT_CACHE_DIR": "sglang_jit",
+    "TILELANG_CACHE_DIR": "tilelang",
     "TORCHINDUCTOR_CACHE_DIR": "inductor",
+    "TRITON_CACHE_DIR": "triton",
     "VLLM_CACHE_ROOT": "vllm",
 }
 

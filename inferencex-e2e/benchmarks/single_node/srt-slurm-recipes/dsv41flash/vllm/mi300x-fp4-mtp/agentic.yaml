@@ -55,7 +55,6 @@ base:
         OMP_NUM_THREADS: '1'
         VLLM_USE_RUST_FRONTEND: '1'
         PYTHONUNBUFFERED: '1'
-        FLYDSL_RUNTIME_CACHE_DIR: /root/.cache/flydsl
   benchmark:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
