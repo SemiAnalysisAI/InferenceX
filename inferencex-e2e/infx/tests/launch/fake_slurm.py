@@ -142,7 +142,10 @@ elif mode == "agentic":
         (logs / "agentic" / f"conc_{conc}").mkdir(parents=True)
 elif mode == "gate":
     # What an eval's acceptance gate writes to AL_GATE_OUTPUT_DIR (/logs in the container).
-    (logs / f"al_gate_{result}.json").write_text(json.dumps({"status": "below", "result_filename": result}))
+    gate_status = os.environ.get("FAKE_AL_GATE_STATUS", "pass")
+    (logs / f"al_gate_{result}.json").write_text(
+        json.dumps({"status": gate_status, "result_filename": result})
+    )
     (logs / "al_gate" / "aiperf_artifacts").mkdir(parents=True)
     (logs / "al_gate" / "aiperf_artifacts" / "server_metrics_export.json").write_text("{}")
 elif mode == "video":
@@ -310,7 +313,8 @@ def runner_for(cluster_id: str) -> str:
 
 
 def make_workspace(workspace: Path) -> Path:
-    """A GITHUB_WORKSPACE with the recipe mirror and one patch beside the patches README."""
+    """A GITHUB_WORKSPACE with the recipe mirror, one patch beside the patches README and the
+    harness versions of the launch tests' model prefixes."""
     recipes = workspace / "benchmarks/multi_node/srt-slurm-recipes"
     (recipes / "configs").mkdir(parents=True)
     (recipes / "configs/setup.sh").write_text("true\n")
@@ -318,6 +322,10 @@ def make_workspace(workspace: Path) -> Path:
     patches.mkdir(parents=True)
     (patches / "README.md").write_text("# srt-slurm patches\n")
     (patches / "001-fixture.patch").write_text("fixture\n")
+    (workspace / "configs").mkdir()
+    (workspace / "configs/agentx-harness-versions.yaml").write_text(
+        'default: "~=1.1.1"\nlegacy: {}\n'
+    )
     return workspace
 
 

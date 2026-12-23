@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from infx.bot_identity import BOT_LOGIN
-from infx.klaud import api, baselines, claims, github, hooks, lifecycle, parking, planner
+from infx.klaud import baselines, claims, github, hooks, lifecycle, parking, planner
 from infx.klaud import recovery, reporting, validation, wave
 from infx.klaud.models import CandidateOutcome, OwnedCandidate, Ownership
 from infx.tests.klaud.actors import actor_user
@@ -79,7 +79,7 @@ def selection_inputs(tmp_path, monkeypatch, state):
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     calls = []
-    capacity = api.Capacity(idle={"a": 4}, queued={}, size={"a": 4})
+    capacity = {"a": 4}
     monkeypatch.setattr(
         wave, "fetch_capacity", lambda _policy: calls.append("capacity") or capacity
     )
@@ -100,7 +100,7 @@ def test_a_cluster_state_without_backoff_fails_selection_before_the_capacity_rea
 
 
 def test_a_baseline_error_without_a_message_still_defers_its_candidate(tmp_path, monkeypatch):
-    state = {"committed-demand": {}, "infra-backoff": [], "finished-backlog": {}}
+    state = {"infra-backoff": [], "finished-backlog": {}}
     calls = selection_inputs(tmp_path, monkeypatch, state)
 
     def resolve(*_args):
