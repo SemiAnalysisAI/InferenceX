@@ -68,6 +68,30 @@ def test_each_engine_gets_the_spelling_that_turns_its_parsers_off(
     assert off(recipe)["roles"]["agg"]["args"] == {**args, "tp": 8}
 
 
+@pytest.mark.parametrize(
+    ("model", "frontend", "inputs", "sent"),
+    [
+        ("meta-models/Muse-Spark-Open-816B-A42B-NVFP4", "sglang", None, '{"separate_reasoning":false}'),
+        ("Amazon-FMR/Ergo", "sglang", '{"temperature":1}', '{"temperature":1,"separate_reasoning":false}'),
+        # SGLang resolves no parser for other models once the flags are gone.
+        ("zai-org/GLM-5.3-Flash", "sglang", '{"temperature":1}', '{"temperature":1}'),
+        # Dynamo's frontend parses in front of a Dynamo-served SGLang worker.
+        ("meta-models/Muse-Spark-Open-816B-A42B-NVFP4", "dynamo", None, None),
+    ],
+)  # fmt: skip
+def test_sglang_requests_skip_the_parsers_it_picks_from_the_model(
+    model: str, frontend: str, inputs: str | None, sent: str | None
+) -> None:
+    recipe = {
+        "engine": "sglang",
+        "frontend": {"type": frontend},
+        "model": {"path": f"hf:{model}"},
+        "benchmark": {"env": {"AIPERF_EXTRA_INPUTS": inputs} if inputs else {}},
+    }
+
+    assert off(recipe)["benchmark"]["env"].get("AIPERF_EXTRA_INPUTS") == sent
+
+
 def test_a_parser_already_off_is_left_as_written() -> None:
     recipe = vllm(sidecar=True)
     recipe["roles"]["agg"]["args"] = {"reasoning-parser": "None"}
