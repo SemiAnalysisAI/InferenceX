@@ -15321,3 +15321,13 @@
   description:
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 3.8% lower and P90 interactivity an estimated 0.6% lower than published across the 8 published points. No serving parameter changes."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5943
+
+- config-keys:
+    - musespark-fp4-mi355x-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Bump to lmsysorg/sglang-rocm-nightly:xxx (pinned by digest)."
+    - "TP4/EP4: sweep concurrency 24, 32, 36, 38, 40, 44 and 48 (was 24, 28, 36, 48 and 58). Wait 96 decode steps between prefill chunks at concurrency 32 and 38, 192 at 40 and 48 at 44, and cap running requests at 64 at concurrency 48."
+    - "TP8/EP8: drop concurrency 28, schedule the monokernel's experts statically at 17 and move 32 to fcfs scheduling."
+    - "Stream interval 60 at every point except concurrency 1."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
