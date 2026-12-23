@@ -293,6 +293,8 @@ override_tp4_c28:
     env:
       CONC: '28'
       KV_OFFLOADING: dram
+      # kvstore-size 360 GB per GPU, four GPUs.
+      KV_OFFLOAD_DRAM_SIZE: '1440GB'
 
 override_tp4_c36:
   roles:
@@ -324,6 +326,8 @@ override_tp4_c36:
     env:
       CONC: '36'
       KV_OFFLOADING: dram
+      # kvstore-size 360 GB per GPU, four GPUs.
+      KV_OFFLOAD_DRAM_SIZE: '1440GB'
 
 override_tp4_c40:
   roles:
@@ -355,3 +359,5 @@ override_tp4_c40:
     env:
       CONC: '40'
       KV_OFFLOADING: dram
+      # kvstore-size 360 GB per GPU, four GPUs.
+      KV_OFFLOAD_DRAM_SIZE: '1440GB'
