@@ -10,13 +10,20 @@ from pathlib import Path
 
 from infx import yamlio
 from infx.config import MASTER_CONFIGS, RUNNER_CONFIG, git_path_at_ref
-from infx.core.scenario import AGENTIC_CODING, FIXED_SEQ_LEN, SCENARIOS, is_agentic, is_video
+from infx.core.scenario import (
+    AGENTIC_CODING,
+    FIXED_SEQ_LEN,
+    SCENARIOS,
+    VIDEO_GENERATION,
+    is_agentic,
+    is_video,
+)
 
 from .evals import EvalMode, drop_app_colliding_evals, row_identity, trim_conc
 from .fingerprint import ROW_EXCLUDED, check_kv_offload_pools, recipe_fingerprint
 from .generate import generate_config_matrix
 from .revision import GENERATOR, Revision, generator_arguments, snapshot
-from .rows import seq_len_itos
+from .rows import seq_len_itos, video_not_run
 from .validation import (
     ChangelogEntry,
     ChangelogMatrixEntry,
@@ -441,14 +448,15 @@ def _entry_rows(
     *,
     all_evals: bool,
     evals_only: bool,
-) -> tuple[list[dict], list[dict]]:
-    """Return the benchmark rows and eval rows the entries select, in entry order.
+) -> tuple[list[dict], list[dict], list[str]]:
+    """Return the benchmark rows, eval rows and video configs the entries select, in entry order.
 
     Each config's scenario runs throughput once and evals once per selection. An append-only
     entry keeps the points ``base`` lacks and runs no evals.
     """
     benchmark_rows: list[dict] = []
     eval_rows: list[dict] = []
+    video_configs: list[str] = []
     benchmark_scenarios_seen = defaultdict(set)
     # Eval rows depend on the selection mode and EP floor, so only an equal selection is a repeat.
     eval_scenarios_seen: defaultdict[tuple[EvalMode, int | None], defaultdict[str, set[str]]]
@@ -474,6 +482,8 @@ def _entry_rows(
                         raise
                     head_results = append_only_delta(base_results, head_results)
                 benchmark_rows.extend(head_results)
+                if VIDEO_GENERATION in scenarios:
+                    video_configs.extend(benchmark_configs)
         if entry.append_only or entry.no_evals:
             continue
         mode: EvalMode = "all" if all_evals or entry.all_evals else "subset"
@@ -483,7 +493,7 @@ def _entry_rows(
         ).items():
             rows = generate(eval_configs, mode, scenarios)
             eval_rows.extend(filter_eval_rows_by_prefill_ep(rows, entry.eval_min_prefill_ep))
-    return benchmark_rows, eval_rows
+    return benchmark_rows, eval_rows, video_configs
 
 
 def build_plan(
@@ -536,12 +546,13 @@ def build_plan(
         )
 
         generate = _head_generator(master_config, config_files, runner_config, root)
-        benchmark_rows, eval_rows = _entry_rows(
+        benchmark_rows, eval_rows, video_configs = _entry_rows(
             resolved_entries, generate, base, all_evals=all_evals, evals_only=evals_only
         )
         if trim:
             benchmark_rows = trim_conc(benchmark_rows)
         plan = _placed(benchmark_rows, eval_rows, root)
+        plan["video_not_run"] = video_not_run(video_configs, master_config)
         plan["changelog_metadata"] = {
             "base_ref": base_ref,
             "head_ref": head_ref,

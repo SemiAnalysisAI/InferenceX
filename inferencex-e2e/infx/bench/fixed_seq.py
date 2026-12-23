@@ -7,7 +7,7 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
-from infx.bench import env, proc, server
+from infx.bench import env, idle_window, proc, server
 from infx.core.names import srt_result_name
 
 PYTHON = "python3"
@@ -92,6 +92,7 @@ def srt_single(args: argparse.Namespace) -> int:
     )  # fmt: skip
     env.flag("RUN_EVAL")
     eval_only = env.flag("EVAL_ONLY")
+    idle_seconds = idle_window.requested_seconds()
     backend = SINGLE_NODE_BACKENDS.get(values["FRAMEWORK"])
     if backend is None:
         raise env.InputError(f"unsupported fixed-sequence FRAMEWORK: {values['FRAMEWORK']}")
@@ -116,6 +117,7 @@ def srt_single(args: argparse.Namespace) -> int:
         print("EVAL_ONLY mode: skipping throughput benchmark", flush=True)
         return 0
     env.require("SRT_MEASUREMENT_WINDOW_DIR")
+    idle_window.hold(result_dir, idle_seconds)
     with proc.RelaySignals() as relay:
         return _measure(relay, point, window=True)
 
@@ -138,10 +140,13 @@ def srt_sweep(args: argparse.Namespace) -> int:
     )
     concs = [env.parse_positive_int("CONC_LIST", word) for word in values["CONC_LIST"].split()]
     windows = env.optional("SRT_MEASUREMENT_WINDOW_DIR")
+    idle_seconds = idle_window.requested_seconds()
     model = served_model(base_url)
     tokenizer = env.optional("TOKENIZER") or model
     result_dir = args.logs_dir / f"sa-bench_isl_{isl}_osl_{osl}"
     result_dir.mkdir(parents=True, exist_ok=True)
+    if windows:
+        idle_window.hold(result_dir, idle_seconds)
     with proc.RelaySignals() as relay:
         for conc in concs:
             name = srt_result_name(conc, ctx, gen)
