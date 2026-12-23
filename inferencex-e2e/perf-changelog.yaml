@@ -15235,7 +15235,7 @@
     - dsv41flash-fp4-mi355x-sglang-agentic-dspark-dep8
   scenario-type: [agentic-coding]
   description:
-    - "Add DeepSeek-V4.1-Flash MI355X SGLang DEP8 AgentX points at concurrency 256, 384 and 512 (TP8, EP8, attention DP8) on lmsysorg/sglang-rocm-nightly:v1.0.1-rocm10-mi35x-20261222 (sgl-project/sglang c3ecce1844 with #54844 and #56082, pinned by digest)."
+    - "Add DeepSeek-V4.1-Flash MI355X SGLang DEP8 AgentX points at concurrency 256, 384 and 512 (TP8, EP8, attention DP8) on lmsysorg/sglang-rocm-nightly:v1.0.1-rocm10-mi35x-20261223 (sgl-project/sglang e44ddda929 with #54844, #56082 and #60546, pinned by digest)."
     - "Routed experts run through aiter MegaMoE over EP8 (moe-a2a-backend megamoe). language-model-only skips the V4.1 vision tower, whose check refuses a MoE all-to-all backend on HIP; AgentX is text only. Decoder SWA bounded replay is off: this image refuses it with DP attention and MegaMoE on HIP."
     - "prefill-decode-interval 96 / 80 / 48 at concurrency 256 / 384 / 512, chunked-prefill-size 131072 (16k a rank), shortest-prefill-first, swa-prefix-tails 6144, no KV offloading: the device pool holds the 1 h working set."
     - "HSA_ENABLE_SDMA=0 and GPU_FORCE_BLIT_COPY_SIZE=1048576: ROCr's copy engines and blit queue deadlocked DEP8 under load. MORI_SHMEM_HEAP_SIZE 24 GiB: with the shared expert inside the MegaMoE call (sgl-project/sglang#56082) the server does not start with 15 GiB."
