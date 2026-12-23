@@ -15360,4 +15360,4 @@
   description:
     - "Upgrade Blackwell SGLang BF16 video sweeps (H3 B200, Wan2.2 B200/B300) to lmsysorg/sglang-nightly:nightly-dev-20261223-5aff33ce (commit 5aff33ce, including SM100 FlashInfer cute-dsl dense BF16 attention sglang#59780, non-uniform Ulysses head-group pipelining sglang#59781, zero-copy CUDA H3 VAE tile assembly sglang#59782, and Wan2.2 online FP8 QKV fusion / shared-quant sglang#59828)."
     - "Add Blackwell SGLang FP8 video sweeps on B200 (H3 and Wan2.2, 1/2/4/8 GPUs) and B300 (Wan2.2, 1/2/4/8 GPUs) using online --quantization fp8 (per-channel DiT linear weights, dynamic per-token activations; attention kernels, text encoders and VAE stay BF16), and extend video.py and video-generation work attestation to validate SGLang fp8 precision and dense flashinfer_cute_dsl attention."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5975
