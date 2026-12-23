@@ -70,6 +70,8 @@ zip_override_tp2_spf_interval32:
     env:
       CONC: ['20', '24', '28', '32', '36', '40']
       KV_OFFLOADING: dram
+      # hicache-size 370 GB per TP rank, two ranks.
+      KV_OFFLOAD_DRAM_SIZE: '740GB'
 
 # Around conc 48-50 a shorter interval keeps the queue from building.
 override_tp2_c48_spf_interval24:
@@ -92,6 +94,8 @@ override_tp2_c48_spf_interval24:
     env:
       CONC: '48'
       KV_OFFLOADING: dram
+      # hicache-size 370 GB per TP rank, two ranks.
+      KV_OFFLOAD_DRAM_SIZE: '740GB'
 
 override_tp2_c50_spf_interval20:
   roles:
@@ -113,3 +117,5 @@ override_tp2_c50_spf_interval20:
     env:
       CONC: '50'
       KV_OFFLOADING: dram
+      # hicache-size 370 GB per TP rank, two ranks.
+      KV_OFFLOAD_DRAM_SIZE: '740GB'

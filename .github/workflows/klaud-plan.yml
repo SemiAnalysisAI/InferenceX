@@ -184,14 +184,14 @@ jobs:
           settings: |
             {"fastMode": false}
           claude_args: >-
-            --model 'claude-fable-5-2'
+            --model 'claude-opus-5-6'
             --max-turns 500
             --add-dir '${{ runner.temp }}/klaud'
             --allowedTools "Read,Glob,Grep,Bash(gh pr list:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh api --method GET:*),Bash(git status:*),Bash(git ls-tree:*)"
             --json-schema '${{ steps.prepare.outputs.review_schema }}'
           prompt: |
             Use Read on candidates.json and open-prs.json under ${{ runner.temp }}/klaud/.
-            Review candidates in the supplied shuffled order against current recipes and the open-PR index.
+            Review candidates in the supplied order against current recipes and the open-PR index.
             The index lists only open Klaud candidate PRs (klaud/auto-* branches). Other PRs never own a
             family: ignore them, even when they edit the same image or recipe. Changed-file paths are already fetched;
             inspect relevant PR bodies/diffs with direct gh pr view/diff commands. For API reads,
@@ -218,7 +218,7 @@ jobs:
             (proceed/duplicate/uncertain), family (null if unresolved), pull-requests (overlapping
             PR numbers), reason (brief evidence).
             Missing evidence or ambiguity means uncertain.
-            Review EVERY supplied candidate in shuffled order, returning exactly one decision per ID.
+            Review EVERY supplied candidate in order, returning exactly one decision per ID.
             Duplicate/uncertain candidates do not consume dispatch slots. Do not stop after ten reviews
             or after finding ${{ env.MAX_CANDIDATES_PER_RUN }} proceed decisions: the selector needs the
             remaining decisions to backfill capacity losses and concurrent claims until it fills the cap
