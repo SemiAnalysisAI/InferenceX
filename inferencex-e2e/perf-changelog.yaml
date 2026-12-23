@@ -15410,5 +15410,6 @@
   append-only: true
   description:
     - "Add Kimi-K3.1-Pro B200 TP8 PP2 CSplash points at concurrency 3 and 6 with the same 16-sequence limit and decode graphs as the other low-load points."
+    - "Add sliding-window draft KV variants at concurrency 24 and 32. At concurrency 24, also test EP8 with DeepGEMM MegaMoE to improve interactivity."
     - "Add a concurrency 40 B200 TP8 PP2 CSplash point with sliding-window draft KV allocation, keeping the 64-sequence limit, host offload and seven-token verification setup."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5881

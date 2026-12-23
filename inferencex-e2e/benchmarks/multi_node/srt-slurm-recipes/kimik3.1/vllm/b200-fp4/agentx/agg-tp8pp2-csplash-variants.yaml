@@ -170,6 +170,26 @@ override_tp8pp2_c24:
         max-num-seqs: 32
         compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256]}'
 
+override_tp8pp2_window_c24:
+  roles:
+    agg:
+      env:
+        K3_DFLASH_SWA_AS_FULL: "0"
+      args:
+        max-num-seqs: 32
+        compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256]}'
+
+override_tp8pp2_ep8_window_c24:
+  roles:
+    agg:
+      env:
+        K3_DFLASH_SWA_AS_FULL: "0"
+      args:
+        enable-expert-parallel: true
+        moe-backend: deep_gemm_mega_moe
+        max-num-seqs: 32
+        compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256]}'
+
 override_tp8pp2_c28:
   roles:
     agg:
@@ -180,6 +200,15 @@ override_tp8pp2_c28:
 override_tp8pp2_c32:
   roles:
     agg:
+      args:
+        max-num-seqs: 64
+        compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256,264,272,280,288,296,304,312,320,328,336,344,352,360,368,376,384,392,400,408,416,424,432,440,448,456,464,472,480,488,496,504,512]}'
+
+override_tp8pp2_window_c32:
+  roles:
+    agg:
+      env:
+        K3_DFLASH_SWA_AS_FULL: "0"
       args:
         max-num-seqs: 64
         compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256,264,272,280,288,296,304,312,320,328,336,344,352,360,368,376,384,392,400,408,416,424,432,440,448,456,464,472,480,488,496,504,512]}'
