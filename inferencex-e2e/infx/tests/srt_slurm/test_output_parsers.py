@@ -72,14 +72,14 @@ def test_each_engine_gets_the_spelling_that_turns_its_parsers_off(
     ("model", "frontend", "inputs", "sent"),
     [
         ("meta-models/Muse-Spark-Open-816B-A42B-NVFP4", "sglang", None, '{"separate_reasoning":false}'),
-        ("Amazon-FMR/Ergo", "sglang", '{"temperature":1}', '{"temperature":1,"separate_reasoning":false}'),
+        ("amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4", "sglang", '{"temperature":1}', '{"temperature":1,"separate_reasoning":false}'),
         # SGLang resolves no parser for other models once the flags are gone.
         ("zai-org/GLM-5.3-Flash", "sglang", '{"temperature":1}', '{"temperature":1}'),
         # Dynamo's frontend parses in front of a Dynamo-served SGLang worker.
         ("meta-models/Muse-Spark-Open-816B-A42B-NVFP4", "dynamo", None, None),
     ],
 )  # fmt: skip
-def test_sglang_requests_skip_the_parsers_it_picks_from_the_model(
+def test_sglang_requests_to_muse_spark_skip_the_parsers_it_defaults(
     model: str, frontend: str, inputs: str | None, sent: str | None
 ) -> None:
     recipe = {
