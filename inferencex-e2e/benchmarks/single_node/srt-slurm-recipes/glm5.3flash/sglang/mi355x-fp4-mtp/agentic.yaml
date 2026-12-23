@@ -21,7 +21,7 @@ base:
       args:
         served-model-name: amd/GLM-5.3-Flash-Quark-MXFP4
         trust-remote-code: true
-        tensor-parallel-size: 8
+        tensor-parallel-size: 4
         expert-parallel-size: 1
         mem-fraction-static: 0.85
         chunked-prefill-size: 16384
@@ -58,7 +58,7 @@ base:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
 
-override_tp8_c1:
+override_tp4_c1:
   roles:
     agg:
       args:
@@ -75,7 +75,7 @@ override_tp8_c1:
       CONC: '1'
       KV_OFFLOADING: none
 
-override_tp8_c4:
+override_tp4_c4:
   roles:
     agg:
       args:
@@ -92,7 +92,7 @@ override_tp8_c4:
       CONC: '4'
       KV_OFFLOADING: none
 
-override_tp8_c8:
+override_tp4_c8:
   roles:
     agg:
       args:
@@ -109,11 +109,12 @@ override_tp8_c8:
       CONC: '8'
       KV_OFFLOADING: none
 
-override_tp8_c16:
+override_tp4_c16:
   roles:
     agg:
       args:
-        # No monokernel: its ReplaySSM launch is built for TP4 only and refuses to start at TP8.
+        # With ReplaySSM the monokernel covers MTP 5/1/6 verify steps of 3 to 32 requests, at TP4 only.
+        enable-amd-monokernel: true
         enable-linear-replayssm-spec: true
         kv-cache-dtype: fp8_e4m3
         speculative-num-steps: 5
@@ -126,11 +127,12 @@ override_tp8_c16:
       CONC: '16'
       KV_OFFLOADING: none
 
-override_tp8_c24:
+override_tp4_c24:
   roles:
     agg:
       args:
-        # No monokernel: its ReplaySSM launch is built for TP4 only and refuses to start at TP8.
+        # With ReplaySSM the monokernel covers MTP 5/1/6 verify steps of 3 to 32 requests, at TP4 only.
+        enable-amd-monokernel: true
         enable-linear-replayssm-spec: true
         kv-cache-dtype: fp8_e4m3
         speculative-num-steps: 5
@@ -143,11 +145,12 @@ override_tp8_c24:
       CONC: '24'
       KV_OFFLOADING: none
 
-override_tp8_c32:
+override_tp4_c32:
   roles:
     agg:
       args:
-        # No monokernel: its ReplaySSM launch is built for TP4 only and refuses to start at TP8.
+        # With ReplaySSM the monokernel covers MTP 5/1/6 verify steps of 3 to 32 requests, at TP4 only.
+        enable-amd-monokernel: true
         enable-linear-replayssm-spec: true
         kv-cache-dtype: fp8_e4m3
         speculative-num-steps: 5
@@ -160,7 +163,7 @@ override_tp8_c32:
       CONC: '32'
       KV_OFFLOADING: none
 
-override_tp8_c40:
+override_tp4_c40:
   roles:
     agg:
       args:
@@ -176,7 +179,7 @@ override_tp8_c40:
       CONC: '40'
       KV_OFFLOADING: none
 
-override_tp8_c48:
+override_tp4_c48:
   roles:
     agg:
       args:

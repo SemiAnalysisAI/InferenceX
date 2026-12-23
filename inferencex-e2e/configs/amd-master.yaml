@@ -1442,11 +1442,11 @@ glm5.3flash-fp8-mi355x-sglang-agentic-mtp:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, conc-list: [1, 4, 8, 16, 24, 32, 40, 48], spec-decoding: mtp, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: none, conc-list: [1, 4, 8, 16, 24, 32, 40, 48], spec-decoding: mtp, srt-recipe: agentic.yaml }
 
-# Upstream SGLang ROCm 10 MI35X dated image on eight GPUs: TP8/EP1, native MTP. The
-# ReplaySSM and BF16 KDA-state flags of the recipe are in v1.0.0 as well, but measured
-# faster at TP4 on this build. HBM-only KV at every concurrency.
+# Upstream SGLang ROCm 10 MI35X dated image on four GPUs: TP4/EP1, native MTP. The
+# ReplaySSM and BF16 KDA-state flags of the recipe are in v1.0.0 as well, but measure
+# faster on this build. HBM-only KV at every concurrency.
 glm5.3flash-fp4-mi355x-sglang-agentic-mtp:
   image: lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206@sha256:94e01e5f83ad119935d9d92b7d1e99a3532f4b2248151bf585bda047076eda73
   model: amd/GLM-5.3-Flash-Quark-MXFP4
@@ -1459,7 +1459,7 @@ glm5.3flash-fp4-mi355x-sglang-agentic-mtp:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, conc-list: [1, 4, 8, 16, 24, 32, 40, 48], spec-decoding: mtp, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: none, conc-list: [1, 4, 8, 16, 24, 32, 40, 48], spec-decoding: mtp, srt-recipe: agentic.yaml }
 
 glm5.3flash-fp8-mi355x-tokenspeed-agentic-mtp:
   image: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950@sha256:25949b7a6306e9fbc0165091cc67d9bded9965ed1d664b55f9966e7df0b05e51

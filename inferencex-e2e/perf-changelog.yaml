@@ -15243,9 +15243,8 @@
     - glm5.3flash-fp8-mi355x-sglang-agentic-mtp
   scenario-type: [agentic-coding]
   description:
-    - "Both: move to TP8/EP1 on eight GPUs, FP4 from TP4/EP1 and FP8 from TP4/EP4."
-    - "Concurrency 1 to 8: monokernel with FP8 KV cache and MTP 3/1/4. FP4 changes from BF16 KV; FP8 adds the monokernel and changes from MTP 5/1/6."
-    - "Concurrency 16 to 48: ReplaySSM with MTP 5/1/6 and no monokernel, whose ReplaySSM launch is TP4 only."
-    - "FP8: BF16 KDA state, breakable prefill CUDA graphs and 16384-token prefill chunks. Concurrency 40 and 48 run HBM-only KV instead of HiCache."
+    - "FP4: move the concurrency 1 to 8 monokernel points from BF16 to FP8 KV cache, and enable the monokernel's ReplaySSM launch at concurrency 16 to 32."
+    - "FP8: move from TP4/EP4 to TP4/EP1 with BF16 KDA state, breakable prefill CUDA graphs and 16384-token prefill chunks. Concurrency 1 to 8 runs the monokernel with MTP 3/1/4; concurrency 16 to 48 runs ReplaySSM with MTP 5/1/6, with the monokernel up to 32."
+    - "FP8: run concurrency 40 and 48 with HBM-only KV instead of HiCache."
     - "Both: replace concurrency 2 with 4. FP4: remove the concurrency 64 HiCache point."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5961
