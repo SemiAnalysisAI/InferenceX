@@ -6,7 +6,7 @@ base:
     gpus_per_node: 8
   frontend:
     type: atomesh
-    container_image: rocm/atom-dev@sha256:1bb1909ada9e3d178e315a3f89d041c05c7e90e7cc32de8d507ff5ab4cd4702c
+    container_image: rocm/atom-dev@sha256:d4256bdf3cb9578c063ef1b3a428a272f4999fe96956b78edf4b129516a6b9b5
     enable_multiple_frontends: false
   observability:
     enabled: false
