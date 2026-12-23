@@ -15327,4 +15327,4 @@
   scenario-type: [agentic-coding]
   description:
     - "Resweep with the Kimi K3.1 Pro precision policy applied: the c48 to c96 points keep KDA state as FP32 in the HiCache host tier (SGLANG_HICACHE_MAMBA_HOST_DTYPE int8 removed), AITER_OPUS_STAGE2_FP8=0 gives a BF16 MoE combine, and ROCM_QUICK_REDUCE_QUANTIZATION=NONE on every worker. Replaces the #5943 rerun, which is purged for failing the policy. Reasoning and tool-call parsers off (#5878), agentx-harness 1.0.15."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5973
