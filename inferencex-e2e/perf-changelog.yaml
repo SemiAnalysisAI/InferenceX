@@ -15127,3 +15127,11 @@
   description:
     - "Add Kimi-K3.1-Pro CSplash on B300 Dynamo vLLM with TP8 DCP8 workers, Mooncake and NIXL, seven draft tokens and a runtime patch for dbbc9e3."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5880
+
+- config-keys:
+    - kimik3.1-fp4-b300-dynamo-vllm-agentic-csplash-mooncake-dcp8-disagg-window
+  scenario-type: [agentic-coding]
+  description:
+    - "Measure window-aware allocation for the five CSplash draft layers on both B300 prefill and decode workers at c48 and c64."
+    - "Align the unsharded draft window by the last live block on equal-DCP NIXL pulls."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX

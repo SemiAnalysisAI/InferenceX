@@ -416,3 +416,79 @@ override_4p5d_kv98_eval:
         dyn-reasoning-parser: kimi_k3
         dyn-enable-structural-tag: true
   services: *services_evict_2pct
+
+override_1p3d_window:
+  setup_script: vllm-dynamo-kimik31-csplash-window.sh
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "6080GiB"
+  roles:
+    prefill: &override_1p3d_window_prefill
+      nodes: 1
+      env:
+        K3_DFLASH_SWA_AS_FULL: "0"
+    decode: &override_1p3d_window_decode
+      nodes: 3
+      env:
+        K3_DFLASH_SWA_AS_FULL: "0"
+
+override_1p3d_window_eval:
+  setup_script: vllm-dynamo-kimik31-csplash-window.sh
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "6080GiB"
+  roles:
+    prefill:
+      <<: *override_1p3d_window_prefill
+      args:
+        <<: *override_1p3d_prefill_args
+        reasoning-parser: kimi_k3
+        dyn-tool-call-parser: kimi_k3
+        dyn-reasoning-parser: kimi_k3
+        dyn-enable-structural-tag: true
+    decode:
+      <<: *override_1p3d_window_decode
+      args:
+        <<: *override_1p3d_decode_args
+        reasoning-parser: kimi_k3
+        dyn-tool-call-parser: kimi_k3
+        dyn-reasoning-parser: kimi_k3
+        dyn-enable-structural-tag: true
+
+override_1p2d_window:
+  setup_script: vllm-dynamo-kimik31-csplash-window.sh
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "4560GiB"
+  roles:
+    prefill: &override_1p2d_window_prefill
+      nodes: 1
+      env:
+        K3_DFLASH_SWA_AS_FULL: "0"
+    decode: &override_1p2d_window_decode
+      nodes: 2
+      env:
+        K3_DFLASH_SWA_AS_FULL: "0"
+
+override_1p2d_window_eval:
+  setup_script: vllm-dynamo-kimik31-csplash-window.sh
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "4560GiB"
+  roles:
+    prefill:
+      <<: *override_1p2d_window_prefill
+      args:
+        <<: *override_1p2d_prefill_args
+        reasoning-parser: kimi_k3
+        dyn-tool-call-parser: kimi_k3
+        dyn-reasoning-parser: kimi_k3
+        dyn-enable-structural-tag: true
+    decode:
+      <<: *override_1p2d_window_decode
+      args:
+        <<: *override_1p2d_decode_args
+        reasoning-parser: kimi_k3
+        dyn-tool-call-parser: kimi_k3
+        dyn-reasoning-parser: kimi_k3
+        dyn-enable-structural-tag: true
