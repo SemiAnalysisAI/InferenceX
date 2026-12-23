@@ -267,9 +267,12 @@ run_level() {
         cleanup_server
         return
     fi
-    # Surface the effective KV, indexer and attention settings for review.
-    grep -iE 'kv_cache_dtype|kv cache dtype|indexer|FLASHMLA_SPARSE|FLASHINFER|attention backend|power-of-two|speculative|eplb' \
-        "$server_log" | head -n 40 || true
+    # Surface the resolved precision and kernels for review: attention and MoE
+    # backends, KV dtype per bank (including the loop-window SWA bank), indexer
+    # cache, and the FP8 activation group size (MXFP8 1x32 vs DeepGEMM 1x128).
+    echo "  -> resolved serving config (mtp=$mtp):"
+    grep -iE 'backend|kv cache|kv_cache|cache_dtype|indexer|mxfp8|deep_?gemm|1x128|1x32|group[ _]?(size)?|block fp8|swa|sliding|window|bank|power-of-two|scale|eplb|speculative|moe|cutlass|trtllm|flashinfer|flashmla' \
+        "$server_log" | grep -viE 'GET /|POST /|Avg prompt' | head -n 120 || true
 
     for mode in $THINKING_MODES; do
         bench_mode "$mode" "$mtp"
