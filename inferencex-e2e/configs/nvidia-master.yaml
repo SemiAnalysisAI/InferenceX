@@ -9214,7 +9214,7 @@ h3-bf16-h200-vllm-omni-video:
             conc-list: [1]
 
 h3-bf16-b200-sglang-video:
-  image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
+  image: lmsysorg/sglang-nightly:nightly-dev-20261223-5aff33ce@sha256:10f2078d1de93a24ffeb0823a44eb95122fa55edc94e14121aaac11d762ad0a3
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:b200-nscale
@@ -9222,6 +9222,33 @@ h3-bf16-b200-sglang-video:
   framework: sglang
   multinode: false
   srt-recipe-dir: h3/sglang/b200-bf16
+  scenarios:
+    video-generation:
+      - spec: h3-v2.yaml
+        set: release-v2
+        search-space:
+          - gpus: 1
+            srt-recipe: video/agg-ulysses.yaml
+            conc-list: [1]
+          - gpus: 2
+            srt-recipe: video/agg-ulysses.yaml
+            conc-list: [1]
+          - gpus: 4
+            srt-recipe: video/agg-ulysses.yaml
+            conc-list: [1]
+          - gpus: 8
+            srt-recipe: video/agg-ulysses.yaml
+            conc-list: [1]
+
+h3-fp8-b200-sglang-video:
+  image: lmsysorg/sglang-nightly:nightly-dev-20261223-5aff33ce@sha256:10f2078d1de93a24ffeb0823a44eb95122fa55edc94e14121aaac11d762ad0a3
+  model: MiniMaxAI/MiniMax-H3
+  model-prefix: h3
+  runner: cluster:b200-nscale
+  precision: fp8
+  framework: sglang
+  multinode: false
+  srt-recipe-dir: h3/sglang/b200-fp8
   scenarios:
     video-generation:
       - spec: h3-v2.yaml
@@ -9469,7 +9496,7 @@ wan22-bf16-h100-sglang-video:
             conc-list: [1]
 
 wan22-bf16-b200-sglang-video:
-  image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
+  image: lmsysorg/sglang-nightly:nightly-dev-20261223-5aff33ce@sha256:10f2078d1de93a24ffeb0823a44eb95122fa55edc94e14121aaac11d762ad0a3
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:b200-nscale
@@ -9495,8 +9522,35 @@ wan22-bf16-b200-sglang-video:
             srt-recipe: video/agg-cfg2-ulysses4.yaml
             conc-list: [1]
 
+wan22-fp8-b200-sglang-video:
+  image: lmsysorg/sglang-nightly:nightly-dev-20261223-5aff33ce@sha256:10f2078d1de93a24ffeb0823a44eb95122fa55edc94e14121aaac11d762ad0a3
+  model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
+  model-prefix: wan22
+  runner: cluster:b200-nscale
+  precision: fp8
+  framework: sglang
+  multinode: false
+  srt-recipe-dir: wan22/sglang/b200-fp8
+  scenarios:
+    video-generation:
+      - spec: wan22-v2.yaml
+        set: release-v1
+        search-space:
+          - gpus: 1
+            srt-recipe: video/agg-tp1.yaml
+            conc-list: [1]
+          - gpus: 2
+            srt-recipe: video/agg-cfg2.yaml
+            conc-list: [1]
+          - gpus: 4
+            srt-recipe: video/agg-cfg2-ulysses2.yaml
+            conc-list: [1]
+          - gpus: 8
+            srt-recipe: video/agg-cfg2-ulysses4.yaml
+            conc-list: [1]
+
 wan22-bf16-b300-sglang-video:
-  image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
+  image: lmsysorg/sglang-nightly:nightly-dev-20261223-5aff33ce@sha256:10f2078d1de93a24ffeb0823a44eb95122fa55edc94e14121aaac11d762ad0a3
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:b300-dsxe
@@ -9504,6 +9558,33 @@ wan22-bf16-b300-sglang-video:
   framework: sglang
   multinode: false
   srt-recipe-dir: wan22/sglang/b300-bf16
+  scenarios:
+    video-generation:
+      - spec: wan22-v2.yaml
+        set: release-v1
+        search-space:
+          - gpus: 1
+            srt-recipe: video/agg-tp1.yaml
+            conc-list: [1]
+          - gpus: 2
+            srt-recipe: video/agg-cfg2.yaml
+            conc-list: [1]
+          - gpus: 4
+            srt-recipe: video/agg-cfg2-ulysses2.yaml
+            conc-list: [1]
+          - gpus: 8
+            srt-recipe: video/agg-cfg2-ulysses4.yaml
+            conc-list: [1]
+
+wan22-fp8-b300-sglang-video:
+  image: lmsysorg/sglang-nightly:nightly-dev-20261223-5aff33ce@sha256:10f2078d1de93a24ffeb0823a44eb95122fa55edc94e14121aaac11d762ad0a3
+  model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
+  model-prefix: wan22
+  runner: cluster:b300-dsxe
+  precision: fp8
+  framework: sglang
+  multinode: false
+  srt-recipe-dir: wan22/sglang/b300-fp8
   scenarios:
     video-generation:
       - spec: wan22-v2.yaml

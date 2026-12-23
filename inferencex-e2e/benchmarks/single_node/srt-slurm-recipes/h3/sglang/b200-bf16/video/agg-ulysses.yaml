@@ -35,7 +35,7 @@ services:
       - --warmup-resolutions
       - 1344x768
       - --disable-conditioning-cache
-      # The v1.0.1 image does not log the seed by default; the work attestation compares it.
+      # SGLang builds with request privacy do not log the seed by default; work attestation compares it.
       - --log-requests
       - --log-requests-level
       - "1"
@@ -50,6 +50,6 @@ services:
       - --dit-cpu-offload
       - "false"
     env:
-      VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
+      VIDEO_RUNTIME_REVISION: 5aff33ce75b12134055466ba607cb056ad8ed855
     readiness:
       timeout_seconds: 1800

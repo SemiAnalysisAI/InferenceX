@@ -15348,3 +15348,16 @@
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 3.5% lower and P90 interactivity an estimated 0.9% lower than published across the 18 published points. No serving parameter changes."
     - "Declare the existing HiCache host pools on the FP4 DRAM-offload points, which the planner now requires: 2814 GB, the 351.70 GB per rank the published run logged times eight ranks."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5950
+
+- config-keys:
+    - h3-bf16-b200-sglang-video
+    - h3-fp8-b200-sglang-video
+    - wan22-bf16-b200-sglang-video
+    - wan22-fp8-b200-sglang-video
+    - wan22-bf16-b300-sglang-video
+    - wan22-fp8-b300-sglang-video
+  scenario-type: [video-generation]
+  description:
+    - "Upgrade Blackwell SGLang BF16 video sweeps (H3 B200, Wan2.2 B200/B300) to lmsysorg/sglang-nightly:nightly-dev-20261223-5aff33ce (commit 5aff33ce, including SM100 FlashInfer cute-dsl dense BF16 attention sglang#59780, non-uniform Ulysses head-group pipelining sglang#59781, zero-copy CUDA H3 VAE tile assembly sglang#59782, and Wan2.2 online FP8 QKV fusion / shared-quant sglang#59828)."
+    - "Add Blackwell SGLang FP8 video sweeps on B200 (H3 and Wan2.2, 1/2/4/8 GPUs) and B300 (Wan2.2, 1/2/4/8 GPUs) using online --quantization fp8 (per-channel DiT linear weights, dynamic per-token activations; attention kernels, text encoders and VAE stay BF16), and extend video.py and video-generation work attestation to validate SGLang fp8 precision and dense flashinfer_cute_dsl attention."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX

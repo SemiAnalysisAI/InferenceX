@@ -14,6 +14,7 @@ same 20 prompts, seeds and warmup, 40 UniPC steps, and 81 silent frames at 16 fp
 and 1280×720.
 `wan22-fp8-b200-vllm-omni-video` runs the B200 BF16 recipes with `--quantization fp8`.
 `wan22-fp8-b300-vllm-omni-video` runs the B300 BF16 recipes with `--quantization fp8`.
+`h3-fp8-b200-sglang-video`, `wan22-fp8-b200-sglang-video`, and `wan22-fp8-b300-sglang-video` run the corresponding Blackwell SGLang BF16 recipes with `--quantization fp8`.
 A workload change adds the next `release-v<N>` set, or a new spec file when it changes the
 model or a generation parameter (`video-generation/specs/README.md`).
 Config presence is not GPU or quality qualification.
@@ -56,8 +57,8 @@ for it, each flag and switch at most once, and SGLang rows must set
 adds: the flags only its rows may pass, and the vLLM-Omni caches its rows must
 turn off. The binder refuses anything else before submission, so a new setting
 needs a reviewed change there, and a new model with its own settings needs one row.
-`_PRECISION_FLAGS` ties flags to the row's `precision`: a vLLM-Omni `fp8` row must pass
-`--quantization fp8` and a `bf16` row may not. SGLang has reviewed only `bf16`.
+`_PRECISION_FLAGS` ties flags to the row's `precision`: a vLLM-Omni or SGLang `fp8` row must pass
+`--quantization fp8` and a `bf16` row may not.
 It forwards every point's image as `VIDEO_CONTAINER_IMAGE`. The video matrix row
 refuses an image without a SHA256 digest before any job starts, and the server
 records the digest in its launch receipt.

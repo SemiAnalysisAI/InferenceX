@@ -435,3 +435,46 @@ def test_vllm_omni_attestation_fails_when_the_log_does_not_prove_the_declared_wo
     document = attest("vllm-omni", log, plan, records, precision)
 
     assert (document["valid"], _failed(document)) == (False, failed)
+
+
+@pytest.mark.parametrize(
+    "source,plan,records",
+    [(LOG, PLAN, RECORDS), (WAN_LOG, WAN_PLAN, WAN_RECORDS)],
+    ids=["h3", "wan22"],
+)
+def test_sglang_fp8_log_attests_declared_quantization_and_flashinfer_cute_dsl(
+    tmp_path, source, plan, records
+):
+    text = (
+        source.read_text(encoding="utf-8")
+        .replace('"quantization": null', '"quantization": "fp8"')
+        .replace("param_dtype: torch.bfloat16", "param_dtype: None")
+        .replace("torch_cudnn_sdpa", "flashinfer_cute_dsl")
+    )
+    fp8_log = tmp_path / "server-fp8.out"
+    fp8_log.write_text(text, encoding="utf-8")
+
+    # FP8 log passes under declared fp8 precision (with dense BF16 flashinfer_cute_dsl attention).
+    doc_fp8 = attest("sglang", fp8_log, plan, records, "fp8")
+    assert (doc_fp8["valid"], _failed(doc_fp8)) == (True, set())
+
+    # FP8 log must fail under declared bf16 precision.
+    doc_mismatch_bf16 = attest("sglang", fp8_log, plan, records, "bf16")
+    assert (doc_mismatch_bf16["valid"], _failed(doc_mismatch_bf16)) == (
+        False,
+        {"server.quality_features_off", "server.dit_dtype"},
+    )
+
+    # BF16 log must fail under declared fp8 precision.
+    doc_mismatch_fp8 = attest("sglang", source, plan, records, "fp8")
+    assert (doc_mismatch_fp8["valid"], _failed(doc_mismatch_fp8)) == (
+        False,
+        {"server.quality_features_off", "server.dit_dtype"},
+    )
+
+    # Unsupported precision (e.g. fp4) must fail cleanly.
+    doc_unsupported = attest("sglang", fp8_log, plan, records, "fp4")
+    assert (doc_unsupported["valid"], _failed(doc_unsupported)) == (
+        False,
+        {"server.quality_features_off", "server.dit_dtype"},
+    )
