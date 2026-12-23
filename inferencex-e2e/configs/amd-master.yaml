@@ -1127,7 +1127,7 @@ ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels:
       - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [64], srt-recipe: 'agentic.yaml:override_tp8_amdk_c64' }
 
 minimaxm31flash-fp4-mi355x-sglang-agentic-dspark:
-  image: lmsysorg/sglang-staging:nightly-rocm10-mi35x-20261223-0463dc0@sha256:e816dcebb51898320c463efa4b7d58d494ca7cff75fdbc546016fca468873910
+  image: lmsysorg/sglang-staging:nightly-rocm10-mi35x-20261223-446b984@sha256:f9adfa61c3491b9f691d9262049621b9892e8e44f52f3b3d586c09911b78f454
   model: amd/MiniMax-M3.1-Flash-Quark-MXFP4
   model-prefix: minimaxm31flash
   runner: cluster:mi355x-amds
@@ -1146,7 +1146,7 @@ minimaxm31flash-fp4-mi355x-sglang-agentic-dspark:
       - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [112], srt-recipe: agentic.yaml:override_tp4_c112_peak }
 
 minimaxm31flash-fp4-mi355x-sglang-disagg-agentic-dspark:
-  image: lmsysorg/sglang-staging:nightly-rocm10-mi35x-20261223-0463dc0@sha256:e816dcebb51898320c463efa4b7d58d494ca7cff75fdbc546016fca468873910
+  image: lmsysorg/sglang-staging:nightly-rocm10-mi35x-20261223-446b984@sha256:f9adfa61c3491b9f691d9262049621b9892e8e44f52f3b3d586c09911b78f454
   model: amd/MiniMax-M3.1-Flash-Quark-MXFP4
   model-prefix: minimaxm31flash
   runner: cluster:mi355x-amds

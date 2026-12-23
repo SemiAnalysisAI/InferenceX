@@ -15327,8 +15327,8 @@
     - minimaxm31flash-fp4-mi355x-sglang-disagg-agentic-dspark
   scenario-type: [agentic-coding]
   description:
-    - "Run MiniMax-M3.1-Flash AgentX on MI355X with AMD Quark MXFP4 and seven-token DSpark. Pin SGLang 0463dc0a and sgl-amd-mono 2c266983 in the ROCm 10 image."
+    - "Run MiniMax-M3.1-Flash AgentX on MI355X with AMD Quark MXFP4 and seven-token DSpark. Pin SGLang 446b9845 and sgl-amd-mono 2c266983 in the ROCm 10 image."
     - "Use TP4 write-back HiCache at C16, C44, C46, C68, C104 and C112 with 16, 32, 32, 48, 32 and 60 active requests. Remove prefill coalescing at C44 and C68 to reduce queueing."
-    - "Run one TP4 prefill worker and two TP4 decode workers across two nodes at C160, C200 and C240. Allow 96 prefill requests and 128 requests per decode worker. Enable decode radix caching, paired RDMA devices, 64-page staged transfers, prefill polling and faster router recovery."
+    - "Run one TP4 prefill worker and two TP4 decode workers across two nodes at C160, C200 and C240. Set the prefill static memory fraction to 0.88. Allow 96 prefill requests and 128 requests per decode worker. Enable decode radix caching, paired RDMA devices, 64-page staged transfers, prefill polling and faster router recovery."
     - "Shard the MiniMax index across four 672 GiB Mooncake Store shards and pipeline index restores. Use 64 GB of HiCache per prefill rank and smaller eviction waves at a 91% high watermark."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5804

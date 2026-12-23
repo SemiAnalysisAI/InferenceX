@@ -58,7 +58,7 @@ roles:
       numa-node: [0, 0, 0, 0]
       disaggregation-transfer-backend: mooncake
       disaggregation-ib-device: '@fabric.rdma-devices'
-      mem-fraction-static: 0.80
+      mem-fraction-static: 0.88
       chunked-prefill-size: 32768
       max-running-requests: 96
       schedule-policy: uniboost
