@@ -212,8 +212,8 @@ COMPILE_CACHE_DIRS = {
 def compile_cache_preamble(image: str) -> str:
     """Bash that gives this step its own copy of ``image``'s directory in the shared compile cache.
 
-    Servers must not run on the shared directory: Triton and DeepGEMM crash when another node
-    replaces or publishes an entry they are reading over NFS. The cluster preamble also runs in
+    Servers must not run on the shared directory: on h200-dgxc and mi300x-amd, DeepGEMM and Triton
+    crash when another node publishes an entry they are using. The cluster preamble also runs in
     host steps, where the cache is not mounted.
     """
     source = f"{COMPILE_CACHE_TARGET}/{hashlib.sha256(image.encode()).hexdigest()[:16]}"
