@@ -1,2 +1,5 @@
 agentx-harness==1.0.14
 datasets>=4.7.0
+# pyarrow 27.0.0 (2026-12-21) fails to read the AgentX traces JSONL with
+# "CAPACITY: This parser can't support a document that big" once datasets raises the block size.
+pyarrow<27
