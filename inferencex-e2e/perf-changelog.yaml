@@ -15484,3 +15484,11 @@
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 12.5% lower and P90 interactivity an estimated 10.4% lower than published across the 11 published points. No serving parameter changes."
     - "Declare the existing HiCache host pool, which the planner now requires: hicache-size per TP rank times four ranks, 480 GB at c16, 680 GB at c28 and c48, and 1000 GB at c32 and c38."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5944
+
+- config-keys:
+    - ergo-fp4-mi325x-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Add nine measured points to the MI325X Ergo AgentX curve: TP8 c1_i16, c4_i16, c8_i32 and c8_i64, and TP4/EP4 c2_i16, c4_i16, c8_i16, c10 and c12. TP4 c12 has the highest total throughput (input plus output tokens) on the curve, 7,947.08 tok/s/GPU at 72.20 s P90 E2E latency. TP4 c10 has a lower P90 E2E latency of 70.85 s, so it remains on the E2E latency Pareto curve, while c12 is ahead of it on the interactivity Pareto curve. The new points use prefill-schedule-interval 16, 32, 64 or 128. The TP8 points keep max-num-batched-tokens 16384, the TP4/EP4 points set max-num-batched-tokens 32768 and DBO thresholds 2048/65536, TP4 c2/c4/c8_i16 use max-num-seqs 16 and TP4 c10/c12 use max-num-seqs 24. The recipe uses AiterW4A16Experts (W4A16 kernel with MXFP4 weights and BF16 kernel inputs), with expert activations rounded to MXFP8 values via qat_activation_key, BF16 query and sliding-window KV, native BF16 DSpark draft, and VLLM_ROCM_QUICK_REDUCE_QUANTIZATION NONE. The golden-AL connector injects synthetic 4.28 acceptance at launch. Each point comes from one full-hour run with 0 request errors. TP8 c8_i16 is excluded because its measured run had 1/971 request error."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5988
+  append-only: true
