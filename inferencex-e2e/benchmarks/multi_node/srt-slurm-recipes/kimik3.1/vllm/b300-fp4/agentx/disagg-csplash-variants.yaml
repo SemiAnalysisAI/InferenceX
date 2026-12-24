@@ -427,10 +427,12 @@ override_1p3d_window:
       nodes: 1
       env:
         K3_DFLASH_SWA_AS_FULL: "0"
+        MC_ENABLE_PARALLEL_REG_MR: "0"
     decode: &override_1p3d_window_decode
       nodes: 3
       env:
         K3_DFLASH_SWA_AS_FULL: "0"
+        MC_ENABLE_PARALLEL_REG_MR: "0"
 
 override_1p3d_window_eval:
   setup_script: vllm-dynamo-kimik31-csplash-window.sh
@@ -465,10 +467,12 @@ override_1p2d_window:
       nodes: 1
       env:
         K3_DFLASH_SWA_AS_FULL: "0"
+        MC_ENABLE_PARALLEL_REG_MR: "0"
     decode: &override_1p2d_window_decode
       nodes: 2
       env:
         K3_DFLASH_SWA_AS_FULL: "0"
+        MC_ENABLE_PARALLEL_REG_MR: "0"
 
 override_1p2d_window_eval:
   setup_script: vllm-dynamo-kimik31-csplash-window.sh
