@@ -1,6 +1,6 @@
-default: "~=1.1.3"
+default: "~=1.1.4"
 pinned:
-  glm5.4: "~=1.1.3"
+  glm5.4: "~=1.1.4"
 legacy:
   dsv41flash: "~=1.0.15"
   ergo: "~=1.0.15"
