@@ -15516,6 +15516,7 @@
     - glm5.4-fp8-gb300-vllm-agentic-mtp-disagg
   scenario-type: [agentic-coding]
   description:
-    - "Add GLM-5.4 GB300 vLLM AgentX points at high load per prefill tray: DP8 with EP8 decode at concurrency 32 with one prefill tray, and DP16 with EP16 decode at 160 and 192 with three, 256 with four and 320 to 512 with five. Same image, precision, native MTP (K=3), NIXL transfer and Mooncake DRAM store as the other disaggregated points."
-    - "Prefill sets max-num-inflight-kv-loads 1. Without it the prefill engine stalled for good at concurrency 32: five requests whose Mooncake load had finished held 98.8% of the KV pool and nothing was running. This matches the sliding-window under-reservation fixed in vllm-project/vllm#75724, which is newer than this image."
+    - "Add two GLM-5.4 GB300 vLLM AgentX points: concurrency 32 with one TP4 prefill tray and DP8 with EP8 decode, and concurrency 256 with four prefill trays and DP16 with EP16 decode. Same image, precision, native MTP (K=3), NIXL transfer and Mooncake DRAM store as the other disaggregated points."
+    - "Prefill sets max-num-inflight-kv-loads 1. Without it both points stalled for good in warmup: requests whose Mooncake load had finished held 98.8% (concurrency 32) and 99.7% (concurrency 256) of a prefill engine's KV pool and nothing was running. This matches the sliding-window under-reservation fixed in vllm-project/vllm#75724, which is newer than this image."
+    - "Concurrency 256 also sets the Mooncake lookup_timeout_s to 60. At the 1 s default, thousands of lookups timed out during warmup and those prompts were recomputed."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6000

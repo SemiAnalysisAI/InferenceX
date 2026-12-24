@@ -269,14 +269,14 @@ override_1p_dep8_c24: &o_1p_dep8
   benchmark:
     env:
       KV_OFFLOAD_DRAM_SIZE: '1920GiB'
-# One KV load at a time on prefill. Without the cap, concurrency 32 stalled for good: five requests
+# One KV load at a time on prefill. Without the cap, concurrency 32 can stall for good: in one run five requests
 # with finished Mooncake loads held 98.8% of the KV pool and nothing ran. It matches the sliding-window
 # under-reservation fixed in vllm-project/vllm#75724, which this image predates.
 override_1p_dep8_c32:
   roles:
     prefill:
       nodes: 1
-      args: &one_kv_load { max-num-inflight-kv-loads: 1 }
+      args: { max-num-inflight-kv-loads: 1 }
     decode:
       nodes: 2
       args: *dep8_args
@@ -309,7 +309,7 @@ override_3p_dep8_c128: *o_3p_dep8
 # 3 or 4 prefill trays + DP16 with EP16 decode over four trays, 28 or 32 GPUs.
 override_3p_dep16_c160: &o_3p_dep16
   roles:
-    prefill: { nodes: 3, args: *one_kv_load }
+    prefill: { nodes: 3 }
     decode:
       nodes: 4
       args: &dep16_args
@@ -319,9 +319,16 @@ override_3p_dep16_c160: &o_3p_dep16
     env:
       KV_OFFLOAD_DRAM_SIZE: '4480GiB'
 override_3p_dep16_c192: *o_3p_dep16
+# One KV load at a time, as for concurrency 32: without the cap one of the four prefill engines
+# stalled in warmup at 99.7% KV use. Mooncake lookups also passed the 1 s default timeout, and each
+# timeout recomputes the whole prompt.
 override_4p_dep16_c256: &o_4p_dep16
   roles:
-    prefill: { nodes: 4, args: *one_kv_load }
+    prefill:
+      nodes: 4
+      args:
+        max-num-inflight-kv-loads: 1
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"transfer_mode":"pull","enforce_handshake_compat":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"lookup_timeout_s":60}}]}}'
     decode:
       nodes: 4
       args: *dep16_args
@@ -332,7 +339,7 @@ override_4p_dep16_c256: &o_4p_dep16
 # 5 prefill trays + DP16 with EP16 decode, 36 GPUs.
 override_5p_dep16_c320: &o_5p_dep16
   roles:
-    prefill: { nodes: 5, args: *one_kv_load }
+    prefill: { nodes: 5 }
     decode:
       nodes: 4
       args: *dep16_args
