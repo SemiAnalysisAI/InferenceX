@@ -15428,6 +15428,28 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5946
 
 - config-keys:
+    - glm5.3flash-fp8-mi325x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 5.0% lower and P90 interactivity an estimated 1.7% lower than published across the 8 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5935
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Resweep with the Kimi K3.1 Pro precision policy applied: the c48 to c96 points keep KDA state as FP32 in the HiCache host tier (SGLANG_HICACHE_MAMBA_HOST_DTYPE int8 removed), AITER_OPUS_STAGE2_FP8=0 gives a BF16 MoE combine, and ROCM_QUICK_REDUCE_QUANTIZATION=NONE on every worker. Replaces the #5943 rerun, which is purged for failing the policy. Reasoning and tool-call parsers off (#5878), agentx-harness 1.0.15."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5973
+
+- config-keys:
+    - musespark-fp4-gb300-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 8.0% lower and P90 interactivity an estimated 4.4% lower than published across the 10 published points. No serving parameter changes."
+    - "Declare the existing HiCache host pool, which the planner now requires: hicache-size per TP rank times four ranks, 480 GB at c24, 600 GB at c30, c40 and c44, and 596 GB at c48."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5945
+
+- config-keys:
     - glm5.2-fp4-b200-dynamo-sglang-agentic-agg
     - glm5.2-fp4-b200-dynamo-sglang-agentic-disagg
   scenario-type: [agentic-coding]
