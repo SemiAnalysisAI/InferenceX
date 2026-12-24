@@ -47,6 +47,8 @@ base:
         linear-attn-verify-backend: triton
         mamba-ssm-dtype: bfloat16
         mamba-radix-cache-strategy: extra_buffer_lazy
+        # The engine default, level 2, checkpoints only branch points and request ends and keeps one state per path.
+        hybrid-cache-checkpoints-level: 3
         mamba-track-interval: 256
         max-mamba-cache-size: 480
         mem-fraction-static: 0.88

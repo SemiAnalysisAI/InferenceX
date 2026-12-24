@@ -8202,7 +8202,7 @@ dsv41flash-fp4-gb300-dynamo-tilert-agentic-dspark-dep:
           dp-attn: true
 
 qwen3.8next-fp4-gb300-sglang-agentic-mtp:
-  image: lmsysorg/sglang:nightly-dev-cu13-20261103-797af717@sha256:c7c348bc52c410f0e367a46a2a733146017e3de9709694cd42f004fe5d6c763f
+  image: lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1
   model: nvidia/Qwen3.8-Flash-Next-NVFP4
   model-prefix: qwen3.8next
   runner: cluster:gb300-nv
