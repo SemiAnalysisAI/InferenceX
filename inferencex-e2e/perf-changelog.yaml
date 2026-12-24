@@ -15476,3 +15476,11 @@
   description:
     - "Add Amazon Ergo AgentX on MI325X (gfx942): TP8/EP8 and TP4/EP4, MXFP4 W4A16 AiterW4A16Experts, BF16 query and sliding-window KV, and native BF16 DSpark draft on public nightly fc695559."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5916
+
+- config-keys:
+    - musespark-fp4-b300-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 12.5% lower and P90 interactivity an estimated 10.4% lower than published across the 11 published points. No serving parameter changes."
+    - "Declare the existing HiCache host pool, which the planner now requires: hicache-size per TP rank times four ranks, 480 GB at c16, 680 GB at c28 and c48, and 1000 GB at c32 and c38."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5944
