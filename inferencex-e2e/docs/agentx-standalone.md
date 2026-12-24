@@ -48,8 +48,13 @@ uncapped corpus (`semianalysis_cc_traces_weka_062126`). Model prefixes beginning
 with `dsr1`, `qwen3.5`, or `qwen3.8next` explicitly select the
 256k-capped corpus (`semianalysis_cc_traces_weka_062126_256k`). New model families
 use the full corpus unless added to `CAPPED_FAMILIES` in
-`infx/bench/agentic/traces.py`. `WEKA_LOADER_OVERRIDE` can pin either loader
+`infx/bench/agentic/traces.py`. `WEKA_LOADER_OVERRIDE` can pin any listed loader
 regardless of model family; it does not configure the standalone `agentx` CLI.
+
+`semianalysis_cc_traces_weka_062126_images` is the full corpus with images in place of the text
+that stood in for them. A recipe selects it by setting `WEKA_LOADER_OVERRIDE` in `benchmark.env`.
+The model must accept images and the server must load its vision encoder, so vLLM recipes cannot
+set `language-model-only`. It needs `agentx-harness` 1.1.4 or later.
 
 The default random seed is **42**. Keep this seed when reproducing AgentX results,
 or pass `--random-seed 123` to use a different seed.
