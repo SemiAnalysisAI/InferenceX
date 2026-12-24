@@ -15513,6 +15513,13 @@
   append-only: true
 
 - config-keys:
+    - glm5.4-fp8-b300-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Run GLM-5.4 on eight B300 GPUs with SGLang, native MXFP8 weights, FP8 E4M3 KV and native MTP (K=3). Sweep TP8 at concurrency 1 to 16 with KV in GPU memory."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5981
+
+- config-keys:
     - kimik3.1-fp4-mi355x-tokenspeed-agentic-dflash
     - kimik3.1-fp4-mi355x-tokenspeed-agentic-dflash-disagg
   scenario-type: [agentic-coding]
