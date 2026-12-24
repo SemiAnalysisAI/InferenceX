@@ -109,7 +109,7 @@ base:
         enable_iter_perf_stats: true
         enable_tokenization_cache: true
         generation_config: auto
-        iter_perf_stats_interval: 20
+        iter_perf_stats_interval: 40
         kv_cache_config:
           block_reuse_config:
             policy: all_reusable
@@ -177,7 +177,6 @@ base:
           dtype: fp8
           enable_block_reuse: false
           enable_partial_reuse: false
-          iteration_stats_interval: 20
           tokens_per_block: 32
         max_seq_len: 1048576
         moe_config:
@@ -201,7 +200,7 @@ base:
           transceiver_runtime: PYTHON
           kv_transfer_timeout_ms: 600000
           max_tokens_in_buffer: 1048576
-        iter_perf_stats_interval: 20
+        iter_perf_stats_interval: 40
   benchmark:
     placement:
       node: dedicated
@@ -292,7 +291,7 @@ override_c170:
         TRTLLM_LOAD_COPY_SLICES: pinned
         TLLM_KV_REMOTE_HOST_NUM_LENDERS: '8'
         TLLM_KV_REMOTE_HOST_EXPECT_GIB: 240,240,240,240,240,240,240,240
-        TORCH_EXTENSIONS_DIR: /tmp/musespark-dflash2/c170/torch_ext/prefill
+        TORCH_EXTENSIONS_DIR: /tmp/musespark-vr-e2el/x833_c170/torch_ext/prefill
         TLLM_PREFIX_TOKEN_CACHE_ENTRIES: '4096'
         TLLM_PP_STAGE_AGREE_FORK_COHERENT: '1'
         TRTLLM_KV_SWA_FORK_ANCHOR: '1'
@@ -380,7 +379,7 @@ override_c170:
       env:
         TLLM_GEN_BURST_BASE: '4'
         TRTLLM_DISAGG_RELEASE_DEPARTED_FAILED_SEND: '1'
-        TORCH_EXTENSIONS_DIR: /tmp/musespark-dflash2/c170/torch_ext/decode
+        TORCH_EXTENSIONS_DIR: /tmp/musespark-vr-e2el/x833_c170/torch_ext/decode
         MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__NORM_EARLY: '1'
         MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__SKIP_EMPTY: '1'
         MUSESPARK_OPEN_TEP8_FINALIZE_SPARSE_MIN_ROWS: '33'
@@ -496,7 +495,7 @@ override_c170:
           pool_ratio:
           - 0.05
           - 0.95
-          iteration_stats_interval: 20
+          iteration_stats_interval: 40
           host_cache_size: 17179869184
         max_batch_size: 8
         max_num_tokens: 64
@@ -597,7 +596,7 @@ override_c275:
         TLLM_KV_REMOTE_HOST_NUM_LENDERS: '8'
         TLLM_KV_REMOTE_HOST_PART: auto
         TLLM_KV_REMOTE_HOST_EXPECT_GIB: 120,120,120,120,120,120,120,120
-        TORCH_EXTENSIONS_DIR: /tmp/musespark-dflash2/c275/torch_ext/prefill
+        TORCH_EXTENSIONS_DIR: /tmp/musespark-vr-e2el/x700m10_c275/torch_ext/prefill
         TLLM_PREFIX_TOKEN_CACHE_ENTRIES: '4096'
         TLLM_PP_STAGE_AGREE_FORK_COHERENT: '1'
         TRTLLM_KV_SWA_FORK_ANCHOR: '1'
@@ -684,7 +683,7 @@ override_c275:
       gpus: 8
       env:
         TRTLLM_DISAGG_RELEASE_DEPARTED_FAILED_SEND: '1'
-        TORCH_EXTENSIONS_DIR: /tmp/musespark-dflash2/c275/torch_ext/decode
+        TORCH_EXTENSIONS_DIR: /tmp/musespark-vr-e2el/x700m10_c275/torch_ext/decode
         MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__NORM_EARLY: '1'
         MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__SKIP_EMPTY: '1'
         MUSESPARK_OPEN_TEP8_FINALIZE_SPARSE_MIN_ROWS: '33'
@@ -802,7 +801,7 @@ override_c275:
           pool_ratio:
           - 0.05
           - 0.95
-          iteration_stats_interval: 20
+          iteration_stats_interval: 40
           host_cache_size: 17179869184
         max_batch_size: 10
         max_num_tokens: 80
@@ -839,8 +838,8 @@ override_c220:
       env:
         TRTLLM_SCHED_SPF_ORDER: v53_store_aged
         TRTLLM_DISAGG_RELEASE_DEPARTED_FAILED_SEND: '1'
-        TORCH_EXTENSIONS_DIR: /tmp/musespark-dflash2/c220/torch_ext/prefill
-        CUDA_CACHE_PATH: /tmp/musespark-dflash2/c220/cuda/prefill
+        TORCH_EXTENSIONS_DIR: /tmp/musespark-vr-e2el/x523_c220/torch_ext/prefill
+        CUDA_CACHE_PATH: /tmp/musespark-vr-e2el/x523_c220/cuda/prefill
         TRTLLM_KV_NATIVE_SWA_PRIORITY: '1'
         NCCL_DEBUG: WARN
         TRTLLM_SERVER_GC_COLLECT_INTERVAL_S: '30'
@@ -998,7 +997,7 @@ override_c220:
       gpus: 8
       env:
         TRTLLM_DISAGG_RELEASE_DEPARTED_FAILED_SEND: '1'
-        TORCH_EXTENSIONS_DIR: /tmp/musespark-dflash2/c220/torch_ext/decode
+        TORCH_EXTENSIONS_DIR: /tmp/musespark-vr-e2el/x523_c220/torch_ext/decode
         MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__NORM_EARLY: '1'
         MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__SKIP_EMPTY: '1'
         MUSESPARK_OPEN_TEP8_FINALIZE_SPARSE_MIN_ROWS: '33'
@@ -1218,7 +1217,7 @@ override_c220:
           pool_ratio:
           - 0.05
           - 0.95
-          iteration_stats_interval: 20
+          iteration_stats_interval: 40
           host_cache_size: 17179869184
         max_batch_size: 16
         max_num_tokens: 128
@@ -1319,7 +1318,7 @@ override_c620:
         TLLM_KV_REMOTE_HOST_NUM_LENDERS: '8'
         TLLM_KV_REMOTE_HOST_PART: auto
         TLLM_KV_REMOTE_HOST_EXPECT_GIB: 80,80,80,80,80,80,80,80
-        TORCH_EXTENSIONS_DIR: /tmp/musespark-dflash2/c620/torch_ext/prefill
+        TORCH_EXTENSIONS_DIR: /tmp/musespark-vr-e2el/x391_c620/torch_ext/prefill
         TLLM_PREFIX_TOKEN_CACHE_ENTRIES: '4096'
         TRTLLM_KV_SWA_FORK_ANCHOR: '1'
         TRTLLM_KV_HOST_TIER_NUMA_BIND: '0'
@@ -1445,7 +1444,7 @@ override_c620:
         kv_cache_config:
           free_gpu_memory_fraction: 0.75
           host_cache_size: 17179869184
-          iteration_stats_interval: 20
+          iteration_stats_interval: 40
           pool_ratio:
           - 0.05
           - 0.95
@@ -1752,7 +1751,7 @@ override_c252:
         TRTLLM_LOAD_COPY_SLICES: pinned
         TLLM_KV_REMOTE_HOST_NUM_LENDERS: '2'
         TLLM_KV_REMOTE_HOST_EXPECT_GIB: 240,240
-        TORCH_EXTENSIONS_DIR: /tmp/musespark-dflash2/c252/torch_ext/prefill
+        TORCH_EXTENSIONS_DIR: /tmp/musespark-vr-e2el/x240_c252/torch_ext/prefill
         TLLM_PREFIX_TOKEN_CACHE_ENTRIES: '4096'
         TLLM_PP_STAGE_AGREE_FORK_COHERENT: '1'
         TRTLLM_KV_SWA_FORK_ANCHOR: '1'
@@ -1843,7 +1842,7 @@ override_c252:
         MUSESPARK_OPEN_LEVER_DRAFTER_GEMM_PIN: 'on'
         MUSESPARK_OPEN_LEVER_DRAFTER_GEMM_PIN__ROWS: 256-480
         TRTLLM_DISAGG_RELEASE_DEPARTED_FAILED_SEND: '1'
-        TORCH_EXTENSIONS_DIR: /tmp/musespark-dflash2/c252/torch_ext/decode
+        TORCH_EXTENSIONS_DIR: /tmp/musespark-vr-e2el/x240_c252/torch_ext/decode
         MUSESPARK_OPEN_LEVER_STEP_LOOP_ON_EXECUTION_STREAM: 'on'
         MUSESPARK_OPEN_LEVER_WIDE_SPLIT_SAMPLER__VP_MAX_ROWS: '512'
         MUSESPARK_OPEN_LEVER_PREROUTED_P2T_SPREAD_PAD: 'on'
@@ -2107,7 +2106,7 @@ override_c252:
           pool_ratio:
           - 0.035
           - 0.965
-          iteration_stats_interval: 20
+          iteration_stats_interval: 40
           host_cache_size: 17179869184
           max_util_for_resume: 0.998
         max_batch_size: 64
@@ -2233,7 +2232,7 @@ override_c1152:
         TLLM_KV_REMOTE_HOST_LENDER_INDEX: auto
         TLLM_KV_REMOTE_HOST_LEND_GIB: '284'
         TLLM_KV_REMOTE_HOST_LEND_PARTS: '4'
-        TORCH_EXTENSIONS_DIR: /tmp/musespark-dflash2/c1152/torch_ext/decode
+        TORCH_EXTENSIONS_DIR: /tmp/torch_extensions_dep_mk
         TRTLLM_DISAGG_GEN_ADMIT_FAST: '1'
         TRTLLM_DISAGG_GEN_PREFETCH_REQUESTS: '2'
         TRTLLM_KV_BOUNCE_DIRECTION: recv

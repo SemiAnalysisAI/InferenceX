@@ -79,7 +79,7 @@ override_c1:
         enable_iter_req_stats: false
         enable_tokenization_cache: true
         generation_config: auto
-        iter_perf_stats_interval: 20
+        iter_perf_stats_interval: 40
         iter_stats_max_iterations: 10000
         kv_cache_config:
           block_reuse_config:
