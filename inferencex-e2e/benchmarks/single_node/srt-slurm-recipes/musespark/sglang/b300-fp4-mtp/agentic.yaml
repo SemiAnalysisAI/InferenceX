@@ -215,6 +215,8 @@ override_tp4_c16:
     env:
       CONC: '16'
       KV_OFFLOADING: dram
+      # hicache-size is the host pool per rank: 120 GB, four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '480GB'
 
 override_tp4_c28:
   roles:
@@ -240,6 +242,8 @@ override_tp4_c28:
     env:
       CONC: '28'
       KV_OFFLOADING: dram
+      # hicache-size is the host pool per rank: 170 GB, four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '680GB'
 
 override_tp4_c32:
   roles:
@@ -266,6 +270,8 @@ override_tp4_c32:
     env:
       CONC: '32'
       KV_OFFLOADING: dram
+      # hicache-size is the host pool per rank: 250 GB, four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1000GB'
 
 override_tp4_c38:
   roles:
@@ -293,6 +299,8 @@ override_tp4_c38:
     env:
       CONC: '38'
       KV_OFFLOADING: dram
+      # hicache-size is the host pool per rank: 250 GB, four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1000GB'
 
 override_tp4_c48:
   roles:
@@ -318,3 +326,5 @@ override_tp4_c48:
     env:
       CONC: '48'
       KV_OFFLOADING: dram
+      # hicache-size is the host pool per rank: 170 GB, four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '680GB'
