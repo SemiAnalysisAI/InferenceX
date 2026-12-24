@@ -67,7 +67,9 @@ zip_override_dep8:
         tensor-parallel-size: 1
         data-parallel-size: 8
         enable-expert-parallel: true
-        max-num-seqs: [8, 12, 16, 24, 32, 48, 64]
+        # Match prefill graph sizes: padding 12 to 16 breaks DP MTP sampler warmup.
+        # 12 is not a captured prefill graph size and fails the MTP warmup, so c48 uses 16.
+        max-num-seqs: [8, 16, 16, 24, 32, 48, 64]
       env:
         VLLM_RPC_TIMEOUT: '600000'
   benchmark:
