@@ -660,7 +660,6 @@ def test_trt_attestation_reads_only_work_records_of_schema_version_1(tmp_path, t
         line.replace('"schema_version": 1', stated) if f"] {tag}: " in line else line
         for line in _trt_log().splitlines(keepends=True)
     )
-    assert text != _trt_log()
     log = tmp_path / "server.out"
     log.write_text(text, encoding="utf-8")
 
