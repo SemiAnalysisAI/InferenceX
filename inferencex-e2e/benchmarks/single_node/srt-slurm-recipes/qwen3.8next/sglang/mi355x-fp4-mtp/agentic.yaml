@@ -50,7 +50,6 @@ base:
         # GDN target verify folds each commit through a raw-input window instead
         # of per-draft state snapshots; needs the linear draft chain (topk 1).
         enable-linear-replayssm-spec: true
-        enable-aiter-allreduce-fusion: true
         tokenizer-worker-num: 6
         enable-metrics: true
         enable-cache-report: true
