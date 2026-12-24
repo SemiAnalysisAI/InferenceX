@@ -1,6 +1,8 @@
 import hashlib
 import json
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -335,3 +337,14 @@ def test_scores_a_bundle_only_against_references_for_its_gpu(tmp_path):
     assert sorted(pair["candidate"]["case_id"] for pair in blackwell["pairs"]) == sorted(
         [SAME, CHANGED]
     )
+
+
+def test_srt_finalize_starts_without_pyyaml() -> None:
+    """The result step calls srt-finalize on an interpreter that has only the standard library."""
+    done = subprocess.run(
+        [sys.executable, "-S", "-P", "-m", "evaluator.cli", "srt-finalize", "--help"],
+        env={"PYTHONPATH": str(PACKAGE)},
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr

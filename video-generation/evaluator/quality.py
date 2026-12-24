@@ -9,8 +9,6 @@ from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
 
-from specs import video_spec
-
 from . import media
 
 PLAN_FIELDS = ("model_id", "model_revision", "generation", "fairness")
@@ -47,6 +45,8 @@ def _checksums(root: Path) -> dict[str, str]:
 
 def _workload(descriptor: dict) -> str:
     """The plan hash a launch binds for the descriptor's spec and set."""
+    from specs import video_spec  # needs PyYAML; srt-finalize builds the parser without it
+
     spec = video_spec.load_spec(Path(video_spec.__file__).parents[1] / descriptor["spec"])
     return video_spec.plan_sha256(video_spec.plan_for(spec, descriptor["set"]))
 
@@ -179,6 +179,8 @@ def _score_bundle(
     workload: str,
     references: dict[str, tuple[dict, Path]],
 ) -> tuple[list[dict], list[dict]]:
+    from specs import video_spec
+
     root, sums = _open(artifact_id, path, scratch)
     manifest = _manifest(root, sums)
     # Settle ownership from the sealed workload before reading the rest, so another workload's
