@@ -6,16 +6,18 @@ TokenSpeed worker serving AMD's Quark checkpoint
 `amd/GLM-5.3-Flash-Quark-MXFP4` on four MI355X GPUs, with attention
 and MoE tensor-parallel and EP1. Each concurrency selects its own override:
 
-| TP | Concurrency | `max-num-seqs` | MTP drafts per step | Mixed batches |
-| ---: | ---: | ---: | ---: | --- |
-| 4 | 1 | 2 | 5 | no |
-| 4 | 2 | 4 | 5 | no |
-| 4 | 8 | 16 | 5 | yes |
-| 4 | 16 | 32 | 4 | yes |
-| 4 | 24 | 48 | 3 | yes |
-| 4 | 32 | 64 | 3 | yes |
-| 4 | 40 | 80 | 3 | yes |
-| 4 | 48 | 96 | 3 | yes |
+| TP | Concurrency | `max-num-seqs` | MTP drafts per step | Mixed batches | Decode monokernel |
+| ---: | ---: | ---: | ---: | --- | --- |
+| 4 | 1 | 2 | 5 | no | yes |
+| 4 | 2 | 4 | 5 | no | yes |
+| 4 | 8 | 16 | 5 | yes | yes |
+| 4 | 16 | 32 | 4 | yes | yes |
+| 4 | 24 | 48 | 3 | yes | no |
+| 4 | 32 | 64 | 3 | yes | no |
+| 4 | 40 | 80 | 3 | yes | no |
+| 4 | 48 | 96 | 3 | yes | no |
+| 4 | 56 | 112 | 3 | yes | no |
+| 4 | 64 | 128 | 3 | yes | no |
 
 The checkpoint is served as it ships (`quantization: mxfp4` selects its Quark
 scheme). The routed and shared experts of the 42 decoder MoE layers hold
@@ -47,27 +49,35 @@ a separate round that stalls them, trading some time to first token for
 steadier decode. No point uses a Host L2
 (`disable-kvstore`).
 
+Up to concurrency 16, `decode-monokernel` speeds up decode: a decode step of
+one or two requests runs each MoE layer's FFN half, from the attention
+output's all-reduce through the router, the MXFP4 experts and the MoE
+all-reduce, as one persistent kernel launch per GPU; larger steps keep the
+regular kernels at the same dtypes. From concurrency 24 the decode
+steps are too large for the monokernel, so those points run without it.
+
 The draft is the checkpoint's own NextN layer (`draft-model-path-use-base`),
 loaded as it ships: FP8 E4M3 128x128 block-scale linears and experts, with
 `eh_proj`, the router gate, `kv_b_proj` and the indexer projections in BF16.
 Its KV cache uses the target's FP8 KV cache dtype. The verify window is the
 draft count plus one, with one draft per position (`speculative-eagle-topk: 1`).
 
-The recipe installs the TokenSpeed `0.1.1.post20261215`, ROCm 7.2 kernel
-`0.1.5.post20261215`, kernel-amd `0.1.4.post20261215` and engine
-`0.1.1.post20261215` wheels by release URL and SHA256, all built from
-`lightseekorg/tokenspeed@d605479c1ff61fdcb6e51cfc77be43463033fc05`, with `tokenspeed-scheduler`
-`0.1.58` and `tokenspeed-smg` `1.16.0.post20261205`, the gateway that revision
+The recipe installs the TokenSpeed `0.1.1.post20261222`, ROCm 7.2 kernel
+`0.1.5.post20261222`, kernel-amd `0.1.4.post20261222` and engine
+`0.1.1.post20261222` wheels by release URL and SHA256, all built from
+`lightseekorg/tokenspeed@06ff128ec677790826df403b7e161e75b75fde0e`, with `tokenspeed-scheduler`
+`0.1.58` and `tokenspeed-smg` `1.17.1.post20261217`, the gateway that revision
 pins. The runner image, pinned by digest in the master config, provides ROCm
 torch; `tokenspeed-nightly-rocm.sh` installs the pinned packages without
 replacing it. The worker pins the checkpoint revision
 `b5688f25491202978c19c4d036eef579f61bbe07`.
 
 Workers launch headless behind SMG's ZMQ transport. srtctl runs SMG directly,
-so the recipe passes the gateway settings `ts serve` applies to GLM-5.3-Flash
-when the engine gets the passthrough reasoning parser: the `glm47_moe`
-tool-call parser, passthrough routing, L0 and L1 tokenizer caches, warn
-logging, and no retries, circuit breaker or load monitoring.
+so the recipe passes its settings: the plain reasoning and tool-call parsers
+(SMG 1.17 takes Symphony parser names; plain passes the engine's text through
+unparsed, as the engine runs the passthrough reasoning parser), passthrough
+routing, L0 and L1 tokenizer caches, warn logging, and no retries, circuit
+breaker or load monitoring.
 
 For synthetic throughput, the golden-AL connector derives acceptance from the
 committed GLM-5.3-Flash MTP curve at each override's draft count (3.00 at
