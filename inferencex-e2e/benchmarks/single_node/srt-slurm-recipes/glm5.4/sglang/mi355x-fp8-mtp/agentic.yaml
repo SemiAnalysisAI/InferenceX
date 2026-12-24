@@ -109,6 +109,11 @@ override_dep8:
         max-running-requests: 384
         cuda-graph-max-bs-decode: 48
         enable-metrics-for-all-schedulers: true
+      env:
+        # Cap the prefill indexer's logits at about 0.25 GB per call. Uncapped, every chunk of a
+        # long prompt allocates a slightly larger matrix that PyTorch's cache cannot reuse, so
+        # reserved memory grows until HIP aborts (sgl-project/sglang#52055).
+        SGLANG_DSA_MQA_LOGITS_FREE_MEM_FRACTION: '0.006'
   benchmark:
     env:
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'

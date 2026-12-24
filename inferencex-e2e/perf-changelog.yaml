@@ -15526,4 +15526,5 @@
     - "Add GLM-5.4 (zai-org/GLM-5.4 at cd20088d, MXFP8 weights as shipped) on MI355X SGLang AgentX, lmsysorg/sglang-rocm:glm-5.4: TP8 at concurrency 1-8 and DEP8 (attention DP8 + EP8, sgl-router) at 16-96, native MTP (EAGLE over the checkpoint's NextN layer, 3 steps, top-k 1, 4 draft tokens)."
     - "FP8 KV cache (fp8_e4m3, pinned; the ROCm default is bfloat16) on the Triton DSA prefill and decode backends, which widen the raw FP8 rows to BF16, so the attention query stays BF16. No context-length."
     - "TP8 keeps every later-cycle slot at full length (--disable-hybrid-swa-memory) and uses AITER all-reduce fusion, as in the SGLang cookbook's MI35x low-latency recipe; DEP8 keeps the cookbook's 128-token window sub-pool for the later cycle. All-reduce stays BF16."
+    - "DEP8 caps the prefill indexer's logits at about 0.25 GB per call (SGLANG_DSA_MQA_LOGITS_FREE_MEM_FRACTION=0.006). Without the cap, reserved memory grows through a long prompt until HIP aborts (sgl-project/sglang#52055)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5982
