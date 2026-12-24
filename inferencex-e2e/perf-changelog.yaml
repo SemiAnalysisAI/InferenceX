@@ -15492,3 +15492,15 @@
     - "Add GLM-5.4 on eight B300 GPUs with vLLM native MTP (K=3), MXFP8 weights, FP8 KV and FP8 attention query on FlashInfer sparse MLA, and FP8 indexer K cache. Sweep TP8 specialized decode at concurrency 1 to 16 and DP8 with EP8 and vllm-router at 16 to 256."
     - "Record from each server log the FP8 activation group size (DeepGEMM 1x128 or MXFP8 1x32), attention backend (FLASHINFER_MLA_SPARSE), MoE backend (automatic selection, MegaMoE expected on DP8 with EP8) and sliding-window KV dtype (FP8)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5977
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-sglang-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Move every DeepSeek-V4.1-Flash MI355X SGLang AgentX point from lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261209 to lmsysorg/sglang-rocm-nightly:v1.0.1-rocm10-mi35x-20261224 (sgl-project/sglang a1ac3315b6 with #54844, #56082, #60546 and #61173, pinned by digest). #61173 pins sgl-amd-mono 454c36b3, whose sgl-project/sgl-amd-mono#364 follows sgl-project/sglang#58151's rename of topk_transform_paged; on the 12-23 nightly the monokernel points (TP2 c1 to c32, TP4 c1 to c16) stopped at server start with ImportError."
+    - "Concurrency 256 moves from DEP2 with HiCache to DEP8 (TP8, EP8, attention DP8); add DEP8 at concurrency 384 and 512. The recipes of the TP2, TP4, DP2 and DEP2 points at concurrency 1 to 128 do not change."
+    - "DEP8: routed experts run through aiter MegaMoE over EP8 (moe-a2a-backend megamoe). language-model-only skips the V4.1 vision tower: AgentX is text only. Decoder SWA bounded replay is on."
+    - "DEP8: prefill-decode-interval 96 / 80 / 48 at concurrency 256 / 384 / 512, chunked-prefill-size 131072 (16k a rank), shortest-prefill-first, swa-prefix-tails 6144, no KV offloading: the device pool holds the 1 h working set."
+    - "DEP8: HSA_ENABLE_SDMA=0 and GPU_FORCE_BLIT_COPY_SIZE=1048576: ROCr's copy engines and blit queue deadlocked DEP8 under load. MORI_SHMEM_HEAP_SIZE 24 GiB: with the shared expert inside the MegaMoE call (sgl-project/sglang#56082) the server does not start with 15 GiB."
+    - "DEP8: sgl-router session_aware on x-smg-routing-key, as the TP2 DP-attention points."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXXX
