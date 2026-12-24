@@ -15438,5 +15438,5 @@
     - h3-bf16-b200-trt-video
   scenario-type: [video-generation]
   description:
-    - "Add MiniMax-H3 BF16 video on TensorRT-LLM (trtllm-serve): B200 at 1, 2, 4 and 8 GPUs, Ulysses and parallel VAE decode across the job's GPUs, h3-v2.yaml release-v2."
+    - "Add MiniMax-H3 BF16 video on TensorRT-LLM (trtllm-serve): B200 at 1, 2, 4 and 8 GPUs, Ulysses and parallel VAE decode across the job's GPUs, h3-v2.yaml release-v2, on nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc9.dev202612230007 with VIDEO_RUNTIME_REVISION cacb8424 and --attention-backend CUTEDSL."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5802
