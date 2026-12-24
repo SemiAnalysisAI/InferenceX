@@ -103,9 +103,9 @@ carry the spec's `fairness.encoding`, libx264 ultrafast at CRF 18: SGLang's as
 only its SGLang requests set those two fields, to the encoding vLLM-Omni v0.32.0
 delivers by default. TensorRT-LLM's MiniMax-H3 requests carry the plan's
 `fairness.encoding` as `x264_preset: ultrafast` and `x264_crf: 18`, and their
-`num_inference_steps` counts the schedule's sigma points, one more than the
-denoising updates. The client refuses this engine for any plan but a schema
-version 2 MiniMax-H3 plan.
+`num_inference_steps` counts the schedule's sigma points, as Diffusers' does, one
+more than the denoising updates. The client refuses this engine for any plan but
+a schema version 2 MiniMax-H3 plan.
 `trtllm-serve` takes its VisualGen settings only from a YAML file and has no
 command-line flag for them, so a TensorRT-LLM recipe's engine command is the harness
 entry `python3 -m evaluator.trt_serve`. The entry

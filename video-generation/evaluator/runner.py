@@ -223,7 +223,8 @@ def _trt_payload(plan: dict[str, Any], slot: dict[str, Any]) -> dict[str, Any]:
         "model": plan["model_id"],
         "prompt": slot["prompt"],
         "seed": slot["seed"],
-        # trtllm-serve counts the schedule's sigma points, not its denoising updates.
+        # Like Diffusers' num_inference_steps, trtllm-serve's counts the schedule's sigma
+        # points, not its denoising updates.
         "num_inference_steps": plan["fairness"]["schedule"]["sigma_points"],
         "width": generation["width"],
         "height": generation["height"],
