@@ -5,8 +5,8 @@ Scope:
 - Models: MiniMax-H3 ([`specs/h3-v2.yaml`](specs/h3-v2.yaml) set `release-v2`) and
   Wan2.2-T2V-A14B ([`specs/wan22-v2.yaml`](specs/wan22-v2.yaml) set `release-v1`),
   which share the same 20 prompts, seeds and warmup.
-- Deployments: one node with 1, 2, 4 or 8 GPUs at concurrency 1, on SGLang,
-  vLLM-Omni and TensorRT-LLM. The [deployment list](../inferencex-e2e/docs/video-generation.md) has
+- Deployments: one node with 1, 2, 4 or 8 GPUs at concurrency 1, on SGLang and
+  vLLM-Omni. The [deployment list](../inferencex-e2e/docs/video-generation.md) has
   the GPU counts each one runs.
 - Precision: BF16 only; see [Precision](#precision).
 
