@@ -1401,6 +1401,9 @@ glm5.4-fp8-mi355x-vllm-agentic-mtp:
       - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8], srt-recipe: 'agentic.yaml:override_tp8' }
     - search-space:
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [16, 32, 64, 128, 256], router: { name: vllm-router, version: "0.1.18.1" }, srt-recipe: 'agentic.yaml:override_dep8' }
+    # DEP8 with vLLM Simple CPU offload, 1799 GB of host DRAM over the 8 DP ranks.
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, spec-decoding: mtp, conc-list: [24, 32, 48, 64, 96, 128, 192], router: { name: vllm-router, version: "0.1.18.1" }, srt-recipe: 'agentic-dram.yaml:override_dep8_dram' }
 
 glm5.3-fp8-mi355x-tilert-agentic:
   image: ghcr.io/tile-ai/tilert-rocm-decode:0.1.6
