@@ -15494,6 +15494,25 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5977
 
 - config-keys:
+    - glm5.4-fp8-mi355x-vllm-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add GLM-5.4 (zai-org/GLM-5.4, MXFP8 weights as shipped) on MI355X vLLM AgentX, vllm/vllm-openai-rocm:glm54: TP8 at concurrency 1-8 and DEP8 (DP8 + EP8, vllm-router) at 16-256, native MTP with 3 drafts."
+    - "FP8 KV cache and FP8 attention query on ROCM_AITER_MLA_SPARSE, indexer K cache pinned to FP8. No max-model-len."
+    - "Activations MXFP8 1x32 (the ROCm path keeps the checkpoint group; DeepGEMM 1x128 is NVIDIA-only). Attention ROCM_AITER_MLA_SPARSE, MoE AITER FlyDSL MXFP8 experts, MXFP8 linears on gfx950. The loop-window (SWA) bank uses the same FP8 KV cache."
+    - "Every server loaded checkpoint snapshot e123c583 (revision main). Its weights are identical to cd20088d; only the LICENSE file differs."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5978
+
+- config-keys:
+    - glm5.4-fp8-mi355x-vllm-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add seven DEP8 (DP8 + EP8, vllm-router) points with host DRAM KV offload to the GLM-5.4 MI355X vLLM AgentX curve, at concurrency 24-192: vLLM SimpleCPUOffloadConnector, eager offload, 224.875 GB per DP rank (1799 GB per node). Same image, precision and MTP settings as the existing points, which are unchanged."
+    - "FP8 KV cache and FP8 attention query on ROCM_AITER_MLA_SPARSE, indexer K cache pinned to FP8, native MTP with 3 drafts, MXFP8 1x32 activations. No max-model-len. Every server loaded checkpoint snapshot e123c583 (revision main), whose weights are identical to cd20088d."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5993
+  append-only: true
+
+- config-keys:
     - glm5.3flash-fp4-mi355x-tokenspeed-agentic-mtp
   scenario-type: [agentic-coding]
   description:
