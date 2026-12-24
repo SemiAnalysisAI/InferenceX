@@ -15492,3 +15492,11 @@
     - "Add GLM-5.4 on eight B300 GPUs with vLLM native MTP (K=3), MXFP8 weights, FP8 KV and FP8 attention query on FlashInfer sparse MLA, and FP8 indexer K cache. Sweep TP8 specialized decode at concurrency 1 to 16 and DP8 with EP8 and vllm-router at 16 to 256."
     - "Record from each server log the FP8 activation group size (DeepGEMM 1x128 or MXFP8 1x32), attention backend (FLASHINFER_MLA_SPARSE), MoE backend (automatic selection, MegaMoE expected on DP8 with EP8) and sliding-window KV dtype (FP8)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5977
+
+- config-keys:
+    - dsv41flash-fp4-gb300-dynamo-tilert-agentic-dspark-dep
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With the Dynamo frontend's deepseek_v41 reasoning parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. In the published run P90 E2E latency reads 3.5% and 3.8% below the end of the HTTP response at concurrencies 2000 and 3200. No serving parameter changes."
+    - "tilert 0.2.3.post1 -> 0.2.3.post2: the decode takes the reasoning parser it registers with the Dynamo frontend as an argument, off when absent, so #5878 can drop it; the decode library is unchanged. The config key uses framework dynamo-tilert, the name the five published points carry."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5957

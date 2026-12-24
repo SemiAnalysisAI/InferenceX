@@ -8110,7 +8110,7 @@ dsv41flash-fp4-gb300-dynamo-tilert-agentic-dspark-dep:
   model-prefix: dsv41flash
   runner: cluster:gb300-nv
   precision: fp4
-  framework: tilert
+  framework: dynamo-tilert
   router: { name: dynamo-router, version: "1.7.0" }
   multinode: true
   disagg: true
