@@ -15503,4 +15503,4 @@
     - "DEP8: prefill-decode-interval 96 / 80 / 48 at concurrency 256 / 384 / 512, chunked-prefill-size 131072 (16k a rank), shortest-prefill-first, swa-prefix-tails 6144, no KV offloading: the device pool holds the 1 h working set."
     - "DEP8: HSA_ENABLE_SDMA=0 and GPU_FORCE_BLIT_COPY_SIZE=1048576: ROCr's copy engines and blit queue deadlocked DEP8 under load. MORI_SHMEM_HEAP_SIZE 24 GiB: with the shared expert inside the MegaMoE call (sgl-project/sglang#56082) the server does not start with 15 GiB."
     - "DEP8: sgl-router session_aware on x-smg-routing-key, as the TP2 DP-attention points."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5997
