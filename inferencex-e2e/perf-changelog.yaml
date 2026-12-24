@@ -15492,3 +15492,10 @@
     - "Add GLM-5.4 on eight B300 GPUs with vLLM native MTP (K=3), MXFP8 weights, FP8 KV and FP8 attention query on FlashInfer sparse MLA, and FP8 indexer K cache. Sweep TP8 specialized decode at concurrency 1 to 16 and DP8 with EP8 and vllm-router at 16 to 256."
     - "Record from each server log the FP8 activation group size (DeepGEMM 1x128 or MXFP8 1x32), attention backend (FLASHINFER_MLA_SPARSE), MoE backend (automatic selection, MegaMoE expected on DP8 with EP8) and sliding-window KV dtype (FP8)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5977
+
+- config-keys:
+    - glm5.4-fp8-b300-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Run GLM-5.4 on eight B300 GPUs with SGLang, native MXFP8 weights, FP8 E4M3 KV and native MTP (K=3). Sweep TP8 at concurrency 1 to 16 with KV in GPU memory."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5981
