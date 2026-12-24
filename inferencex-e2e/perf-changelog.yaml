@@ -15469,3 +15469,18 @@
   description:
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 5.8% lower and P90 interactivity an estimated 3.5% lower than published across the 5 published points. No serving parameter changes."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5932
+
+- config-keys:
+    - glm5.4-fp8-gb300-vllm-agentic-mtp-agg
+    - glm5.4-fp8-gb300-vllm-agentic-mtp-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add GLM-5.4 on GB300 with vLLM native MTP (K=3) behind Dynamo 1.7.1: MXFP8 weights, FP8 KV and FP8 attention query on FlashInfer sparse MLA, and FP8 indexer K cache. Weights load from the shared Hub cache at revision cd20088dd857fdd2f08cf7a040e7d82a1133e32c."
+    - "Aggregated: one TP8 engine over two trays with specialized decode at concurrency 1 to 16. Disaggregated over NIXL with a Mooncake DRAM store: each prefill tray runs one TP4 engine; decode is TP4 at 1 and 2, TP8 at 1 to 16 with one or two prefill trays, DP8 with EP8 at 24 to 128 with one to three, and DP16 with EP16 at 160 to 512 with three to five."
+    - "Record from each server log the FP8 activation group size (DeepGEMM 1x128 or MXFP8 1x32), attention backend (FLASHINFER_MLA_SPARSE), MoE backend (automatic selection; the one-kernel specialized-decode MoE is expected on TP engines, MegaMoE on DP decode) and sliding-window KV dtype (FP8 on every role)."
+    - "Add srt-slurm patch 920: the model prefetch downloads the commit a Hub recipe pins in identity.model.revision instead of the Hub default branch."
+    - "Two-tray TP8 engines (aggregated, and TP8 decode) set numa-bind with numa-bind-nodes [0, 0, 1, 1] (numactl --cpunodebind=N --membind=N per worker); one-tray and DP engines keep automatic binding. With binding left on auto, this vLLM build starts the second tray's workers from threads that race on the numactl wrapper, and the engine exits at startup."
+    - "One-tray engines (prefill and TP4 decode) hold about 200 GiB of weights per GPU and run at gpu-memory-utilization 0.95; two-tray engines stay at 0.92. Every role keeps the default sliding-window cache for the second-pass KV, where one 1,048,576-token request needs 48.3 GiB of KV per GPU. Prefill context parallel is not used: FP8 KV on FlashInfer needs decode context parallel 1, the Mooncake store rejects PCP with two KV groups, and NIXL accepts a PCP engine only as kv_producer."
+    - "Prefill caps CUDA graph capture at 64 tokens, as the aggregated engine does. Uncapped, the TP4 prefill captured 54 piecewise and 15 full sizes (9.22 GiB per GPU) and had 43.97 GiB of KV left after warmup, less than one 1,048,576-token request."
+    - "Decode sets kv_load_failure_policy to fail, so a failed NIXL transfer from prefill is a request error and decode never recomputes the prompt. Prefill keeps recompute for Mooncake store misses."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5980

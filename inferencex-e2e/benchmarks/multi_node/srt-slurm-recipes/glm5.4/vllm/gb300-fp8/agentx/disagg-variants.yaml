@@ -1,0 +1,330 @@
+schema: 2
+
+base:
+  name: glm5.4-fp8-gb300-vllm-agentx-mtp-disagg
+  identity:
+    model:
+      revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+    container: {}
+    frameworks:
+      dynamo: "1.7.1"
+
+  dynamo:
+    install: true
+    source:
+      pypi: "1.7.1"
+    request_plane: tcp
+    event_plane: zmq
+    sidecar: true
+    # A cold page cache loads the 780 GB checkpoint slowly on up to nine trays.
+    sidecar_startup_timeout: 7200
+    sidecar_args:
+    - --grpc-startup-deadline-secs
+    - "7200"
+
+  # No runner model path: workers and the srt-slurm prefetch share the mounted Hub cache.
+  environment:
+    HF_HOME: /hf_hub_cache
+    HF_HUB_CACHE: /hf_hub_cache/hub
+    HF_HUB_DOWNLOAD_TIMEOUT: "120"
+
+  slurm:
+    time_limit: "04:00:00"
+
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 5
+
+  resources:
+    gpu_type: "gb300"
+    gpus_per_node: 4
+
+  services:
+  - name: etcd
+    type: etcd
+    placement:
+      node: infra
+  - name: nats
+    type: nats
+    placement:
+      node: infra
+    options:
+      max_payload_mb: 32
+  - name: mooncake-master
+    type: mooncake-master
+    args:
+    - "--default_kv_lease_ttl=60000"
+    - "--eviction_high_watermark_ratio=0.95"
+    - "--eviction_ratio=0.10"
+    - "--rpc_thread_num=16"
+    options:
+      store_config:
+        metadata_server: "P2PHANDSHAKE"
+        global_segment_size: "160GB"
+        local_buffer_size: "512MB"
+        protocol: "rdma"
+        device_name: "@fabric.rdma-devices"
+        enable_offload: false
+  - name: otel-collector
+    type: otel-collector
+    enabled: false
+
+  # KV router without KV events, temperature 0; soft session affinity keeps a session on one decode worker.
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    args:
+      router-mode: kv
+      router-session-affinity-ttl-secs: 14400
+      no-router-kv-events: true
+    env:
+      DYN_ROUTER_SESSION_AFFINITY_MODE: soft
+      DYN_ROUTER_TEMPERATURE: "0"
+      DYN_ROUTER_TTL_SECS: "3600"
+      DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: "3600"
+      DYN_LOG: warn
+      DYN_TCP_CONNECT_TIMEOUT: "120"
+      DYN_TCP_REQUEST_TIMEOUT: "120"
+      DYN_TCP_POOL_SIZE: "8192"
+      DYN_TOKENIZER_CACHE: "1"
+    # Prefill goes to the least-loaded worker (cache_threshold 1.0 selects the active-request cost tier).
+    router_policy_config:
+      worker_selection:
+        prefill: prefill-least-loaded
+        instances:
+        - name: prefill-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            cache_threshold: 1.0
+
+  engine:
+    type: vllm
+    connector: null
+    dp_launch_mode: per_node
+    set_visible_devices: true
+
+  roles:
+    prefill:
+      sidecar: true
+      kv_events: false
+      env: &glm_env
+        # srt-slurm's prefetch reads HF_HOME from the role env and downloads into $HF_HOME/hub.
+        HF_HOME: /hf_hub_cache
+        HF_HUB_CACHE: /hf_hub_cache/hub
+        HF_HUB_DOWNLOAD_TIMEOUT: "120"
+        VLLM_USE_RUST_FRONTEND: "1"
+        VLLM_ENGINE_READY_TIMEOUT_S: "7200"
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "600"
+        VLLM_WORKER_MULTIPROC_METHOD: "spawn"
+        # Empty keeps expandable segments off; the KV connectors refuse them.
+        PYTORCH_CUDA_ALLOC_CONF: ""
+        NCCL_CUMEM_ENABLE: "1"
+        NCCL_MNNVL_ENABLE: "1"
+        NCCL_NVLS_ENABLE: "1"
+        NCCL_P2P_LEVEL: NVL
+        UCX_TLS: rc,cuda_copy,cuda_ipc,tcp
+        UCX_NET_DEVICES: "@fabric.rdma-device-ports"
+        MC_ENABLE_DEST_DEVICE_AFFINITY: "1"
+        DYN_TCP_CONNECT_TIMEOUT: "120"
+        PYTHONUNBUFFERED: "1"
+      args:
+        <<: &glm_args
+          served-model-name: "zai-org/GLM-5.4"
+          revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+          tokenizer-revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+          language-model-only: true
+          max-model-len: 1048576
+          enable-prompt-tokens-details: true
+          # Evals keep these parsers; a throughput launch serves with them off.
+          reasoning-parser: glm47
+          tool-call-parser: glm47
+          enable-auto-tool-choice: true
+          distributed-executor-backend: mp
+          # Plain fp8 KV runs on FlashInfer sparse MLA, which also quantizes the attention query to FP8.
+          attention-backend: FLASHINFER_MLA_SPARSE
+          kv-cache-dtype: fp8
+          # Pinned so "auto" cannot pick an FP4 indexer cache.
+          attention-config: '{"indexer_kv_dtype":"fp8"}'
+          kernel-config: '{"sparse_indexer_topk_backend":"flashinfer_gvr2"}'
+          # Native MTP head, three draft tokens; it inherits the target KV dtype.
+          speculative-config: '{"method":"mtp","num_speculative_tokens":3}'
+          gpu-memory-utilization: 0.92
+        # One tray, TP4. Prefill context parallel is off: with two KV groups the Mooncake store
+        # refuses PCP, and NIXL takes a PCP engine only as kv_producer.
+        tensor-parallel-size: 4
+        enable-prefix-caching: true
+        # Every rank holds about 200 GiB of weights and the full KV. One 1,048,576-token request
+        # needs 48.3 GiB of KV with the default sliding-window cache for the second-pass KV
+        # (63.3 GiB at full length), so one-tray engines run at 0.95 and keep that default.
+        gpu-memory-utilization: 0.95
+        max-num-seqs: 32
+        # Same step size as the aggregated engine; activation memory grows with it.
+        max-num-batched-tokens: 8192
+        # Same CUDA graph cap as the aggregated engine, which spends 0.87 GiB per GPU on graphs.
+        # Uncapped, this engine captured 54 piecewise and 15 full sizes: 9.22 GiB per GPU, which
+        # left 43.97 GiB of KV after warmup, under the 48.28 GiB one request needs.
+        compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":64}'
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"transfer_mode":"pull","enforce_handshake_compat":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false}}]}}'
+    decode:
+      sidecar: true
+      kv_events: false
+      env: *glm_env
+      args:
+        <<: *glm_args
+        # TP decode without EP runs the specialized decode. Its fused boundary covers 64 rows:
+        # 16 sequences x 4 verification rows (3 drafts + 1).
+        tensor-parallel-size: 8
+        no-enable-prefix-caching: true
+        max-num-seqs: 16
+        max-num-batched-tokens: 64
+        # Fails at startup instead of falling back when the specialized decode is unsupported.
+        additional-config: '{"decode_backend":"latency_specialized"}'
+        compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":64}'
+        # Decode does not save remote-prefill blocks to the store; prefill writes them. It never looks
+        # the store up either, so every KV load here is a NIXL pull from prefill. The engine reads
+        # only the outer kv_load_failure_policy: "fail" turns a failed pull into a request error,
+        # where "recompute" would rerun the whole prompt on decode without one.
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"transfer_mode":"pull","enforce_handshake_compat":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"enable_lookup":false,"skip_save_remote_prefill":true}}]}}'
+
+  sbatch_directives:
+    mem: "0"
+    cpus-per-task: "144"
+
+  srun_options:
+    mem: "0"
+    container-remap-root: ""
+
+  benchmark:
+    env:
+      # The replay client reads the tokenizer from the pinned snapshot in the same cache.
+      HF_HOME: /hf_hub_cache
+      TOKENIZER: /hf_hub_cache/hub/models--zai-org--GLM-5.4/snapshots/cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
+
+# KV_OFFLOAD_DRAM_SIZE is one 160 GiB Mooncake segment per prefill and decode GPU rank.
+
+# 1 prefill tray + TP4 decode on one tray, 8 GPUs.
+override_1p_tp4_c1: &o_1p_tp4
+  roles:
+    prefill: { nodes: 1 }
+    decode:
+      nodes: 1
+      # One tray holds about 200 GiB of weights per GPU, as on prefill.
+      args: { tensor-parallel-size: 4, gpu-memory-utilization: 0.95 }
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1280GiB'
+override_1p_tp4_c2: *o_1p_tp4
+
+# 1 prefill tray + TP8 decode over two trays, 12 GPUs.
+override_1p_tp8_c1: &o_1p_tp8
+  roles:
+    prefill: { nodes: 1 }
+    decode:
+      nodes: 2
+      # The second tray starts its four workers from threads when binding is left on auto,
+      # and they race on the numactl wrapper. Explicit binding starts them one at a time.
+      args: &tp8_numa_args
+        numa-bind: true
+        numa-bind-nodes: [0, 0, 1, 1]
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1920GiB'
+override_1p_tp8_c2: *o_1p_tp8
+override_1p_tp8_c4: *o_1p_tp8
+override_1p_tp8_c8: *o_1p_tp8
+
+# 2 prefill trays + TP8 decode, 16 GPUs.
+override_2p_tp8_c12: &o_2p_tp8
+  roles:
+    prefill: { nodes: 2 }
+    decode:
+      nodes: 2
+      args: *tp8_numa_args
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '2560GiB'
+override_2p_tp8_c16: *o_2p_tp8
+
+# 1 or 2 prefill trays + DP8 with EP8 decode over two trays, 12 or 16 GPUs.
+override_1p_dep8_c24: &o_1p_dep8
+  roles:
+    prefill: { nodes: 1 }
+    decode:
+      nodes: 2
+      args: &dep8_args
+        # DP with EP runs the stock decode; 40 sequences x 4 rows per rank.
+        tensor-parallel-size: 1
+        data-parallel-size: 8
+        data-parallel-rpc-port: 13345
+        enable-expert-parallel: true
+        api-server-count: 1
+        max-num-seqs: 40
+        max-num-batched-tokens: 160
+        # The specialized decode needs TP >= 2 without DP or EP.
+        additional-config: '{"decode_backend":"stock"}'
+        compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":160}'
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1920GiB'
+override_1p_dep8_c32: *o_1p_dep8
+override_2p_dep8_c48: &o_2p_dep8
+  roles:
+    prefill: { nodes: 2 }
+    decode:
+      nodes: 2
+      args: *dep8_args
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '2560GiB'
+override_2p_dep8_c64: *o_2p_dep8
+
+# 3 prefill trays + DP8 with EP8 decode, 20 GPUs.
+override_3p_dep8_c96: &o_3p_dep8
+  roles:
+    prefill: { nodes: 3 }
+    decode:
+      nodes: 2
+      args: *dep8_args
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '3200GiB'
+override_3p_dep8_c128: *o_3p_dep8
+
+# 3 or 4 prefill trays + DP16 with EP16 decode over four trays, 28 or 32 GPUs.
+override_3p_dep16_c160: &o_3p_dep16
+  roles:
+    prefill: { nodes: 3 }
+    decode:
+      nodes: 4
+      args: &dep16_args
+        <<: *dep8_args
+        data-parallel-size: 16
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '4480GiB'
+override_3p_dep16_c192: *o_3p_dep16
+override_4p_dep16_c256: &o_4p_dep16
+  roles:
+    prefill: { nodes: 4 }
+    decode:
+      nodes: 4
+      args: *dep16_args
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '5120GiB'
+
+# 5 prefill trays + DP16 with EP16 decode, 36 GPUs.
+override_5p_dep16_c320: &o_5p_dep16
+  roles:
+    prefill: { nodes: 5 }
+    decode:
+      nodes: 4
+      args: *dep16_args
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '5760GiB'
+override_5p_dep16_c384: *o_5p_dep16
+override_5p_dep16_c512: *o_5p_dep16
