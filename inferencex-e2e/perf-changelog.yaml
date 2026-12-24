@@ -15492,3 +15492,13 @@
     - "Add GLM-5.4 on eight B300 GPUs with vLLM native MTP (K=3), MXFP8 weights, FP8 KV and FP8 attention query on FlashInfer sparse MLA, and FP8 indexer K cache. Sweep TP8 specialized decode at concurrency 1 to 16 and DP8 with EP8 and vllm-router at 16 to 256."
     - "Record from each server log the FP8 activation group size (DeepGEMM 1x128 or MXFP8 1x32), attention backend (FLASHINFER_MLA_SPARSE), MoE backend (automatic selection, MegaMoE expected on DP8 with EP8) and sliding-window KV dtype (FP8)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5977
+
+- config-keys:
+    - glm5.4-fp8-mi355x-vllm-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add GLM-5.4 (zai-org/GLM-5.4, MXFP8 weights as shipped) on MI355X vLLM AgentX, vllm/vllm-openai-rocm:glm54: TP8 at concurrency 1-8 and DEP8 (DP8 + EP8, vllm-router) at 16-256, native MTP with 3 drafts."
+    - "FP8 KV cache and FP8 attention query on ROCM_AITER_MLA_SPARSE, indexer K cache pinned to FP8. No max-model-len."
+    - "Activations MXFP8 1x32 (the ROCm path keeps the checkpoint group; DeepGEMM 1x128 is NVIDIA-only). Attention ROCM_AITER_MLA_SPARSE, MoE AITER FlyDSL MXFP8 experts, MXFP8 linears on gfx950. The loop-window (SWA) bank uses the same FP8 KV cache."
+    - "Every server loaded checkpoint snapshot e123c583 (revision main). Its weights are identical to cd20088d; only the LICENSE file differs."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5978
