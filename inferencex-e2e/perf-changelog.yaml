@@ -15001,6 +15001,499 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5800
 
 - config-keys:
+    - kimik3.1-fp4-b300-vllm-agentic-csplash
+  scenario-type: [agentic-coding]
+  description:
+    - "Add a Kimi-K3.1-Pro B300 vLLM AgentX curve with the Celeris-AI/Kimi-K3.1-Pro-CSplash DFlash2 draft at ae0a03e5, on the DSpark curve's image, recipes and concurrencies (1 to 64) at 7 draft tokens."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5776
+
+- config-keys:
+    - kimik3.1-fp4-b200-dynamo-vllm-agentic-csplash-tp8pp2-agg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add a Kimi-K3.1-Pro B200 vLLM AgentX curve with the Celeris-AI/Kimi-K3.1-Pro-CSplash DFlash2 draft at ae0a03e5, on the tuned TP8 PP2 DSpark image, recipe and concurrencies (1 to 64) at 7 draft tokens."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5780
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the image of every MI355X vLLM DeepSeek-V4.1-Flash AgentX entry (TP4 c1, TP2 c4-16, TP8 c1, DEP8 c256/c512/c1024/c1280) from vllm/vllm-openai-rocm:deepseek-v41-flash-8a13616 to the upstream ROCm nightly vllm/vllm-openai-rocm:nightly-124544149d2b97548cbac09ded95dbe51da9255f@sha256:fa6a0f2be0cde031fd4969c6df9538cc35804bcb0de27a9e4c4587aff61a566d (vLLM main 124544149d, 0.36.0rc1.dev217). The sweep keeps the points on the throughput-interactivity Pareto frontier: TP4 c2 (it runs one sequence at a time, as c1 does), TP2 c1, c2, c32 and c64 (dominated by TP2 c4 / c16 and by DEP8 c256 / c512) and the DP2 points (DP2 c128, DP2 UMBP c256/c384, dominated by DEP8 at c512 and c1024) are removed, together with the dspark-umbp config key and the recipe overrides of those points."
+    - "Framework changes that matter here: the cross-DP prefill hold (vllm-project/vllm#66927), the per-tensor fp8_e4m3 KV cache in the mono kernels (#67560), the faster DeepSeek-V4.1 mono decode (#72023: merged K2+K1, tuned TP4/TP8 builds, K2 seam, DSpark draft fusions, step glue and fused LM head) the amd_kernels integration with the DeepSeek-V4.1-Flash routes, including the fused EP8 MoE (#69415), and the lpt_2d dynamic EPLB policy with a load-driven expert placement (#74254, #74259; the MoE drafter is registered with EPLB) are on vLLM main; the cross-DP prefill delayer (#65655) of the previous image is not."
+    - "The DEP8 points replace the cross-DP prefill delayer (--prefill-schedule-policy delayer, --prefill-max-wait-ms 5000, --prefill-schedule-interval 96) with the cross-DP prefill hold at the default prefill-schedule-interval of 1, as in #5323: --enable-prefill-hold with --prefill-hold-ttft-weight 0.15 and --prefill-hold-max-wait 1.5 at concurrency 256, 0.16 and 1.0 at 512, and 0.16 and 3.0 at 1024 and 1280."
+    - "The DEP8 points keep every amd_kernels route on (--kernel-config amd_kernels.enabled=true) and use dynamic EPLB (--enable-eplb --eplb-config policy=lpt_2d, num_redundant_experts=8, window_size=1000, step_interval=1000, vllm-project/vllm#74254) with UCX_TLS=self,sm,rocm_copy,rocm_ipc,tcp, since the experts move within the node over NIXL; this replaces the amd_kernels expert_perm option, which does not exist upstream, and the static placement, which the DSpark draft cannot start with on current vLLM. All other DEP8 settings are unchanged: AITER MegaMoE over MoRI, per-tensor FP8 KV cache, Engram tables in HBM with embedding_across_dp, max-num-seqs 128 (160 at concurrency 1024 and 1280), max-num-batched-tokens 32768, long-prefill-token-threshold 8192, max-cudagraph-capture-size 1024, monokernel off, consistent-hash vllm-router 0.1.18.1."
+    - "The DEP8 router moves from vllm-router 0.1.14 to 0.1.18.1 (vllm-project/router#712) and the c1024 and c1280 recipes set --listen-backlog 4096 on it: the AgentX warm-up phase 2 opens about 1,000 new connections within a second, which overflowed the router's fixed listen backlog of 128 and reset connections (Connection reset by peer) in a large fraction of runs at concurrency 1024 and 1280. The kernel caps the backlog at net.core.somaxconn."
+    - "The non-DEP8 points keep kernel-config amd_kernels.enabled=false and all their other recipe settings."
+    - "Draft data type unchanged: the DSpark draft (mtp.0-2 in the target checkpoint) runs as shipped, with FP8 E4M3 32x32 UE8M0 block-scaled attention, shared-expert and main_proj weights run as MXFP8, MXFP4 routed experts (a8w4), BF16 gate, norms and the shared LM head, and the KV cache dtype it inherits from the target (fp8_ds_mla by default, per-tensor fp8_e4m3 at DEP8)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5416
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-umbp
+  description:
+    - "Retire the MI355X vLLM DeepSeek-V4.1-Flash DP2 points (DP2 c128, DP2 UMBP c256/c384) and remove their recipe overrides. They are off the throughput-interactivity Pareto frontier: DEP8 c512 and c1024 reach more throughput per GPU at higher interactivity."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5416
+  retired: true
+
+- config-keys:
+    - kimik3.1-fp4-gb300-tokenspeed-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  append-only: true
+  description:
+    - "Add Kimi-K3.1-Pro GB300 AgentX points with DWDP24 + DEP24 at concurrency 960, DWDP16 + DEP32 at 512, and DWDP16 + 12 DCP4 groups within EP48 at 384."
+    - "Use the 20261218 TokenSpeed nightly, SMG 1.17.1.post20261217 and FlashInfer 0.7.8. Enable throwaway top-k on prefill, use FP32 KDA on both roles and reserve 8 GB per decode GPU for retractions."
+    - "Use five sampled DSpark draft tokens with golden acceptance. Share 8980 GB of host cache at concurrency 960, 8640 GB at 512, and 11440 GB at 384."
+    - "Use the plain format in SMG for throughput to avoid stripping Kimi markup from short responses. Keep both kimi_k3 parsers for accuracy evaluations."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5755
+
+- config-keys:
+    - glm5.3flash-fp8-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v0.5.23-cu130 to v1.0.1-cu130, pinning the v0.5.23 Mamba cache settings."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5861
+
+- config-keys:
+    - glm5.2-fp4-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang from nightly-dev-cu13-20261128-96367507 to nightly-dev-cu13-20261215-2e64d25d; declare HiCache DRAM size."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5860
+
+- config-keys:
+    - dsv41flash-fp4-gb300-tilert-agentic-dspark-tp
+  scenario-type: [agentic-coding]
+  description:
+    - "Bump tilert 0.1.8 to 0.1.8.post1 (PyPI, 2026-12-21, pinned by sha256), which adds a Prometheus /metrics endpoint to the decode server, and rerun both points so they carry decode server metrics. Images and serving parameters are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5855
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-tilert-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Bump tilert 0.1.7.post2 to 0.1.7.post3 (PyPI, 2026-12-21), which adds a Prometheus /metrics endpoint to the decode server, and rerun so the point carries decode server metrics."
+    - "Set MC_FORCE_TCP=1 on the prefill. Since the MI355X ionic driver update on 2026-12-06 the decode image cannot open the RDMA devices and falls back to TCP, so the prefill has to use TCP as well."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5854
+
+- config-keys:
+    - glm5.3-fp8-mi355x-tilert-agentic
+  scenario-type: [agentic-coding]
+  description:
+    - "Bump tilert 0.1.6.post3 to 0.1.6.post4 (PyPI, 2026-12-21), which adds a Prometheus /metrics endpoint to the decode server, and rerun so the point carries decode server metrics. Images and serving parameters are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5853
+
+- config-keys:
+    - dsv41flash-fp4-gb300-tilert-agentic-dspark-dep
+  scenario-type: [agentic-coding]
+  description:
+    - "Bump tilert 0.2.1 to 0.2.1.post1 (PyPI, 2026-12-21, pinned by sha256), which adds a Prometheus /metrics endpoint to the decode server, and rerun the curve so it carries decode server metrics. Images and serving parameters are unchanged."
+    - "Declare the existing host KV pool, 64 GiB per prefill DP rank: 512 GiB with four prefill workers and 768 GiB with six."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5856
+
+- config-keys:
+    - h3-bf16-b200-sglang-video
+    - h3-bf16-h200-sglang-video
+    - h3-bf16-h100-sglang-video
+    - h3-bf16-a100-sglang-video
+    - wan22-bf16-h200-sglang-video
+    - wan22-bf16-h100-sglang-video
+    - wan22-bf16-b200-sglang-video
+    - wan22-bf16-b300-sglang-video
+  scenario-type: [video-generation]
+  description:
+    - "Update NVIDIA SGLang MiniMax-H3 (B200, H200, H100, A100) and Wan2.2-T2V-A14B (H200, H100) BF16 video sweeps to lmsysorg/sglang:v1.0.1, and add Wan2.2 BF16 SGLang sweeps on B200 and B300 (1, 2, 4 and 8 GPUs), pinning VIDEO_RUNTIME_REVISION to 48602b70 and passing --log-requests --log-requests-level 1 for seed attestation."
+    - "Set VIDEO_PREFETCH_MODEL=1 on the b300-dsxe Wan2.2 recipes (matching the vLLM-Omni b300-dsxe recipes) so one sequential pass warms the page cache before shard loading on the network-filesystem HF cache."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5798
+
+- config-keys:
+    - ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is 33% to 78% higher than published on all 6 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5886
+
+- config-keys:
+    - minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-agg
+    - minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 75% higher than published on 6 of 6 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5887
+
+- config-keys:
+    - dsv41flash-fp4-gb300-dynamo-tilert-agentic-dspark-dep
+  scenario-type: [agentic-coding]
+  description:
+    - "Add TileRT points with a Dynamo 1.7.0 frontend (framework tilert, router dynamo-router) for GB300 NVL72 DeepSeek-V4.1-Flash FP4 AgentX: the Dynamo 1.7.0 kv router in front of the TileRT P/D stack. The vLLM prefill workers register in-process with the router through tilert's Dynamo prefill entry (python3 -m tilert.pd_vllm.dynamo_prefill, which registers the TileRT connector names with Dynamo and runs Dynamo's vLLM worker unchanged, modifying neither vLLM nor Dynamo files; etcd discovery, soft session affinity four hours, no KV events, migration limit 0), and the TileRT DEP32 decode registers its sixteen front processes with the frontend instead of being routed by the TileRT router. Five points, one per shape the public tilert 0.2.3.post1 release serves: 4 sequences per decode GPU at concurrency 1200 with four prefill workers (40 GPUs), 8 and 16 sequences per decode GPU at concurrencies 2000 and 3200 with six prefill workers (44 GPUs), 32 sequences per decode GPU at concurrency 6000 with ten prefill workers (52 GPUs), and 64 sequences per decode GPU at concurrency 9400 with twelve prefill workers (56 GPUs); each prefill worker is data-parallel 2 with expert parallel over 2 GPUs, and the decode is one TileRT DEP32 (eight trays, 32 GPUs). The prefill keeps a lazy CPU DRAM KV tier of 170 GiB per DP rank with vLLM's SimpleCPUOffloadConnector. The release selects the point from the sequences per decode GPU and pins every other point value itself (graph lanes, slot cap, first-token rule, emit floor, front count)."
+    - "The prefill and the frontend run the official vllm/vllm-openai:cu134-nightly-aarch64-01fba62-1111d image by digest, unmodified, with TileRT entering the prefill only as the KV connector; the decode is on the CUDA 13.2 runtime image by digest. Decode, prefill KV connector and the decode-front registration run tilert 0.2.3.post1 from PyPI, sha256-checked (0.2.3 plus the decode's Prometheus metrics at /metrics, with the metric names of tile-ai/TileRT#69; the kernels and the library are unchanged); srt-slurm pip-installs ai-dynamo 1.7.0 into every container, and the setup script runs the same install first, under srtctl's own node lock and completion marker, with up to three attempts that bypass pip's cache, so one corrupted wheel download does not fail a job. The role-engines Dynamo support the recipe needs is in the srt-slurm submodule pin (NVIDIA/srt-slurm#721), so no srt-slurm patch is added."
+    - "DSpark with five drafts; acceptance is simulated at the golden AL 3.51 (TILERT_SIMULATE_ACC_LEN). 30-minute warm-up grace."
+    - "These points use framework tilert with router dynamo-router, so they go on the GB300 TileRT curve."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5551
+
+- config-keys:
+    - minimaxm31flash-fp4-h200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from nightly-8ca7663 to nightly-8999434."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5862
+
+- config-keys:
+    - minimaxm31flash-fp4-gb200-dynamo-sglang-agentic-dspark-agg-n1121
+    - minimaxm31flash-fp4-gb200-dynamo-sglang-agentic-dspark-disagg-dep8-linker
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 73% higher than published on 9 of 9 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5888
+
+- config-keys:
+    - ergo-fp4-gb300-vllm-agentic-dspark
+    - ergo-fp4-gb300-vllm-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 45% higher than published on 1 of 9 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5889
+
+- config-keys:
+    - ergo-fp4-h200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 15% higher than published on 4 of 6 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5896
+
+- config-keys:
+    - ergo-fp4-b300-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 12% higher than published on 7 of 8 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5899
+
+- config-keys:
+    - ergo-fp4-b200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 10% higher than published on 6 of 7 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5902
+
+- config-keys:
+    - minimaxm31flash-fp4-b200-sglang-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 38% higher than published on 13 of 13 points. No serving parameter changes."
+    - "Declare the existing HiCache host pool, which the planner now requires: hicache-size 210 GB per TP rank, 840 GB at TP4."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5890
+
+- config-keys:
+    - minimaxm31flash-fp4-b300-sglang-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 30% higher than published on 43 of 43 points. No serving parameter changes."
+    - "Declare the existing HiCache host pool, which the planner now requires: hicache-size per TP rank times the ranks, 1160 GB at TP4 (290 GB per rank) and 740 GB at TP2 (370 GB per rank)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5891
+
+- config-keys:
+    - minimaxm31flash-fp4-gb200-sglang-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 25% higher than published on 13 of 13 points. No serving parameter changes."
+    - "Declare the existing HiCache host pool, which the planner now requires: hicache-size 180 GB per TP rank, 720 GB at TP4."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5892
+
+- config-keys:
+    - musespark-fp4-mi355x-tokenspeed-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 25% higher than published on 11 of 11 points. No serving parameter changes."
+    - "Declare the existing host KV store, which the planner now requires: kvstore-size 360 GB per GPU, 1440 GB on the four-GPU points."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5893
+
+- config-keys:
+    - minimaxm31flash-fp4-gb300-sglang-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 24% higher than published on 25 of 25 points. No serving parameter changes."
+    - "Declare the existing HiCache host pool, which the planner now requires: hicache-size per TP rank times the ranks, 720 GB at TP4 and 360 GB at TP2 (180 GB per rank), 700 GB on the TP4 EP4 points (175 GB per rank)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5894
+
+- config-keys:
+    - minimaxm31flash-fp4-mi355x-sglang-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 14% higher than published on 8 of 8 points. No serving parameter changes."
+    - "Declare the existing HiCache host pool, which the planner now requires: hicache-size 180 GB per TP rank, 720 GB at TP4."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5897
+
+- config-keys:
+    - dsv41flash-fp4-gb200-dynamo-sglang-agentic-agg
+    - dsv41flash-fp4-gb200-dynamo-sglang-agentic-dspark-disagg-hicache
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 12% higher than published on 7 of 8 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5898
+
+- config-keys:
+    - dsv41flash-fp4-b200-dynamo-sglang-agentic-dspark-agg
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 5% higher than published on 7 of 7 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5903
+
+- config-keys:
+    - dsv41flash-fp4-b300-dynamo-sglang-agentic-dspark-agg
+    - dsv41flash-fp4-b300-dynamo-sglang-agentic-dspark-disagg-hicache
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 4% higher than published on 6 of 7 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5904
+
+- config-keys:
+    - glm5.3flash-fp8-h200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 3.1% lower and P90 interactivity an estimated 1.0% lower than published across the 11 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5939
+
+- config-keys:
+    - glm5.3flash-fp8-h100-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 2.4% lower and P90 interactivity an estimated 1.1% lower than published across the 6 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5941
+
+- config-keys:
+    - minimaxm31flash-fp4-gb300-dynamo-vllm-agentic-dspark-cu135-agg
+    - minimaxm31flash-fp4-gb300-dynamo-vllm-agentic-dspark-cu135-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 4.4% lower and P90 interactivity an estimated 4.5% lower than published across the 6 published points. No serving parameter changes."
+    - "Declare the existing Mooncake host pool on the disagg points, which the planner now requires: one 188.875 GiB segment per prefill and decode DP rank, 3778 GiB with 20 ranks, 4533 GiB with 24 and 6044 GiB with 32."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5953
+
+- config-keys:
+    - minimaxm31flash-fp4-h200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. The nightly-8999434 sweep of #5862 ran before #5878 and was not published. With the late first chunk removed from that sweep, median TTFT is an estimated 2.4% lower and P90 interactivity an estimated 2.5% lower across the 8 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5955
+
+- config-keys:
+    - dsv41flash-fp4-gb300-dynamo-sglang-agentic-agg
+    - dsv41flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-hicache
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 12% higher than published on 9 of 10 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5900
+
+- config-keys:
+    - kimik3.1-fp4-b300-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 4.6% lower and P90 interactivity an estimated 1.0% lower than published across the 11 published points. No serving parameter changes."
+    - "Declare the existing HiCache host pool, which the planner now requires: hicache-size 230 GB per TP rank, 1840 GB at TP8."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5949
+
+- config-keys:
+    - ergo-fp4-gb200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 11% higher than published on 7 of 8 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5901
+
+- config-keys:
+    - minimaxm31flash-fp4-b300-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 3.7% lower and P90 interactivity an estimated 1.4% lower than published across the 13 published points. No serving parameter changes."
+    - "Declare the existing CPU offload pool, which the planner now requires: cpu_bytes_to_use, 1499 GB on the TP4 points and 749 GB on the TP2 points."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5948
+
+- config-keys:
+    - glm5.3flash-fp8-b200-sglang-agentic-mtp
+    - glm5.3flash-fp4-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 4.7% lower and P90 interactivity an estimated 1.2% lower than published across the 16 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5936
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 3.8% lower and P90 interactivity an estimated 0.6% lower than published across the 8 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5943
+
+- config-keys:
+    - minimaxm31flash-fp4-gb200-dynamo-vllm-agentic-dspark-cu135-agg
+    - minimaxm31flash-fp4-gb200-dynamo-vllm-agentic-dspark-cu135-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 7.6% lower and P90 interactivity an estimated 3.7% lower than published across the 6 published points. No serving parameter changes."
+    - "Declare the existing Mooncake host pool on the disagg points, which the planner now requires: one 188.875 GiB segment per prefill and decode DP rank, 6044 GiB with 32 ranks, 7555 GiB with 40 and 9066 GiB with 48."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5952
+
+- config-keys:
+    - dsv41flash-fp4-gb300-dynamo-vllm-agentic-dspark-agg
+    - dsv41flash-fp4-gb300-dynamo-vllm-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 3% higher than published on 1 of 9 points. No serving parameter changes."
+    - "Declare the existing prefill host KV pool on the disagg points, which the planner now requires: 170 GiB per prefill DP rank, 1700 GiB with five prefill workers, 2380 GiB with seven and 4080 GiB with twelve."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5905
+
+- config-keys:
+    - glm5.3flash-fp8-b300-sglang-agentic-mtp
+    - glm5.3flash-fp4-b300-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 3.5% lower and P90 interactivity an estimated 0.9% lower than published across the 18 published points. No serving parameter changes."
+    - "Declare the existing HiCache host pools on the FP4 DRAM-offload points, which the planner now requires: 2814 GB, the 351.70 GB per rank the published run logged times eight ranks."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5950
+
+- config-keys:
+    - glm5.3flash-fp8-gb200-sglang-agentic-mtp
+    - glm5.3flash-fp4-gb200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 4.0% lower and P90 interactivity an estimated 1.8% lower than published across the 16 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5938
+
+- config-keys:
+    - glm5.3flash-fp8-gb300-sglang-agentic-mtp
+    - glm5.3flash-fp4-gb300-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 2.4% lower and P90 interactivity an estimated 1.5% lower than published across the 18 published points. No serving parameter changes."
+    - "Declare the existing HiCache host pools on the DRAM-offload points, which the planner now requires: the per-rank pools the published run logged times four ranks, 712 GB on FP8 and 720 GB on FP4."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5951
+
+- config-keys:
+    - glm5.3flash-fp8-rtx6000pro-vllm-agentic-mtp
+    - glm5.3flash-fp4-rtx6000pro-vllm-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 4.1% lower and P90 interactivity an estimated 2.0% lower than published across the 10 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5937
+
+- config-keys:
+    - glm5.3flash-fp8-mi355x-tokenspeed-agentic-mtp
+    - glm5.3flash-fp4-mi355x-tokenspeed-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 17.5% lower and P90 interactivity an estimated 1.1% lower than published across the 16 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5934
+
+- config-keys:
+    - minimaxm31flash-fp4-gb300-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 4.3% lower and P90 interactivity an estimated 2.6% lower than published across the 11 published points."
+    - "TP2 CPU offload points (c28, c32, c36): lower cpu_bytes_to_use from 482 GB to 430 GB and declare it for the planner. Each worker now gets its GPU share of node memory (460,000 MiB for TP2), and the 482 GB pool filled that limit: one job was OOM-killed at start and the other two ran with about 25 GB swapped out and p90 E2E 70 to 116% above the published points. No other serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5947
+
+- config-keys:
+    - minimaxm31flash-fp4-gb200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 2.7% lower and P90 interactivity an estimated 4.0% lower than published across the 7 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5942
+
+- config-keys:
+    - glm5.3flash-fp8-mi300x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 2.6% lower and P90 interactivity an estimated 1.0% lower than published across the 9 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5940
+
+- config-keys:
+    - musespark-fp4-gb200-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 7.1% lower and P90 interactivity an estimated 5.5% lower than published across the 9 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5931
+
+- config-keys:
+    - musespark-fp4-h200-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 1.6% lower and P90 interactivity an estimated 1.8% lower than published across the 9 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5933
+
+- config-keys:
+    - glm5.3flash-fp8-mi355x-sglang-agentic-mtp
+    - glm5.3flash-fp4-mi355x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 8.3% lower and P90 interactivity an estimated 0.4% lower than published across the 17 published points. No serving parameter changes."
+    - "Declare the existing HiCache host pools on the FP8 DRAM-offload points, which the planner now requires: 749 GB, the 187.33 GB per rank the recipe records as allocated times four ranks."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5946
+
+- config-keys:
+    - glm5.3flash-fp8-mi325x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 5.0% lower and P90 interactivity an estimated 1.7% lower than published across the 8 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5935
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Resweep with the Kimi K3.1 Pro precision policy applied: the c48 to c96 points keep KDA state as FP32 in the HiCache host tier (SGLANG_HICACHE_MAMBA_HOST_DTYPE int8 removed), AITER_OPUS_STAGE2_FP8=0 gives a BF16 MoE combine, and ROCM_QUICK_REDUCE_QUANTIZATION=NONE on every worker. Replaces the #5943 rerun, which is purged for failing the policy. Reasoning and tool-call parsers off (#5878), agentx-harness 1.0.15."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5973
+
+- config-keys:
+    - musespark-fp4-gb300-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 8.0% lower and P90 interactivity an estimated 4.4% lower than published across the 10 published points. No serving parameter changes."
+    - "Declare the existing HiCache host pool, which the planner now requires: hicache-size per TP rank times four ranks, 480 GB at c24, 600 GB at c30, c40 and c44, and 596 GB at c48."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5945
+
+- config-keys:
+    - musespark-fp4-b200-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 18.3% lower and P90 interactivity an estimated 9.6% lower than published across the 8 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5929
+
+- config-keys:
+    - musespark-fp4-mi355x-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 13.1% lower and P90 interactivity an estimated 7.3% lower than published across the 11 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5930
+
+- config-keys:
+    - musespark-fp4-rtx6000pro-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 5.8% lower and P90 interactivity an estimated 3.5% lower than published across the 5 published points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5932
+
+- config-keys:
+    - ergo-fp4-mi325x-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Amazon Ergo AgentX on MI325X (gfx942): TP8/EP8 and TP4/EP4, MXFP4 W4A16 AiterW4A16Experts, BF16 query and sliding-window KV, and native BF16 DSpark draft on public nightly fc695559."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5916
+
+- config-keys:
+    - musespark-fp4-b300-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 12.5% lower and P90 interactivity an estimated 10.4% lower than published across the 11 published points. No serving parameter changes."
+    - "Declare the existing HiCache host pool, which the planner now requires: hicache-size per TP rank times four ranks, 480 GB at c16, 680 GB at c28 and c48, and 1000 GB at c32 and c38."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5944
+
+- config-keys:
+    - glm5.4-fp8-b300-vllm-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add GLM-5.4 on eight B300 GPUs with vLLM native MTP (K=3), MXFP8 weights, FP8 KV and FP8 attention query on FlashInfer sparse MLA, and FP8 indexer K cache. Sweep TP8 specialized decode at concurrency 1 to 16 and DP8 with EP8 and vllm-router at 16 to 256."
+    - "Record from each server log the FP8 activation group size (DeepGEMM 1x128 or MXFP8 1x32), attention backend (FLASHINFER_MLA_SPARSE), MoE backend (automatic selection, MegaMoE expected on DP8 with EP8) and sliding-window KV dtype (FP8)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5977
+
+- config-keys:
     - glm5.3-fp4-mi355x-tokenspeed-agentic-mtp-disagg
   scenario-type: [agentic-coding]
   description:
