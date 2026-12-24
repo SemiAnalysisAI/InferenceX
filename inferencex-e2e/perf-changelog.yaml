@@ -15433,3 +15433,10 @@
   description:
     - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the first generated token is a marker the parser strips, so the first text chunk reached the client one stream flush late and TTFT came out too high. Interactivity is measured from that first chunk, so it came out too high as well. Median TTFT is an estimated 5.0% lower and P90 interactivity an estimated 1.7% lower than published across the 8 published points. No serving parameter changes."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5935
+
+- config-keys:
+    - glm5.3-fp4-b300-dynamo-sglang-agentic-mtp-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Dynamo + SGLang multi-node disaggregated AgentX configs for nvidia/GLM-5.3-NVFP4 on B300 with lmsysorg/sglang:nightly-dev-cu13-20261203-daba845f: 1P(TP8)x1D(DEP8) at concurrency 8, 2P(TP1xPP4)x1D(DEP8) at concurrency 16, 32, 64, and 128, and 4P(TP1xPP4)x1D(DEP8) at concurrency 192, pairing trtllm DSA + flashinfer_trtllm/cutedsl NVFP4 MoE with intra-node NVLink one-sided A2A DEP8 decode and a HiCache host tier on prefill (200 GB/rank KV plus DSA indexer pools: 1702GB measured at c8, disabled at c16, 1681GB at c32/64/128 and 3362GB at c192 computed from the 20,20,20,18 PP4 + PP3 draft layer partition pending live PP4 log confirmation) over 16-rail EFA Mooncake KV transfer."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5418
