@@ -6,7 +6,7 @@ TokenSpeed worker serving AMD's Quark checkpoint
 `amd/GLM-5.3-Flash-Quark-MXFP4` on four MI355X GPUs, with attention
 and MoE tensor-parallel and EP1. Each concurrency selects its own override:
 
-| TP | Concurrency | `max-num-seqs` | MTP drafts per step | Mixed batches | Monokernel and FP8 draft head |
+| TP | Concurrency | `max-num-seqs` | MTP drafts per step | Mixed batches | Decode monokernel |
 | ---: | ---: | ---: | ---: | --- | --- |
 | 4 | 1 | 2 | 5 | no | yes |
 | 4 | 2 | 4 | 5 | no | yes |
@@ -18,7 +18,6 @@ and MoE tensor-parallel and EP1. Each concurrency selects its own override:
 | 4 | 48 | 96 | 3 | yes | no |
 | 4 | 56 | 112 | 3 | yes | no |
 | 4 | 64 | 128 | 3 | yes | no |
-| 4 | 72 | 144 | 3 | yes | no |
 
 The checkpoint is served as it ships (`quantization: mxfp4` selects its Quark
 scheme). The routed and shared experts of the 42 decoder MoE layers hold
@@ -50,17 +49,12 @@ a separate round that stalls them, trading some time to first token for
 steadier decode. No point uses a Host L2
 (`disable-kvstore`).
 
-Up to concurrency 16, two switches speed up decode. With
-`decode-monokernel`, a decode step of one or two requests runs each MoE
-layer's FFN half, from the attention output's all-reduce through the router,
-the MXFP4 experts and the MoE all-reduce, as one persistent kernel launch per
-GPU; larger steps keep the regular kernels. With
-`speculative-draft-lm-head-quantization: fp8_weight_only`, the draft steps
-project through an FP8 copy of the LM head (E4M3 rows with one FP32 scale per
-vocabulary row, made at startup), while the target's verify keeps the BF16
-head. From concurrency 24 the decode steps are too large for the monokernel,
-and the FP8 draft head was not measured there, so those points run without
-either.
+Up to concurrency 16, `decode-monokernel` speeds up decode: a decode step of
+one or two requests runs each MoE layer's FFN half, from the attention
+output's all-reduce through the router, the MXFP4 experts and the MoE
+all-reduce, as one persistent kernel launch per GPU; larger steps keep the
+regular kernels at the same dtypes. From concurrency 24 the decode
+steps are too large for the monokernel, so those points run without it.
 
 The draft is the checkpoint's own NextN layer (`draft-model-path-use-base`),
 loaded as it ships: FP8 E4M3 128x128 block-scale linears and experts, with

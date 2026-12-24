@@ -111,9 +111,6 @@ override_tp4_c1:
         # Decode steps of one or two requests run each MoE layer's FFN half as one persistent
         # kernel launch per GPU; larger steps keep the regular kernels.
         decode-monokernel: true
-        # The draft steps project through an FP8 weight-only copy of the LM head (E4M3 rows,
-        # one FP32 scale per vocabulary row); the target's verify keeps the BF16 head.
-        speculative-draft-lm-head-quantization: fp8_weight_only
   benchmark:
     env:
       CONC: '1'
@@ -129,7 +126,6 @@ override_tp4_c2:
         speculative-num-steps: 5
         speculative-num-draft-tokens: 6
         decode-monokernel: true
-        speculative-draft-lm-head-quantization: fp8_weight_only
   benchmark:
     env:
       CONC: '2'
@@ -148,7 +144,6 @@ override_tp4_c8:
         # stalling it for a separate prefill round.
         enable-mixed-batch: true
         decode-monokernel: true
-        speculative-draft-lm-head-quantization: fp8_weight_only
   benchmark:
     env:
       CONC: '8'
@@ -165,7 +160,6 @@ override_tp4_c16:
         speculative-num-draft-tokens: 5
         enable-mixed-batch: true
         decode-monokernel: true
-        speculative-draft-lm-head-quantization: fp8_weight_only
   benchmark:
     env:
       CONC: '16'
@@ -259,18 +253,3 @@ override_tp4_c64:
   benchmark:
     env:
       CONC: '64'
-
-override_tp4_c72:
-  roles:
-    agg:
-      args:
-        attn-tp-size: 4
-        max-num-seqs: 144
-        max-cudagraph-capture-size: 144
-        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144]
-        speculative-num-steps: 3
-        speculative-num-draft-tokens: 4
-        enable-mixed-batch: true
-  benchmark:
-    env:
-      CONC: '72'
