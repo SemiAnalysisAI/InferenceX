@@ -15492,3 +15492,12 @@
     - "Add GLM-5.4 on eight B300 GPUs with vLLM native MTP (K=3), MXFP8 weights, FP8 KV and FP8 attention query on FlashInfer sparse MLA, and FP8 indexer K cache. Sweep TP8 specialized decode at concurrency 1 to 16 and DP8 with EP8 and vllm-router at 16 to 256."
     - "Record from each server log the FP8 activation group size (DeepGEMM 1x128 or MXFP8 1x32), attention backend (FLASHINFER_MLA_SPARSE), MoE backend (automatic selection, MegaMoE expected on DP8 with EP8) and sliding-window KV dtype (FP8)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5977
+
+- config-keys:
+    - glm5.3-fp4-mi355x-tokenspeed-agentic-mtp-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add TokenSpeed GLM-5.3 Quark MXFP4 (FP8 attention) prefill/decode-disaggregated AgentX on one MI355X node with the checkpoint's native MTP head (three drafts): a 4-GPU prefill server and a 4-GPU decode server behind one SMG 1.17.1.post20261217 gateway, with KV over Mooncake RDMA loopback on the node's eight NICs. It runs the 20261220 nightly wheels built from lightseekorg/tokenspeed@c899aee070a021f072dda9f91a8fe661cc632460 on the digest-pinned ROCm 7.2.4 runner image."
+    - "Concurrency 32, 40, 48, 56 and 64 run attention TP4 on both servers with the KV cache sharded over the four GPUs (kv-parallel-size 4); the decode attends each GPU's own shard (decode-context-parallel-size 4, DCP 4). Both servers cap running requests at 64 (72 at concurrency 64), and decode graphs are captured up to that cap. Prefill starts a prompt once the decode holds its KV pages and keeps a 320 GB Host L2 per rank, 1280 GB in all. HSA_USERPTR_FOR_PAGED_MEM=0 puts the Host L2 and both servers' staging buffers in the amdgpu GTT pool, which the kernel never migrates."
+    - "Prefill uses 0.65 and decode 0.85 of GPU memory, both with an FP8 KV cache with prefix caching, a 1,048,576-token context, 8192-token prefill chunks and INT8 prefill all-reduces, and wait up to 1800 s for their P/D peer. The gateway routes cache-aware and moves a session off the rank holding its prefix only past a 1.25x load skew and a margin of up to 8 requests (at least one per 32768 held prefix tokens), with its prefill stall bound and decode admission off. Synthetic acceptance comes from the GLM-5.3 golden MTP curve with the greedy sampler; evals verify for real with the triton sampler."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5849
