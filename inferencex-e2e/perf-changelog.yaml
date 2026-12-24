@@ -15511,3 +15511,12 @@
     - "FP8 KV cache and FP8 attention query on ROCM_AITER_MLA_SPARSE, indexer K cache pinned to FP8, native MTP with 3 drafts, MXFP8 1x32 activations. No max-model-len. Every server loaded checkpoint snapshot e123c583 (revision main), whose weights are identical to cd20088d."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5993
   append-only: true
+
+- config-keys:
+    - glm5.4-fp8-mi355x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add GLM-5.4 (zai-org/GLM-5.4 at cd20088d, MXFP8 weights as shipped) on MI355X SGLang AgentX, lmsysorg/sglang-rocm:glm-5.4: TP8 at concurrency 1-8 and DEP8 (attention DP8 + EP8, sgl-router) at 16-96, native MTP (EAGLE over the checkpoint's NextN layer, 3 steps, top-k 1, 4 draft tokens)."
+    - "FP8 KV cache (fp8_e4m3, pinned; the ROCm default is bfloat16) on the Triton DSA prefill and decode backends, which widen the raw FP8 rows to BF16, so the attention query stays BF16. No context-length."
+    - "TP8 keeps every later-cycle slot at full length (--disable-hybrid-swa-memory) and uses AITER all-reduce fusion, as in the SGLang cookbook's MI35x low-latency recipe; DEP8 keeps the cookbook's 128-token window sub-pool for the later cycle. All-reduce stays BF16."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5982

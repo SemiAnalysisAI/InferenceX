@@ -1,0 +1,114 @@
+base:
+  schema: 2
+  name: glm5.4-fp8-mi355x-sglang-agentic
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  frontend:
+    type: sglang
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine: sglang
+  # Loading 727 GiB of MXFP8 shards and compiling the Triton DSA kernels can take well
+  # past the default health-check window.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: zai-org/GLM-5.4
+        trust-remote-code: true
+        tensor-parallel-size: 8
+        # ROCm runs both cycles' dual-bank sparse attention on the Triton DSA backend, which
+        # reads a raw 576-wide fp8_e4m3 KV row (no block scales) and widens it to BF16, so the
+        # attention query stays BF16. Pinned: on ROCm the auto KV dtype resolves to bfloat16.
+        kv-cache-dtype: fp8_e4m3
+        dsa-prefill-backend: triton
+        dsa-decode-backend: triton
+        # Stripped at launch for AgentX perf runs (#5878); eval runs keep them.
+        tool-call-parser: glm47
+        reasoning-parser: glm45
+        chunked-prefill-size: 16384
+        disable-prefill-cuda-graph: true
+        # Native MTP: EAGLE over the checkpoint's NextN layer (the draft path defaults to the
+        # target checkpoint), 3 steps, top-k 1, 4 draft tokens.
+        speculative-algorithm: EAGLE
+        speculative-num-steps: 3
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 4
+        # No context-length: the 1,048,576 tokens of config.json apply.
+        watchdog-timeout: 1800
+        random-seed: 42
+        enable-cache-report: true
+        enable-metrics: true
+      env:
+        PYTHONNOUSERSITE: '1'
+        PYTHONUNBUFFERED: '1'
+        # Outlast AIPerf's pooled connections past Uvicorn's keep-alive.
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        SGLANG_USE_AITER: '1'
+        # The image sets 1; the cookbook's MI35x recipes leave CPU placement to the scheduler.
+        SGLANG_SET_CPU_AFFINITY: '0'
+        # Keep all-reduce in BF16: quick reduce must not quantize.
+        ROCM_QUICK_REDUCE_QUANTIZATION: NONE
+  benchmark:
+    env:
+      # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+
+# TP8 for concurrency 1-8, the cookbook's MI35x low-latency recipe with an FP8 KV cache.
+# Every later-cycle slot stays full length (no window sub-pool) so a cached prefix is reusable
+# wherever a request diverges. MLA KV is not head-split, so the node holds about one rank's
+# pool (~2.1M full-length tokens), the KV of about 8 AgentX sessions.
+override_tp8:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 8
+        enable-aiter-allreduce-fusion: true
+        disable-hybrid-swa-memory: true
+        mem-fraction-static: 0.80
+        max-running-requests: 8
+        cuda-graph-max-bs-decode: 8
+      env:
+        SGLANG_OPT_SPEC_PACKED_VERIFY_BCAST: '1'
+        # The cookbook's CPU thread limits for TP8 at 8 concurrent requests.
+        OMP_NUM_THREADS: '4'
+        OPENBLAS_NUM_THREADS: '1'
+
+# DEP8 (attention DP8 + EP8) behind sgl-router for concurrency 16-96, the cookbook's MI35x
+# high-throughput recipe. Each rank holds its own pool (~2.7M full-length tokens with the
+# window sub-pool), ~21.7M on the node. max-running-requests is node-wide; 48 decode rows per
+# rank leave headroom over 96 / 8 for uneven session placement.
+override_dep8:
+  frontend:
+    # sgl-router sends `routed_dp_rank`; session_aware pins a session to one rank. Its 180 s
+    # stream-idle and 600 s stale-request defaults cut long AgentX requests.
+    type: sgl-router
+    args:
+      dp-aware: true
+      policy: session_aware
+      session-id-header: x-smg-routing-key
+      request-timeout-secs: 14400
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 8
+        attn-dp-size: 8
+        ep-size: 8
+        moe-a2a-backend: none
+        mem-fraction-static: 0.85
+        max-running-requests: 384
+        cuda-graph-max-bs-decode: 48
+        enable-metrics-for-all-schedulers: true
+  benchmark:
+    env:
+      AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
