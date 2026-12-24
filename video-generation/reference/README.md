@@ -47,7 +47,8 @@ The check imports the actual ModularPipeline and Qwen3-VL classes, validates the
 installed direct pins/archive, selects 20 measured cases plus the separate warmup,
 and evaluates both pinned schedulers on CPU. It loads no model weights. Diffusers'
 50 sigma points produce 49 updates; both sigma arrays and their hashes are printed.
-The serving engines use 49 in their request field under this same workload.
+SGLang and vLLM-Omni use 49 in their request field under this same workload;
+`trtllm-serve`'s field counts the 50 sigma points and it runs the same 49 updates.
 
 ## Generate on an authorized H100 allocation
 
