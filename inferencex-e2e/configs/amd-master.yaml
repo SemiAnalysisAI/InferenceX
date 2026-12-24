@@ -1147,16 +1147,9 @@ ergo-fp4-mi325x-vllm-agentic-dspark:
       # TP4/EP4 uses 4 GPUs and was measured with the other half of the node idle.
       - { gpus-per-worker: 4, tp: 4, ep: 4, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: 'agentic.yaml:override_tp4_c8' }
 
-# MiniMax-M3.1-Flash AgentX on MI355X with SGLang: day-zero image from the SGLang
-# cookbook (https://docs.sglang.io/cookbook/autoregressive/MiniMax/MiniMax-M3.1),
-# manifest digest verified 2026-10-24. Serve flags follow the cookbook's
-# MI355X Low-Latency (TP4) cell. Its High-Throughput cell (HiCache) crashes on MI355X
-# with this image, so concurrency 48-64 stays GPU-resident on the Low-Latency cell.
-# Seven-token DSpark (bundled draft); synthetic acceptance follows
-# infx/golden_al_distribution/minimax-m3.1-flash__dspark__native__probabilistic-block.yaml.
 minimaxm31flash-fp4-mi355x-sglang-agentic-dspark:
-  image: lmsysorg/sglang:dev-minimax-m31-flash-mi35x@sha256:2d74f6ea339964befdfc97f8d74d9ce5bbecd4a29b343f2868a29d13d51ec3f8
-  model: MiniMaxAI/MiniMax-M3.1-Flash
+  image: lmsysorg/sglang-staging:nightly-rocm10-mi35x-20261223-446b984@sha256:f9adfa61c3491b9f691d9262049621b9892e8e44f52f3b3d586c09911b78f454
+  model: amd/MiniMax-M3.1-Flash-Quark-MXFP4
   model-prefix: minimaxm31flash
   runner: cluster:mi355x-amds
   precision: fp4
@@ -1166,11 +1159,18 @@ minimaxm31flash-fp4-mi355x-sglang-agentic-dspark:
   scenarios:
     agentic-coding:
     - search-space:
-      # Low-Latency: TP4, GPU-resident.
-      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 2, 4, 8, 16, 32], srt-recipe: agentic.yaml }
-    - search-space:
-      # High-Throughput: TP4 + HiCache, 180 GB of host KV per rank (720 GB per server).
-      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [48, 64], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [1], srt-recipe: agentic.yaml:override_tp4_c1 }
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [4], srt-recipe: agentic.yaml:override_tp4_c4 }
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [8], srt-recipe: agentic.yaml:override_tp4_c8 }
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [16], srt-recipe: agentic.yaml:override_tp4_c16 }
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [32], srt-recipe: agentic.yaml:override_tp4_c32 }
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [56], srt-recipe: agentic.yaml:override_tp4_c56 }
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [60], srt-recipe: agentic.yaml:override_tp4_c60 }
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [62], srt-recipe: agentic.yaml:override_tp4_c62 }
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [64], srt-recipe: agentic.yaml:override_tp4_c64 }
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [72], srt-recipe: agentic.yaml:override_tp4_c72 }
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [88], srt-recipe: agentic.yaml:override_tp4_c88 }
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [112], srt-recipe: agentic.yaml:override_tp4_c112 }
 
 # MiniMax-M3.1-Flash on ATOM, following the upstream TP4 + DSpark AgentX recipe
 # (ROCm/ATOM recipes/MiniMax-M3-Agentic-InferenceX.md). Seven-token DSpark uses

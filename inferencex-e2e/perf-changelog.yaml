@@ -15518,3 +15518,11 @@
   description:
     - "Run GLM-5.4 on eight B300 GPUs with SGLang, native MXFP8 weights, FP8 E4M3 KV and native MTP (K=3). Sweep TP8 at concurrency 1 to 16 with KV in GPU memory."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5981
+
+- config-keys:
+    - minimaxm31flash-fp4-mi355x-sglang-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Run MiniMax-M3.1-Flash on four MI355X GPUs with AMD Quark MXFP4, seven-token DSpark and write-back HiCache. The ROCm 10 image contains SGLang 446b9845 and sgl-amd-mono 2c266983."
+    - "Use 32K prefill chunks and size the decode graphs for each admission limit. Leave room for concurrent requests through C88 and retain a separate throughput configuration at C112."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5804
