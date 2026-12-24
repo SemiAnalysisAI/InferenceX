@@ -70,6 +70,9 @@ base:
         SGLANG_ENABLE_AMD_MONO_RUNTIME_K31_OPTIMIZATION: '1'
         SGLANG_DOMINO_FUSED_ROLLOUT: '1'
         AITER_SITUV2_A8W4: '1'
+        # BF16 MoE combine and all-reduce.
+        AITER_OPUS_STAGE2_FP8: '0'
+        ROCM_QUICK_REDUCE_QUANTIZATION: NONE
         # Runtime & decode fast-paths (default False on AMD).
         SGLANG_OPT_MAMBA_SKIP_DECODE_LOCK: '1'
         SGLANG_OPT_CUDA_GRAPH_FILL_FAST_PATH: '1'
@@ -200,7 +203,6 @@ override_tp8_dcp8_c48:
         prefill-decode-interval-min-bs: 12
         speculative-num-draft-tokens: 6
       env:
-        SGLANG_HICACHE_MAMBA_HOST_DTYPE: int8
         SGLANG_HICACHE_MAMBA_HOST_RATIO: '5.5'
         SGLANG_ROCM_RUNTIME_RESERVE_GB: '12'
   benchmark:
@@ -237,7 +239,6 @@ override_tp8_dcp8_c72:
         prefill-decode-interval-min-bs: 32
         speculative-num-draft-tokens: 6
       env:
-        SGLANG_HICACHE_MAMBA_HOST_DTYPE: int8
         SGLANG_HICACHE_MAMBA_HOST_RATIO: '5.5'
         SGLANG_ROCM_RUNTIME_RESERVE_GB: '12'
   benchmark:
@@ -274,7 +275,6 @@ override_tp8_dcp8_c88:
         prefill-decode-interval-min-bs: 40
         speculative-num-draft-tokens: 6
       env:
-        SGLANG_HICACHE_MAMBA_HOST_DTYPE: int8
         SGLANG_HICACHE_MAMBA_HOST_RATIO: '5.5'
         SGLANG_ROCM_RUNTIME_RESERVE_GB: '12'
   benchmark:
@@ -312,7 +312,6 @@ override_tp8_dcp8_c96:
         prefill-decode-interval-min-bs: 44
         speculative-num-draft-tokens: 4
       env:
-        SGLANG_HICACHE_MAMBA_HOST_DTYPE: int8
         SGLANG_HICACHE_MAMBA_HOST_RATIO: '5.5'
         SGLANG_ROCM_RUNTIME_RESERVE_GB: '12'
   benchmark:
