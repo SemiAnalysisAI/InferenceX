@@ -77,7 +77,7 @@ override_tp8:
         max-running-requests: 8
         cuda-graph-max-bs-decode: 8
       env:
-        SGLANG_OPT_SPEC_PACKED_VERIFY_BCAST: '1'
+        SGLANG_OPT_SPEC_PACKED_VERIFY_BCAST: '0'
         # The cookbook's CPU thread limits for TP8 at 8 concurrent requests.
         OMP_NUM_THREADS: '4'
         OPENBLAS_NUM_THREADS: '1'
@@ -105,6 +105,9 @@ override_dep8:
         attn-dp-size: 8
         ep-size: 8
         moe-a2a-backend: none
+        # Diagnostic: bypass the ROCm cooperative and filter top-k kernels.
+        dsa-topk-backend: torch
+        speculative-dsa-topk-backend: torch
         mem-fraction-static: 0.85
         max-running-requests: 384
         cuda-graph-max-bs-decode: 48
