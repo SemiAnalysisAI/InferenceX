@@ -153,7 +153,8 @@ override_tp4_c40_hicache:
     env:
       CONC: '40'
       KV_OFFLOADING: dram
-      KV_OFFLOAD_DRAM_SIZE: '900GB'
+      # Logged host pools per rank: 108.63 GB KV + 107.38 GB Mamba + 7.00 GB DSA indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '892GB'
 
 override_tp4_c48_hicache:
   roles:
@@ -171,7 +172,8 @@ override_tp4_c48_hicache:
     env:
       CONC: '48'
       KV_OFFLOADING: dram
-      KV_OFFLOAD_DRAM_SIZE: '900GB'
+      # Logged host pools per rank: 108.55 GB KV + 107.45 GB Mamba + 7.00 GB DSA indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '892GB'
 
 override_tp8_c8:
   roles:
@@ -202,6 +204,7 @@ override_tp4_c64_hicache:
     env:
       CONC: '64'
       KV_OFFLOADING: dram
+      # Logged host pools per rank: 139.25 GB KV + 76.76 GB Mamba + 8.98 GB DSA indexer; four ranks.
       KV_OFFLOAD_DRAM_SIZE: '900GB'
 
 override_tp4_c80_hicache:
@@ -223,4 +226,5 @@ override_tp4_c80_hicache:
     env:
       CONC: '80'
       KV_OFFLOADING: dram
+      # Logged host pools per rank: 139.45 GB KV + 76.56 GB Mamba + 8.99 GB DSA indexer; four ranks.
       KV_OFFLOAD_DRAM_SIZE: '900GB'
