@@ -15492,3 +15492,12 @@
     - "Add GLM-5.4 on eight B300 GPUs with vLLM native MTP (K=3), MXFP8 weights, FP8 KV and FP8 attention query on FlashInfer sparse MLA, and FP8 indexer K cache. Sweep TP8 specialized decode at concurrency 1 to 16 and DP8 with EP8 and vllm-router at 16 to 256."
     - "Record from each server log the FP8 activation group size (DeepGEMM 1x128 or MXFP8 1x32), attention backend (FLASHINFER_MLA_SPARSE), MoE backend (automatic selection, MegaMoE expected on DP8 with EP8) and sliding-window KV dtype (FP8)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5977
+
+- config-keys:
+    - qwen3.8next-fp4-mi355x-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move to the lmsysorg/sglang-rocm-nightly:v1.0.1-rocm10-mi35x-20261223 nightly image (SGLang 0d07f7bc), which includes sglang#45529 (fused attention prepare on aiter) and sglang#48648 (fused hyper-connections)."
+    - "Enable SGLANG_ROCM_OPT_QWEN4_FUSED_HC=1 on every point: the decode-sized hyper-connection norm and inject GEMV fold into the FlyDSL mix kernel (sglang#48648)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5865
