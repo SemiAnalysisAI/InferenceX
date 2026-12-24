@@ -15134,4 +15134,5 @@
   description:
     - "Measure window-aware allocation for the five CSplash draft layers on both B300 prefill and decode workers at c48 and c64."
     - "Align the unsharded draft window by the last live block on equal-DCP NIXL pulls."
+    - "Register Mooncake EFA memory sequentially and use a single 64 GiB host segment per rank."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX

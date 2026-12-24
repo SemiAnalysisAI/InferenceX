@@ -419,9 +419,34 @@ override_4p5d_kv98_eval:
 
 override_1p3d_window:
   setup_script: vllm-dynamo-kimik31-csplash-window.sh
+  services: &window_services
+  - name: etcd
+    type: etcd
+    placement:
+      node: infra
+  - name: nats
+    type: nats
+    placement:
+      node: infra
+    options:
+      max_payload_mb: 32
+  - name: mooncake-master
+    type: mooncake-master
+    args:
+    - "--default_kv_lease_ttl=60000"
+    - "--eviction_high_watermark_ratio=0.95"
+    - "--eviction_ratio=0.10"
+    options:
+      store_config:
+        metadata_server: "P2PHANDSHAKE"
+        global_segment_size: "64GB"
+        local_buffer_size: "4GB"
+        protocol: "efa"
+        mode: "embedded"
+        enable_offload: false
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: "6080GiB"
+      KV_OFFLOAD_DRAM_SIZE: "2048GiB"
   roles:
     prefill: &override_1p3d_window_prefill
       nodes: 1
@@ -436,9 +461,10 @@ override_1p3d_window:
 
 override_1p3d_window_eval:
   setup_script: vllm-dynamo-kimik31-csplash-window.sh
+  services: *window_services
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: "6080GiB"
+      KV_OFFLOAD_DRAM_SIZE: "2048GiB"
   roles:
     prefill:
       <<: *override_1p3d_window_prefill
@@ -459,9 +485,10 @@ override_1p3d_window_eval:
 
 override_1p2d_window:
   setup_script: vllm-dynamo-kimik31-csplash-window.sh
+  services: *window_services
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: "4560GiB"
+      KV_OFFLOAD_DRAM_SIZE: "1536GiB"
   roles:
     prefill: &override_1p2d_window_prefill
       nodes: 1
@@ -476,9 +503,10 @@ override_1p2d_window:
 
 override_1p2d_window_eval:
   setup_script: vllm-dynamo-kimik31-csplash-window.sh
+  services: *window_services
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: "4560GiB"
+      KV_OFFLOAD_DRAM_SIZE: "1536GiB"
   roles:
     prefill:
       <<: *override_1p2d_window_prefill
