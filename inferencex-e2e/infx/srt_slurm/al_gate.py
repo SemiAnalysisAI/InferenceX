@@ -29,6 +29,7 @@ DEFAULT_TIMEOUT_S = "1800"
 SRT_ENVIRONMENT = {"EVAL_ONLY": "false", "RUN_EVAL": "true"}
 EXEMPT_FRAMEWORKS = {
     "tilert": "TileRT rejects streaming /v1/completions and serves no metrics",
+    "dynamo-tilert": "the TileRT decode's tilert:* metrics have no acceptance-length reader yet",
 }
 LEADER_ONLY_METRICS = (
     "srtctl gives the gate only the leader's metrics of this multi-node Dynamo vLLM "

@@ -41,6 +41,25 @@ def _cpu_audit(cpu: Mapping[str, Any]) -> dict[str, Any]:
     return summary
 
 
+def _idle_audit(idle: Mapping[str, Any]) -> dict[str, Any]:
+    """Project the idle window's bounds, sample count and reasons."""
+    summary: dict[str, Any] = {}
+    for target, original in (
+        ("idle_window_start_unix", "start_time_unix"),
+        ("idle_window_end_unix", "end_time_unix"),
+    ):
+        value = idle.get(original)
+        if type(value) in (int, float) and math.isfinite(value) and value >= 0:
+            summary[target] = value
+    counts = idle.get("per_gpu_sample_count")
+    if isinstance(counts, Mapping) and counts:
+        summary["idle_sample_count"] = sum(
+            value for value in counts.values() if type(value) is int and value >= 0
+        )
+    summary["idle_reason_codes"] = _bounded_reasons(idle.get("reason_codes"))
+    return summary
+
+
 def audit_summary(validation: Mapping[str, Any], source: str) -> dict[str, Any]:
     """Project the shared app audit contract without publishing raw telemetry."""
     audit: dict[str, Any] = {"source": source}
@@ -85,6 +104,9 @@ def audit_summary(validation: Mapping[str, Any], source: str) -> dict[str, Any]:
     cpu = validation.get("cpu")
     if isinstance(cpu, Mapping):
         audit["cpu"] = _cpu_audit(cpu)
+    idle = validation.get("idle")
+    if isinstance(idle, Mapping):
+        audit.update(_idle_audit(idle))
     if warnings := _bounded_reasons(validation.get("warnings")):
         details = validation.get("warning_details")
         audit["warnings"] = warnings

@@ -45,7 +45,7 @@ def tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("UV_CACHES", str(tmp_path / "uv-caches"))
     monkeypatch.setenv("FORBIDDEN", str(tmp_path / "forbidden"))
     monkeypatch.delenv("FAIL", raising=False)
-    monkeypatch.setenv("AGENTX_HARNESS_VERSION", "==1.0.14")
+    monkeypatch.setenv("AGENTX_HARNESS_VERSION", "~=1.0.14")
     return bin_dir
 
 
@@ -101,7 +101,7 @@ def test_bootstrap_builds_a_fresh_venv_with_the_client_requirements(
 
 @pytest.mark.parametrize(
     ("minimum", "requirement"),
-    [("==1.0.14", "agentx-harness==1.0.14"), ("~=1.1.1", "agentx-harness~=1.1.1")],
+    [("~=1.0.14", "agentx-harness~=1.0.14"), ("~=1.1.1", "agentx-harness~=1.1.1")],
 )
 def test_bootstrap_preserves_the_selected_harness_constraint(
     tmp_path, tools, monkeypatch, minimum, requirement

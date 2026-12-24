@@ -23,7 +23,7 @@ def test_annotation_escapes_workflow_command_data_and_title():
 def test_an_agentic_point_records_no_sequence_lengths_and_its_pinned_versions(tmp_path):
     versions = tmp_path / "configs/agentx-harness-versions.yaml"
     versions.parent.mkdir()
-    versions.write_text('default: "~=1.1.1"\nlegacy: {madeup: "==1.0.14"}\n')
+    versions.write_text('default: "~=1.1.1"\nlegacy: {madeup: "~=1.0.14"}\n')
     digest = "sha256:" + "ab" * 32
     env = {
         "SCENARIO_TYPE": "agentic-coding", "ISL": "0", "OSL": "0", "IS_MULTINODE": "true",
@@ -35,7 +35,7 @@ def test_an_agentic_point_records_no_sequence_lengths_and_its_pinned_versions(tm
     }  # fmt: skip
     record = JobEventBuilder.begin(env).event
     assert (record.isl, record.osl) == (None, None)
-    assert (record.versions.agentx_harness, record.versions.image_digest) == ("==1.0.14", digest)
+    assert (record.versions.agentx_harness, record.versions.image_digest) == ("~=1.0.14", digest)
     assert record.topology.model_dump() == {
         "tp": None, "ep": None, "pp": None, "dp_attn": None, "gpu_count": None, "node_count": 3,
         "prefill": {"num_workers": 2, "tp": 4, "ep": 4, "dp_attn": True},
