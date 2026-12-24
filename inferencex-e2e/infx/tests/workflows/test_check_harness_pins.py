@@ -24,5 +24,7 @@ def test_versions_move_up_and_new_prefix_inherits_default():
     policy.check_base(*BASE)
     assert policy.resolve("exception") == "~=1.0.13"
     assert policy.resolve("new") == "~=1.1.3"
+    held = HarnessPolicy(default="~=1.1.4", pinned={"held": "~=1.1.3"}, legacy={})
+    assert held.resolve("held") == "~=1.1.3"
     with pytest.raises(ValueError, match="prefix"):
         policy.resolve("")
