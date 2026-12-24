@@ -109,6 +109,7 @@ The table also records both the agreed plan-of-record (PoR) draft-model mapping 
 |---|---|---|---|---|
 | GLM-5.2 (`glm5.2`) | native/upstream SGLang engine | native MTP | None | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
 | GLM-5.3-Flash (`glm5.3flash`) | native/upstream SGLang engine | native MTP | None | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
+| GLM-5.4 (`glm5.4`) | native/upstream vLLM engine | native MTP | None | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
 | Qwen3.8-Flash-Next (`qwen3.8next`) | native/upstream SGLang engine | TBD | native MTP (built-in 4B multi-step module; golden AL collector: [`qwen3.8next_fp4_b300_vllm.sh`](../benchmarks/single_node/speedbench/qwen3.8next_fp4_b300_vllm.sh)) | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
 
 ### Framework key policy
@@ -199,10 +200,19 @@ InferenceX is an accelerator benchmark. Official submissions from both vLLM and 
 - Golden AL: SemiAnalysis collected the curve with the standard SPEED-Bench coding collector ([#5344](https://github.com/SemiAnalysisAI/InferenceX/pull/5344), [curve](../infx/golden_al_distribution/ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml)).
 - Any rule may be revisited with a passing hard SOTA evals result. Passing requires public reproduction scripts and full logs.
 
+### GLM-5.4 precision policy
+
+- Use the [native MXFP8 checkpoint](https://huggingface.co/zai-org/GLM-5.4/tree/cd20088dd857fdd2f08cf7a040e7d82a1133e32c) as shipped. No FP4 weights, activations or caches.
+- Use FP8 KV for the target and native MTP head, including the sliding window. Pin the indexer K cache to FP8.
+- FP8 attention queries are allowed with FlashInfer sparse MLA on Blackwell and AITER sparse MLA on AMD. Both use `--kv-cache-dtype fp8`.
+- For each run, record the FP8 activation group size (DeepGEMM 1x128 or MXFP8 1x32), the selected attention and MoE backends and the sliding-window KV dtype from the server log. Weight scales alone do not identify the activation group size.
+- Use only native MTP for speculative decoding. Leave expert load balancing off or use dynamic balancing. Integer-quantized all-reduce is prohibited.
+
 ## Model support matrix
 
 | Model architecture class | Prefix | Date added | Active scenarios | Deprecated scenarios |
 |---|---|---|---|---|
+| GLM-5.4 | `glm5.4` | 2026-12-23 | Agentic coding (vLLM native MTP on B300; [precision policy](#glm-54-precision-policy)) | |
 | Amazon Ergo | `ergo` | 2026-12-11 | Agentic coding (vLLM DSpark configs for B200, B300, H200 and two-node H100; golden AL curve `ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml`; [precision policy](#amazon-ergo-precision-policy)) | |
 | GLM-5.3-Flash | `glm5.3flash` | 2026-11-05 ([#4708](https://github.com/SemiAnalysisAI/InferenceX/pull/4708)) | Agentic coding (SGLang MTP and vLLM MTP on RTX PRO 6000; golden AL curve `glm-5.3-flash__mtp__native__default-default.yaml`) | |
 | Kimi-K3.1-Pro | `kimik3.1` | 2026-11-04 ([#4795](https://github.com/SemiAnalysisAI/InferenceX/pull/4795)) | Agentic coding (vLLM and SGLang DSpark; golden AL curve `kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block.yaml`; B200 and B300 vLLM with the DFlash2 draft `Celeris-AI/Kimi-K3.1-Pro-CSplash`, golden AL curve `kimi-k3.1-pro__dflash__kimi-k3.1-pro-csplash__probabilistic-block.yaml`; [week-1 precision policy](#kimi-k31-pro-week-1-precision-policy)) | |
