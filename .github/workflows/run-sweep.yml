@@ -412,7 +412,7 @@ jobs:
                     | ((.multi_node.agentic // []) | map(select(.["run-eval"] != true))) as $multi_candidates
                     | (if ($single_candidates | length) == 0 then null else ($single_candidates | min_by(.conc // .["conc-list"][0])) end) as $canary
                     | (if $canary != null or ($multi_candidates | length) == 0 then null
-                       else ($multi_candidates | min_by(.conc[0])) end) as $multi_canary
+                       else ($multi_candidates | min_by([.conc[0], .disagg != true])) end) as $multi_canary
                     | {
                         canary: (if $canary == null then [] else [$canary] end),
                         multi_node_canary: (if $multi_canary == null then [] else [$multi_canary] end),
