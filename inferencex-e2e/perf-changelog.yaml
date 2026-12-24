@@ -15492,3 +15492,10 @@
     - "Add GLM-5.4 on eight B300 GPUs with vLLM native MTP (K=3), MXFP8 weights, FP8 KV and FP8 attention query on FlashInfer sparse MLA, and FP8 indexer K cache. Sweep TP8 specialized decode at concurrency 1 to 16 and DP8 with EP8 and vllm-router at 16 to 256."
     - "Record from each server log the FP8 activation group size (DeepGEMM 1x128 or MXFP8 1x32), attention backend (FLASHINFER_MLA_SPARSE), MoE backend (automatic selection, MegaMoE expected on DP8 with EP8) and sliding-window KV dtype (FP8)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5977
+
+- config-keys:
+    - kimik3.1-fp4-b300-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang from dev-kimi-k31-pro to v1.0.1 and keep the old DSA backend and KDA checkpoint behavior."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5959
