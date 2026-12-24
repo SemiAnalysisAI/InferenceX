@@ -15498,6 +15498,7 @@
     - glm5.3flash-fp8-mi355x-sglang-agentic-mtp
   scenario-type: [agentic-coding]
   description:
+    - "Move both configs to lmsysorg/sglang-rocm-nightly:v1.0.1-rocm10-mi35x-20261224 (sgl-project/sglang a1ac3315b6, pinned by digest), FP4 from lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206 and FP8 from lmsysorg/sglang:v0.5.23-rocm10-mi35x. It carries sgl-amd-mono 454c36b3, which includes sgl-project/sgl-amd-mono#186 and #268. The recipes follow the SGLang cookbook (sgl-project/sglang#55864)."
     - "FP4: move the concurrency 1 to 8 monokernel points from BF16 to FP8 KV cache, and enable the monokernel's ReplaySSM launch at concurrency 16 to 32."
     - "FP8: move from TP4/EP4 to TP4/EP1 with BF16 KDA state, breakable prefill CUDA graphs and 16384-token prefill chunks. Concurrency 1 to 8 runs the monokernel with MTP 3/1/4; concurrency 16 to 48 runs ReplaySSM with MTP 5/1/6, with the monokernel up to 32."
     - "FP8: run concurrency 40 and 48 with HBM-only KV instead of HiCache."
