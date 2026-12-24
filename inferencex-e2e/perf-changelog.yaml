@@ -15502,4 +15502,4 @@
     - "FP8: move from TP4/EP4 to TP4/EP1 with BF16 KDA state, breakable prefill CUDA graphs and 16384-token prefill chunks. Concurrency 1 to 8 runs the monokernel with MTP 3/1/4; concurrency 16 to 48 runs ReplaySSM with MTP 5/1/6, with the monokernel up to 32."
     - "FP8: run concurrency 40 and 48 with HBM-only KV instead of HiCache."
     - "Both: replace concurrency 2 with 4. FP4: remove the concurrency 64 HiCache point."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5961
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5995
