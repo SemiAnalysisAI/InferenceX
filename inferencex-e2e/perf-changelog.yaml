@@ -15296,5 +15296,5 @@
     - glm5.3-fp8-mi355x-sglang-agentic-mtp
   scenario-type: [agentic-coding]
   description:
-    - "Update the SGLang image from v0.5.23 to v1.0.1 (ROCm 10) and declare the existing HiCache host pool size."
+    - "Update the SGLang image from v0.5.23 to v1.0.1 (ROCm 10) and disable dense DSA prefill to avoid a cached-prefix crash."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5968

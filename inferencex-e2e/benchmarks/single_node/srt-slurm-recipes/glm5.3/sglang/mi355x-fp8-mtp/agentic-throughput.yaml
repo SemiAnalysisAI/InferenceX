@@ -39,6 +39,8 @@ base:
         SGLANG_TIMEOUT_KEEP_ALIVE: '900'
         # The DSA indexer uses the precompiled HIP Top-K op.
         SGLANG_OPT_USE_TOPK_V2: 'false'
+        # Dense MHA prefill crashes on a cached prefix with FP8 weights (sglang#61119).
+        SGLANG_DSA_PREFILL_DENSE_ATTN_KV_LEN_THRESHOLD: '0'
   benchmark:
     env:
       # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
