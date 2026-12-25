@@ -1,0 +1,100 @@
+base:
+  schema: 2
+  name: glm5.4-fp8-mi355x-vllm-agentic
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine:
+    type: vllm
+    connector: null
+  # Loading 780 GB of MXFP8 shards from the node-local HF cache; the engine may take the
+  # full VLLM_ENGINE_READY_TIMEOUT_S to become ready.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: zai-org/GLM-5.4
+        seed: 7
+        # Text-only AgentX: skip the vision encoder and give its memory to the KV cache.
+        language-model-only: true
+        # Stripped at launch for AgentX perf runs (#5878); eval runs keep them.
+        tool-call-parser: glm47
+        enable-auto-tool-choice: true
+        reasoning-parser: glm47
+        enable-prefix-caching: true
+        # AITER sparse MLA with a plain FP8 KV cache, the recipe's AMD override; the MTP layer
+        # inherits it. The attention query is packed as FP8, and FP8 KV turns on the fused
+        # dual-bank kernel of the later-cycle layers.
+        attention-backend: ROCM_AITER_MLA_SPARSE
+        kv-cache-dtype: fp8
+        # Pin the indexer K cache to FP8. The DeepSeek sparse indexer takes only fp8 or mxfp4.
+        attention-config: '{"indexer_kv_dtype":"fp8"}'
+        # Native MTP, three drafts. The ROCm MTP head has no get_top_tokens(), so local argmax
+        # reduction must be off (recipe AMD override).
+        speculative-config: '{"method":"mtp","num_speculative_tokens":3,"use_local_argmax_reduction":false}'
+        # Each cycle-0 anchor layer holds a max-num-batched-tokens x 2048 int32 top-k buffer;
+        # 16384 keeps the ~14 buffers near 2 GB per GPU.
+        max-num-batched-tokens: 16384
+        long-prefill-token-threshold: 8192
+        gpu-memory-utilization: 0.9
+        stream-interval: 10
+        disable-uvicorn-access-log: true
+      env:
+        # AITER MXFP8 MoE (FlyDSL grouped GEMM on gfx950) and linear kernels; without it the
+        # MoE falls back to the native Triton MXFP8 experts.
+        VLLM_ROCM_USE_AITER: '1'
+        # Keep all-reduce in BF16: integer quick reduce must not quantize.
+        VLLM_ROCM_QUICK_REDUCE_QUANTIZATION: NONE
+        VLLM_USE_RUST_FRONTEND: '1'
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '1200'
+        PYTHONUNBUFFERED: '1'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+
+# TP8 without EP for concurrency 1-8: every GPU works on each request's attention. The FlyDSL
+# MXFP8 experts take any parallel layout. MTP K=3 gives 4 tokens per sequence per step, so 8
+# sequences make 32-row decode steps; capture up to 32.
+override_tp8:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 8
+        max-num-seqs: 8
+        max-cudagraph-capture-size: 32
+
+# DEP8 (DP8 x TP1 + EP8) behind vllm-router for concurrency 16-256, the recipe's verified
+# gfx950 layout. max-num-seqs is per DP rank: 256 sessions over 8 ranks is 32, with headroom
+# for uneven consistent-hash placement; 64 x 4 tokens caps capture at 256.
+override_dep8:
+  frontend:
+    type: vllm-router
+    args:
+      policy: consistent_hash
+      prometheus-host: 127.0.0.1
+      prometheus-port: 18000
+      request-timeout-secs: 14400
+      disable-retries: true
+  setup_script: vllm-router.sh
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        data-parallel-size: 8
+        enable-expert-parallel: true
+        max-num-seqs: 64
+        max-cudagraph-capture-size: 256
+      env:
+        VLLM_RPC_TIMEOUT: '600000'
+        VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '1'
