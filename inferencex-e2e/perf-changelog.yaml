@@ -15553,3 +15553,12 @@
     - "No points at 32, 256, 320 or 512. At 32, 256 and 320 a prefill engine stopped admitting requests during warmup with its KV full. At 512 a prefill worker died about 36 minutes into the profile, twice."
     - "Decode sets kv_load_failure_policy to fail, so a failed NIXL transfer from prefill is a request error and decode never recomputes the prompt. Prefill keeps recompute for Mooncake store misses."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5980
+
+- config-keys:
+    - kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-agg
+  scenario-type: [agentic-coding]
+  description:
+    - "Move the B300 Dynamo+vLLM DSpark curve to the public kimi-k31-pro-cu132-bb0604870774 image and Dynamo 1.8.0.dev20261203, and replace its points: concurrency 1 on one aggregated node, 32 on 1P4D, 48 and 60 on 1P3D, 64 on 1P2D (5 draft tokens); 240 on 2P3D and 448 on 3P3D (4 draft tokens), both with prefill EPLB, and 448 with decode at up to 96 requests, 0.98 GPU memory and FlashInfer autotuning."
+    - "Disaggregated points: BF16 indexer logits and deep_select top-k on prefill. All points: Mooncake store lookup prefetch, 2% store eviction and a store buffer size that EFA registers with 2 MiB pages. No setup script or source patch."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6002
