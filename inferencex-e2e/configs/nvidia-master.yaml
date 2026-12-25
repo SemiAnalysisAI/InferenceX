@@ -6540,6 +6540,21 @@ musespark-fp4-rtx6000pro-sglang-agentic-dflash:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, ep: 8, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: draft_model, conc-list: [1, 2, 4, 8, 16], srt-recipe: agentic.yaml }
 
+glm5.4-fp8-b300-vllm-agentic-mtp:
+  image: vllm/vllm-openai:glm54@sha256:bde579c2994540ae6b205f1fa139b0323893f207f5499236687dd7e4652e4238
+  model: zai-org/GLM-5.4
+  model-prefix: glm5.4
+  runner: cluster:b300-dsxe
+  precision: fp8
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: glm5.4/vllm/b300-fp8-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [16, 32, 64, 128, 192, 256], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
+
 dsv41flash-fp4-b300-vllm-agentic-dspark:
   image: vllm/vllm-openai:cu134-nightly-a2bcb5657a881a002e79d0adab3c6b5e39436121@sha256:76a533475156ffdb3656ccc389d0c71f5cec16897c0f490ac43e4f379c4b4f0d
   model: deepseek-ai/DeepSeek-V4.1-Flash
@@ -9521,6 +9536,20 @@ wan22-bf16-b300-sglang-video:
           - gpus: 8
             srt-recipe: video/agg-cfg2-ulysses4.yaml
             conc-list: [1]
+
+glm5.4-fp8-b300-sglang-agentic-mtp:
+  image: lmsysorg/sglang:glm-5.4@sha256:2f70345d3d9c2f9f560342efff3cd209e90806d35e2012988adc455c333b9e75
+  model: zai-org/GLM-5.4
+  model-prefix: glm5.4
+  runner: cluster:b300-dsxe
+  precision: fp8
+  framework: sglang
+  multinode: false
+  srt-recipe-dir: glm5.4/sglang/b300-fp8-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 6, 8, 10, 12, 16], srt-recipe: agentic.yaml }
 
 glm5.3-fp4-b300-sglang-agentic-mtp:
   image: lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97
