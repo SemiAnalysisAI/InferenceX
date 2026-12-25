@@ -16,10 +16,6 @@ base:
         served-model-name: zai-org/GLM-5.4
         revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
         language-model-only: true
-        # The checkpoint's own config, without its weight_block_size: vLLM then runs every
-        # quantized linear on FlashInfer MXFP8 with one activation scale per 32 values.
-        # With that key set, it uses DeepGEMM with one scale per 128 values.
-        hf-overrides: '{"quantization_config":{"quant_method":"mxfp8","activation_scheme":"dynamic","fmt":"e4m3","scale_fmt":"ue8m0","modules_to_not_convert":["visual","embed_tokens","loop_damp_gates","*.mlp.gate","*.indexer.weights_proj","eh_proj"]}}'
         attention-backend: FLASHINFER_MLA_SPARSE
         kv-cache-dtype: fp8
         attention-config: '{"indexer_kv_dtype":"fp8"}'
@@ -43,9 +39,16 @@ base:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
 
 zip_override_tp8:
+  setup_script: glm5.4-mxfp8-1x32-draft.sh
   roles:
     agg:
       args:
+        # The checkpoint's own quantization config without weight_block_size: vLLM then runs every quantized
+        # linear on FlashInfer MXFP8 with one activation scale per 32 values, not DeepGEMM with one per 128.
+        # The MTP head does not get this override, so it loads the same files from a directory with the same
+        # config, which the setup script links.
+        hf-overrides: '{"quantization_config":{"quant_method":"mxfp8","activation_scheme":"dynamic","fmt":"e4m3","scale_fmt":"ue8m0","modules_to_not_convert":["visual","embed_tokens","loop_damp_gates","*.mlp.gate","*.indexer.weights_proj","eh_proj"]}}'
+        speculative-config: '{"method":"mtp","model":"/tmp/models--zai-org--GLM-5.4/mxfp8-1x32","num_speculative_tokens":3}'
         tensor-parallel-size: 8
         additional-config: '{"decode_backend":"latency_specialized"}'
         # Four verification rows per sequence fit the 64-row fused boundary.
@@ -71,6 +74,7 @@ zip_override_dep8:
         tensor-parallel-size: 1
         data-parallel-size: 8
         enable-expert-parallel: true
+        # DP engines keep the checkpoint config: MegaMoE fuses the shared expert at one scale per 32.
         # Match prefill graph sizes: padding 12 to 16 breaks DP MTP sampler warmup.
         # 12 is not a captured prefill graph size and fails the MTP warmup, so c48 uses 16.
         max-num-seqs: [8, 16, 16, 24, 32, 48, 64]
