@@ -45,6 +45,7 @@ SERVER_KEYS = {
         "attention_backend",
     ),
     "vllm-omni": ("tp_size", "ulysses_degree"),
+    "trt": ("tp_size", "ulysses_degree", "attention_backend"),
 }
 
 

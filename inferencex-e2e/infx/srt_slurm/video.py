@@ -55,6 +55,22 @@ VIDEO_ENV = (
     "VIDEO_RUNTIME_REVISION",
 )
 _SERVER = "video-server"
+_TRT_ENCODER_PREAMBLE = (
+    "python3 -m pip install --quiet --no-cache-dir --no-deps --only-binary :all: --upgrade"
+    " --target /tmp/trtllm-ffmpeg imageio-ffmpeg==0.6.0"
+    " && ln -sf /tmp/trtllm-ffmpeg/imageio_ffmpeg/binaries/ffmpeg-linux-$(uname -m)-v7.0.2"
+    " /tmp/trtllm-ffmpeg/ffmpeg"
+    ' && export PATH="$PATH:/tmp/trtllm-ffmpeg" && ffmpeg -version'
+)
+# The same gap as _TRT_ENCODER_PREAMBLE, on the client side: the image ships no FFmpeg with x264,
+# and PyAV, the FFmpeg binding the client reads every clip with, is not in it either;
+# video-generation/pyproject.toml pins 16.1.0. The client step has no preamble, so bind_video
+# puts this before its command.
+_TRT_CLIENT_SETUP = (
+    "python3 -m pip install --quiet --no-cache-dir --no-deps --only-binary :all: --upgrade"
+    " --target /tmp/trtllm-pyav av==16.1.0"
+    ' && export PYTHONPATH="$PYTHONPATH:/tmp/trtllm-pyav"'
+)
 # Every key a recipe may set. The config row, VIDEO_BLOCK and the binder supply the rest: the
 # image, the node pool, the client and every srun option.
 _RECIPE_KEYS = frozenset(
@@ -285,6 +301,13 @@ def _bind_command(
             raise ValueError("vLLM video command must serve the bound model snapshot")
         expected["--served-model-name"] = model
         arguments = command[3:]
+    elif runtime == "trt":
+        # trtllm-serve reads its VisualGen settings from a file, which the registry cannot see;
+        # the harness entry takes each one as a flag and writes that file.
+        if command[:3] != ["python3", "-m", "evaluator.trt_serve"]:
+            raise ValueError("TensorRT-LLM video command must run python3 -m evaluator.trt_serve")
+        expected["--model-path"] = model_path
+        arguments = command[3:]
     else:
         raise ValueError(f"unsupported video runtime: {runtime!r}")
     for flag, value in expected.items():
@@ -410,6 +433,65 @@ _REVIEWED = {
         preambles=frozenset({"export HIP_VISIBLE_DEVICES=$(seq -s, 0 $(( {gpus_per_node} - 1 )))"}),
         required=frozenset(),
     ),
+    # evaluator.trt_serve writes only the VisualGen settings these flags name, so a row cannot
+    # reach quantization, a step cache, quantized or sparse attention, or LoRA.
+    "trt": _Reviewed(
+        engine="TensorRT-LLM",
+        switches=frozenset(),
+        flags={
+            "--model-path": None,
+            "--num-gpus": None,
+            "--host": None,
+            "--port": None,
+            "--tp-size": None,
+            "--ulysses-degree": None,
+            "--vae-patch-parallel-size": None,
+            # AttentionConfig.backend in tensorrt_llm/visual_gen/args.py at
+            # NVIDIA/TensorRT-LLM@7172f6a835e616ac9d10069f82c19bd617ecf1d7. It picks the kernel
+            # only. Quantized and sparse attention are separate settings there, and no flag here
+            # names them, so a row runs dense attention in BF16.
+            "--attention-backend": frozenset(
+                {"VANILLA", "TRTLLM", "CUDNN", "FLASHINFER", "CUTEDSL", "FA4"}
+            ),
+            "--enable-torch-compile": frozenset({"true", "false"}),
+            "--enable-cuda-graph": frozenset({"true", "false"}),
+            "--warmup-resolutions": None,
+            "--warmup-num-frames": None,
+        },
+        env={
+            "HF_HUB_OFFLINE": None,
+            "TRANSFORMERS_OFFLINE": None,
+            # Caps the CPU threads of each rank; trtllm-serve sets no count of its own. Only the
+            # value the recipes set is reviewed.
+            "OMP_NUM_THREADS": frozenset({"8"}),
+            "PYTHONPATH": None,
+            "PYTHONUNBUFFERED": None,
+            # Required as 0 by _check_engine_settings: FP32 matmuls stay IEEE FP32.
+            "TORCH_ALLOW_TF32_CUBLAS_OVERRIDE": frozenset({"0"}),
+            # Where the server writes each clip before the client downloads it.
+            "TRTLLM_MEDIA_STORAGE_PATH": None,
+            "VIDEO_RUNTIME_REVISION": None,
+            "VIDEO_SERVER_PORT": None,
+        },
+        # The image does not ship ffmpeg with x264, which trtllm-serve needs for MP4 (H.264)
+        # output; the installed one goes last on PATH. Joined with &&, a failed install stops the
+        # step before the engine starts.
+        preambles=frozenset({_TRT_ENCODER_PREAMBLE}),
+        # evaluator.trt_serve starts only with every one of its flags, so a row that leaves
+        # one out is refused here and not on the GPU node.
+        required=frozenset(
+            {
+                "--tp-size",
+                "--ulysses-degree",
+                "--vae-patch-parallel-size",
+                "--attention-backend",
+                "--enable-torch-compile",
+                "--enable-cuda-graph",
+                "--warmup-resolutions",
+                "--warmup-num-frames",
+            }
+        ),
+    ),
 }
 
 
@@ -429,7 +511,7 @@ class _ReviewedModel:
 _REVIEWED_MODELS = {
     "MiniMaxAI/MiniMax-H3": _ReviewedModel(
         # The pipeline the spec's workload names.
-        flags={"sglang": {"--model-variant": frozenset({"fl2va"})}, "vllm-omni": {}},
+        flags={"sglang": {"--model-variant": frozenset({"fl2va"})}, "vllm-omni": {}, "trt": {}},
         vllm_omni_default_on=("minimax_h3_adaln_cache",),
     ),
 }
@@ -442,6 +524,7 @@ _NO_ADDITIONS = _ReviewedModel(flags={name: {} for name in _REVIEWED}, vllm_omni
 _PRECISION_FLAGS: dict[str, dict[str, dict[str, str]]] = {
     "sglang": {"bf16": {}},
     "vllm-omni": {"bf16": {}, "fp8": {"--quantization": "fp8"}},
+    "trt": {"bf16": {}},
 }
 
 
@@ -524,8 +607,14 @@ def _check_engine_settings(
     if runtime == "sglang":
         if service["args"].count("--disable-conditioning-cache") != 1:
             raise ValueError("fairness workload requires --disable-conditioning-cache")
-    elif env.get("OMNI_DIFFUSION_PROMPT_EMBED_CACHE") != "0":
+    elif runtime == "vllm-omni" and env.get("OMNI_DIFFUSION_PROMPT_EMBED_CACHE") != "0":
         raise ValueError("fairness workload requires OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0")
+    # TensorRT-LLM encodes the prompt and computes the AdaLN projections once per request and
+    # keeps neither for the next, so it has no cache switch to require. Its image's NGC PyTorch
+    # base sets TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=1, which runs FP32 matmuls in TF32; 0 keeps
+    # PyTorch's default, IEEE FP32, as in the other engines' images.
+    elif runtime == "trt" and env.get("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE") != "0":
+        raise ValueError("fairness workload requires TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=0")
     revision = str((service.get("env") or {}).get("VIDEO_RUNTIME_REVISION", ""))
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("video service requires a pinned VIDEO_RUNTIME_REVISION")
@@ -611,6 +700,8 @@ def bind_video(
         "GPU_COUNT": str(gpus),
     }
     workload.update(values)
+    if runtime == "trt":
+        benchmark["command"] = f"{_TRT_CLIENT_SETUP} && exec {benchmark['command']}"
     service["env"] = {
         **(service.get("env") or {}),
         **{k: values[k] for k in _SERVICE_ENV},

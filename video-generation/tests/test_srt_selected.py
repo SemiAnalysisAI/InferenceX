@@ -1,6 +1,7 @@
 """The native YAML route preserves the selected request and model-view contract."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -11,7 +12,7 @@ import yaml
 PACKAGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE))
 
-from evaluator import srt_selected  # noqa: E402
+from evaluator import srt_selected, trt_serve  # noqa: E402
 from specs import video_spec  # noqa: E402
 
 
@@ -401,3 +402,144 @@ def test_server_prefetches_the_snapshot_only_when_the_recipe_asks(tmp_path, monk
         model_view="snapshot",
     )
     assert order == ([("prefetch", model)] if enabled else []) + [("exec", "python3")]
+
+
+TRT_FLAGS = [
+    "--num-gpus",
+    "2",
+    "--tp-size",
+    "1",
+    "--ulysses-degree",
+    "2",
+    "--vae-patch-parallel-size",
+    "2",
+    "--attention-backend",
+    "FA4",
+    "--enable-torch-compile",
+    "true",
+    "--enable-cuda-graph",
+    "false",
+    "--warmup-resolutions",
+    "1344x768",
+    "--warmup-num-frames",
+    "124",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "30283",
+]
+
+
+@pytest.fixture
+def started(tmp_path, monkeypatch):
+    """The commands evaluator.trt_serve execs, given the result and media folders of a job."""
+    monkeypatch.setenv("VIDEO_RESULT_DIR", str(tmp_path / "video"))
+    monkeypatch.setenv("TRTLLM_MEDIA_STORAGE_PATH", str(tmp_path / "video/server/storage"))
+    commands = []
+    monkeypatch.setattr(trt_serve.os, "execvp", lambda file, argv: commands.append((file, argv)))
+    return commands
+
+
+def test_trt_server_records_its_layout_and_starts_trtllm_serve_with_the_declared_settings(
+    tmp_path, monkeypatch, started
+):
+    plan = video_spec.plan_for(video_spec.load_spec(PACKAGE / "specs/h3-v2.yaml"), "release-v2")
+    model = _snapshot(tmp_path / "model")
+    monkeypatch.setattr(srt_selected, "cuda_devices", lambda: ["GPU-1", "GPU-2"])
+    monkeypatch.setattr(srt_selected, "KFD", tmp_path / "no-kfd")
+    executed = []
+    monkeypatch.setattr(
+        srt_selected.os, "execvpe", lambda file, argv, env: executed.append((file, argv, env))
+    )
+    monkeypatch.setenv("VIDEO_RECIPE_ENV_KEYS", "[]")
+    monkeypatch.setenv("VIDEO_CONTAINER_IMAGE", "example/engine:v1@sha256:" + "c" * 64)
+    output = tmp_path / "video/server"
+    command = ["python3", "-m", "evaluator.trt_serve", "--model-path", str(model), *TRT_FLAGS]
+    srt_selected.serve(
+        plan,
+        runtime="trt",
+        runtime_revision="d" * 40,
+        model_path=model,
+        gpus=2,
+        output=output,
+        command=command,
+        model_view="snapshot",
+    )
+    spec = json.loads((output / "spec.json").read_text())
+    # Only deployment keys: any other server key would change the workload identity.
+    assert spec["server"] == {"tp_size": 1, "ulysses_degree": 2, "attention_backend": "FA4"}
+    factors = {"tp_size": 1, "cfg_parallel_size": None, "ulysses_degree": 2, "ring_degree": None}
+    assert {key: value for key, value in spec["deployment"].items() if value is not None} == {
+        "gpu_factors": factors,
+        "vae_patch_parallel_size": 2,
+        "attention_backend": "FA4",
+        "torch_compile": True,
+    }
+    assert spec["baseline"]["name"] == "trt" and executed[0][1] == command
+
+    trt_serve.main(command[3:])
+    settings = output / "visual-gen-args.json"
+    assert started == [
+        (
+            "trtllm-serve",
+            ["trtllm-serve", str(model), "--visual_gen_args", str(settings)]
+            + ["--host", "0.0.0.0", "--port", "30283", "--no-telemetry"],
+        )
+    ]
+    assert json.loads(settings.read_text()) == {
+        "attention_config": {"backend": "FA4"},
+        "parallel_config": {"tp_size": 1, "ulysses_size": 2, "parallel_vae_size": 2},
+        "torch_compile_config": {"enable": True},
+        "cuda_graph_config": {"enable": False},
+        "compilation_config": {
+            "skip_warmup": False,
+            "resolutions": [[768, 1344]],
+            "num_frames": [124],
+        },
+    }
+
+
+def test_trt_server_starts_the_engine_without_the_job_steps_mpi_variables(
+    monkeypatch, started, capsys
+):
+    for name in ("PMIX_RANK", "PMI_RANK", "OMPI_COMM_WORLD_SIZE"):
+        monkeypatch.setenv(name, "0")
+    monkeypatch.setenv("SLURM_STEP_ID", "3")
+    inherited = []
+    monkeypatch.setattr(
+        trt_serve.os, "execvp", lambda file, argv: inherited.append(dict(os.environ))
+    )
+
+    trt_serve.main(["--model-path", "/model", *TRT_FLAGS])
+
+    [environ] = inherited
+    assert not [n for n in environ if n.startswith(("PMI_", "PMIX_", "OMPI_COMM_WORLD_"))]
+    assert environ["SLURM_STEP_ID"] == "3"
+    # The step's log gets the names, never a value.
+    assert capsys.readouterr().out.endswith(": OMPI_COMM_WORLD_SIZE, PMIX_RANK, PMI_RANK\n")
+
+
+@pytest.mark.parametrize(
+    ("fault", "refusal"),
+    [
+        (["--num-gpus", "4"], "TP 1 x Ulysses 2 does not use 4 GPUs"),
+        (["--quant-algo", "FP8"], None),
+        (["--ulysses", "4"], None),
+    ],
+)
+def test_trt_server_refuses_a_layout_or_setting_it_cannot_serve(tmp_path, started, fault, refusal):
+    argv = ["--model-path", "/model", *TRT_FLAGS, *fault]
+    if refusal is None:
+        with pytest.raises(SystemExit):
+            trt_serve.main(argv)
+    else:
+        with pytest.raises(ValueError, match=refusal):
+            trt_serve.main(argv)
+    assert not started and not (tmp_path / "video").exists()
+
+
+def test_trt_server_needs_a_media_directory(tmp_path, monkeypatch, started):
+    monkeypatch.delenv("TRTLLM_MEDIA_STORAGE_PATH")
+    with pytest.raises(ValueError, match="TRTLLM_MEDIA_STORAGE_PATH must be set by the recipe"):
+        trt_serve.main(["--model-path", "/model", *TRT_FLAGS])
+    assert not started and not (tmp_path / "video").exists()

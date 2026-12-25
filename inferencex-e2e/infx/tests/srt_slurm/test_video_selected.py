@@ -70,6 +70,8 @@ def test_fairness_requires_disabled_cross_request_caches(native_fragment, spec):
 
     raw["services"][0]["args"].append("--disable-conditioning-cache")
     recipe = video.prepare(write(raw), selected, root=ROOT)
+    shared = video.compose_video_recipe(write(raw), root=ROOT)["benchmark"]["command"]
+    assert recipe["benchmark"]["command"] == shared
     [server] = recipe["services"]
     assert server["args"][-1] == "--disable-conditioning-cache"
     assert server["env"]["VIDEO_CONTAINER_IMAGE"] == selected["IMAGE"]
@@ -238,6 +240,54 @@ def test_a_layout_that_does_not_fill_the_point_gpus_is_refused_at_bind(native_fr
 
     args[args.index("--ulysses-degree") + 1] = "1"
     video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
+
+
+@pytest.mark.repo_data
+@pytest.mark.parametrize(("fault", "refusal"), [
+    ({"args": ["--visual_gen_args", "/tmp/lossy.yaml"]}, "argument '--visual_gen_args'"),
+    ({"args": ["--attention-backend", "FA4"]}, "argument --attention-backend is given twice"),
+    ({"backend": "SAGE"}, "flag --attention-backend='SAGE' is not a reviewed value"),
+    ({"env": {"TRTLLM_VIDEO_ENCODING_X264_PRESET": "medium"}}, "variable TRTLLM_VIDEO_ENCODING_X264_PRESET"),
+    ({"env": {"OMP_NUM_THREADS": "16"}}, "variable OMP_NUM_THREADS='16' is not a reviewed value"),
+    ({"env": {"TORCH_ALLOW_TF32_CUBLAS_OVERRIDE": "1"}}, "requires TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=0"),
+    ({"entry": "tensorrt_llm.commands.serve"}, "must run python3 -m evaluator.trt_serve"),
+])  # fmt: skip
+def test_trt_recipe_binds_only_reviewed_settings_through_the_harness(native_fragment, fault, refusal):
+    raw, write = native_fragment
+    [server] = raw["services"]
+    server["args"] = [
+        "--model-view", "snapshot", "--", "python3", "-m", "evaluator.trt_serve",
+        "--model-path", "{model_path}", "--num-gpus", "{gpus_per_node}", "--host", "0.0.0.0",
+        "--port", "30283", "--tp-size", "1", "--ulysses-degree", "{gpus_per_node}",
+        "--vae-patch-parallel-size", "{gpus_per_node}", "--attention-backend", "FA4",
+        "--enable-torch-compile", "true", "--enable-cuda-graph", "false",
+        "--warmup-resolutions", "1344x768", "--warmup-num-frames", "124",
+    ]
+    server["env"] |= {
+        "TRTLLM_MEDIA_STORAGE_PATH": "/logs/video/server/storage",
+        "OMP_NUM_THREADS": "8",
+        "TORCH_ALLOW_TF32_CUBLAS_OVERRIDE": "0",
+    }
+    selected = {**ENV, "FRAMEWORK": "trt", "VIDEO_SPEC": "h3-v2.yaml", "VIDEO_SET": "release-v2"}
+    # The engine has no conditioning reuse to switch off, so the fairness check asks for none.
+    recipe = video.prepare(write(raw), selected, root=ROOT)
+    # The image has no PyAV (the same FFmpeg gap as the server's): the client step installs it,
+    # then runs the shared client command.
+    shared = video.compose_video_recipe(write(raw), root=ROOT)["benchmark"]["command"]
+    assert recipe["benchmark"]["command"].endswith(f" && exec {shared}")
+    [bound] = recipe["services"]
+    assert bound["args"][bound["args"].index("--model-path") + 1] == bound["env"]["VIDEO_MODEL_PATH"]
+    assert bound["args"][bound["args"].index("--ulysses-degree") + 1] == selected["GPU_COUNT"]
+    assert bound["env"]["VIDEO_RUNTIME"] == recipe["benchmark"]["env"]["VIDEO_RUNTIME"] == "trt"
+
+    server["args"] += fault.get("args", [])
+    server["env"] |= fault.get("env", {})
+    if "backend" in fault:
+        server["args"][server["args"].index("FA4")] = fault["backend"]
+    if "entry" in fault:
+        server["args"][5] = fault["entry"]
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        video.prepare(write(raw), selected, root=ROOT)
 
 
 @pytest.mark.repo_data

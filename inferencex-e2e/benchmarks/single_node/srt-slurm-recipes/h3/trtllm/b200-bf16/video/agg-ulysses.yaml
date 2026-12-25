@@ -1,0 +1,60 @@
+schema: 2
+name: h3-trtllm-agg-ulysses
+
+resources:
+  gpu_type: b200
+
+services:
+  - name: video-server
+    # The TensorRT-LLM image does not ship ffmpeg with x264, which trtllm-serve needs for MP4
+    # (H.264) output.
+    preamble: >-
+      python3 -m pip install --quiet --no-cache-dir --no-deps --only-binary :all: --upgrade
+      --target /tmp/trtllm-ffmpeg imageio-ffmpeg==0.6.0
+      && ln -sf /tmp/trtllm-ffmpeg/imageio_ffmpeg/binaries/ffmpeg-linux-$(uname -m)-v7.0.2
+      /tmp/trtllm-ffmpeg/ffmpeg
+      && export PATH="$PATH:/tmp/trtllm-ffmpeg" && ffmpeg -version
+    args:
+      - --model-view
+      - snapshot
+      - --
+      - python3
+      - -m
+      - evaluator.trt_serve
+      - --model-path
+      - "{model_path}"
+      - --num-gpus
+      - "{gpus_per_node}"
+      - --ulysses-degree
+      - "{gpus_per_node}"
+      - --tp-size
+      - "1"
+      - --vae-patch-parallel-size
+      - "{gpus_per_node}"
+      - --attention-backend
+      - CUTEDSL
+      - --enable-torch-compile
+      - "false"
+      - --enable-cuda-graph
+      - "false"
+      - --warmup-resolutions
+      - 1344x768
+      - --warmup-num-frames
+      - "124"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "30283"
+    env:
+      VIDEO_RUNTIME_REVISION: cacb84241957c5124629b73c6270868966a89b1d
+      # The server writes each clip here before the client downloads it: the directory the
+      # vLLM-Omni row writes its clips to.
+      TRTLLM_MEDIA_STORAGE_PATH: /logs/video/server/storage
+      # Caps each rank's CPU threads; trtllm-serve sets no count of its own.
+      OMP_NUM_THREADS: "8"
+      # The image's NGC PyTorch base sets it to 1, which runs FP32 matmuls in TF32. 0 keeps
+      # PyTorch's default, IEEE FP32, as in the other engines' images; the binder requires it.
+      TORCH_ALLOW_TF32_CUBLAS_OVERRIDE: "0"
+    readiness:
+      # A cold node imports the image and reads the checkpoint from the shared cache first.
+      timeout_seconds: 3600

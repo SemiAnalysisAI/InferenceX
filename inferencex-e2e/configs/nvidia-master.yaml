@@ -9282,6 +9282,33 @@ h3-bf16-b200-vllm-omni-video:
             srt-recipe: video/agg-ulysses.yaml
             conc-list: [1]
 
+h3-bf16-b200-trt-video:
+  image: nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc9.dev202612230007@sha256:62de8fd11ce4c3b29a9b3425b3be4127d9bd373b8049a84017da5f09517100b2
+  model: MiniMaxAI/MiniMax-H3
+  model-prefix: h3
+  runner: cluster:b200-nscale
+  precision: bf16
+  framework: trt
+  multinode: false
+  srt-recipe-dir: h3/trtllm/b200-bf16
+  scenarios:
+    video-generation:
+      - spec: h3-v2.yaml
+        set: release-v2
+        search-space:
+          - gpus: 1
+            srt-recipe: video/agg-ulysses.yaml
+            conc-list: [1]
+          - gpus: 2
+            srt-recipe: video/agg-ulysses.yaml
+            conc-list: [1]
+          - gpus: 4
+            srt-recipe: video/agg-ulysses.yaml
+            conc-list: [1]
+          - gpus: 8
+            srt-recipe: video/agg-ulysses.yaml
+            conc-list: [1]
+
 wan22-bf16-h200-vllm-omni-video:
   image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers

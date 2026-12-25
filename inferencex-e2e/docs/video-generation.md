@@ -6,7 +6,9 @@ across all GPUs) and on 2, 4 and 8 H100 or A100 GPUs (TP2, since the model does
 not fit one 80 GB GPU), and vLLM-Omni the same B200, H200, H100, A100 and MI355X deployments, all using
 `h3-v2.yaml` `release-v2`: 20 distinct measured prompts, a separate warmup, 49 denoising
 updates, and 124 frames at 24 fps and 1344×768. A five-second request produces
-124/24 seconds of video. Wan2.2-T2V-A14B runs vLLM-Omni on 1, 2, 4 and 8
+124/24 seconds of video. TensorRT-LLM selects the same workload on 1, 2, 4 and 8
+B200 GPUs (Ulysses and parallel VAE decode across all GPUs).
+Wan2.2-T2V-A14B runs vLLM-Omni on 1, 2, 4 and 8
 B200 or B300 GPUs and 2, 4 and 8 H100 or H200 GPUs, and SGLang on 1, 2, 4 and 8
 B200 or B300 GPUs, 2, 4 and 8 H200 GPUs, and 4 and 8 H100 GPUs (CFG parallel 1 x Ulysses 1 on one GPU, then
 CFG parallel 2 x Ulysses 1, 2 and 4 on 2, 4 and 8 GPUs) using `wan22-v2.yaml` `release-v1`: the
@@ -49,6 +51,14 @@ model, revision, port, or GPU-count mismatches before submission. Other native
 srt-slurm service placeholders retain their existing meaning. For every video
 spec, the binder also requires SGLang's `--disable-conditioning-cache`
 or vLLM-Omni's `OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0` in the selected recipe.
+TensorRT-LLM encodes the prompt and computes the AdaLN projections once per request
+and keeps neither for the next request, so the binder requires no cache switch from it.
+It requires `TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=0` instead: the NGC PyTorch base of the
+TensorRT-LLM image sets it to 1, which runs FP32 matmuls in TF32, and 0 keeps PyTorch's
+default, IEEE FP32, as in the SGLang and vLLM-Omni images. The TensorRT-LLM row also sets
+`OMP_NUM_THREADS=8`, the one value the registry reviews, because `trtllm-serve` sets no
+CPU thread count for its ranks, and it writes each clip to `/logs/video/server/storage`,
+the directory the vLLM-Omni row uses.
 Each engine accepts only the flags, spelled in full, environment variables and
 preambles that `_REVIEWED` in [`video.py`](../infx/srt_slurm/video.py) registers
 for it, each flag and switch at most once, and SGLang rows must set
@@ -57,11 +67,18 @@ adds: the flags only its rows may pass, and the vLLM-Omni caches its rows must
 turn off. The binder refuses anything else before submission, so a new setting
 needs a reviewed change there, and a new model with its own settings needs one row.
 `_PRECISION_FLAGS` ties flags to the row's `precision`: a vLLM-Omni `fp8` row must pass
-`--quantization fp8` and a `bf16` row may not. SGLang has reviewed only `bf16`.
+`--quantization fp8` and a `bf16` row may not. SGLang and TensorRT-LLM have reviewed
+only `bf16`.
 It forwards every point's image as `VIDEO_CONTAINER_IMAGE`. The video matrix row
 refuses an image without a SHA256 digest before any job starts, and the server
 records the digest in its launch receipt.
 The SGLang work attestation fails when the engine log shows cache-dit running.
+The TensorRT-LLM work attestation reads the engine's JSON work log. Its one
+`visual_gen_engine` line must show no quantization, step cache, LoRA, quantized or
+sparse attention, a dense attention backend and BF16 weights, beside which only
+float32 may stand. Each job must map to one `visual_gen_denoise` line with the
+plan's shape, seed and sigma points, and with every denoising update completed.
+It reads only records whose `schema_version` is 1.
 
 The vLLM-Omni work attestation fails when the logged quantization is not the row's
 `precision`, or a request's logged steps, guidance, seed, output shape or denoise
@@ -84,7 +101,25 @@ carry the spec's `fairness.encoding`, libx264 ultrafast at CRF 18: SGLang's as
 `x264_preset: ultrafast` and `output_compression: 63`, vLLM-Omni's as
 `extra_params.video_codec_options`. A `wan22.yaml` plan declares no encoding, so
 only its SGLang requests set those two fields, to the encoding vLLM-Omni v0.32.0
-delivers by default. The SGLang child
+delivers by default. TensorRT-LLM's MiniMax-H3 requests carry the plan's
+`fairness.encoding` as `x264_preset: ultrafast` and `x264_crf: 18`, and their
+`num_inference_steps` counts the schedule's sigma points, as Diffusers' does, one
+more than the denoising updates. The client refuses this engine for any plan but
+a schema version 2 MiniMax-H3 plan.
+`trtllm-serve` takes its VisualGen settings only from a YAML file and has no
+command-line flag for them, so a TensorRT-LLM recipe's engine command is the harness
+entry `python3 -m evaluator.trt_serve`. The entry
+writes the settings its reviewed flags name to `visual-gen-args.json` beside the
+launch receipt and starts `trtllm-serve` with `--visual_gen_args <file>` and
+`--no-telemetry`, two options no recipe names. It refuses to start unless the recipe
+sets `TRTLLM_MEDIA_STORAGE_PATH`, where the server writes each clip.
+It starts the engine without the job step's `PMI_*`, `PMIX_*` and
+`OMPI_COMM_WORLD_*` variables and prints the names it removed.
+The TensorRT-LLM image does not ship ffmpeg with x264, which `trtllm-serve` needs for
+MP4 (H.264) output. The
+engine's one reviewed preamble installs `imageio-ffmpeg==0.6.0` from PyPI into the
+server step's `/tmp`, puts the ffmpeg 7.0.2 it carries last on `PATH`, and prints
+the version of the `ffmpeg` the engine will find. The SGLang child
 checks the assigned UUID order before importing its engine. The previous B200
 `frozen-c124` four-clip JSON and YAML artifacts remain readable as historical evidence.
 The App shows their four-sample cells in History, below its ten-valid-sample chart
@@ -96,7 +131,13 @@ The shared [`configs/srt-recipes/video.yaml`](../configs/srt-recipes/video.yaml)
 block runs `python3 -m infx.bench video client` as the custom benchmark for every
 recipe. It resolves the native service IP and measurement-window directory at
 runtime, preserving per-concurrency outputs and native power windows. Its request
-timeout and environment are supplied by that block. The block also holds the
+timeout and environment are supplied by that block. The client step runs in the
+engine's image. The same FFmpeg gap leaves the TensorRT-LLM image without PyAV, so
+for that engine alone the
+binder puts `_TRT_CLIENT_SETUP` in front of the block's command: it installs
+`av==16.1.0`, the version `video-generation/pyproject.toml` pins, from PyPI into
+the client step's `/tmp`. Both installs add files outside the image's own folders,
+and no other engine's row runs them. The block also holds the
 `video-server` service every recipe starts: its command, node pool, readiness probe,
 port, and offline-mode environment. A recipe's `video-server` entry merges over it,
 so a recipe lists only its `args`, its own `env`, and `readiness.timeout_seconds`.
