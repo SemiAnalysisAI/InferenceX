@@ -15556,8 +15556,13 @@
 
 - config-keys:
     - glm5.4-fp8-gb200-vllm-agentic-mtp
+    - glm5.4-fp8-gb200-vllm-agentic-mtp-disagg
   scenario-type: [agentic-coding]
   description:
-    - "Add GLM-5.4 on GB200 with vLLM native MTP (K=3) behind Dynamo 1.7.1: native MXFP8 weights, FP8 KV and FP8 attention query on FlashInfer sparse MLA, and FP8 indexer K cache. One TP8 engine with specialized decode over two trays at concurrency 1, 2 and 4; one tray cannot hold the weights."
-    - "The engine loads revision cd20088dd857fdd2f08cf7a040e7d82a1133e32c from the cluster's shared Hub cache and downloads it there on the first run. It runs at gpu-memory-utilization 0.95 with CUDA graph capture capped at 64 tokens, which leaves 63.7 GiB of KV per GPU (1,383,379 tokens) against the 48.3 GiB one 1,048,576-token request needs."
+    - "Add GLM-5.4 on GB200 with vLLM native MTP (K=3) behind Dynamo 1.7.1: native MXFP8 weights, FP8 KV and FP8 attention query on FlashInfer sparse MLA, and FP8 indexer K cache. Every engine loads revision cd20088dd857fdd2f08cf7a040e7d82a1133e32c from the cluster's shared Hub cache and downloads it there on the first run. One tray cannot hold the weights, so the smallest engine is TP8 over two trays."
+    - "Aggregated: one TP8 engine with specialized decode over two trays. Concurrency 1, 2 and 4 keep KV in GPU memory, and 6, 8, 10, 12, 16, 20 and 24 add host DRAM KV offload. The engine runs at gpu-memory-utilization 0.95 with CUDA graph capture capped at 64 tokens. It reports 66.6 GiB available for KV per GPU and allocates 63.7 GiB of it (1,383,379 tokens), against the 48.3 GiB one 1,048,576-token request needs."
+    - "The offload points use SimpleCPUOffloadConnector, which copies KV blocks eagerly to 180 GB of pinned host memory per rank, 720 GB of each tray's 902 GB. They raise max-num-seqs to 16 and keep every other engine setting; at 16 the engine allocates 63.3 GiB of KV per GPU (1,373,865 tokens)."
+    - "Prefill/decode: TP8 prefill engines over two trays each and one DP16 with EP16 decode engine over four trays. One prefill engine at concurrency 24, 36 and 48 (24 GPUs), two at 104 (32 GPUs), three at 168 (40 GPUs) and five at 300 (56 GPUs). Prefill writes KV to a Mooncake 0.3.14 DRAM store, one 160 GiB segment per GPU rank (687 GB of each tray's 902 GB), and decode pulls each request's KV from prefill over NIXL."
+    - "Prefill admits one store load at a time and waits up to 60 s for a store lookup. Decode sets kv_load_failure_policy to fail, so a failed transfer from prefill is a request error and decode never recomputes the prompt. Prefill keeps recompute for store misses."
+    - "With the connectors loaded, prefill allocates 63.1 GiB of KV per GPU (1,369,392 tokens) at gpu-memory-utilization 0.95. Each decode rank holds 68.1 GiB of weights and allocates 93.1 GiB of KV (2,052,117 tokens) at 0.92. Routed experts run on the TRT-LLM monolithic MXFP8 kernel on prefill and the aggregated engine, and on DeepGEMM MegaMoE on decode."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6009
