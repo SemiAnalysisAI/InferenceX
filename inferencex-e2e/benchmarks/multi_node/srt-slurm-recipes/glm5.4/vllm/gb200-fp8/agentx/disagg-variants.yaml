@@ -1,0 +1,217 @@
+schema: 2
+
+base:
+  name: glm5.4-fp8-gb200-vllm-agentx-mtp-disagg
+  identity:
+    model:
+      revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+    container: {}
+    frameworks:
+      dynamo: "1.7.1"
+
+  dynamo:
+    install: true
+    source:
+      pypi: "1.7.1"
+    request_plane: tcp
+    event_plane: zmq
+    sidecar: true
+    # A cold run downloads and loads the 780 GB checkpoint before the engine's gRPC port opens.
+    sidecar_startup_timeout: 7200
+    sidecar_args:
+    - --grpc-startup-deadline-secs
+    - "7200"
+
+  environment:
+    HF_HUB_CACHE: /hf_hub_cache
+    HF_HUB_DOWNLOAD_TIMEOUT: "120"
+
+  slurm:
+    time_limit: "04:00:00"
+
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 5
+
+  resources:
+    gpu_type: "gb200"
+    gpus_per_node: 4
+
+  services:
+  - name: etcd
+    type: etcd
+    placement:
+      node: infra
+  - name: nats
+    type: nats
+    placement:
+      node: infra
+    options:
+      max_payload_mb: 32
+  - name: mooncake-master
+    type: mooncake-master
+    args:
+    - "--default_kv_lease_ttl=60000"
+    - "--eviction_high_watermark_ratio=0.95"
+    - "--eviction_ratio=0.10"
+    - "--rpc_thread_num=16"
+    options:
+      store_config:
+        metadata_server: "P2PHANDSHAKE"
+        global_segment_size: "160GB"
+        local_buffer_size: "512MB"
+        protocol: "rdma"
+        device_name: "@fabric.rdma-devices"
+        enable_offload: false
+  - name: otel-collector
+    type: otel-collector
+    enabled: false
+
+  # KV router without KV events, temperature 0; soft session affinity keeps a session on one decode worker.
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    args:
+      router-mode: kv
+      router-session-affinity-ttl-secs: 14400
+      no-router-kv-events: true
+    env:
+      DYN_ROUTER_SESSION_AFFINITY_MODE: soft
+      DYN_ROUTER_TEMPERATURE: "0"
+      DYN_ROUTER_TTL_SECS: "3600"
+      DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: "3600"
+      DYN_LOG: warn
+      DYN_TCP_CONNECT_TIMEOUT: "120"
+      DYN_TCP_REQUEST_TIMEOUT: "120"
+      DYN_TCP_POOL_SIZE: "8192"
+      DYN_TOKENIZER_CACHE: "1"
+    # Prefill goes to the least-loaded worker (cache_threshold 1.0 selects the active-request cost tier).
+    router_policy_config:
+      worker_selection:
+        prefill: prefill-least-loaded
+        instances:
+        - name: prefill-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            cache_threshold: 1.0
+
+  engine:
+    type: vllm
+    connector: null
+    dp_launch_mode: per_node
+    set_visible_devices: true
+
+  roles:
+    prefill:
+      sidecar: true
+      kv_events: false
+      env: &glm_env
+        # No HF_HOME: with it srt-slurm prefetches the Hub default branch into $HF_HOME/hub,
+        # not the pinned revision the engine loads from this cache.
+        HF_HUB_CACHE: /hf_hub_cache
+        HF_HUB_DOWNLOAD_TIMEOUT: "120"
+        VLLM_USE_RUST_FRONTEND: "1"
+        VLLM_ENGINE_READY_TIMEOUT_S: "7200"
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "600"
+        VLLM_WORKER_MULTIPROC_METHOD: "spawn"
+        # Empty keeps expandable segments off; the KV connectors refuse them.
+        PYTORCH_CUDA_ALLOC_CONF: ""
+        NCCL_CUMEM_ENABLE: "1"
+        NCCL_MNNVL_ENABLE: "1"
+        NCCL_NVLS_ENABLE: "1"
+        NCCL_P2P_LEVEL: NVL
+        UCX_TLS: rc,cuda_copy,cuda_ipc,tcp
+        UCX_NET_DEVICES: "@fabric.rdma-device-ports"
+        MC_ENABLE_DEST_DEVICE_AFFINITY: "1"
+        DYN_TCP_CONNECT_TIMEOUT: "120"
+        PYTHONUNBUFFERED: "1"
+      args:
+        <<: &glm_args
+          served-model-name: "zai-org/GLM-5.4"
+          revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+          tokenizer-revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+          language-model-only: true
+          max-model-len: 1048576
+          enable-prompt-tokens-details: true
+          # Evals keep these parsers; a throughput launch serves with them off.
+          reasoning-parser: glm47
+          tool-call-parser: glm47
+          enable-auto-tool-choice: true
+          distributed-executor-backend: mp
+          # Plain fp8 KV runs on FlashInfer sparse MLA, which also quantizes the attention query to FP8.
+          attention-backend: FLASHINFER_MLA_SPARSE
+          kv-cache-dtype: fp8
+          # Pinned so "auto" cannot pick an FP4 indexer cache.
+          attention-config: '{"indexer_kv_dtype":"fp8"}'
+          kernel-config: '{"sparse_indexer_topk_backend":"flashinfer_gvr2"}'
+          # Native MTP head, three draft tokens; it inherits the target KV dtype.
+          speculative-config: '{"method":"mtp","num_speculative_tokens":3}'
+          gpu-memory-utilization: 0.92
+        # One tray cannot hold the weights; TP8 over two trays is the smallest engine.
+        tensor-parallel-size: 8
+        # With binding on auto the second tray's workers start from threads and race on the
+        # numactl wrapper. Explicit binding starts them one at a time.
+        numa-bind: true
+        numa-bind-nodes: [0, 0, 1, 1]
+        enable-prefix-caching: true
+        # Weights, graphs and warmup take 111 GiB of a 184 GiB GPU. One 1,048,576-token request
+        # needs 48.3 GiB of KV: 0.95 leaves 63.7 GiB, 0.92 about 58 GiB.
+        gpu-memory-utilization: 0.95
+        max-num-seqs: 32
+        max-num-batched-tokens: 8192
+        # Without a cap this build captures prefill graphs up to 8192 tokens, about 9 GiB per GPU.
+        compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":64}'
+        # One KV load at a time: finished Mooncake loads can otherwise fill the KV pool and stall
+        # the engine, the sliding-window under-reservation fixed in vllm-project/vllm#75724.
+        max-num-inflight-kv-loads: 1
+        # lookup_timeout_s 60: past the 1 s default a slow store lookup recomputes the whole prompt.
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"transfer_mode":"pull","enforce_handshake_compat":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"lookup_timeout_s":60}}]}}'
+    decode:
+      sidecar: true
+      kv_events: false
+      env: *glm_env
+      args:
+        <<: *glm_args
+        # Every rank holds 69 GiB of weights and its own KV pool; 0.92 leaves about 86 GiB of KV.
+        tensor-parallel-size: 1
+        data-parallel-size: 16
+        data-parallel-rpc-port: 13345
+        enable-expert-parallel: true
+        api-server-count: 1
+        no-enable-prefix-caching: true
+        # DP with EP runs the stock decode; 40 sequences x 4 verification rows (3 drafts + 1) per rank.
+        max-num-seqs: 40
+        max-num-batched-tokens: 160
+        # The specialized decode needs TP >= 2 without DP or EP.
+        additional-config: '{"decode_backend":"stock"}'
+        compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":160}'
+        # Decode does not save remote-prefill blocks to the store; prefill writes them. It never looks
+        # the store up either, so every KV load here is a NIXL pull from prefill. The engine reads
+        # only the outer kv_load_failure_policy: "fail" turns a failed pull into a request error,
+        # where "recompute" would rerun the whole prompt on decode without one.
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"transfer_mode":"pull","enforce_handshake_compat":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"enable_lookup":false,"skip_save_remote_prefill":true}}]}}'
+
+  sbatch_directives:
+    mem: "0"
+    cpus-per-task: "144"
+
+  srun_options:
+    mem: "0"
+    container-remap-root: ""
+
+  benchmark:
+    env:
+      # The replay client reads the tokenizer from the snapshot the engine downloaded.
+      TOKENIZER: /hf_hub_cache/models--zai-org--GLM-5.4/snapshots/cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
+
+override_1p_dep16_c48:
+  roles:
+    prefill: { nodes: 2 }
+    decode: { nodes: 4 }
+  benchmark:
+    env:
+      # One 160 GiB Mooncake segment per prefill and decode GPU rank.
+      KV_OFFLOAD_DRAM_SIZE: '3840GiB'

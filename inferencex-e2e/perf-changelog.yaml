@@ -15526,3 +15526,11 @@
     - "Add GLM-5.4 on GB200 with vLLM native MTP (K=3) behind Dynamo 1.7.1: native MXFP8 weights, FP8 KV and FP8 attention query on FlashInfer sparse MLA, and FP8 indexer K cache. One TP8 engine with specialized decode over two trays at concurrency 1, 2 and 4; one tray cannot hold the weights."
     - "The engine loads revision cd20088dd857fdd2f08cf7a040e7d82a1133e32c from the cluster's shared Hub cache and downloads it there on the first run. It runs at gpu-memory-utilization 0.95 with CUDA graph capture capped at 64 tokens, which leaves 63.7 GiB of KV per GPU (1,383,379 tokens) against the 48.3 GiB one 1,048,576-token request needs."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6009
+
+- config-keys:
+    - glm5.4-fp8-gb200-vllm-agentic-mtp-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add GLM-5.4 on GB200 with vLLM prefill/decode behind Dynamo 1.7.1 at concurrency 48: one TP8 prefill engine over two trays and one DP16 with EP16 decode engine over four trays, 24 GPUs. Same image, MXFP8 weights, FP8 KV and FP8 attention query on FlashInfer sparse MLA, FP8 indexer K cache and native MTP (K=3) as the aggregated points."
+    - "Prefill writes KV to a Mooncake 0.3.14 DRAM store, one 160 GiB segment per GPU rank (640 GiB of a tray's 840 GiB), and decode pulls it over NIXL. Prefill admits one KV load at a time and waits up to 60 s for a store lookup."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
