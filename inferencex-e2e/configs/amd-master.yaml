@@ -1065,7 +1065,7 @@ minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-disagg:
         decode: { num-worker: 2, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
 
 kimik3.1-fp4-mi355x-vllm-agentic-dspark:
-  image: vllm/vllm-openai-rocm:kimi-k31-020490a@sha256:f2cef9ee13f652b8281bcb0687759c6e8f5035d24ee46f2a2dffb3cf3c0b9b14
+  image: vllm/vllm-openai-rocm:kimi-k31-0dab470@sha256:0dab470bb54e948be74e41bea12a42f24250f28cd22b151f4a8fab631dce6be6
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:mi355x-amds
@@ -1820,7 +1820,7 @@ h3-bf16-mi355x-vllm-omni-video:
             conc-list: [1]
 
 kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp:
-  image: vllm/vllm-openai-rocm:kimi-k31-278c367@sha256:b600bb42f82e3ce0102eb10a8deb80d83b7f4f300da19e65271b828e1925b6d2
+  image: vllm/vllm-openai-rocm:kimi-k31-0dab470@sha256:0dab470bb54e948be74e41bea12a42f24250f28cd22b151f4a8fab631dce6be6
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:mi355x-amds
