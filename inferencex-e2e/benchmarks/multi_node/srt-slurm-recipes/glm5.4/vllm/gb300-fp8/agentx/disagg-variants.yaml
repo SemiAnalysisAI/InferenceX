@@ -2,6 +2,7 @@ schema: 2
 
 base:
   name: glm5.4-fp8-gb300-vllm-agentx-mtp-disagg
+  setup_script: glm5.4-mxfp8-1x32-draft.sh
   identity:
     model:
       revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
@@ -138,10 +139,6 @@ base:
           revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
           tokenizer-revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
           language-model-only: true
-          # The checkpoint's own config, without its weight_block_size: vLLM then runs every
-          # quantized linear on FlashInfer MXFP8 with one activation scale per 32 values.
-          # With that key set, it uses DeepGEMM with one scale per 128 values.
-          hf-overrides: '{"quantization_config":{"quant_method":"mxfp8","activation_scheme":"dynamic","fmt":"e4m3","scale_fmt":"ue8m0","modules_to_not_convert":["visual","embed_tokens","loop_damp_gates","*.mlp.gate","*.indexer.weights_proj","eh_proj"]}}'
           max-model-len: 1048576
           enable-prompt-tokens-details: true
           # Evals keep these parsers; a throughput launch serves with them off.
@@ -160,6 +157,12 @@ base:
           gpu-memory-utilization: 0.92
         # One tray, TP4. Prefill context parallel is off: with two KV groups the Mooncake store
         # refuses PCP, and NIXL takes a PCP engine only as kv_producer.
+        # The checkpoint's own quantization config without weight_block_size: vLLM then runs every quantized
+        # linear on FlashInfer MXFP8 with one activation scale per 32 values, not DeepGEMM with one per 128.
+        # The MTP head does not get this override, so it loads the same files from a directory with the same
+        # config, which the setup script links.
+        hf-overrides: '{"quantization_config":{"quant_method":"mxfp8","activation_scheme":"dynamic","fmt":"e4m3","scale_fmt":"ue8m0","modules_to_not_convert":["visual","embed_tokens","loop_damp_gates","*.mlp.gate","*.indexer.weights_proj","eh_proj"]}}'
+        speculative-config: '{"method":"mtp","model":"/tmp/models--zai-org--GLM-5.4/mxfp8-1x32","num_speculative_tokens":3}'
         tensor-parallel-size: 4
         enable-prefix-caching: true
         # Every rank holds about 200 GiB of weights and the full KV. One 1,048,576-token request
@@ -221,7 +224,13 @@ override_1p_tp4_c1: &o_1p_tp4
     decode:
       nodes: 1
       # One tray holds about 200 GiB of weights per GPU, as on prefill.
-      args: { tensor-parallel-size: 4, gpu-memory-utilization: 0.95 }
+      args:
+        tensor-parallel-size: 4
+        gpu-memory-utilization: 0.95
+        <<: &mxfp8_1x32
+          # As on prefill.
+          hf-overrides: '{"quantization_config":{"quant_method":"mxfp8","activation_scheme":"dynamic","fmt":"e4m3","scale_fmt":"ue8m0","modules_to_not_convert":["visual","embed_tokens","loop_damp_gates","*.mlp.gate","*.indexer.weights_proj","eh_proj"]}}'
+          speculative-config: '{"method":"mtp","model":"/tmp/models--zai-org--GLM-5.4/mxfp8-1x32","num_speculative_tokens":3}'
   benchmark:
     env:
       KV_OFFLOAD_DRAM_SIZE: '1280GiB'
@@ -236,6 +245,7 @@ override_1p_tp8_c1: &o_1p_tp8
       # The second tray starts its four workers from threads when binding is left on auto,
       # and they race on the numactl wrapper. Explicit binding starts them one at a time.
       args: &tp8_numa_args
+        <<: *mxfp8_1x32
         numa-bind: true
         numa-bind-nodes: [0, 0, 1, 1]
   benchmark:
@@ -264,6 +274,7 @@ override_1p_dep8_c24: &o_1p_dep8
     decode:
       nodes: 2
       args: &dep8_args
+        # DP engines keep the checkpoint config: MegaMoE fuses the shared expert at one scale per 32 values.
         # DP with EP runs the stock decode; 40 sequences x 4 rows per rank.
         tensor-parallel-size: 1
         data-parallel-size: 8
