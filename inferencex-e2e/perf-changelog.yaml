@@ -15518,3 +15518,10 @@
   description:
     - "Run GLM-5.4 on eight B300 GPUs with SGLang, native MXFP8 weights, FP8 E4M3 KV and native MTP (K=3). Sweep TP8 at concurrency 1 to 16 with KV in GPU memory."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5981
+
+- config-keys:
+    - glm5.4-fp8-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Run GLM-5.4 on eight B200 GPUs with SGLang TP8 at concurrency 1 to 6. Use native MXFP8 weights, FP8 E4M3 KV in GPU memory and native MTP (K=3)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
