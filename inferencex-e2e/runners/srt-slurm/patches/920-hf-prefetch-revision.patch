@@ -1,0 +1,44 @@
+diff --git a/src/srtctl/cli/do_sweep.py b/src/srtctl/cli/do_sweep.py
+--- a/src/srtctl/cli/do_sweep.py
++++ b/src/srtctl/cli/do_sweep.py
+@@ -53,6 +53,7 @@ from srtctl.core.resource_snapshot import record_resource_snapshot
+ from srtctl.core.runtime import RuntimeContext
+ from srtctl.core.schema import SrtConfig, container_creation_env
+ from srtctl.core.slurm import resolve_container_name, start_srun_process
++from srtctl.core.source import is_commit_sha
+ from srtctl.core.status import JobStage, JobStatus, LogStreamer, StatusReporter, tachometer_outbox
+ from srtctl.core.supervisor import WORKER_RESTARTS_FILENAME
+ from srtctl.core.topology import Endpoint, NodePortAllocator, Process, allocate_endpoints_het
+@@ -631,6 +632,12 @@ class SweepOrchestrator(
+             return
+ 
+         model_id = str(self.runtime.model_path)
++        # A recipe that pins a full commit SHA caches that snapshot, the one its workers load.
++        # Without a pin the Hub default branch is fetched, as before.
++        identity_model = self.config.identity.model
++        revision = identity_model.revision if identity_model else None
++        if not (revision and len(revision) == 40 and is_commit_sha(revision)):
++            revision = None
+ 
+         # Check if model is already fully cached using huggingface_hub API.
+         # snapshot_download with local_files_only=True succeeds only if every
+@@ -640,7 +647,9 @@ class SweepOrchestrator(
+         try:
+             from huggingface_hub import snapshot_download  # type: ignore[import-untyped]
+ 
+-            snapshot_download(model_id, cache_dir=str(Path(hf_home) / "hub"), local_files_only=True)
++            snapshot_download(
++                model_id, revision=revision, cache_dir=str(Path(hf_home) / "hub"), local_files_only=True
++            )
+             logger.info("Model '%s' already cached at %s, skipping pre-download", model_id, hf_home)
+             return
+         except ImportError:
+@@ -661,6 +670,8 @@ class SweepOrchestrator(
+ 
+         q_hf_home = shlex.quote(hf_home)
+         q_model_id = shlex.quote(model_id)
++        if revision:
++            q_model_id += f" --revision {shlex.quote(revision)}"
+         download_cmd = [
+             "bash",
+             "-c",
