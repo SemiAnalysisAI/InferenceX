@@ -15561,5 +15561,5 @@
     - "Run GLM-5.4 on GB300 with SGLang, native MXFP8 weights, FP8 E4M3 KV and native MTP (K=3). One TP8 worker spans two 4-GPU trays and serves requests from its own HTTP server."
     - "TP8 with KV in GPU memory at concurrency 1, 2, 4, 6, 8 and 12. mem-fraction-static 0.85 leaves a KV pool of 2.99M tokens and 41 GB free per GPU."
     - "TP8 with HiCache at concurrency 16, 20, 24 and 32: write-back and direct I/O with 192 GB of host KV per rank, about 815 GB pinned per tray including the DSA indexer."
-    - "Attention DP8 with EP8 (MegaMoE) and the same HiCache pool at concurrency 32, 48, 64, 96 and 128. sgl-router keeps each session on one attention rank. SGLANG_ENABLE_GLM_LOOP_FUSED_H64_DECODE=0."
+    - "Attention DP8 with EP8 (MegaMoE) and the same HiCache pool at concurrency 32, 48, 64 and 96. sgl-router keeps each session on one attention rank. SGLANG_ENABLE_GLM_LOOP_FUSED_H64_DECODE=0."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX

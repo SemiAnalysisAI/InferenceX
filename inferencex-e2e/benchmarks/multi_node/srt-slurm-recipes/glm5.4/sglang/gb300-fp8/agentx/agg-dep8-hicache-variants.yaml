@@ -102,9 +102,3 @@ override_dep8_c96:
     agg:
       args:
         max-running-requests: 768
-
-override_dep8_c128:
-  roles:
-    agg:
-      args:
-        max-running-requests: 768
