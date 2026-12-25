@@ -28,7 +28,7 @@ GPQA_REPORT = "gpqa_report.json"
 # Long enough for 99% of GLM-5.3 max-effort replies; the rest run away to the full context.
 GPQA_MAX_OUTPUT_TOKENS = 262144
 GPQA_MIN_CONC = 16  # infx.matrix.generate.MIN_EVAL_CONC
-GPQA_TIMEOUT_S = "7200"
+GPQA_TIMEOUT_S = "14400"
 
 
 def install(environ: Mapping[str, str]) -> None:
