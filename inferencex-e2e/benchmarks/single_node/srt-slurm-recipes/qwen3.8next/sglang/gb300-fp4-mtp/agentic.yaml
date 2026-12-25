@@ -75,8 +75,8 @@ base:
         speculative-draft-kv-cache-dtype: bfloat16
         enable-hierarchical-cache: true
         # One combined packed target/draft KV + Mamba host-pool budget.
-        # Verify actual allocations, not whole-node Slurm memory reservation.
-        hicache-size: 224
+        # The one-GPU step memory limit (230000 MiB) also holds the 47.7 GiB pinned embedding table and a 10 GiB reserve.
+        hicache-size: 160
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
         hicache-write-policy: write_back
@@ -246,8 +246,6 @@ override_c80:
         speculative-num-steps: 2
         speculative-num-draft-tokens: 3
         mem-fraction-static: 0.90
-        # The whole per-GPU host allowance (241 GB).
-        hicache-size: 241
         max-mamba-cache-size: 448
         max-running-requests: 72
         cuda-graph-max-bs-decode: 128
