@@ -78,11 +78,8 @@ def _atom_model_tag(args: Mapping[str, Any]) -> str:
     ).lower()
 
 
-def _atom_lossless_armed(args: Mapping[str, Any], env: Mapping[str, Any], method: str) -> bool:
-    if method != "dspark" or not atom_flag_env(env, "ATOM_SPEC_LOSSLESS_SAMPLING"):
-        return False
-    # ATOM's MiniMax-M3.1 DSpark draft never sets supports_lossless_draft.
-    return "minimax" not in _atom_model_tag(args)
+def _atom_lossless_armed(env: Mapping[str, Any], method: str) -> bool:
+    return method == "dspark" and atom_flag_env(env, "ATOM_SPEC_LOSSLESS_SAMPLING")
 
 
 def _json_mapping(raw: Any) -> dict[str, Any]:
@@ -185,7 +182,7 @@ def _atom_spec(role: Mapping[str, Any]) -> dict[str, Any]:
     if is_integer(tokens) and tokens <= 0:
         return {}
     method = str(method).lower()
-    lossless = _atom_lossless_armed(args, role.get("env") or {}, method)
+    lossless = _atom_lossless_armed(role.get("env") or {}, method)
     spec = {
         "method": method,
         "num_speculative_tokens": tokens,
@@ -359,11 +356,12 @@ def _raw_verifier(role: Mapping[str, Any], engine: str) -> Fact:
         return Fact("standard", "documented")
     if engine == "atom":
         method = str(args.get("method", "")).lower()
-        if _atom_lossless_armed(args, env, method):
+        if _atom_lossless_armed(env, method):
             tag = _atom_model_tag(args)
             if "kimi" in tag:
                 return Fact("standard", "documented")
-            if "dsv41" in tag or "deepseek-v4.1" in tag or "deepseek_v41" in tag:
+            block_verified = ("dsv41", "deepseek-v4.1", "deepseek_v41", "minimax-m3.1")
+            if any(name in tag for name in block_verified):
                 return Fact("block", "documented")
             return Fact(None, "unknown")
         if _atom_relaxed_mtp(env):

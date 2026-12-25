@@ -271,7 +271,6 @@ def test_atom_dspark_defaults_greedy_and_lossless_follows_model_support() -> Non
         "block", "documented"
     )
 
-    # MiniMax-M3.1 never arms lossless sampling in ATOM, so it stays greedy/standard.
     minimax_lossless = {
         "args": {
             "method": "dspark",
@@ -281,8 +280,12 @@ def test_atom_dspark_defaults_greedy_and_lossless_follows_model_support() -> Non
         "env": {"ATOM_SPEC_LOSSLESS_SAMPLING": "1"},
     }
     minimax_run = run_collection("minimaxm31flash", minimax_lossless, "atom")
-    assert minimax_run.draft_sample == Fact("greedy", "documented")
-    assert minimax_run.verify == Fact("standard", "documented")
+    assert minimax_run.draft_sample == Fact("probabilistic", "explicit")
+    assert minimax_run.verify == Fact("block", "documented")
+    assert (
+        audit("minimaxm31flash", minimax_lossless, "atom")["curve"]
+        == "minimax-m3.1-flash__dspark__native__probabilistic-block"
+    )
 
 
 def test_atom_reads_draft_kv_relaxed_adaptive_defaults_and_zero_disable() -> None:
