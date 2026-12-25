@@ -10081,6 +10081,13 @@ glm5.4-fp8-gb300-vllm-agentic-mtp-disagg:
       - spec-decoding: mtp
         kv-offloading: dram
         kv-offload-backend: { name: mooncake, version: 0.3.14 }
+        conc-list: [32]
+        srt-recipe: disagg-variants.yaml:override_1p_dep8_c32
+        prefill: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
+        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: 0.3.14 }
         conc-list: [48]
         srt-recipe: disagg-variants.yaml:override_2p_dep8_c48
         prefill: { num-worker: 2, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
@@ -10119,6 +10126,20 @@ glm5.4-fp8-gb300-vllm-agentic-mtp-disagg:
         conc-list: [192]
         srt-recipe: disagg-variants.yaml:override_3p_dep16_c192
         prefill: { num-worker: 3, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
+        decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: 0.3.14 }
+        conc-list: [256]
+        srt-recipe: disagg-variants.yaml:override_4p_dep16_c256
+        prefill: { num-worker: 4, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
+        decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: 0.3.14 }
+        conc-list: [320]
+        srt-recipe: disagg-variants.yaml:override_5p_dep16_c320
+        prefill: { num-worker: 5, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
         decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }
       - spec-decoding: mtp
         kv-offloading: dram

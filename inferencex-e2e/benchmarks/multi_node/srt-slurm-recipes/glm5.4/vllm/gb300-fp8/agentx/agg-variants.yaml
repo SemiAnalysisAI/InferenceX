@@ -28,6 +28,11 @@ base:
     HF_HUB_CACHE: /hf_hub_cache/hub
     HF_HUB_DOWNLOAD_TIMEOUT: "120"
 
+  # The collector's compaction can fill the head node's memory. InferenceX does not read its output.
+  observability:
+    tachometer:
+      enabled: false
+
   slurm:
     time_limit: "04:00:00"
 
@@ -87,6 +92,10 @@ base:
         revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
         tokenizer-revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
         language-model-only: true
+        # The checkpoint's own config, without its weight_block_size: vLLM then runs every
+        # quantized linear on FlashInfer MXFP8 with one activation scale per 32 values.
+        # With that key set, it uses DeepGEMM with one scale per 128 values.
+        hf-overrides: '{"quantization_config":{"quant_method":"mxfp8","activation_scheme":"dynamic","fmt":"e4m3","scale_fmt":"ue8m0","modules_to_not_convert":["visual","embed_tokens","loop_damp_gates","*.mlp.gate","*.indexer.weights_proj","eh_proj"]}}'
         max-model-len: 1048576
         enable-prefix-caching: true
         enable-prompt-tokens-details: true
