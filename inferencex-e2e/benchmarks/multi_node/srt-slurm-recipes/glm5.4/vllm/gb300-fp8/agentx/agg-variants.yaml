@@ -1,0 +1,147 @@
+schema: 2
+
+base:
+  name: glm5.4-fp8-gb300-vllm-agentx-mtp-agg
+  identity:
+    model:
+      revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+    container: {}
+    frameworks:
+      dynamo: "1.7.1"
+
+  dynamo:
+    install: true
+    source:
+      pypi: "1.7.1"
+    request_plane: tcp
+    event_plane: zmq
+    sidecar: true
+    # A cold run loads the 780 GB checkpoint before the engine's gRPC port opens.
+    sidecar_startup_timeout: 7200
+    sidecar_args:
+    - --grpc-startup-deadline-secs
+    - "7200"
+
+  # No runner model path: workers and the srt-slurm prefetch share the mounted Hub cache.
+  environment:
+    HF_HOME: /hf_hub_cache
+    HF_HUB_CACHE: /hf_hub_cache/hub
+    HF_HUB_DOWNLOAD_TIMEOUT: "120"
+
+  slurm:
+    time_limit: "04:00:00"
+
+  # The first run downloads the 780 GB MXFP8 checkpoint from the Hub.
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 5
+
+  resources:
+    gpu_type: "gb300"
+    gpus_per_node: 4
+
+  services:
+  - name: etcd
+    type: etcd
+    placement:
+      node: infra
+
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    args:
+      router-mode: kv
+      router-session-affinity-ttl-secs: 14400
+      no-router-kv-events: true
+    env:
+      DYN_ROUTER_SESSION_AFFINITY_MODE: soft
+      DYN_ROUTER_TEMPERATURE: "0"
+      DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: "3600"
+      DYN_LOG: warn
+      DYN_TCP_CONNECT_TIMEOUT: "120"
+      DYN_TCP_REQUEST_TIMEOUT: "120"
+
+  engine:
+    type: vllm
+    connector: null
+
+  roles:
+    agg:
+      # One TP8 engine over two trays, no EP: the specialized decode needs TP >= 2 without DP or EP.
+      nodes: 2
+      sidecar: true
+      kv_events: false
+      env:
+        # srt-slurm's prefetch reads HF_HOME from the role env and downloads into $HF_HOME/hub.
+        HF_HOME: /hf_hub_cache
+        HF_HUB_CACHE: /hf_hub_cache/hub
+        HF_HUB_DOWNLOAD_TIMEOUT: "120"
+        VLLM_USE_RUST_FRONTEND: "1"
+        VLLM_ENGINE_READY_TIMEOUT_S: "7200"
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "600"
+        NCCL_CUMEM_ENABLE: "1"
+        NCCL_MNNVL_ENABLE: "1"
+        PYTHONUNBUFFERED: "1"
+      args:
+        served-model-name: "zai-org/GLM-5.4"
+        revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+        tokenizer-revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+        language-model-only: true
+        max-model-len: 1048576
+        enable-prefix-caching: true
+        enable-prompt-tokens-details: true
+        # Evals keep these parsers; a throughput launch serves with them off.
+        reasoning-parser: glm47
+        tool-call-parser: glm47
+        enable-auto-tool-choice: true
+        tensor-parallel-size: 8
+        distributed-executor-backend: mp
+        # The second tray starts its four workers from threads when binding is left on auto,
+        # and they race on the numactl wrapper. Explicit binding starts them one at a time.
+        numa-bind: true
+        numa-bind-nodes: [0, 0, 1, 1]
+        # Plain fp8 KV runs on FlashInfer sparse MLA, which also quantizes the attention query to FP8.
+        # The sliding-window bank (on by default here) uses the same dtype.
+        attention-backend: FLASHINFER_MLA_SPARSE
+        kv-cache-dtype: fp8
+        # Pinned so "auto" cannot pick an FP4 indexer cache.
+        attention-config: '{"indexer_kv_dtype":"fp8"}'
+        kernel-config: '{"sparse_indexer_topk_backend":"flashinfer_gvr2"}'
+        # Native MTP head, three draft tokens; it inherits the target KV dtype.
+        speculative-config: '{"method":"mtp","num_speculative_tokens":3}'
+        gpu-memory-utilization: 0.92
+        # Fails at startup instead of falling back when the specialized decode is unsupported.
+        additional-config: '{"decode_backend":"latency_specialized"}'
+        max-num-batched-tokens: 8192
+        # The fused boundary covers 64 rows: 16 sequences x 4 verification rows (3 drafts + 1).
+        max-num-seqs: 16
+        compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":64}'
+
+  sbatch_directives:
+    mem: "0"
+    cpus-per-task: "144"
+
+  srun_options:
+    mem: "0"
+    container-remap-root: ""
+
+  benchmark:
+    env:
+      # The replay client reads the tokenizer from the pinned snapshot in the same cache.
+      HF_HOME: /hf_hub_cache
+      TOKENIZER: /hf_hub_cache/hub/models--zai-org--GLM-5.4/snapshots/cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
+
+# First GLM-5.4 job on this cluster: it runs alone so one job fills the shared Hub cache.
+override_tp8_c1:
+  roles: {agg: {args: {max-num-seqs: 4}}}
+override_tp8_c2:
+  roles: {agg: {args: {max-num-seqs: 8}}}
+override_tp8_c4:
+  roles: {agg: {args: {max-num-seqs: 8}}}
+override_tp8_c8:
+  roles: {agg: {args: {max-num-seqs: 16}}}
+override_tp8_c16:
+  roles: {agg: {args: {max-num-seqs: 16}}}
