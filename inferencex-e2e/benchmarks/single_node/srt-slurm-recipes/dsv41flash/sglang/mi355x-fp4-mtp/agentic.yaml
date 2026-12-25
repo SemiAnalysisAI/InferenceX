@@ -435,8 +435,13 @@ override_tp2_c128_dep:
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
 
-override_tp2_c256_dep:
-  frontend:
+# DEP8: attention DP on 8 ranks, routed experts over EP8 through aiter MegaMoE. AgentX is text only, so
+# language-model-only skips the V4.1 vision tower. A rank's device pool holds the 1 h AgentX working set, so there is
+# no host KV tier.
+override_tp8_c256_dep:
+  frontend: &dep8_frontend
+    # sgl-router sends `routed_dp_rank`; session_aware pins a session to one rank. Its 180 s stream-idle and 600 s
+    # stale-request defaults cut long AgentX requests.
     type: sgl-router
     args:
       dp-aware: true
@@ -447,41 +452,45 @@ override_tp2_c256_dep:
       stale-request-timeout-secs: 14400
   roles:
     agg:
-      args:
-        tensor-parallel-size: 2
-        ep-size: 2
-        attn-dp-size: 2
+      args: &dep8_args
+        tensor-parallel-size: 8
+        ep-size: 8
+        attn-dp-size: 8
         enable-dp-lm-head: true
-        # One engram host table a node, shared by both ranks.
-        engram-config: '{"placement": "cpu", "replication": "per_node"}'
+        moe-a2a-backend: megamoe
+        language-model-only: true
+        enable-decoder-swa-bounded-replay: true
+        # The shared expert runs on each rank (SGLANG_SHARED_EXPERT_TP1), not fused into the routed experts.
+        enforce-shared-experts-fusion: false
+        # One engram host table a node, shared by the 8 ranks.
+        engram-config: '{"placement": "cpu", "replication": "per_node", "lookup": "auto"}'
         enable-prefill-delayer: true
         enable-dp-attention-local-control-broadcast: true
-        tokenizer-worker-num: 2
+        tokenizer-worker-num: 8
         stream-interval: 1
         prefill-delayer-token-usage-low-watermark: 0.7
         load-balance-method: total_requests
-        mem-fraction-static: 0.85
-        # A rank's 16k prefill budget times DP2.
-        chunked-prefill-size: 32768
-        prefill-decode-interval: 12
-        swa-prefix-tails: 4096
+        mem-fraction-static: 0.80
+        # A rank's 16k prefill budget times DP8.
+        chunked-prefill-size: 131072
+        prefill-decode-interval: 96
+        swa-prefix-tails: 6144
         max-running-requests: 256
         cuda-graph-max-bs-decode: 128
         schedule-policy: shortest-prefill-first
-        enable-hierarchical-cache: true
-        hicache-ratio: 2.7
-        hicache-io-backend: direct
-        hicache-mem-layout: page_first_direct
-        hicache-write-policy: write_back
-      env:
+      env: &dep8_env
+        GPU_MAX_HW_QUEUES: '5'
+        # ROCr's copy engines and its blit queue both deadlocked DEP8 under load; copies up to 1 MiB run as shader
+        # kernels on the calling stream instead.
+        HSA_ENABLE_SDMA: '0'
+        GPU_FORCE_BLIT_COPY_SIZE: '1048576'
+        AITER_BF16_FP8_MOE_BOUND: '0'
         SGLANG_RAGGED_VERIFY_MODE: static
         SGLANG_SHARED_EXPERT_TP1: '1'
         SGLANG_DP_SHARED_EXPERT_LOCAL: '1'
         SGLANG_DP_USE_GATHERV: '1'
         SGLANG_DP_USE_REDUCE_SCATTER: '1'
         SGLANG_AITER_CAPTURE_COPY_IN: '1'
-        GPU_MAX_HW_QUEUES: '5'
-        AITER_BF16_FP8_MOE_BOUND: '0'
         SGLANG_HIP_DP_FUSED_PAD_GATHER: '1'
         SGLANG_HIP_DSV41_MEGA_MHC: '1'
         SGLANG_HIP_DSV41_MEGA_MHC_MAX_ROWS: '65536'
@@ -493,19 +502,59 @@ override_tp2_c256_dep:
         SGLANG_DSV4_COMPRESSED_KV_LAYOUT: fp8
         SGLANG_OPT_HIP_OPUS_SPARSE_PREFILL: '0'
         SGLANG_ENABLE_DP_GATHER_FP8: '1'
-        # Needs aiter's pa_mqa_logits_fp4_prefill.py on @cache: AgentX's prefill
-        # shapes overflow @lru_cache(maxsize=32) -> GPU memory access fault.
         SGLANG_HIP_FP4_INDEXER_OPUS_PREFILL: '1'
-        SGLANG_HIP_FP4_INDEXER_ROWGROUP: '1'
         SGLANG_HIP_SILU_MXFP8_FLYDSL: '1'
         SGLANG_HIP_DSV41_Q_ROPE_QUANT: '1'
         SGLANG_HIP_DSV41_RADIX_TOPK: '1'
         SGLANG_HIP_DSV41_INDEX_K_PAGE8: '1'
-        SGLANG_OPT_DSV41_ENGRAM_HOST_STAGING: '1'
+        SGLANG_ENABLE_MLP_SYNC_METADATA_FILL: '1'
+        # The shared engram table gets no huge pages on these hosts; a scheduler-thread gather costs more than the
+        # GPU's direct reads of the host table.
+        SGLANG_OPT_DSV41_ENGRAM_HOST_STAGING: '0'
+        SGLANG_OPT_DSV41_DSPARK_PREPARE_INPUTS_ONCE: '1'
+        SGLANG_OPT_DSV41_DSPARK_SKIP_PREFILLED_INPUTS: '1'
+        SGLANG_OPT_DSV41_DSPARK_MID_FOLD: '1'
+        SGLANG_OPT_CUDA_GRAPH_FILL_FAST_PATH: '1'
+        SGLANG_OPT_SMALL_FIELD_COPY_VECTORIZED: '1'
+        # MegaMoE token capacity a rank (prefill / decode), a rank barrier around it, and the MORI symmetric heap it
+        # allocates from. 24 GiB: with the shared expert inside the MegaMoE call (sgl-project/sglang#56082) the
+        # server does not start with 15 GiB.
+        SGLANG_AMD_FLYDSL_MEGA_MOE_MTPR: '16384'
+        SGLANG_AMD_FLYDSL_MEGA_MOE_DECODE_MTPR: '1024'
+        SGLANG_AITER_MEGA_RANK_SYNC: '1'
+        MORI_SHMEM_HEAP_SIZE: '25769803776'
   benchmark:
     env:
       CONC: '256'
-      KV_OFFLOADING: dram
-      KV_OFFLOAD_DRAM_SIZE: '480GB'
+      AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
+      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
+
+override_tp8_c384_dep:
+  frontend: *dep8_frontend
+  roles:
+    agg:
+      args:
+        <<: *dep8_args
+        prefill-decode-interval: 80
+        max-running-requests: 384
+      env: *dep8_env
+  benchmark:
+    env:
+      CONC: '384'
+      AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
+      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
+
+override_tp8_c512_dep:
+  frontend: *dep8_frontend
+  roles:
+    agg:
+      args:
+        <<: *dep8_args
+        prefill-decode-interval: 48
+        max-running-requests: 512
+      env: *dep8_env
+  benchmark:
+    env:
+      CONC: '512'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
