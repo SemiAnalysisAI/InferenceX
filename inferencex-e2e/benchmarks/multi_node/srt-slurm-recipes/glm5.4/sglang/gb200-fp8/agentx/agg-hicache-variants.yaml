@@ -78,7 +78,19 @@ override_tp8_c12:
       args:
         max-running-requests: 16
 
+override_tp8_c14:
+  roles:
+    agg:
+      args:
+        max-running-requests: 16
+
 override_tp8_c16:
+  roles:
+    agg:
+      args:
+        max-running-requests: 16
+
+override_tp8_c18:
   roles:
     agg:
       args:
