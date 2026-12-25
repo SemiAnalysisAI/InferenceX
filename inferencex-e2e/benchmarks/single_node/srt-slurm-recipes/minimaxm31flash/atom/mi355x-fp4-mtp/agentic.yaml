@@ -6,7 +6,7 @@ base:
     gpus_per_node: 8
   frontend:
     type: atomesh
-    container_image: rocm/atom-dev@sha256:4affcbe6927a8a111e9597e64445db69100d7eaf5bc88b73c5caa7a91d650395
+    container_image: rocm/atom-dev@sha256:d4256bdf3cb9578c063ef1b3a428a272f4999fe96956b78edf4b129516a6b9b5
     enable_multiple_frontends: false
   observability:
     enabled: false
@@ -165,3 +165,4 @@ override_tp4_c48_lmcache:
     env:
       CONC: '48'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '800GiB'
