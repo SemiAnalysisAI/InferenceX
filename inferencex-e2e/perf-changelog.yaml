@@ -15518,3 +15518,18 @@
   description:
     - "Run GLM-5.4 on eight B300 GPUs with SGLang, native MXFP8 weights, FP8 E4M3 KV and native MTP (K=3). Sweep TP8 at concurrency 1 to 16 with KV in GPU memory."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5981
+
+- config-keys:
+    - glm5.3-fp4-vr200-dynamo-sglang-agentic-disagg-dep16
+    - glm5.3-fp4-vr200-dynamo-sglang-agentic-disagg-tp4-mk
+    - glm5.3-fp4-vr200-dynamo-sglang-agentic-disagg-tp8-mk
+    - glm5.3-fp4-vr200-dynamo-sglang-agentic-agg-tp16-mk
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add twelve GLM-5.3 NVFP4 (nvidia/GLM-5.3-NVFP4) Dynamo + SGLang AgentX points on VR200 NVL72 (cluster:vr200-nv) under four config keys, all on lmsysorg/sglang-agentx:glm53-fp8kv-rubin-47461d5@sha256:8d999b2380a8ca9087c82ce1634f8497961ad87273e89648d113d6e23bf7d4a9, which bundles SGLang, the sgl-nvidia-mega megakernel plugin with prebuilt SM107 cubins, and AI Dynamo 1.9.0.dev20261210; the recipes run the image as shipped, with no setup scripts, code mounts or PYTHONPATH overlays."
+    - "The image includes the SM107 megakernel fixes for FP8 target dense-weight packing, speculative verification and top-p sampling in the aggregated TP16 C=1 configuration."
+    - "Points: disagg-dep16 has 7P(PP4) + 1xDEP16 K5 C=1248, 5P(PP4) + 1xDEP16 K5 C=896, 2P(PP4) + 1xDEP16 K7 C=384 and C=320, and 1P(PP4) + 1xDEP16 K7 C=192; disagg-tp4-mk has 1P(PP4) + 6xTP4 SM107 megakernel K5 C=135 and C=120; disagg-tp8-mk has 1P(PP4) + 4xTP8 megakernel K3 C=170 and 1P(PP4) + 3xTP8 megakernel K3 C=70, C=56 and C=45; agg-tp16-mk has one aggregated TP16 SM107 megakernel K7 C=1 point."
+    - "Every point uses FP8 E4M3 KV cache. The disaggregated points use Mooncake NVLink P-to-D KV transfer, Triton FP8 pagewise L2 HiCache on the PP4 prefill workers and NVLink L3 DRAM donor services on the decode nodes; the aggregated point has no KV offload."
+    - "Speculative decoding uses the native GLM-5.3 MTP head (EAGLE, draft tokens = steps + 1); no recipe sets a simulated acceptance length, so the launcher injects the golden GLM-5.3 acceptance curve. The DEP16 decode role sets SGLANG_DSA_DECODE_CAP8_LOGITS, which swaps in a CuteDSL kernel over the same inputs. Dynamo's OTel collector is disabled on every point."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5799
