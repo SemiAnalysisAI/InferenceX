@@ -1,0 +1,50 @@
+base:
+  schema: 2
+  name: glm5.4-fp8-b200-sglang-agentic-mtp
+  identity:
+    model:
+      revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+  resources: { gpu_type: b200, gpus_per_node: 8 }
+  frontend: { type: sglang, enable_multiple_frontends: false }
+  engine: sglang
+  observability: { enabled: false, tachometer: { enabled: false } }
+  health_check: { interval_seconds: 10, max_attempts: 720 }
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: zai-org/GLM-5.4
+        revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+        trust-remote-code: true
+        tensor-parallel-size: 8
+        kv-cache-dtype: fp8_e4m3
+        mem-fraction-static: 0.85
+        speculative-algorithm: EAGLE
+        speculative-num-steps: 3
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 4
+        weight-loader-prefetch-checkpoints: true
+        watchdog-timeout: 1800
+        enable-cache-report: true
+        enable-metrics: true
+      env:
+        PYTHONNOUSERSITE: '1'
+        SGLANG_CACHE_DIR: /tmp/sglang-cache
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+  benchmark:
+    env:
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+
+zip_override_tp8:
+  roles:
+    agg:
+      args:
+        expert-parallel-size: 1
+        # Keep prefill and graph allocations small enough for the 1M context.
+        chunked-prefill-size: 8192
+        max-running-requests: 16
+        cuda-graph-max-bs-decode: 16
+  benchmark:
+    env:
+      CONC: ['1', '2', '3', '4', '5', '6']
