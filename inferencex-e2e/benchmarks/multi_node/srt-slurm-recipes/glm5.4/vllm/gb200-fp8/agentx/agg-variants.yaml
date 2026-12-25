@@ -137,3 +137,13 @@ override_tp8_c2:
   roles: {agg: {args: {max-num-seqs: 8}}}
 override_tp8_c4:
   roles: {agg: {args: {max-num-seqs: 8}}}
+override_tp8_dram:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+        # Each rank pins its own pool at startup: 4 x 180 GB is 720 GB of a tray's 902 GB.
+        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use_per_rank":180000000000,"lazy_offload":false}}'
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1440GB'

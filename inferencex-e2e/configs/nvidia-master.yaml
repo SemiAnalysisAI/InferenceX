@@ -10173,6 +10173,12 @@ glm5.4-fp8-gb200-vllm-agentic-mtp:
         conc-list: [4]
         srt-recipe: agg-variants.yaml:override_tp8_c4
         worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: vllm-simple }
+        conc-list: [6, 8, 12, 16, 24]
+        srt-recipe: agg-variants.yaml:override_tp8_dram
+        worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false }
 
 minimaxm31flash-fp4-gb300-dynamo-vllm-agentic-dspark-agg:
   image: vllm/vllm-openai:cu134-arm64-1107-mdev@sha256:1b4a9b46c217ae3665b5e793341892d555b9bd5ca81230eed26e1b94a42b5801
