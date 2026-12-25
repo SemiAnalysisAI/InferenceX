@@ -212,18 +212,19 @@ scenario must already exist, and every point generated at the base revision must
 remain present with the same recipe. The head may contain any additional generated
 recipes or points inside that scope, including new topology or other recipe dimensions;
 the sweep schedules the generated set difference. Additions must use the same non-null
-image and belong to an existing dashboard visual series. Each generated recipe carries
-a deterministic fingerprint so two distinct recipes at the same concurrency remain
-distinct database points without splitting the visual curve. Removing or modifying an
-existing point, or changing shared logic that can affect one, is rejected. Append-only
-entries cannot set the `all-evals`, `evals-only`, or `eval-min-prefill-ep` entry fields,
-share a sweep with regular entries, or run with the `all-evals`/`evals-only` modifiers.
-The matrix validator enforces the additive generated-matrix invariant; the human
-and AI reviewers must inspect the complete diff and verify behavioral isolation. The
-mechanical comparison renders each config revision with its own generator, validation
-code, and runner metadata. Launcher and benchmark-script changes still rely on
-complete-diff review because matrix equality alone cannot prove their runtime
-control-flow isolation.
+image and belong to an existing dashboard visual series. An AgentX curve covers its
+points with and without KV offload, so either kind can be appended to the other. Each
+generated recipe carries a deterministic fingerprint so two distinct recipes at the same
+concurrency remain distinct database points without splitting the visual curve. Removing
+or modifying an existing point, or changing shared logic that can affect one, is
+rejected. Append-only entries cannot set the `all-evals`, `evals-only`, or
+`eval-min-prefill-ep` entry fields, share a sweep with regular entries, or run with the
+`all-evals`/`evals-only` modifiers. The matrix validator enforces the additive
+generated-matrix invariant; the human and AI reviewers must inspect the complete diff
+and verify behavioral isolation. The mechanical comparison renders each config revision
+with its own generator, validation code, and runner metadata. Launcher and
+benchmark-script changes still rely on complete-diff review because matrix equality
+alone cannot prove their runtime control-flow isolation.
 
 ```yaml
 - config-keys:
