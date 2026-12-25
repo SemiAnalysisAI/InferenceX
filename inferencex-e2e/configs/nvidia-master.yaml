@@ -7515,7 +7515,7 @@ minimaxm31flash-fp4-b300-sglang-agentic-dspark:
 
 # Official SGLang nightly; every point uses the host-DRAM Engram table.
 dsv41flash-fp4-gb300-sglang-agentic-dspark:
-  image: lmsysorg/sglang:nightly-dev-cu13-20261030-302b78cc@sha256:d4b7701dc94d287e4fc135dfb4c1a88df0778a936255021aeb26eb54d396e579
+  image: lmsysorg/sglang:nightly-dev-cu13-20261112-2c597c92@sha256:e8084ae05333f406b9ae2c456ba489ccb181cf6e2143328480de31213a165239
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:gb300-nv
