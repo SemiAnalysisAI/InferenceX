@@ -1,0 +1,39 @@
+--- a/vllm/distributed/kv_transfer/kv_connector/v1/nixl/pull_worker.py
++++ b/vllm/distributed/kv_transfer/kv_connector/v1/nixl/pull_worker.py
+@@ -21,6 +21,7 @@
+ )
+ from vllm.logger import init_logger
+ from vllm.utils.math_utils import cdiv
++from vllm.v1.kv_cache_interface import SlidingWindowSpec
+
+ if TYPE_CHECKING:
+     from vllm.config import VllmConfig
+@@ -344,6 +345,28 @@
+                     local_ids = group_ids(meta.local_block_ids, rank)
+                     remote_ids = group_ids(remote_logical_block_ids, rank)
+                     for g in range(num_groups):
++                        # D drops null window heads. P may still include a leading
++                        # pad block, so align the live suffix within each TP shard.
++                        group = self.kv_cache_config.transfer_groups[g]
++                        if (
++                            self._group_spec_types[g] is SlidingWindowSpec
++                            and not group.kv_cache_spec.dcp_sharded
++                            and self.dcp_size == remote_info.remote_dcp_size
++                            and tp_ratio == 1
++                            and not different_block_sizes
++                        ):
++                            count = len(local_ids[g])
++                            if count > len(remote_ids[g]):
++                                raise ValueError(
++                                    f"Window group {g} needs {count} blocks, "
++                                    f"got {len(remote_ids[g])}"
++                                )
++                            if 0 < count < len(remote_ids[g]):
++                                logger.info_once(
++                                    "NIXL pulling the live suffix of a draft KV window"
++                                )
++                            remote_ids[g] = remote_ids[g][-count:] if count else []
++                            continue
+                         if not local_ids[g] or not _is_attention_spec(
+                             self._group_spec_types[g]
+                         ):
