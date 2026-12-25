@@ -1,0 +1,129 @@
+schema: 2
+
+base:
+  name: dsv41flash-fp4-mi325x-vllm-disagg-agentic-dspark
+  slurm:
+    time_limit: '08:00:00'
+  sbatch_directives:
+    mem: '0'
+  srun_options:
+    container-remap-root: ''
+    container-writable: ''
+    mem: '0'
+  resources:
+    gpu_type: mi325x
+    gpus_per_node: 8
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+  engine:
+    type: vllm
+    connector: nixl
+  frontend:
+    type: vllm-router
+    enable_multiple_frontends: false
+    placement:
+      node: head
+    args:
+      policy: consistent_hash
+      vllm-pd-disaggregation: true
+      kv-connector: nixl
+      worker-startup-timeout-secs: 1800
+  setup_script: vllm-router.sh
+  benchmark:
+    placement:
+      node: head
+  roles:
+    prefill:
+      nodes: 1
+      args:
+        served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+        tensor-parallel-size: 1
+        data-parallel-size: 2
+        language-model-only: true
+        tokenizer-mode: deepseek_v41
+        tool-call-parser: deepseek_v41
+        reasoning-parser: deepseek_v41
+        enable-auto-tool-choice: true
+        moe-backend: aiter
+        gpu-memory-utilization: 0.95
+        max-model-len: 1048576
+        speculative-config: '{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":false}'
+        disable-uvicorn-access-log: true
+        # Structural, not tuning: with cpu_offload false this 2-GPU prefill OOMs.
+        engram-config: '{"cpu_offload":true}'
+        # 32768 kills the prefill with hipErrorLaunchOutOfResources once the GSM8K eval
+        # packs ~60 short requests into one step.
+        max-num-batched-tokens: 16384
+        max-num-seqs: 64
+        max-cudagraph-capture-size: 512
+        compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
+        kv-transfer-config: '{"kv_connector":"NixlConnector","kv_role":"kv_producer","kv_connector_extra_config":{"kv_lease_duration":120}}'
+      env:
+        VLLM_ROCM_USE_AITER: '1'
+        VLLM_ROCM_USE_AITER_MOE: '1'
+        AITER_TRITON_LOG_LEVEL: ERROR
+        VLLM_USE_BREAKABLE_CUDAGRAPH: '0'
+        VLLM_USE_RUST_FRONTEND: '1'
+        VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+        OMP_NUM_THREADS: '1'
+        HF_HUB_OFFLINE: '1'
+        # srtctl's pre-download reads HF_HOME from role env only.
+        HF_HOME: /hf_hub_cache
+        HF_HUB_CACHE: /hf_hub_cache/hub
+        UCX_NET_DEVICES: '@fabric.rdma-device-ports'
+        # On these hosts dma-buf registration of >=128 GiB breaks HIP kernel loads; peer memory does not.
+        UCX_ROCM_COPY_DMABUF: 'no'
+        PYTHONUNBUFFERED: '1'
+    decode:
+      nodes: 1
+      args:
+        served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+        tensor-parallel-size: 4
+        language-model-only: true
+        tokenizer-mode: deepseek_v41
+        tool-call-parser: deepseek_v41
+        reasoning-parser: deepseek_v41
+        enable-auto-tool-choice: true
+        moe-backend: aiter
+        gpu-memory-utilization: 0.9
+        max-model-len: 1048576
+        speculative-config: '{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":false}'
+        disable-uvicorn-access-log: true
+        # Inert at this batch size: the gfx942 mono decode path covers about 7 requests.
+        monokernel: true
+        max-num-seqs: 128
+        max-num-batched-tokens: 16384
+        max-cudagraph-capture-size: 1024
+        engram-config: '{"cpu_offload":true}'
+        compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
+        kv-transfer-config: '{"kv_connector":"NixlConnector","kv_role":"kv_consumer","kv_connector_extra_config":{"kv_lease_duration":120}}'
+      env:
+        VLLM_ROCM_USE_AITER: '1'
+        VLLM_ROCM_USE_AITER_MOE: '1'
+        AITER_TRITON_LOG_LEVEL: ERROR
+        VLLM_USE_BREAKABLE_CUDAGRAPH: '0'
+        VLLM_USE_RUST_FRONTEND: '1'
+        VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+        OMP_NUM_THREADS: '1'
+        HF_HUB_OFFLINE: '1'
+        # srtctl's pre-download reads HF_HOME from role env only.
+        HF_HOME: /hf_hub_cache
+        HF_HUB_CACHE: /hf_hub_cache/hub
+        UCX_NET_DEVICES: '@fabric.rdma-device-ports'
+        # On these hosts dma-buf registration of >=128 GiB breaks HIP kernel loads; peer memory does not.
+        UCX_ROCM_COPY_DMABUF: 'no'
+        PYTHONUNBUFFERED: '1'
+
+# MLA KV is replicated across TP ranks, so DP4 holds about 8x the decode KV of TP4 on the same GPUs.
+override_1p1d_dep4_c128_pb16k:
+  name: dsv41flash-fp4-mi325x-vllm-disagg-agentic-dspark-1p1d-dep4-c128_pb16k
+  roles:
+    decode:
+      args:
+        tensor-parallel-size: 1
+        data-parallel-size: 4
+        enable-expert-parallel: true
+        monokernel: null
+        engram-config: '{"cpu_offload":false}'
+        speculative-config: '{"method":"dspark","num_speculative_tokens":3,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":false}'
