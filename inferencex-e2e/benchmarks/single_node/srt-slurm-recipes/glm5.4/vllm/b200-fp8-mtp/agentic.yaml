@@ -1,0 +1,52 @@
+base:
+  schema: 2
+  name: glm5.4-fp8-b200-vllm-agentic-mtp
+  identity:
+    model:
+      revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+  resources: { gpu_type: b200, gpus_per_node: 8 }
+  frontend: { type: vllm, enable_multiple_frontends: false }
+  engine: { type: vllm, connector: null }
+  observability: { enabled: false, tachometer: { enabled: false } }
+  health_check: { interval_seconds: 10, max_attempts: 720 }
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: zai-org/GLM-5.4
+        revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+        language-model-only: true
+        # The checkpoint's own config, without its weight_block_size: vLLM then runs every
+        # quantized linear on FlashInfer MXFP8 with one activation scale per 32 values.
+        # With that key set, it uses DeepGEMM with one scale per 128 values.
+        hf-overrides: '{"quantization_config":{"quant_method":"mxfp8","activation_scheme":"dynamic","fmt":"e4m3","scale_fmt":"ue8m0","modules_to_not_convert":["visual","embed_tokens","loop_damp_gates","*.mlp.gate","*.indexer.weights_proj","eh_proj"]}}'
+        attention-backend: FLASHINFER_MLA_SPARSE
+        kv-cache-dtype: fp8
+        attention-config: '{"indexer_kv_dtype":"fp8"}'
+        kernel-config: '{"sparse_indexer_topk_backend":"flashinfer_gvr2"}'
+        speculative-config: '{"method":"mtp","num_speculative_tokens":3}'
+        gpu-memory-utilization: 0.93
+        enable-prefix-caching: true
+        max-num-batched-tokens: 16384
+        long-prefill-token-threshold: 8192
+      env:
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        VLLM_USE_RUST_FRONTEND: '1'
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '900'
+        PYTHONUNBUFFERED: '1'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+
+zip_override_tp8:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 8
+        additional-config: '{"decode_backend":"latency_specialized"}'
+        # Four verification rows per sequence fit the 64-row fused boundary.
+        max-num-seqs: [2, 4, 8]
+        compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY","max_cudagraph_capture_size":64}'
+  benchmark:
+    env:
+      CONC: ['1', '2', '4']
