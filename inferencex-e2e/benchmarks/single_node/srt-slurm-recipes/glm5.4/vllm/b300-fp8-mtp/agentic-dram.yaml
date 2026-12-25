@@ -16,6 +16,10 @@ base:
         served-model-name: zai-org/GLM-5.4
         revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
         language-model-only: true
+        # The checkpoint's own config, without its weight_block_size: vLLM then runs every
+        # quantized linear on FlashInfer MXFP8 with one activation scale per 32 values.
+        # With that key set, it uses DeepGEMM with one scale per 128 values.
+        hf-overrides: '{"quantization_config":{"quant_method":"mxfp8","activation_scheme":"dynamic","fmt":"e4m3","scale_fmt":"ue8m0","modules_to_not_convert":["visual","embed_tokens","loop_damp_gates","*.mlp.gate","*.indexer.weights_proj","eh_proj"]}}'
         attention-backend: FLASHINFER_MLA_SPARSE
         kv-cache-dtype: fp8
         attention-config: '{"indexer_kv_dtype":"fp8"}'
