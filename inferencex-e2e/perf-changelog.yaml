@@ -15518,3 +15518,13 @@
   description:
     - "Run GLM-5.4 on eight B300 GPUs with SGLang, native MXFP8 weights, FP8 E4M3 KV and native MTP (K=3). Sweep TP8 at concurrency 1 to 16 with KV in GPU memory."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5981
+
+- config-keys:
+    - musespark-fp4-mi355x-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Bump to lmsysorg/sglang-rocm-nightly:v1.0.1-rocm10-mi35x-20261223 (pinned by digest)."
+    - "TP4/EP4: sweep concurrency 24, 32, 36, 38, 40, 44 and 48 (was 24, 28, 36, 48 and 58). Wait 96 decode steps between prefill chunks at concurrency 32 and 38, 192 at 40 and 48 at 44, and cap running requests at 64 at concurrency 48."
+    - "TP8/EP8: drop concurrency 28, schedule the monokernel's experts statically at 17 and move 32 to fcfs scheduling."
+    - "Stream interval 60 at every point except concurrency 1."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5974
