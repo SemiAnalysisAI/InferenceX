@@ -22,9 +22,10 @@ base:
         tensor-parallel-size: 8
         expert-parallel-size: 1
         kv-cache-dtype: fp8_e4m3
-        # 94 GB of weights per 182 GB GPU leaves about 62 GB of KV, 1.3M tokens.
-        mem-fraction-static: 0.86
-        chunked-prefill-size: 32768
+        # 94 GB of weights per 182 GB GPU leaves about 60 GB of KV, 1.3M tokens.
+        mem-fraction-static: 0.85
+        # At 0.86 and 32768 FlashInfer's MoE autotune ran out of GPU memory at startup.
+        chunked-prefill-size: 8192
         speculative-algorithm: EAGLE
         speculative-num-steps: 3
         speculative-eagle-topk: 1
@@ -55,22 +56,22 @@ override_tp8_c1:
   roles:
     agg:
       args:
-        max-running-requests: 128
+        max-running-requests: 16
 
 override_tp8_c2:
   roles:
     agg:
       args:
-        max-running-requests: 128
+        max-running-requests: 16
 
 override_tp8_c4:
   roles:
     agg:
       args:
-        max-running-requests: 128
+        max-running-requests: 16
 
 override_tp8_c6:
   roles:
     agg:
       args:
-        max-running-requests: 128
+        max-running-requests: 16

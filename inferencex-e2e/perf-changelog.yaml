@@ -15524,5 +15524,5 @@
   scenario-type: [agentic-coding]
   description:
     - "Run GLM-5.4 on GB200 with SGLang, native MXFP8 weights, FP8 E4M3 KV in GPU memory and native MTP (K=3). The checkpoint does not fit on one 4-GPU tray, so the worker is TP8 across two trays."
-    - "Sweep concurrency 1 to 6. Above that the KV pool, about 45% of the B300 one, cannot hold the sessions."
+    - "Sweep concurrency 1 to 6. Above that the KV pool of about 1.3M tokens cannot hold the sessions."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
