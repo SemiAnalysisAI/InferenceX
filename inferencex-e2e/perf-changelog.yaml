@@ -15553,3 +15553,12 @@
     - "No points at 32, 256, 320 or 512. At 32, 256 and 320 a prefill engine stopped admitting requests during warmup with its KV full. At 512 a prefill worker died about 36 minutes into the profile, twice."
     - "Decode sets kv_load_failure_policy to fail, so a failed NIXL transfer from prefill is a request error and decode never recomputes the prompt. Prefill keeps recompute for Mooncake store misses."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5980
+
+- config-keys:
+    - minimaxm31flash-fp4-mi355x-atom-agentic-dspark
+    - minimaxm31flash-fp4-mi355x-atom-disagg-agentic-dspark
+    - minimaxm31flash-fp4-mi355x-atom-disagg-agentic-dspark-agg
+  scenario-type: [agentic-coding]
+  description:
+    - "Update ATOM to nightly_202612211455 from nightly_202611251520 and nightly_202612070634; declare the c48 KV pool size."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6010
