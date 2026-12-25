@@ -212,7 +212,7 @@ InferenceX is an accelerator benchmark. Official submissions from both vLLM and 
 
 | Model architecture class | Prefix | Date added | Active scenarios | Deprecated scenarios |
 |---|---|---|---|---|
-| GLM-5.4 | `glm5.4` | 2026-12-23 | Agentic coding (vLLM native MTP on B300; [precision policy](#glm-54-precision-policy)) | |
+| GLM-5.4 | `glm5.4` | 2026-12-23 | Agentic coding (vLLM native MTP on B300 and MI355X; [precision policy](#glm-54-precision-policy)) | |
 | Amazon Ergo | `ergo` | 2026-12-11 | Agentic coding (vLLM DSpark configs for B200, B300, H200 and two-node H100; golden AL curve `ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml`; [precision policy](#amazon-ergo-precision-policy)) | |
 | GLM-5.3-Flash | `glm5.3flash` | 2026-11-05 ([#4708](https://github.com/SemiAnalysisAI/InferenceX/pull/4708)) | Agentic coding (SGLang MTP and vLLM MTP on RTX PRO 6000; golden AL curve `glm-5.3-flash__mtp__native__default-default.yaml`) | |
 | Kimi-K3.1-Pro | `kimik3.1` | 2026-11-04 ([#4795](https://github.com/SemiAnalysisAI/InferenceX/pull/4795)) | Agentic coding (vLLM and SGLang DSpark; golden AL curve `kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block.yaml`; B200 and B300 vLLM with the DFlash2 draft `Celeris-AI/Kimi-K3.1-Pro-CSplash`, golden AL curve `kimi-k3.1-pro__dflash__kimi-k3.1-pro-csplash__probabilistic-block.yaml`; [week-1 precision policy](#kimi-k31-pro-week-1-precision-policy)) | |
