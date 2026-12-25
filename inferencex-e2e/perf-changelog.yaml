@@ -15525,3 +15525,11 @@
   description:
     - "Run GLM-5.4 on eight B200 GPUs with SGLang TP8 at concurrency 1 to 6. Use native MXFP8 weights, FP8 E4M3 KV in GPU memory and native MTP (K=3)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6013
+
+- config-keys:
+    - glm5.4-fp8-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  append-only: true
+  description:
+    - "Add SGLang TP8 HiCache points for GLM-5.4 on eight B200 GPUs at concurrency 5, 6, 8, 12, 16, 24 and 32. Use write-back and direct I/O with 169 GB of host KV per rank, about 1,435 GB per node including the DSA indexer."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
