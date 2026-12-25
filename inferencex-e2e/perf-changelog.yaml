@@ -15525,3 +15525,11 @@
   description:
     - "Run GLM-5.4 on eight B200 GPUs with vLLM TP8 specialized decode, native MXFP8 weights, FP8 KV and FlashInfer sparse MLA with FP8 queries. Use native MTP with three drafts at concurrency 1, 2 and 4."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6014
+
+- config-keys:
+    - glm5.4-fp8-b200-vllm-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add TP8 DRAM KV offload to the GLM-5.4 B200 vLLM AgentX curve at concurrency 4, 6, 8, 12 and 16. SimpleCPUOffloadConnector copies KV eagerly to a 1,280 GB host pool (160 GB per rank)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  append-only: true
