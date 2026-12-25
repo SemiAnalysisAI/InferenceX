@@ -22,7 +22,7 @@ base:
         tensor-parallel-size: 8
         expert-parallel-size: 1
         kv-cache-dtype: fp8_e4m3
-        # 94 GB of weights per GPU; 0.85 keeps about 40 GB free and leaves about 2.8M tokens of KV.
+        # 94 GB of weights per 275 GB GPU; 0.85 keeps 41 GB free and leaves 139 GB of KV, 2.99M tokens.
         mem-fraction-static: 0.85
         chunked-prefill-size: 8192
         enable-hierarchical-cache: true
