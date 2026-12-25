@@ -15518,3 +15518,10 @@
   description:
     - "Run GLM-5.4 on eight B300 GPUs with SGLang, native MXFP8 weights, FP8 E4M3 KV and native MTP (K=3). Sweep TP8 at concurrency 1 to 16 with KV in GPU memory."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5981
+
+- config-keys:
+    - minimaxm31flash-fp4-mi355x-sglang-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang from the MiniMax-M3.1-Flash dev build to v1.0.1 (ROCm 10) for the MI355X AgentX curve."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5927
