@@ -6540,6 +6540,20 @@ musespark-fp4-rtx6000pro-sglang-agentic-dflash:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, ep: 8, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: draft_model, conc-list: [1, 2, 4, 8, 16], srt-recipe: agentic.yaml }
 
+glm5.4-fp8-b200-vllm-agentic-mtp:
+  image: vllm/vllm-openai:glm54@sha256:bde579c2994540ae6b205f1fa139b0323893f207f5499236687dd7e4652e4238
+  model: zai-org/GLM-5.4
+  model-prefix: glm5.4
+  runner: cluster:b200-nscale
+  precision: fp8
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: glm5.4/vllm/b200-fp8-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4], srt-recipe: agentic.yaml }
+
 glm5.4-fp8-b300-vllm-agentic-mtp:
   image: vllm/vllm-openai:glm54@sha256:bde579c2994540ae6b205f1fa139b0323893f207f5499236687dd7e4652e4238
   model: zai-org/GLM-5.4
