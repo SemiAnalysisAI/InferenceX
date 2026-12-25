@@ -26,6 +26,11 @@ base:
     HF_HUB_CACHE: /hf_hub_cache
     HF_HUB_DOWNLOAD_TIMEOUT: "120"
 
+  # Matches disagg-variants.yaml. InferenceX does not read the collector's output.
+  observability:
+    tachometer:
+      enabled: false
+
   slurm:
     time_limit: "04:00:00"
 

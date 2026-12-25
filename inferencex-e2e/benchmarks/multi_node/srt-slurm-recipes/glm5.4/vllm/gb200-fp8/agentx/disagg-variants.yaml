@@ -26,6 +26,12 @@ base:
     HF_HUB_CACHE: /hf_hub_cache
     HF_HUB_DOWNLOAD_TIMEOUT: "120"
 
+  # The collector's periodic compaction grew to 56 GiB on the head node and got a
+  # NUMA-bound prefill worker OOM-killed. InferenceX does not read its output.
+  observability:
+    tachometer:
+      enabled: false
+
   slurm:
     time_limit: "04:00:00"
 
