@@ -15518,3 +15518,26 @@
   description:
     - "Run GLM-5.4 on eight B300 GPUs with SGLang, native MXFP8 weights, FP8 E4M3 KV and native MTP (K=3). Sweep TP8 at concurrency 1 to 16 with KV in GPU memory."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5981
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-ep-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the Kimi-K3.1-Pro GB300 Dynamo+vLLM AgentX configs to vllm/vllm-openai:kimi-k31-pro-cu132-bb0604870774 (vLLM 0.23.1rc1.dev10601+gbb0604870) with Dynamo 1.8.0.dev20261203 and replace their points with eight new ones."
+    - "agg (moonshotai/Kimi-K3.1-Pro): concurrency 1 with 7 draft tokens at TP16/DCP16 (4 nodes) and at TP32/DCP32 (8 nodes, prefix-match-unit 384)."
+    - "dcp8-disagg (moonshotai/Kimi-K3.1-Pro): TP8/DCP8 1P5D at concurrency 46 and 68 (12 nodes each), with start_loads_early on the Mooncake store connector of prefill and decode, FlashInfer autotune on prefill (kernel-config enable_flashinfer_autotune true) and VLLM_RELOAD_MODE layerwise on decode."
+    - "New ep-disagg (nvidia/Kimi-K3.1-Pro-NVFP4, served as shipped): PP4 x DEP3 prefill + four TP8/DCP8 decode engines in DP with MegaMoE EP32 at concurrency 200 (16 requests per engine, 7 draft tokens, prefill max-num-batched-tokens 2048) and 360 (11 nodes each); PP4 x DEP5 prefill + DEP32 decode at 720 (14 nodes) and PP4 x DEP7 prefill + DEP32 decode at 1050 (16 nodes), both with the frontend and client on their own node."
+    - "ep-disagg: VLLM_KIMI_K3_HIGH_THROUGHPUT 1 on prefill and decode (vllm/envs.py), NCCL_MIN_CTAS 1 and NCCL_MAX_CTAS 4 on decode, and the DSA indexer KV cache in FP8 with FP32 logits (attention-config indexer_kv_dtype fp8, indexer_logits_dtype float32)."
+    - "Turn off the srtctl Tachometer exporters (observability.tachometer.enabled false)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep16-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep32-disagg
+  retired: true
+  description:
+    - "Retire the Kimi-K3.1-Pro GB300 Dynamo+vLLM dep16-disagg (c352) and dep32-disagg (c960) configs and delete their recipes; the ep-disagg points replace them."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
