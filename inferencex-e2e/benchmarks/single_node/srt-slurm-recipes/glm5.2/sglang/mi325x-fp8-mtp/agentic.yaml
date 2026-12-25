@@ -39,9 +39,6 @@ base:
         speculative-num-steps: 3
         speculative-eagle-topk: 1
         speculative-num-draft-tokens: 4
-        # Each draft step runs its own DSA index selection: with the checkpoint's
-        # MTP index sharing on, acceptance on gfx942 is 2.12 against a golden 2.99.
-        json-model-override-args: '{"index_share_for_mtp_iteration":false}'
         watchdog-timeout: 1800
         enable-metrics: true
         enable-cache-report: true
@@ -52,6 +49,9 @@ base:
         # compiled for gfx942. Use the portable Torch path, no fused top-k.
         SGLANG_DSA_FUSE_TOPK: 'false'
         SGLANG_OPT_USE_TOPK_V2: 'false'
+        # AITER's merged GLM-5 table picks an fmoe kernel with wrong output at 9-16
+        # tokens on gfx942 (ROCm/aiter#7750); its base table has no GLM-5 rows.
+        AITER_CONFIG_FMOE: /sgl-workspace/aiter/aiter/configs/tuned_fmoe.csv
   benchmark:
     env:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
