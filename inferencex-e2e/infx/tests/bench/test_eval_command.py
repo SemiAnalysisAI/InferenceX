@@ -522,7 +522,7 @@ def test_agentic_lm_eval_runs_gsm8k_and_gpqa_in_one_call_with_each_tasks_setting
         **lm_eval.gpqa_sampling("qwen3.5"),
         "max_tokens": max_tokens,
     }
-    assert "num_concurrent=16" in model_args(run) and "timeout=7200" in model_args(run)
+    assert "num_concurrent=16" in model_args(run) and "timeout=14400" in model_args(run)
     assert sorted(path.name for path in staged.iterdir()) == [
         "gpqa_report.json", "meta_env.json", "results_stub.json",
         "samples_gpqa_diamond_stub.jsonl", "samples_gsm8k_stub.jsonl",
