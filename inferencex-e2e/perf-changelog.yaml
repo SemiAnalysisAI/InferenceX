@@ -15520,6 +15520,25 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5981
 
 - config-keys:
+    - minimaxm31flash-fp4-b300-dynamo-sglang-agentic-dspark-agg
+    - minimaxm31flash-fp4-b300-dynamo-sglang-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add MiniMax-M3.1-Flash FP4 AgentX on B300 with Dynamo 1.9.0.dev20261214 and lmsysorg/sglang-staging:nightly-cu134-20261215-930922d. All points use DSpark block size 7, block verification and stream interval 20."
+    - "Single-node TP8 c5 and TP4 c18/c20 use the NVIDIA megakernel plugin and FlashInfer CuTe DSL FP8 GEMMs with 1, 2 and 4 running requests respectively. TP4 uses the default draft KV dtype and all other points use fp8_e4m3."
+    - "Pair one DEP4 prefill worker at c192/c256 or two at c384/c448 with one DEP8 decode worker. Use Mooncake over EFA with shared HTTP metadata, owned Linker loads, packed pages, late decode rank binding and allocation at prefill completion. Standalone stores use zero local buffer and provide 4160 GiB of shared DRAM for 1P and 5536 GiB for 2P with a 3600-second store startup and readiness timeout. Each standalone store registers memory serially across EFA devices. At c192, the decode worker limits running requests to five per attention DP rank (40 total)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5721
+
+- config-keys:
+    - glm5.4-fp8-b300-vllm-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add 12 points with host DRAM KV offload to the GLM-5.4 B300 vLLM AgentX curve: TP8 at concurrency 8 to 32 and DP8 with EP8 at 32 to 256, vLLM SimpleCPUOffloadConnector, eager offload, 300 GB per rank (2400 GB per node). Same image, precision and native MTP (K=3) as the existing points, which are unchanged."
+    - "MXFP8 weights, FP8 query and KV including the sliding window, and an FP8 indexer K cache on FlashInfer sparse MLA."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5990
+  append-only: true
+
+- config-keys:
     - glm5.2-fp4-gb200-dynamo-sglang-agentic-agg
     - glm5.2-fp4-gb200-dynamo-sglang-agentic-disagg
   scenario-type: [agentic-coding]
