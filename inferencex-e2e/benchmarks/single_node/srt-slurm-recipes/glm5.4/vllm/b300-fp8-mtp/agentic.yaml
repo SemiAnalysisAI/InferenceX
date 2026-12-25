@@ -35,7 +35,6 @@ base:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
 
 zip_override_tp8:
-  setup_script: glm5.4-mxfp8-1x32-draft.sh
   roles:
     agg:
       args:
@@ -44,7 +43,7 @@ zip_override_tp8:
         # The MTP head does not get this override, so it loads the same files from a directory with the same
         # config, which the setup script links.
         hf-overrides: '{"quantization_config":{"quant_method":"mxfp8","activation_scheme":"dynamic","fmt":"e4m3","scale_fmt":"ue8m0","modules_to_not_convert":["visual","embed_tokens","loop_damp_gates","*.mlp.gate","*.indexer.weights_proj","eh_proj"]}}'
-        speculative-config: '{"method":"mtp","model":"/tmp/models--zai-org--GLM-5.4/mxfp8-1x32","num_speculative_tokens":3}'
+        speculative-config: '{"method":"mtp","quantization":"fp8","num_speculative_tokens":3}'
         tensor-parallel-size: 8
         additional-config: '{"decode_backend":"latency_specialized"}'
         # Four verification rows per sequence fit the 64-row fused boundary.
