@@ -2,6 +2,7 @@ schema: 2
 
 base:
   name: glm5.4-fp8-gb200-vllm-agentx-mtp-agg
+  setup_script: glm5.4-mxfp8-1x32-draft.sh
   identity:
     model:
       revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
@@ -89,10 +90,6 @@ base:
         revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
         tokenizer-revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
         language-model-only: true
-        # The checkpoint's own config, without its weight_block_size: vLLM then runs every
-        # quantized linear on FlashInfer MXFP8 with one activation scale per 32 values.
-        # With that key set, it uses DeepGEMM with one scale per 128 values.
-        hf-overrides: '{"quantization_config":{"quant_method":"mxfp8","activation_scheme":"dynamic","fmt":"e4m3","scale_fmt":"ue8m0","modules_to_not_convert":["visual","embed_tokens","loop_damp_gates","*.mlp.gate","*.indexer.weights_proj","eh_proj"]}}'
         max-model-len: 1048576
         enable-prefix-caching: true
         enable-prompt-tokens-details: true
@@ -113,7 +110,12 @@ base:
         attention-config: '{"indexer_kv_dtype":"fp8"}'
         kernel-config: '{"sparse_indexer_topk_backend":"flashinfer_gvr2"}'
         # Native MTP head, three draft tokens; it inherits the target KV dtype.
-        speculative-config: '{"method":"mtp","num_speculative_tokens":3}'
+        # The checkpoint's own quantization config without weight_block_size: vLLM then runs every quantized
+        # linear on FlashInfer MXFP8 with one activation scale per 32 values, not DeepGEMM with one per 128.
+        # The MTP head does not get this override, so it loads the same files from a directory with the same
+        # config, which the setup script links.
+        hf-overrides: '{"quantization_config":{"quant_method":"mxfp8","activation_scheme":"dynamic","fmt":"e4m3","scale_fmt":"ue8m0","modules_to_not_convert":["visual","embed_tokens","loop_damp_gates","*.mlp.gate","*.indexer.weights_proj","eh_proj"]}}'
+        speculative-config: '{"method":"mtp","model":"/tmp/models--zai-org--GLM-5.4/mxfp8-1x32","num_speculative_tokens":3}'
         # Weights, graphs and warmup take 111 GiB of a 184 GiB GPU. One 1,048,576-token request
         # needs 48.3 GiB of KV: 0.95 leaves 63.7 GiB, 0.92 about 58 GiB.
         gpu-memory-utilization: 0.95
