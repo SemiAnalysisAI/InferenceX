@@ -164,6 +164,7 @@ override_tp4_hicache_c48:
     env:
       CONC: '48'
       KV_OFFLOADING: dram
+      # hicache-size 180 GB per TP rank, four ranks.
       KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 override_tp4_hicache_c64:
@@ -184,4 +185,5 @@ override_tp4_hicache_c64:
     env:
       CONC: '64'
       KV_OFFLOADING: dram
+      # hicache-size 180 GB per TP rank, four ranks.
       KV_OFFLOAD_DRAM_SIZE: '720GB'
