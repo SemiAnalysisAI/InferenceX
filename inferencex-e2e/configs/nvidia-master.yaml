@@ -10195,6 +10195,36 @@ glm5.4-fp8-gb300-sglang-agentic-mtp:
         conc-list: [32]
         srt-recipe: agg-hicache-variants.yaml:override_tp8_c32
         worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        conc-list: [32]
+        srt-recipe: agg-dep8-hicache-variants.yaml:override_dep8_c32
+        worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        conc-list: [48]
+        srt-recipe: agg-dep8-hicache-variants.yaml:override_dep8_c48
+        worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        conc-list: [64]
+        srt-recipe: agg-dep8-hicache-variants.yaml:override_dep8_c64
+        worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        conc-list: [96]
+        srt-recipe: agg-dep8-hicache-variants.yaml:override_dep8_c96
+        worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        conc-list: [128]
+        srt-recipe: agg-dep8-hicache-variants.yaml:override_dep8_c128
+        worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
 
 kimik3.1-fp4-gb200-vllm-agentic-dspark-tp8pp2-agg:
   image: vllm/vllm-openai:kimi-k31-arm64-cu130@sha256:52b793567651780dc529647a211a3d15cec11ebc872ac7492636d7d75340eab4

@@ -1,0 +1,109 @@
+schema: 2
+
+base:
+  name: glm5.4-fp8-gb300-sglang-agentx-agg-dep8-hicache
+  identity:
+    model:
+      revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+    container: {}
+  resources: { gpu_type: gb300, gpus_per_node: 4 }
+  # Each attention rank owns a separate prefix cache. Keep a session on one rank.
+  frontend:
+    type: sgl-router
+    enable_multiple_frontends: false
+    args:
+      dp-aware: true
+      policy: session_aware
+      session-id-header: x-smg-routing-key
+      request-timeout-secs: 14400
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
+  engine: sglang
+  observability: { enabled: false, tachometer: { enabled: false } }
+  health_check: { interval_seconds: 10, max_attempts: 720 }
+  roles:
+    agg:
+      nodes: 2
+      args:
+        served-model-name: zai-org/GLM-5.4
+        revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+        trust-remote-code: true
+        tensor-parallel-size: 8
+        attn-dp-size: 8
+        expert-parallel-size: 8
+        moe-a2a-backend: megamoe
+        kv-cache-dtype: fp8_e4m3
+        # About 120 GB of weights per 275 GB GPU; 0.85 keeps 41 GB free and leaves about 2.4M tokens of KV per rank.
+        mem-fraction-static: 0.85
+        chunked-prefill-size: 65536
+        enable-hierarchical-cache: true
+        # Full and window KV. With the 11.8 GB DSA indexer pool each tray pins 815 GB of its 965 GB.
+        hicache-size: 192
+        hicache-write-policy: write_back
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+        speculative-algorithm: EAGLE
+        speculative-num-steps: 3
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 4
+        weight-loader-prefetch-checkpoints: true
+        watchdog-timeout: 1800
+        enable-cache-report: true
+        enable-metrics: true
+        enable-metrics-for-all-schedulers: true
+        detokenizer-worker-num: 4
+      env:
+        PYTHONNOUSERSITE: '1'
+        PYTHONUNBUFFERED: '1'
+        # The fused FP8-query decode kernel stays off.
+        SGLANG_ENABLE_GLM_LOOP_FUSED_H64_DECODE: '0'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+        # Both trays share one NVLink domain.
+        NCCL_CUMEM_ENABLE: '1'
+        NCCL_MNNVL_ENABLE: '1'
+        # The checkpoint is already in this cluster's Hub cache under hub/.
+        HF_HOME: /hf_hub_cache
+        HF_HUB_CACHE: /hf_hub_cache/hub
+  sbatch_directives: { mem: '0', cpus-per-task: '144' }
+  srun_options: { container-remap-root: '' }
+  benchmark:
+    placement: { node: head }
+    env:
+      # Eight ranks of 192 GB KV and 11.8 GB indexer.
+      KV_OFFLOAD_DRAM_SIZE: '1631GB'
+      AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
+      HF_HOME: /hf_hub_cache
+      TOKENIZER: /hf_hub_cache/hub/models--zai-org--GLM-5.4/snapshots/cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+
+override_dep8_c32:
+  roles:
+    agg:
+      args:
+        max-running-requests: 768
+
+override_dep8_c48:
+  roles:
+    agg:
+      args:
+        max-running-requests: 768
+
+override_dep8_c64:
+  roles:
+    agg:
+      args:
+        max-running-requests: 768
+
+override_dep8_c96:
+  roles:
+    agg:
+      args:
+        max-running-requests: 768
+
+override_dep8_c128:
+  roles:
+    agg:
+      args:
+        max-running-requests: 768
