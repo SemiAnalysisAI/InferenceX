@@ -1,0 +1,121 @@
+schema: 2
+
+base:
+  name: glm5.4-fp8-gb200-vllm-agentx-mtp-agg-dp4tp4
+  identity:
+    model:
+      revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+    container: {}
+
+  environment:
+    HF_HUB_CACHE: /hf_hub_cache
+    HF_HUB_DOWNLOAD_TIMEOUT: "120"
+
+  slurm:
+    time_limit: "04:00:00"
+
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 5
+
+  resources:
+    gpu_type: "gb200"
+    gpus_per_node: 4
+
+  # The router pins a session to one tray, and each tray is one DP rank, so its prefix stays in
+  # that rank's KV cache.
+  frontend:
+    type: vllm-router
+    enable_multiple_frontends: false
+    args:
+      policy: sticky_least_loaded
+      prometheus-host: 127.0.0.1
+      prometheus-port: 18000
+      request-timeout-secs: 14400
+      disable-retries: true
+
+  setup_script: vllm-router.sh
+
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+
+  engine:
+    type: vllm
+    connector: null
+
+  roles:
+    agg:
+      nodes: 4
+      env:
+        # No HF_HOME: with it srt-slurm prefetches the Hub default branch into $HF_HOME/hub,
+        # not the pinned revision the engine loads from this cache.
+        HF_HUB_CACHE: /hf_hub_cache
+        HF_HUB_DOWNLOAD_TIMEOUT: "120"
+        VLLM_USE_RUST_FRONTEND: "1"
+        VLLM_ENGINE_READY_TIMEOUT_S: "7200"
+        # Pooled router connections idle past uvicorn's 5 s default during warmup.
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "900"
+        VLLM_RPC_TIMEOUT: "600000"
+        NCCL_CUMEM_ENABLE: "1"
+        NCCL_MNNVL_ENABLE: "1"
+        PYTHONUNBUFFERED: "1"
+      args:
+        served-model-name: "zai-org/GLM-5.4"
+        revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+        tokenizer-revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+        language-model-only: true
+        max-model-len: 1048576
+        enable-prefix-caching: true
+        enable-prompt-tokens-details: true
+        # Evals keep these parsers; a throughput launch serves with them off.
+        reasoning-parser: glm47
+        tool-call-parser: glm47
+        enable-auto-tool-choice: true
+        # One TP4 rank per tray with the experts spread over all 16 GPUs. A multi-node pool with
+        # several ranks per tray cannot be pinned by rank: srt-slurm turns the router's rank
+        # expansion off for it.
+        tensor-parallel-size: 4
+        data-parallel-size: 4
+        enable-expert-parallel: true
+        distributed-executor-backend: mp
+        # GLM-5.4 rejects sequence-parallel MoE, which the default allgather_reducescatter backend
+        # turns on for TP x DP with EP.
+        all2all-backend: flashinfer_nvlink_two_sided
+        # Plain fp8 KV runs on FlashInfer sparse MLA, which also quantizes the attention query to FP8.
+        attention-backend: FLASHINFER_MLA_SPARSE
+        kv-cache-dtype: fp8
+        # Pinned so "auto" cannot pick an FP4 indexer cache.
+        attention-config: '{"indexer_kv_dtype":"fp8"}'
+        kernel-config: '{"sparse_indexer_topk_backend":"flashinfer_gvr2"}'
+        # Native MTP head, three draft tokens; it inherits the target KV dtype.
+        speculative-config: '{"method":"mtp","num_speculative_tokens":3}'
+        gpu-memory-utilization: 0.95
+        # The specialized decode needs TP >= 2 without DP or EP.
+        additional-config: '{"decode_backend":"stock"}'
+        max-num-batched-tokens: 8192
+        # Without a cap this build captures prefill graphs up to 8192 tokens, about 9 GiB per GPU.
+        compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":64}'
+
+  sbatch_directives:
+    mem: "0"
+    cpus-per-task: "144"
+
+  srun_options:
+    mem: "0"
+    container-remap-root: ""
+
+  benchmark:
+    env:
+      # The replay client reads the tokenizer from the snapshot the engine loads.
+      TOKENIZER: /hf_hub_cache/models--zai-org--GLM-5.4/snapshots/cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+      # sticky_least_loaded checks X-Session-ID before X-Correlation-ID; send it explicitly.
+      AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: "true"
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
+
+# max-num-seqs is per DP rank; 16 sequences x 4 verification rows (3 drafts + 1) fill the 64-row graph cap.
+override_dp4tp4_c16: &dp4tp4
+  roles: {agg: {args: {max-num-seqs: 16}}}
+override_dp4tp4_c24: *dp4tp4
+override_dp4tp4_c32: *dp4tp4
