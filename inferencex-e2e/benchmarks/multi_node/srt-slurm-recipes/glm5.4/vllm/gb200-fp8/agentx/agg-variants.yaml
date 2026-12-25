@@ -105,8 +105,8 @@ base:
         kernel-config: '{"sparse_indexer_topk_backend":"flashinfer_gvr2"}'
         # Native MTP head, three draft tokens; it inherits the target KV dtype.
         speculative-config: '{"method":"mtp","num_speculative_tokens":3}'
-        # Weights, graphs and warmup take about 111 GiB of a 179 GiB GPU. One 1,048,576-token
-        # request needs 48.3 GiB of KV: 0.95 leaves about 59 GiB, 0.92 about 54 GiB.
+        # Weights, graphs and warmup take 111 GiB of a 184 GiB GPU. One 1,048,576-token request
+        # needs 48.3 GiB of KV: 0.95 leaves 63.7 GiB, 0.92 about 58 GiB.
         gpu-memory-utilization: 0.95
         # Fails at startup instead of falling back when the specialized decode is unsupported.
         additional-config: '{"decode_backend":"latency_specialized"}'
