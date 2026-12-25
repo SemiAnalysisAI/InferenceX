@@ -15553,3 +15553,12 @@
     - "No points at 32, 256, 320 or 512. At 32, 256 and 320 a prefill engine stopped admitting requests during warmup with its KV full. At 512 a prefill worker died about 36 minutes into the profile, twice."
     - "Decode sets kv_load_failure_policy to fail, so a failed NIXL transfer from prefill is a request error and decode never recomputes the prompt. Prefill keeps recompute for Mooncake store misses."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5980
+
+- config-keys:
+    - glm5.4-fp8-gb300-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Run GLM-5.4 on GB300 with SGLang, native MXFP8 weights, FP8 E4M3 KV and native MTP (K=3). One TP8 worker spans two 4-GPU trays and serves requests from its own HTTP server."
+    - "TP8 with KV in GPU memory at concurrency 1, 2, 4, 6, 8 and 12. mem-fraction-static 0.85 leaves a KV pool of about 2.8M tokens."
+    - "TP8 with HiCache at concurrency 16, 20, 24 and 32: write-back and direct I/O with 192 GB of host KV per rank, about 815 GB pinned per tray including the DSA indexer."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
