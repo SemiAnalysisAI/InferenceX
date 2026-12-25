@@ -15518,3 +15518,11 @@
   description:
     - "Run GLM-5.4 on eight B300 GPUs with SGLang, native MXFP8 weights, FP8 E4M3 KV and native MTP (K=3). Sweep TP8 at concurrency 1 to 16 with KV in GPU memory."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5981
+
+- config-keys:
+    - glm5.4-fp8-gb200-vllm-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add GLM-5.4 on GB200 with vLLM native MTP (K=3) behind Dynamo 1.7.1: native MXFP8 weights, FP8 KV and FP8 attention query on FlashInfer sparse MLA, and FP8 indexer K cache. One TP8 engine with specialized decode over two trays at concurrency 1, 2 and 4; one tray cannot hold the weights."
+    - "The engine loads revision cd20088dd857fdd2f08cf7a040e7d82a1133e32c from the cluster's shared Hub cache and downloads it there on the first run. It runs at gpu-memory-utilization 0.95 with CUDA graph capture capped at 64 tokens, which leaves about 59 GiB of KV per GPU against the 48.3 GiB one 1,048,576-token request needs."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/0
