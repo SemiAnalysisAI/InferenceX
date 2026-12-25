@@ -76,8 +76,6 @@ base:
     connector:
     dp_launch_mode: per_node
 
-  # Each worker is one B300 node (TP8 x DCP8). KV moves between nodes over AWS EFA: NIXL on its
-  # LIBFABRIC backend for prefill to decode, and the Mooncake store on its EFA transport.
   roles:
     prefill:
       nodes: 1
@@ -104,9 +102,11 @@ base:
           MC_SLICE_SIZE: "1048576"
           # A rank registers tens of GB of GPU KV cache; a 4 GiB cap fails that registration over EFA.
           MC_MAX_MR_SIZE: "68719476736"
+          # Settings of this cluster's EFA fabric, not of the model or of vLLM; do not copy them to recipes for other
+          # clusters: MC_EFA_NIC_SELECTION, MC_MS_FILTERS, FI_EFA_ENABLE_SHM_TRANSFER, MC_ENABLE_DEST_DEVICE_AFFINITY,
+          # WITH_NVIDIA_PEERMEM, NCCL_NET_PLUGIN and NCCL_TUNER_PLUGIN.
           MC_EFA_NIC_SELECTION: "local"
-          # The 16 EFA devices of a B300 node.
-          MC_MS_FILTERS: "rdmap86s0,rdmap87s0,rdmap101s0,rdmap102s0,rdmap116s0,rdmap117s0,rdmap131s0,rdmap132s0,rdmap146s0,rdmap147s0,rdmap161s0,rdmap162s0,rdmap176s0,rdmap177s0,rdmap191s0,rdmap192s0"
+          MC_MS_FILTERS: '@fabric.rdma-devices'
           FI_EFA_ENABLE_SHM_TRANSFER: "0"
           NIXL_DISABLE_CUDA_ADDR_WA: "1"
           NCCL_P2P_LEVEL: "NVL"
@@ -134,7 +134,7 @@ base:
         prefix-match-unit: 1408
         load-format: "fastsafetensors"
         kv-cache-dtype: "fp8"
-        # BF16 sparse-attention indexer logits (the SM10x default, stated explicitly) and the deep_select top-k.
+        # vLLM's K3.1 default is FP32 indexer logits; deep_select ranks BF16 logits directly.
         attention-config: '{"indexer_kv_dtype":"mxfp4","indexer_logits_dtype":"bfloat16"}'
         kernel-config: '{"sparse_indexer_topk_backend":"deep_select"}'
         mamba-ssm-cache-dtype: "float32"
@@ -213,7 +213,6 @@ base:
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
       AIPERF_DYNAMO_SESSION_TIMEOUT_SECONDS: "14400"
 
-# DSpark drafts 5 tokens at concurrency 32 to 64; decode graphs every 6 rows up to 64 requests.
 override_1p4d_k5:
   roles:
     prefill: &override_1p4d_k5_prefill
@@ -224,6 +223,7 @@ override_1p4d_k5:
       nodes: 4
       args: &override_1p4d_k5_decode_args
         max-cudagraph-capture-size: 384
+        # Each request decodes 6 rows (5 draft tokens and 1 sampled token), so every request count up to 64 has a graph.
         compilation-config: &capture_k5 '{"cudagraph_capture_sizes":[6,12,18,24,30,36,42,48,54,60,66,72,78,84,90,96,102,108,114,120,126,132,138,144,150,156,162,168,174,180,186,192,198,204,210,216,222,228,234,240,246,252,258,264,270,276,282,288,294,300,306,312,318,324,330,336,342,348,354,360,366,372,378,384]}'
         speculative-config: *spec_k5
   benchmark:
@@ -322,8 +322,6 @@ override_1p2d_k5_eval:
         dyn-reasoning-parser: kimi_k3
         dyn-enable-structural-tag: true
 
-# Two prefill and three decode workers, 4 draft tokens. Prefill balances the routed experts with EPLB.
-# VLLM_PD_ROLE tells each worker its role.
 override_2p3d_eplb:
   roles:
     prefill: &override_2p3d_eplb_prefill
@@ -362,10 +360,6 @@ override_2p3d_eplb_eval:
         dyn-reasoning-parser: kimi_k3
         dyn-enable-structural-tag: true
 
-# Three prefill and three decode workers, 4 draft tokens, the highest-throughput point. Decode admits up to
-# 96 requests (96 x 5 rows) at 0.98 of GPU memory with FlashInfer autotuning, reads the Mooncake store as a
-# consumer only (prefill and decode use different prefix-match units, so their store keys differ), keeps the
-# tail pages a request loaded and drops older consumed tails, and re-reads NIXL KV after a disconnect.
 override_3p3d_mns96:
   frontend:
     args:
@@ -386,6 +380,8 @@ override_3p3d_mns96:
         VLLM_MOONCAKE_STORE_DROP_CONSUMED_TAILS: "1"
         VLLM_USE_RUST_FRONTEND: null
       args: &override_3p3d_mns96_decode_args
+        # The 704-token units below give decode different store keys from prefill, so as a store consumer it does not
+        # write copies that prefill could never load.
         kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"kv_reread_on_disconnect":true,"backends":["LIBFABRIC"],"enforce_handshake_compat":false,"enable_cross_layers_blocks":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_consumer","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_cross_layers_blocks":false,"enable_offload":false,"lookup_timeout_s":60,"store_tp_size":1,"store_chunk_size":4096,"lookup_prefetch_limit":16,"lookup_prefetch_ttl_s":30}}]}}'
         prefix-match-unit: 704
         gpu-memory-utilization: 0.98

@@ -76,7 +76,6 @@ base:
     connector:
     dp_launch_mode: per_node
 
-  # One B300 node (TP8 x DCP8) serves prefill and decode. The Mooncake store keeps KV across turns.
   roles:
     agg:
       nodes: 1
@@ -102,9 +101,11 @@ base:
         MC_SLICE_SIZE: "1048576"
         # A rank registers tens of GB of GPU KV cache; a 4 GiB cap fails that registration over EFA.
         MC_MAX_MR_SIZE: "68719476736"
+        # Settings of this cluster's EFA fabric, not of the model or of vLLM; do not copy them to recipes for other
+        # clusters: MC_EFA_NIC_SELECTION, MC_MS_FILTERS, FI_EFA_ENABLE_SHM_TRANSFER, MC_ENABLE_DEST_DEVICE_AFFINITY,
+        # WITH_NVIDIA_PEERMEM, NCCL_NET_PLUGIN and NCCL_TUNER_PLUGIN.
         MC_EFA_NIC_SELECTION: "local"
-        # The 16 EFA devices of a B300 node.
-        MC_MS_FILTERS: "rdmap86s0,rdmap87s0,rdmap101s0,rdmap102s0,rdmap116s0,rdmap117s0,rdmap131s0,rdmap132s0,rdmap146s0,rdmap147s0,rdmap161s0,rdmap162s0,rdmap176s0,rdmap177s0,rdmap191s0,rdmap192s0"
+        MC_MS_FILTERS: '@fabric.rdma-devices'
         FI_EFA_ENABLE_SHM_TRANSFER: "0"
         NIXL_DISABLE_CUDA_ADDR_WA: "1"
         NCCL_P2P_LEVEL: "NVL"
@@ -169,7 +170,6 @@ base:
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
       AIPERF_DYNAMO_SESSION_TIMEOUT_SECONDS: "14400"
 
-# Concurrency 1: DSpark drafts 5 tokens; graphs cover 6 to 60 rows.
 override_agg8_c1:
   roles:
     agg: &override_agg8_c1_agg
