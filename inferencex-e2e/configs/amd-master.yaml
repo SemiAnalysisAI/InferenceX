@@ -1003,7 +1003,7 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8:
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [256, 512, 1024, 1280], router: { name: vllm-router, version: "0.1.18.1" }, srt-recipe: agentic.yaml }
 
 minimaxm31flash-fp4-mi355x-vllm-agentic-dspark:
-  image: vllm/vllm-openai-rocm:m31flash-dda6553@sha256:83e2de6ab5fe7b72d2c1e16ffb27f7e0a2c36737271c9219b4f79058c2988d7d
+  image: vllm/vllm-openai-rocm:nightly-22b45754ab824e0c46dd482731087a3fb8adef4f@sha256:2df0db21c652c67f4046a6742a291f7e11d59bd29165f11876072325f054c345
   model: amd/MiniMax-M3.1-Flash-Quark-MXFP4
   model-prefix: minimaxm31flash
   runner: cluster:mi355x-amds
@@ -1017,7 +1017,7 @@ minimaxm31flash-fp4-mi355x-vllm-agentic-dspark:
       - { gpus-per-worker: 4, tp: 4, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16], srt-recipe: agentic.yaml }
 
 minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-ssd:
-  image: vllm/vllm-openai-rocm:m31flash-dda6553@sha256:83e2de6ab5fe7b72d2c1e16ffb27f7e0a2c36737271c9219b4f79058c2988d7d
+  image: vllm/vllm-openai-rocm:nightly-22b45754ab824e0c46dd482731087a3fb8adef4f@sha256:2df0db21c652c67f4046a6742a291f7e11d59bd29165f11876072325f054c345
   model: amd/MiniMax-M3.1-Flash-Quark-MXFP4
   model-prefix: minimaxm31flash
   runner: cluster:mi355x-amds
@@ -1034,7 +1034,7 @@ minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-ssd:
       - { gpus-per-worker: 4, tp: 4, kv-offloading: [dram, nvme], kv-offload-backend: { name: umbp, version: "0.1.1.dev840+g538d3e926" }, spec-decoding: mtp, conc-list: [96], srt-recipe: agentic-umbp-ssd6tb-eager.yaml:override_tp4_umbp_c96 }
 
 minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-disagg:
-  image: vllm/vllm-openai-rocm:minimax-m31-flash-75bc8cf1@sha256:f8e8ab239e5edb7c3070c5802fc7fc0cbb889513bf81183dfc98ce1c77e1dfe1
+  image: vllm/vllm-openai-rocm:nightly-22b45754ab824e0c46dd482731087a3fb8adef4f@sha256:2df0db21c652c67f4046a6742a291f7e11d59bd29165f11876072325f054c345
   model: amd/MiniMax-M3.1-Flash-Quark-MXFP4
   model-prefix: minimaxm31flash
   runner: cluster:mi355x-amds
