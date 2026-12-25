@@ -55,6 +55,8 @@ base:
         # The DSA indexer uses the precompiled HIP Top-K op.
         SGLANG_OPT_USE_TOPK_V2: 'false'
         SGLANG_DSA_FUSE_TOPK: 'true'
+        # Dense MHA prefill crashes on a cached prefix with FP8 weights (sglang#61119).
+        SGLANG_DSA_PREFILL_DENSE_ATTN_KV_LEN_THRESHOLD: '0'
         SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
         SGLANG_USE_AITER: '1'
         HSA_ENABLE_SDMA: '0'
