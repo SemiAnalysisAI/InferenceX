@@ -1,0 +1,84 @@
+schema: 2
+
+base:
+  name: glm5.4-fp8-gb200-sglang-agentx-agg-dep16-hicache
+  identity:
+    model:
+      revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+    container: {}
+  resources: { gpu_type: gb200, gpus_per_node: 4 }
+  # Each attention rank owns a separate prefix cache. Keep a session on one rank.
+  frontend:
+    type: sgl-router
+    enable_multiple_frontends: false
+    args:
+      dp-aware: true
+      policy: session_aware
+      session-id-header: x-smg-routing-key
+      request-timeout-secs: 14400
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
+  engine: sglang
+  observability: { enabled: false, tachometer: { enabled: false } }
+  health_check: { interval_seconds: 10, max_attempts: 720 }
+  roles:
+    agg:
+      nodes: 4
+      args:
+        served-model-name: zai-org/GLM-5.4
+        revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+        trust-remote-code: true
+        tensor-parallel-size: 16
+        attn-dp-size: 16
+        # EP8 over two trays leaves about 25 GB of KV per rank, less than one 1,048,576-token request.
+        expert-parallel-size: 16
+        moe-a2a-backend: megamoe
+        kv-cache-dtype: fp8_e4m3
+        # Keeps 36 GB free per GPU. At 0.85 (27 GB) the TP8 rows drop below 1 GB free while serving.
+        mem-fraction-static: 0.80
+        # SGLang divides this by the attention-DP size: 8192 per rank.
+        chunked-prefill-size: 131072
+        enable-hierarchical-cache: true
+        # Full and window KV. With the 11.1 GB DSA indexer pool each tray pins 764 GB of its 902 GB.
+        hicache-size: 180
+        hicache-write-policy: write_back
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+        speculative-algorithm: EAGLE
+        speculative-num-steps: 3
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 4
+        weight-loader-prefetch-checkpoints: true
+        watchdog-timeout: 1800
+        enable-cache-report: true
+        enable-metrics: true
+        enable-metrics-for-all-schedulers: true
+        detokenizer-worker-num: 4
+      env:
+        PYTHONNOUSERSITE: '1'
+        PYTHONUNBUFFERED: '1'
+        # The fused FP8-query decode kernel stays off.
+        SGLANG_ENABLE_GLM_LOOP_FUSED_H64_DECODE: '0'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+        # All four trays share one NVLink domain.
+        NCCL_CUMEM_ENABLE: '1'
+        NCCL_MNNVL_ENABLE: '1'
+        HF_HUB_CACHE: /hf_hub_cache
+        HUGGINGFACE_HUB_CACHE: /hf_hub_cache
+  sbatch_directives: { mem: '0', cpus-per-task: '144' }
+  srun_options: { container-remap-root: '' }
+  benchmark:
+    placement: { node: head }
+    env:
+      # Sixteen ranks of 180 GB KV and 11.1 GB indexer.
+      KV_OFFLOAD_DRAM_SIZE: '3058GB'
+      AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+
+override_dep16_c96:
+  roles:
+    agg:
+      args:
+        max-running-requests: 1536
