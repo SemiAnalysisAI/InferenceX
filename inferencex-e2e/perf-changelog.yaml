@@ -15520,9 +15520,46 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5981
 
 - config-keys:
+    - minimaxm31flash-fp4-b300-dynamo-sglang-agentic-dspark-agg
+    - minimaxm31flash-fp4-b300-dynamo-sglang-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add MiniMax-M3.1-Flash FP4 AgentX on B300 with Dynamo 1.9.0.dev20261214 and lmsysorg/sglang-staging:nightly-cu134-20261215-930922d. All points use DSpark block size 7, block verification and stream interval 20."
+    - "Single-node TP8 c5 and TP4 c18/c20 use the NVIDIA megakernel plugin and FlashInfer CuTe DSL FP8 GEMMs with 1, 2 and 4 running requests respectively. TP4 uses the default draft KV dtype and all other points use fp8_e4m3."
+    - "Pair one DEP4 prefill worker at c192/c256 or two at c384/c448 with one DEP8 decode worker. Use Mooncake over EFA with shared HTTP metadata, owned Linker loads, packed pages, late decode rank binding and allocation at prefill completion. Standalone stores use zero local buffer and provide 4160 GiB of shared DRAM for 1P and 5536 GiB for 2P with a 3600-second store startup and readiness timeout. Each standalone store registers memory serially across EFA devices. At c192, the decode worker limits running requests to five per attention DP rank (40 total)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5721
+
+- config-keys:
+    - glm5.4-fp8-b300-vllm-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add 12 points with host DRAM KV offload to the GLM-5.4 B300 vLLM AgentX curve: TP8 at concurrency 8 to 32 and DP8 with EP8 at 32 to 256, vLLM SimpleCPUOffloadConnector, eager offload, 300 GB per rank (2400 GB per node). Same image, precision and native MTP (K=3) as the existing points, which are unchanged."
+    - "MXFP8 weights, FP8 query and KV including the sliding window, and an FP8 indexer K cache on FlashInfer sparse MLA."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5990
+  append-only: true
+
+- config-keys:
+    - glm5.4-fp8-gb300-vllm-agentic-mtp-agg
+    - glm5.4-fp8-gb300-vllm-agentic-mtp-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add GLM-5.4 on GB300 with vLLM native MTP (K=3) behind Dynamo 1.7.1: MXFP8 weights, FP8 KV and FP8 attention query on FlashInfer sparse MLA, and FP8 indexer K cache. Weights load from the shared Hub cache at revision cd20088dd857fdd2f08cf7a040e7d82a1133e32c."
+    - "Aggregated: one TP8 engine over two trays with specialized decode at concurrency 1 to 16. Disaggregated over NIXL with a Mooncake DRAM store: each prefill tray runs one TP4 engine; decode is TP4 at 1 and 2, TP8 at 1 to 16 with one or two prefill trays, DP8 with EP8 at 24, 48, 64, 96 and 128 with one to three, and DP16 with EP16 at 160, 192 and 384 with three to five."
+    - "Kernels in the server logs: DeepGEMM for the FP8 linear layers and FLASHINFER_MLA_SPARSE with FP8 KV on every role. Routed experts run on the TRT-LLM monolithic MXFP8 kernel on prefill and the TP engines, and on DeepGEMM MegaMoE on DP decode. The logs do not print the linear activation group size or the sliding-window KV dtype."
+    - "Add srt-slurm patch 920: the model prefetch downloads the commit a Hub recipe pins in identity.model.revision instead of the Hub default branch."
+    - "Two-tray TP8 engines (aggregated, and TP8 decode) set numa-bind with numa-bind-nodes [0, 0, 1, 1] (numactl --cpunodebind=N --membind=N per worker); one-tray and DP engines keep automatic binding. With binding left on auto, this vLLM build starts the second tray's workers from threads that race on the numactl wrapper, and the engine exits at startup."
+    - "One-tray engines (prefill and TP4 decode) hold about 200 GiB of weights per GPU and run at gpu-memory-utilization 0.95; two-tray engines stay at 0.92. Every role keeps the default sliding-window cache for the second-pass KV, where one 1,048,576-token request needs 48.3 GiB of KV per GPU. Prefill context parallel is not used: FP8 KV on FlashInfer needs decode context parallel 1, the Mooncake store rejects PCP with two KV groups, and NIXL accepts a PCP engine only as kv_producer."
+    - "Prefill caps CUDA graph capture at 64 tokens, as the aggregated engine does. Uncapped, the TP4 prefill captured 54 piecewise and 15 full sizes (9.22 GiB per GPU) and had 43.97 GiB of KV left after warmup, less than one 1,048,576-token request."
+    - "No points at 32, 256, 320 or 512. At 32, 256 and 320 a prefill engine stopped admitting requests during warmup with its KV full. At 512 a prefill worker died about 36 minutes into the profile, twice."
+    - "Decode sets kv_load_failure_policy to fail, so a failed NIXL transfer from prefill is a request error and decode never recomputes the prompt. Prefill keeps recompute for Mooncake store misses."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5980
+
+- config-keys:
     - glm5.4-fp8-gb300-vllm-agentic-mtp-disagg
   scenario-type: [agentic-coding]
   description:
     - "Add the GLM-5.4 GB300 vLLM AgentX concurrency 320 point: five TP4 prefill trays and DP16 with EP16 decode. Same image, precision, native MTP (K=3), NIXL transfer and Mooncake DRAM store as the other disaggregated points."
     - "Prefill sets max-num-inflight-kv-loads 1 and Mooncake lookup_timeout_s 60, as concurrency 256 does. Without the cap one prefill engine stalled in warmup at 99.3% KV use."
+    - "Kernels in the server logs: DeepGEMM for the FP8 linear layers and FLASHINFER_MLA_SPARSE with FP8 KV on both roles. Routed experts run on the TRT-LLM monolithic MXFP8 kernel on prefill and on DeepGEMM MegaMoE on decode."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6008
+  append-only: true
