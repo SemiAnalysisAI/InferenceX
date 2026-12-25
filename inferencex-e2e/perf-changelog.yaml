@@ -15558,5 +15558,6 @@
     - glm5.4-fp8-b200-sglang-agentic-mtp
   scenario-type: [agentic-coding]
   description:
-    - "Run GLM-5.4 on eight B200 GPUs with SGLang TP8 at concurrency 1 to 6. Use native MXFP8 weights, FP8 E4M3 KV in GPU memory and native MTP (K=3)."
+    - "Run GLM-5.4 on eight B200 GPUs with SGLang TP8, native MXFP8 weights, FP8 E4M3 KV and native MTP (K=3). Use GPU-only KV at concurrency 1 to 6."
+    - "Run HiCache at concurrency 5, 6, 8, 10, 12, 16, 20 and 24 with write-back and direct I/O. Each rank uses 169 GB of host KV, about 1,435 GB per node including the DSA indexer."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6013
