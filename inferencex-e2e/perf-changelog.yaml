@@ -15525,4 +15525,4 @@
   description:
     - "Add the GLM-5.4 GB300 vLLM AgentX concurrency 320 point: five TP4 prefill trays and DP16 with EP16 decode. Same image, precision, native MTP (K=3), NIXL transfer and Mooncake DRAM store as the other disaggregated points."
     - "Prefill sets max-num-inflight-kv-loads 1 and Mooncake lookup_timeout_s 60, as concurrency 256 does. Without the cap one prefill engine stalled in warmup at 99.3% KV use."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/PRNUM
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6008
