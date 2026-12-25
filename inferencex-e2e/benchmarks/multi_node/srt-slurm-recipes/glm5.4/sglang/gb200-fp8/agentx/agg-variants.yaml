@@ -7,7 +7,7 @@ base:
       revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
     container: {}
   resources: { gpu_type: gb200, gpus_per_node: 4 }
-  # One SGLang instance spans both trays, so its own HTTP server is the endpoint.
+  # One SGLang instance spans every tray, so its own HTTP server is the endpoint.
   frontend: { type: sglang, enable_multiple_frontends: false }
   engine: sglang
   observability: { enabled: false, tachometer: { enabled: false } }
@@ -39,7 +39,7 @@ base:
         PYTHONUNBUFFERED: '1'
         SGLANG_TIMEOUT_KEEP_ALIVE: '900'
         TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
-        # Both trays share one NVLink domain.
+        # The trays share one NVLink domain.
         NCCL_CUMEM_ENABLE: '1'
         NCCL_MNNVL_ENABLE: '1'
         HF_HUB_CACHE: /hf_hub_cache
@@ -74,4 +74,21 @@ override_tp8_c6:
   roles:
     agg:
       args:
+        max-running-requests: 16
+
+override_tp16_c8:
+  roles:
+    agg:
+      nodes: 4
+      args:
+        # Half the weights per GPU leaves about 107 GB of KV, 2.3M tokens.
+        tensor-parallel-size: 16
+        max-running-requests: 16
+
+override_tp16_c12:
+  roles:
+    agg:
+      nodes: 4
+      args:
+        tensor-parallel-size: 16
         max-running-requests: 16

@@ -15523,6 +15523,6 @@
     - glm5.4-fp8-gb200-sglang-agentic-mtp
   scenario-type: [agentic-coding]
   description:
-    - "Run GLM-5.4 on GB200 with SGLang, native MXFP8 weights, FP8 E4M3 KV in GPU memory and native MTP (K=3). The checkpoint does not fit on one 4-GPU tray, so the worker is TP8 across two trays."
-    - "Sweep concurrency 1 to 6. Above that the KV pool of about 1.3M tokens cannot hold the sessions."
+    - "Run GLM-5.4 on GB200 with SGLang, native MXFP8 weights, FP8 E4M3 KV in GPU memory and native MTP (K=3). The checkpoint does not fit on one 4-GPU tray, so the smallest worker is TP8 across two trays."
+    - "TP8 across two trays at concurrency 1 to 6. TP16 across four trays at concurrency 8 and 12, where the larger KV pool holds the sessions that two trays cannot."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
