@@ -56,5 +56,6 @@ services:
       VLLM_OMNI_VIDEO_SYNC_TIMEOUT: "14400"
       VLLM_OMNI_SERVER_STORAGE__PATH: /logs/video/server/storage
       VLLM_ROCM_QUICK_REDUCE_QUANTIZATION: NONE
+      VLLM_ROCM_USE_AITER: "1"
     readiness:
       timeout_seconds: 1800
