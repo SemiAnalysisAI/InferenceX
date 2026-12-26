@@ -15564,4 +15564,4 @@
     - "MXFP8 weights, FP8 KV including the sliding window, FP8 indexer K cache, FP8 attention query on FlashInfer sparse MLA, native MTP (K=3)."
     - "Full resweep of the GLM-5.4 GB300 vLLM curve plus three new prefill/decode points: concurrency 32, 256 and 320. Those prefill engines admit one KV load at a time, and at 256 and 320 wait up to 60 s for a store lookup. Without the cap they stalled in warmup with their KV full."
     - "Tachometer is off on every point."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6020
