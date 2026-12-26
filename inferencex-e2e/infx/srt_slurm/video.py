@@ -404,6 +404,7 @@ _REVIEWED = {
             "VLLM_OMNI_SERVER_STORAGE__PATH": None,
             "VLLM_OMNI_VIDEO_SYNC_TIMEOUT": None,
             "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),
+            "VLLM_ROCM_USE_AITER": None,
             "VLLM_WORKER_MULTIPROC_METHOD": None,
         },
         # ROCm vLLM starts only with HIP_VISIBLE_DEVICES set, numbered inside the GPU mask.

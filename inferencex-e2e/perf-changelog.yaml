@@ -15553,3 +15553,10 @@
     - "No points at 32, 256, 320 or 512. At 32, 256 and 320 a prefill engine stopped admitting requests during warmup with its KV full. At 512 a prefill worker died about 36 minutes into the profile, twice."
     - "Decode sets kv_load_failure_policy to fail, so a failed NIXL transfer from prefill is a request error and decode never recomputes the prompt. Prefill keeps recompute for Mooncake store misses."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5980
+
+- config-keys:
+    - h3-bf16-mi355x-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Enable VLLM_ROCM_USE_AITER=1 for MiniMax-H3 BF16 on MI355X with vLLM-Omni (matching the upstream vLLM-Omni AMD recipe and SGLang's SGLANG_USE_AITER=1 setting) and register VLLM_ROCM_USE_AITER in the reviewed vLLM-Omni video env allowlist."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6027
