@@ -15553,3 +15553,12 @@
     - "No points at 32, 256, 320 or 512. At 32, 256 and 320 a prefill engine stopped admitting requests during warmup with its KV full. At 512 a prefill worker died about 36 minutes into the profile, twice."
     - "Decode sets kv_load_failure_policy to fail, so a failed NIXL transfer from prefill is a request error and decode never recomputes the prompt. Prefill keeps recompute for Mooncake store misses."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5980
+
+- config-keys:
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-disagg
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-ssd
+  scenario-type: [agentic-coding]
+  description:
+    - "Update vLLM from 0.33.0rc1.dev910 to 0.34.1rc1.dev319 and serve through its Rust frontend for fast tokenization."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6032
