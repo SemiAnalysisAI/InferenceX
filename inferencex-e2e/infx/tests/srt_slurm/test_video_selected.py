@@ -157,7 +157,11 @@ def test_vllm_omni_recipe_binds_only_reviewed_settings(native_fragment, fault, r
     _as_vllm(raw)
     [server] = raw["services"]
     server["args"] += ["--diffusion-attention-backend", "FLASH_ATTN"]
-    server["env"] |= {"OMNI_DIFFUSION_PROMPT_EMBED_CACHE": "0", "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": "NONE"}
+    server["env"] |= {
+        "OMNI_DIFFUSION_PROMPT_EMBED_CACHE": "0",
+        "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": "NONE",
+        "VLLM_ROCM_USE_AITER": "1",
+    }
     video.prepare(write(raw), ENV, root=ROOT)
 
     server["args"] += fault.get("args", [])
