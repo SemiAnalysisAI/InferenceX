@@ -15553,3 +15553,11 @@
     - "No points at 32, 256, 320 or 512. At 32, 256 and 320 a prefill engine stopped admitting requests during warmup with its KV full. At 512 a prefill worker died about 36 minutes into the profile, twice."
     - "Decode sets kv_load_failure_policy to fail, so a failed NIXL transfer from prefill is a request error and decode never recomputes the prompt. Prefill keeps recompute for Mooncake store misses."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5980
+
+- config-keys:
+    - h3-bf16-h100-vllm-omni-video
+    - h3-bf16-a100-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Register lossless HSDP weight sharding (--use-hsdp, --hsdp-shard-size) in the reviewed vLLM-Omni video registry and switch 4- and 8-GPU MiniMax-H3 BF16 deployments on H100 and A100 from TP2+Ulysses to pure Ulysses with HSDP sharding (matching VideoGenX Standard v0.1 lossless FSDP/HSDP rules and SGLang --performance-mode speed FSDP capability). 2-GPU points remain on TP2."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6030
