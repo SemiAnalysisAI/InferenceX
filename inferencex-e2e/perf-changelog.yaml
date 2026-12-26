@@ -15553,3 +15553,14 @@
     - "No points at 32, 256, 320 or 512. At 32, 256 and 320 a prefill engine stopped admitting requests during warmup with its KV full. At 512 a prefill worker died about 36 minutes into the profile, twice."
     - "Decode sets kv_load_failure_policy to fail, so a failed NIXL transfer from prefill is a request error and decode never recomputes the prompt. Prefill keeps recompute for Mooncake store misses."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5980
+
+- config-keys:
+    - glm5.4-fp8-gb300-vllm-agentic-mtp-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add two GLM-5.4 GB300 vLLM AgentX points: concurrency 32 with one TP4 prefill tray and DP8 with EP8 decode, and concurrency 256 with four prefill trays and DP16 with EP16 decode. Same image, precision, native MTP (K=3), NIXL transfer and Mooncake DRAM store as the other disaggregated points."
+    - "Prefill sets max-num-inflight-kv-loads 1. Without it both points stalled for good in warmup: requests whose Mooncake load had finished held 98.8% (concurrency 32) and 99.7% (concurrency 256) of a prefill engine's KV pool and nothing was running. This matches the sliding-window under-reservation fixed in vllm-project/vllm#75724, which is newer than this image."
+    - "Concurrency 256 also sets the Mooncake lookup_timeout_s to 60. At the 1 s default, thousands of lookups timed out during warmup and those prompts were recomputed."
+    - "Kernels in the server logs: DeepGEMM for the FP8 linear layers and FLASHINFER_MLA_SPARSE with FP8 KV on both roles. Routed experts run on the TRT-LLM monolithic MXFP8 kernel on prefill and on DeepGEMM MegaMoE on decode."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6000
+  append-only: true
