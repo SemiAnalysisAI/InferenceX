@@ -179,7 +179,8 @@ def test_the_gate_replays_the_golden_collection_and_enforces_the_verdict(
     assert gate.document() == {
         "result_filename": "gate", "framework": "vllm", "eval_framework": None,
         "eval_suite": None, "curve": "testmodel_mtp", "thinking_mode": "thinking_on",
-        "draft_tokens": 3, "golden_acceptance_length": 3.2, "report_only": False, **verdict,
+        "draft_tokens": 3, "golden_acceptance_length": 3.2, "replay_acceptance_length": None,
+        "report_only": False, **verdict,
     }  # fmt: skip
     # In vllm bench serve's order (random.seed(0); random.shuffle), rendered client-side.
     sent = [json.loads(line) for line in (gate.raw / "prompts.jsonl").read_text().splitlines()]
@@ -197,6 +198,51 @@ def test_the_gate_replays_the_golden_collection_and_enforces_the_verdict(
         "--extra-inputs": '{"temperature": 0.6, "top_k": 20}',
         "--dataset-sampling-strategy": "sequential",
     }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("after", "expected_rc", "status", "error"),
+    [
+        # AL 3.4 is 1.0625 x golden 3.2 but within 5% of the replay AL 3.3: pass.
+        ((1100, 2560), 0, "pass", None),
+        # AL 3.5 is above 1.05 x the replay AL 3.3 (3.465): above.
+        (
+            (1100, 2660),
+            1,
+            "above",
+            "measured AL 3.5000 is above 1.05 x the replay AL 3.30 (golden 3.20, ratio 1.0938)",
+        ),
+        # The lower bound still follows the golden AL: AL 3.0 is 0.9375 x golden 3.2.
+        (
+            (1100, 2160),
+            1,
+            "below",
+            "measured AL 3.0000 is below golden 3.20 (ratio 0.9375, allowed 0.95-1.05)",
+        ),
+    ],
+    ids=["within-replay", "above-replay", "below-golden"],
+)
+def test_a_recorded_replay_acceptance_raises_only_the_upper_bound(
+    gate, tmp_path, after, expected_rc, status, error
+):
+    curve = tmp_path / "golden" / "testmodel_mtp.yaml"
+    curve.write_text(CURVE + "  replay_acceptance:\n    thinking_on: {3: 3.3}\n")
+
+    assert gate.run(after) == expected_rc
+
+    document = gate.document()
+    assert (document["replay_acceptance_length"], document["status"], document["error"]) == (
+        3.3,
+        status,
+        error,
+    )
+    assert document["golden_acceptance_length"] == 3.2
+
+
+def test_a_replay_acceptance_below_golden_never_lowers_the_upper_bound():
+    # AL 3.4 is within 5% of neither golden 3.2 nor replay 3.0; AL 3.36 is 1.05 x golden.
+    assert al_gate.verdict((2400, 1000), 3.2, 3.0)["status"] == "above"
+    assert al_gate.verdict((2360, 1000), 3.2, 3.0)["status"] == "pass"
 
 
 def test_failed_requests_make_the_measurement_an_error(gate):
