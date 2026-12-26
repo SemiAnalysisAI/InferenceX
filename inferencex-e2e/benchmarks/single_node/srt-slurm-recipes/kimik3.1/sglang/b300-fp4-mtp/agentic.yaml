@@ -63,6 +63,8 @@ base:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
       KV_OFFLOADING: dram
+      # hicache-size is the host pool per rank: 230 GB, eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1840GB'
 
 # One variant per point; admission is 2x CONC. DFLASH's speculative-num-draft-tokens is the
 # verification width, the drafts plus one: 7 drafts through c8, 6 at c16, then 5 and 4 as the
