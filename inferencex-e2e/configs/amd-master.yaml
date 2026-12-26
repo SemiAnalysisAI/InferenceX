@@ -191,7 +191,7 @@ dsr1-fp8-mi355x-sglang-mtp:
 # Concurrency 1, 2, 12 and 24 serve from GPU KV (12 and 24 with an FP8 KV cache); 48 and
 # 80 add HiCache host-DRAM offload.
 qwen3.8next-fp4-mi355x-sglang-agentic-mtp:
-  image: lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261202@sha256:9e8f3e796f74a82df24565fd7ae7a85219664a2fd06ed397fa02d96f8d6de674
+  image: lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261207@sha256:3d59fa986dd411915a9567a7bbeb1f8d73f8f9e544b7a0df93802838d78fc9ed
   model: amd/Qwen3.8-Flash-Next-Quark-MXFP4-AttnFP8-PLEFP8
   model-prefix: qwen3.8next
   runner: cluster:mi355x-amds

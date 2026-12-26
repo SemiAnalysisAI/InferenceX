@@ -113,7 +113,7 @@ override_c2:
 # tokens, so a prompt gets no interior checkpoints (extra_buffer_lazy). mem-fraction-static
 # is 0.88, used as given. c12 and c24 admit 2x CONC and serve from GPU KV; c48 and c80
 # add HiCache host-DRAM offload and admit 128 requests. HiCache takes the point's 299 GB
-# DRAM share from the matrix generator (hicache-size 298); TOTAL_CPU_DRAM_GB records it.
+# DRAM share from the matrix generator (hicache-size 298); KV_OFFLOAD_DRAM_SIZE declares it.
 # The prefill CUDA graph backend is breakable, which captures the GDN prefill on
 # static per-bucket tables; a batch outside the captured buckets runs eagerly. c80
 # caches only the prompt on
@@ -173,6 +173,7 @@ override_c48:
   benchmark:
     env: &hicache_client
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '298GB'
       CONC: '48'
 
 override_c80:
