@@ -1254,9 +1254,20 @@ dsv41flash-fp4-mi355x-atom-agentic-dspark:
       - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, kv-offloading: none, spec-decoding: draft_model, conc-list: [4, 8, 16, 32], srt-recipe: 'agentic.yaml:override_tp4_*' }
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: dram, kv-offload-backend: { name: mooncake, version: "206d6340a8b578f44519ccef90bdbfe8483d0231" }, spec-decoding: draft_model, conc-list: [128, 256, 384, 512], srt-recipe: 'agentic.yaml:override_dep8_*' }
 
+# GLM-5.3 MXFP4 agentic-coding benchmark on MI355X via SGLang with MTP speculative
+# decoding. Three arms:
+# (1) TP4/EP1 on the sgl-amd-mono monokernel with MTP3, HiCache KV offloading to
+#     DRAM and a prefill hold at concurrency [4, 8, 10, 12]; the monokernel holds
+#     every expert on each rank.
+# (2) TP4/EP4 with HiCache at concurrency [14, 16, 20], where most verify steps
+#     exceed the 12 rows the monokernel launches at TP4.
+# (3) TP8/EP1 on the monokernel with MTP3 and no KV offloading, concurrency
+#     [1, 2, 4]; GPU-resident KV keeps latency independent of DRAM bandwidth.
+# SA selects the Pareto-optimal arm per concurrency point.
 glm5.3-fp4-mi355x-sglang-agentic-mtp:
-  # Dated nightly: this Quark checkpoint needs sgl-project/sglang#40776, which v0.5.22 predates.
-  image: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261120@sha256:d548ce1ad6479ec8004521e1964a464ebecd8b1f28b4625cf05b88646264a386
+  # Its sgl-amd-mono serves this Quark MXFP4 checkpoint (#126) and takes verify steps of
+  # up to 12 rows at TP4 and 16 at TP8 (#133 with its follow-ups); the monokernel points need both.
+  image: lmsysorg/sglang-rocm-nightly:v1.0.1-rocm10-mi35x-20261225
   model: amd/GLM-5.3-Quark-MXFP4-AttnFP8
   model-prefix: glm5.3
   runner: cluster:mi355x-amds
@@ -1267,7 +1278,8 @@ glm5.3-fp4-mi355x-sglang-agentic-mtp:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [4, 8, 10, 12, 14, 16, 20], spec-decoding: mtp, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [4, 8, 10, 12], spec-decoding: mtp, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [14, 16, 20], spec-decoding: mtp, srt-recipe: agentic.yaml }
       - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, conc-list: [1, 2, 4], spec-decoding: mtp, srt-recipe: agentic.yaml }
 
 # GLM-5.3 Quark MXFP4 (FP8 attention) AgentX on MI355X: stock SGLang prefill/decode
