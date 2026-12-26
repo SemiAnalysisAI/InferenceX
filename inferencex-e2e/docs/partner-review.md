@@ -1,260 +1,81 @@
-# Check your first AgentX submission
+# Check a partner's AgentX sweep offline
 
-Run the practice exercise to check two points, find a checkpoint mismatch and compare a release build.
-
-You need no GPU or model. The checker reads local files and sends nothing to InferenceX.
-
-## Practice on your computer
-
-### 1. Get the checker
-
-Open a Bash terminal on Linux or macOS. Use the same terminal for all steps. If either command fails, install [Git](https://git-scm.com/downloads) or [uv](https://docs.astral.sh/uv/getting-started/installation/).
+`infx.partner` checks an AgentX sweep that a partner ran on its own cluster, in the folder layout the partner's launcher wrote. It reads local files, uploads nothing and needs no GPU.
 
 ```bash
-git --version
-uv --version
-```
-
-**Check:** Each line prints a version number. You need internet access for the first download.
-
-If you already have this version of InferenceX, open its `inferencex-e2e` folder. Otherwise, run these commands in a new working folder. They download the version under review in [PR #5708](https://github.com/SemiAnalysisAI/InferenceX/pull/5708).
-
-```bash
-git clone --depth 1 https://github.com/SemiAnalysisAI/InferenceX.git agentx-review
-cd agentx-review
-git fetch --depth 1 origin refs/pull/5708/head
-git switch --detach FETCH_HEAD
 cd inferencex-e2e
-uv run --locked python -m infx.partner --help
+uv run --locked python -m infx.partner /data/sweep --policy policy.yaml --output /data/review-1
 ```
 
-**Check:** Look for `--policy`, `--output` and `directory`. The first run can download Python and packages. A detached checkout is expected.
+It prints one line per finding and writes `report.json` and `curve.svg` into the new `--output` directory, which only your user can read.
 
-### 2. Make two practice measurements
+| Exit code | Verdict | Meaning |
+| --- | --- | --- |
+| 0 | `PASS` | Every policy point is present and every finding passed. |
+| 1 | `FAIL` | At least one finding failed; its line names the file and value. |
+| 2 | | The policy or the sweep folder could not be read. |
+| 3 | `INCOMPLETE` | Nothing failed, but a point is `PENDING` or a fact is `OPEN`. |
 
-Generate two fictional points at concurrency 1 (`c1`) and 2 (`c2`).
+## What the partner sends
 
-```bash
-uv run --locked python docs/partner_example.py
-head -n 6 practice/submission/c1/server.log
+- Send the sweep's output folder as it is. Do not rename or reorder anything in it.
+- Each point needs its AIPerf artifact folder: `profile_export_aiperf.json`, `profile_export.jsonl` and `server_metrics_export.csv`.
+- Keep the server logs and launch records next to the points they served, so the reviewer's patterns can find them.
+- For speculative decoding, add each endpoint's `/metrics` scrape from before and after the real-acceptance run.
+
+The checker finds a point by its `profile_export_aiperf.json` at any depth and reads the concurrency from that file. A partner can run the same command on its first point before the rest of the sweep exists.
+
+## Policy
+
+The reviewer writes one YAML file per submission and can share it with the partner.
+
+```yaml
+model_prefix: mymodel
+run:
+  dataset: semianalysis_cc_traces_weka_062126
+  duration: 3600
+  random_seed: 42
+  was_cancelled: false
+points:
+  - {concurrency: 1, gpus: 8}
+  - {concurrency: 64, gpus: 8}
+acceptance:
+  engine: vllm
+  golden: 3.28
+  validation:
+    - {before: "al/*/metrics_before.txt", after: "al/*/metrics_after.txt"}
+evidence:
+  - field: weights
+    files: logs/*_w*.out
+    pattern: "'model_tag': '\\S*snapshots/([0-9a-f]{40})'"
+    expect: 0123456789abcdef0123456789abcdef01234567
+  - field: engine build
+    files: logs/fingerprint_*.json
+    pattern: '"vllm": "([^"]+)"'
 ```
 
-**Check:** You should see this message and these first six log lines.
+| Field | What the checker does with it |
+| --- | --- |
+| `model_prefix` | Looks up the harness release line in [agentx-harness-versions.yaml](../configs/agentx-harness-versions.yaml). A point that ran another line, or a release below the minimum, fails. |
+| `run` | Compares each key with what AIPerf recorded for the dataset and the profiling phase, plus `was_cancelled`. |
+| `points` | Lists the agreed sweep. `gpus` divides the throughput. A listed point with no artifacts is `PENDING`; an unlisted concurrency, or the same one twice, fails. |
+| `acceptance` | Recomputes `AL = 1 + accepted draft tokens / verification steps` and requires it within 5% of `golden`, the limit of the [CI gate](../infx/bench/al_gate.py). Each point's AL comes from the counters in its `server_metrics_export.csv`; each `validation` entry is one real-acceptance run, whose `before` and `after` globs pair up in sorted order and are pooled over its endpoints. `engine` selects the counter names: `vllm`, `sglang`, `tokenspeed`, `trtllm` or `atom`. |
+| `evidence` | Checks one fact per entry in the partner's own files, as described below. |
 
-```text
-Created practice/submission with 2 fictional points. Do not submit these files.
-INFX_EVIDENCE weights=demo/model@12345678
-INFX_EVIDENCE hardware=example-gpu
-INFX_EVIDENCE gpus=1
-INFX_EVIDENCE concurrency=1
-INFX_EVIDENCE harness=1.0.14
-INFX_EVIDENCE router_dtype=fp32
-```
+Every point is also held to the 10% failed-request limit of InferenceX's own AgentX runs. A point at or under it stays on the curve, and warmup requests do not count.
 
-### 3. Check the files
+## Evidence
 
-Compare the practice submission with the supplied policy. Use a new output folder for each check.
+Each entry names a fact, the files that state it and a pattern whose one capture group is the value.
 
-```bash
-uv run --locked python -m infx.partner practice/submission --policy practice/policy.json --output practice/review
-echo "Exit code: $?"
-ls practice/review
-```
+- `files` is tried in the point's artifact folder, then in each parent up to the sweep folder. The nearest folder with a match is used, so logs of servers that several points share are found above those points.
+- Every match on every line counts. The finding cites the first `file:line` of each distinct value, numbered as `grep -n` numbers lines.
+- With `expect`, every stated value must equal it. Without `expect`, the files of a point must agree and the points must agree with each other.
+- A value that differs is `FAIL`. No matching file, or no file that states the fact, is `OPEN`.
+- Globs are relative to the sweep folder. A file reached through a link that leaves the folder is not read.
 
-**Check:** Expect `Exit code: 0` and two files, `curve.svg` and `report.json`. The checker normally prints nothing on success. Open `curve.svg` in a browser. Open `report.json` in a text editor.
+When a partner answers a flag, put the claimed value in `expect`, point `files` at the logs it names and rerun: the finding shows the line that supports or contradicts the answer. For a release check, set `expect` on the image and engine entries to the released digest and commit.
 
-### 4. Read the graph
+## What it does not check
 
-Check both graphs for points labeled 1 and 2. Both use throughput in tokens/s/GPU on the vertical axis.
-
-- **Left:** Compare P90 interactivity. Higher is better.
-- **Right:** Compare P90 E2E latency. Lower is better.
-
-```bash
-uv run --locked python -c 'import json; print([(p["conc"], p["tput_per_gpu"], p["p90_e2el"]) for p in json.load(open("practice/review/report.json"))["curve"]])'
-```
-
-**Check:** Expect `[(1, 150.0, 1.0), (2, 200.0, 1.5)]`. At concurrency 2 the computer processes more tokens per second, but each answer takes longer. These numbers describe the practice files only.
-
-### 5. Find a wrong model version
-
-Only do this in the practice folder. Make a copy and add a contradictory record to its log. Do not change a real run.
-
-```bash
-cp -R practice/submission practice/conflict
-printf 'INFX_EVIDENCE weights=demo/model@87654321\n' >> practice/conflict/c1/server.log
-uv run --locked python -m infx.partner practice/conflict --policy practice/policy.json --output practice/recheck
-echo "Exit code: $?"
-uv run --locked python -c 'import json; print([r["evidence"] for r in json.load(open("practice/recheck/report.json"))["checks"] if r["status"] != "PASS"])'
-```
-
-**Check:** Expect exit code `1` and `practice/conflict/c1/server.log:1: conflicting value at line 11`. The checker excludes point 1. The graph can still contain point 2, so a graph alone does not mean the submission passed.
-
-### 6. Check the published build
-
-Compare the practice run with its matching release file.
-
-```bash
-uv run --locked python -m infx.partner practice/submission --policy practice/policy.json --released-build practice/release.json --output practice/day-0
-echo "Exit code: $?"
-grep release_checked practice/day-0/report.json
-```
-
-**Check:** Expect `0` and `"release_checked": true`. The second value means a comparison ran. Always check the exit code for the outcome.
-
-## Prepare a real submission
-
-**Who does what?** The reviewer sets the rules. The operator runs the model on the partner’s computers. If you only collect files, ask those people for the items below. Never substitute the practice files for a measurement.
-
-### 1. Get the approved policy
-
-Ask the reviewer for `policy.json`, the exact test command and the list of points. Ask which private location to use for delivery. Store the files outside the Git checkout. The commands below assume a private folder called `agentx-private` under your home directory. Keep running commands from `inferencex-e2e`.
-
-```bash
-WORK="$HOME/agentx-private"
-mkdir -m 700 "$WORK"
-```
-
-Put the policy in that folder. The reviewer can use `practice/policy.json` as a format example. Read the real policy with:
-
-```bash
-uv run --locked python -m json.tool "$WORK/policy.json"
-```
-
-**Check:** The output names the intended model and hardware. Confirm each field below with the reviewer before you spend GPU time.
-
-| Field | Where to get the value |
-|---|---|
-| `source`, `model`, `hardware` | The reviewer supplies a fixed version of the [model rules](MODELS.md) or an approved private policy, the model name and the GPU type. Use one GPU type and build per submission. |
-| `points` | List each concurrency and GPU count (`gpus`). Set `recipe_digest` to the SHA-256 of the exact rendered recipe, including spaces and newlines. |
-| `build.image_digest` | Use the platform-specific `sha256:` value from the deployed image. Do not use a tag such as `latest`. |
-| `build.engine_commit` | Use the full 40-character commit from the engine build, not the InferenceX checkout. |
-| `build.files` | For each changed file or file supplied from the host, map its path inside the container to its SHA-256 fingerprint. Use `{}` only if there are none. |
-| `weights` | Use `organization/model@revision` with a fixed hexadecimal revision, preferably the full commit. Alternatively, use the SHA-256 of the loaded safetensors file. |
-| `precision` | List each required setting. Include `router_dtype`, draft precision and KV cache settings where applicable. |
-| `harness`, `error_limit` | Pin the harness version. Enter the error limit as a fraction (`0.1` for 10%). Check the [version table](../infx/partner/harness.py) for mismatches. |
-| `speculative` | Set to `true` for speculative decoding and `false` otherwise. |
-
-### 2. Collect one point before the full sweep
-
-Ask the operator to start the model with the approved recipe. Use [the standalone AgentX instructions](agentx-standalone.md#run) for the client. The operator must enable server measurements and preserve the complete startup log. Use the approved dataset, duration and warmup settings.
-
-For each concurrency, restart the server and use a new output folder. Keep each attempt separate. Ask for the following files in `$WORK`. This example has two points and uses speculative decoding. A run without speculation omits the four files marked with an asterisk.
-
-```text
-agentx-private/
-  policy.json
-  submission/
-    eval.json
-    al_command.txt       *
-    al_output.txt        *
-    metrics_before.txt   *
-    metrics_after.txt    *
-    c1/
-      recipe.yaml
-      runtime.json
-      server.log
-      benchmark_command.txt
-      aiperf.log
-      aiperf_artifacts/
-        profile_export.jsonl
-        profile_export_aiperf.json
-        server_metrics_export.json
-    c2/
-      recipe.yaml
-      runtime.json
-      server.log
-      benchmark_command.txt
-      aiperf.log
-      aiperf_artifacts/
-        profile_export.jsonl
-        profile_export_aiperf.json
-        server_metrics_export.json
-```
-
-- **Correctness:** Save the evaluation results in `eval.json`. For speculative decoding, run a separate AL test with simulation disabled. Save the command, output and server counters before and after. The reviewer must check the values.
-- **Server:** Save the rendered `recipe.yaml`, observed build and harness in `runtime.json`, and startup settings in `server.log`. Keep the original worker logs too.
-- **Client:** Save the command without secrets in `benchmark_command.txt`. Keep `aiperf.log` and both profile exports. For server metrics, use `server_metrics_export.json` or `server_metrics_export.csv`.
-
-```bash
-find "$WORK/submission" -type f | sort
-```
-
-**Check:** Compare the list with the tree above. Replace `c1` and `c2` with your actual concurrency folders. Do not use shortcuts to other files or folders.
-
-### 3. Check what actually ran
-
-The operator must collect the observed values at startup. An ordinary server might not print them. Ask the operator to verify the log format before the full sweep. Do not copy the policy into a log or add missing records to an old run.
-
-`runtime.json` has two fields: `build`, with the same structure as the policy, and `harness`, with the observed version. To see a complete example and all the expected log lines:
-
-```bash
-cat practice/submission/c1/runtime.json
-cat practice/submission/c1/server.log
-```
-
-**Check:** Each required value occupies its own line. The checker accepts `INFX_EVIDENCE key=value`, `key=value` and `key: value`. It also expects a line for each precision field. A timestamp or other prefix prevents a match. Do not remove it from the original log. Get the operator’s help.
-
-To check the recipe and the list of changed files for the first point, run:
-
-```bash
-uv run --locked python - "$WORK/submission/c1" <<'PY'
-import hashlib, json, pathlib, sys
-point = pathlib.Path(sys.argv[1])
-files = json.loads((point / "runtime.json").read_text())["build"]["files"]
-print("recipe_digest=sha256:" + hashlib.sha256((point / "recipe.yaml").read_bytes()).hexdigest())
-encoded = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
-print("files_digest=sha256:" + hashlib.sha256(encoded).hexdigest())
-PY
-```
-
-**Check:** Compare both outputs to the corresponding startup records. Repeat for each point. For weights split across files, agree on one path-to-fingerprint map with the reviewer. Hash that map using the same sorted JSON convention. A matching list cannot prove that no file was omitted.
-
-### 4. Check the real files and send the result
-
-```bash
-uv run --locked python -m infx.partner "$WORK/submission" --policy "$WORK/policy.json" --output "$WORK/review-1"
-echo "Exit code: $?"
-```
-
-**Check:** Read the exit code before you continue. Keep the policy, report and raw files together. Use the private delivery location approved by the reviewer. Do not send passwords, tokens, model files or private logs to a public PR. The checker never uploads files.
-
-| Result | What to do |
-|---|---|
-| `0` | The supplied evidence passes the automated checks. Ask the reviewer to check the evaluation, acceptance length, power data and actual engine calculations. |
-| `1` | Open `report.json`. Find `WARN` or `FAIL`. Send the operator the point name, field and file location. Keep the original folder. Use a new output name such as `review-2` after correction. |
-| `2` | Check the policy field named in the error, input paths and permissions. Use an output folder that does not exist yet. |
-
-### 5. Compare the real release
-
-Ask the reviewer for `$WORK/release.json` from the published software. It must contain the image digest, engine commit and changed files directly, without a surrounding `build` key. The checker does not fetch the image.
-
-```bash
-uv run --locked python -m infx.partner "$WORK/submission" --policy "$WORK/policy.json" --released-build "$WORK/release.json" --output "$WORK/day-0"
-echo "Exit code: $?"
-```
-
-**Check:** Require exit code `0` and `release_checked` set to `true`. Stop if any released file or digest differs. After release approval, use the [recipe PR process](../../CONTRIBUTING.md#pr-review-flow) for each GPU type. A local report is not an official result.
-
-## Troubleshooting
-
-| Symptom | Action |
-|---|---|
-| `uv: command not found` | Install uv from the link in step 1 and reopen the terminal. |
-| `No module named infx.partner` | Check that `pwd` ends in `inferencex-e2e`. Check that `ls infx/partner` shows `__main__.py`. |
-| `FileExistsError` | Keep the old results. Choose a new output directory. For another practice run, rename the existing `practice` directory first. |
-| `server.log:0` | Line zero means no matching record. Ask for startup evidence. A model name or screenshot cannot identify the weights. |
-| Conflicting lines | Compare the indicated records. Check for multiple attempts or different worker settings. Never delete a conflicting line to get a pass. |
-| No graph | No point passed all its checks. Inspect the profile, request totals, times and server measurements. |
-| Harness warning | Ask the reviewer to compare versions or repeat with the specified version. Do not rename a version in the log. |
-| Release mismatch | Check the platform, image digest, engine revision and changed files. Request a new run if the release differs. |
-
-## Frequently asked questions
-
-**Can I use this without running a model?** Yes. The practice exercise runs on a laptop. For a real submission, you need the operator’s original files.
-
-**Can I use an old run?** Only if it contains the required evidence. If it does not, the reviewer must decide whether additional records or a rerun are necessary.
-
-**Can I use a public fork?** You can use a public fork for public code. Keep private submissions outside the checkout. The checker does not require a fork or GitHub Actions.
-
-**Does a pass prove the claimed precision?** No. Matching logs show agreement between supplied records. The reviewer must inspect the engine source and [draft precision rules](../../CONTRIBUTING.md#draft-model-precision). A separate review determines whether results can appear on the dashboard.
+Eval scores, numeric precision inside the kernels and the conversion of the partner's recipe into an InferenceX recipe stay with the reviewer.
