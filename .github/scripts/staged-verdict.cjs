@@ -51,6 +51,10 @@ function validateStage(input, comments) {
   assert(!comments.some(c => c.user.login === 'github-actions[bot]' && c.id > stage &&
     (c.body.startsWith('<!-- stage-results run=' + run + ' ') ||
       c.body.includes(' staging [run ' + run + ']('))), 'Superseded staging');
+  // The PR keeps one verdict, so a review that finishes late must not replace a newer run's verdict.
+  assert(!comments.some(c => c.user.login === 'github-actions[bot]' && c.id > stage &&
+    /^<!-- stage-results run=[1-9][0-9]* status=succeeded -->\n/.test(c.body)),
+    'A later staging succeeded on this PR');
 }
 
 function gh(args, payload) {
@@ -86,28 +90,56 @@ function main() {
   console.log(publishVerdict(input, comments, body, gh).html_url);
 }
 
+function time(value) {
+  const ms = Date.parse(value);
+  assert(Number.isFinite(ms), 'Expected a timestamp');
+  return ms;
+}
+
 function publishVerdict(input, comments, body, api) {
   assert(isPublisher(api(['user'])), 'Publisher identity mismatch');
-  const marker = body.split('\n').at(-1);
-  const matches = c => isPublisher(c.user) && c.body.trim().split('\n').at(-1) === marker;
-  const previous = comments.filter(matches).sort((a, b) => b.id - a.id);
-  // A retry after a failed cleanup must not create a third copy.
-  const latest = previous[0];
-  const retry = latest && latest.id > input.stage && latest.body === body;
-  assert(previous.length <= (retry ? 2 : 1), 'Ambiguous previous verdict');
+  const [, tag] = /^<!-- (computer-verify|butter-perf-test) run=[1-9][0-9]* -->$/
+    .exec(body.split('\n').at(-1)) ?? [];
+  assert(tag, 'Wrong verdict marker');
+  const marker = new RegExp('^<!-- ' + tag + ' run=[1-9][0-9]* -->$');
+  const isVerdict = c => isPublisher(c.user) && marker.test(c.body.trim().split('\n').at(-1));
+  const stage = comments.find(c => c.id === input.stage);
+  assert(stage, 'Missing staging callback');
+  const staged = time(stage.updated_at);
+  const previous = comments.filter(isVerdict).sort((a, b) => b.id - a.id);
+  // One kept verdict, one left by an earlier run, one left by a failed cleanup.
+  assert(previous.length <= 3, 'Ambiguous previous verdict');
   const path = 'repos/' + repo + '/issues/' + input.pr + '/comments';
-  const posted = retry ? latest : api([path, '--method', 'POST', '--input', '-'], { body });
-  assert(isPublisher(posted.user) && posted.body === body &&
-    number(posted.id) > input.stage, 'Unexpected publication result');
-  const old = previous[retry ? 1 : 0];
-  if (old) {
-    assert(number(old.id) < posted.id, 'Unexpected comment order');
-    const target = 'repos/' + repo + '/issues/comments/' + old.id;
-    const current = api([target]);
-    assert(current.id === old.id && matches(current) && current.body === old.body, 'Previous verdict changed');
-    api([target, '--method', 'DELETE']);
+  const target = c => 'repos/' + repo + '/issues/comments/' + c.id;
+  const unchanged = c => {
+    const current = api([target(c)]);
+    assert(current.id === c.id && isVerdict(current) && current.body === c.body, 'Previous verdict changed');
+  };
+  const latest = previous[0];
+  let kept;
+  if (latest && latest.body === body && time(latest.updated_at) > staged) {
+    // A retry after a failed cleanup must not write the verdict again.
+    kept = latest;
+  } else if (latest && latest.body !== body) {
+    unchanged(latest);
+    kept = api([target(latest), '--method', 'PATCH', '--input', '-'], { body });
+    assert(isPublisher(kept.user) && kept.id === latest.id && kept.body === body &&
+      time(kept.updated_at) > staged, 'Unexpected publication result');
+  } else {
+    // A failed cleanup after this post must leave a state the retry above accepts.
+    assert(previous.length <= 2, 'Ambiguous previous verdict');
+    // An edit to identical text cannot show that the verdict follows this staging, so post it.
+    kept = api([path, '--method', 'POST', '--input', '-'], { body });
+    assert(isPublisher(kept.user) && kept.body === body && number(kept.id) > input.stage &&
+      time(kept.updated_at) > staged, 'Unexpected publication result');
   }
-  return posted;
+  for (const old of previous) {
+    if (old.id === kept.id) continue;
+    assert(number(old.id) < kept.id, 'Unexpected comment order');
+    unchanged(old);
+    api([target(old), '--method', 'DELETE']);
+  }
+  return kept;
 }
 
 module.exports = { parseReport, validateStage, authorizePublication, publishVerdict };

@@ -43,8 +43,15 @@ with open(os.environ["STUB_LM_EVAL_TRACE"], "a") as trace:
         "tasks_found": Path(tasks[0]).is_file(),
         "patched": getattr(TemplateAPI, "apply_chat_template", None) is not None,
         "derived": derived,
+        "hub": os.environ.get("HF_HUB_CACHE"),
+        "datasets": os.environ.get("HF_DATASETS_CACHE"),
     }) + "\\n")
 if derived is not None:
+    if os.environ.get("STUB_WRITE_GPQA"):
+        blobs = Path(os.environ["HF_HUB_CACHE"], "datasets--Idavidrein--gpqa", "blobs")
+        blobs.mkdir(parents=True, exist_ok=True)
+        (blobs / "download.incomplete").write_bytes(b"dataset")
+        Path(os.environ["HF_DATASETS_CACHE"]).mkdir(parents=True, exist_ok=True)
     time.sleep(float(os.environ.get("STUB_GPQA_SLEEP", "0")))
     if os.environ.get("STUB_GPQA_FAIL"):
         sys.exit(4)
@@ -515,7 +522,7 @@ def test_agentic_lm_eval_runs_gsm8k_and_gpqa_in_one_call_with_each_tasks_setting
         **lm_eval.gpqa_sampling("qwen3.5"),
         "max_tokens": max_tokens,
     }
-    assert "num_concurrent=16" in model_args(run) and "timeout=7200" in model_args(run)
+    assert "num_concurrent=16" in model_args(run) and "timeout=14400" in model_args(run)
     assert sorted(path.name for path in staged.iterdir()) == [
         "gpqa_report.json", "meta_env.json", "results_stub.json",
         "samples_gpqa_diamond_stub.jsonl", "samples_gsm8k_stub.jsonl",
@@ -524,6 +531,37 @@ def test_agentic_lm_eval_runs_gsm8k_and_gpqa_in_one_call_with_each_tasks_setting
     assert (report["status"], report["score"], report["score_stderr"], report["n_eff"]) == ("ok", 0.75, 0.02, 396)
     assert report["gen_kwargs"] == {**lm_eval.gpqa_sampling("qwen3.5"), "max_tokens": max_tokens}
     assert json.loads((staged / "meta_env.json").read_text())["eval_suite"] == "gsm8k"
+
+
+@pytest.mark.parametrize(("settings", "private"), [
+    ({"EVAL_GPQA_PRIVATE_CACHE": "1", "HF_HUB_OFFLINE": "0"}, True),
+    ({"EVAL_GPQA_PRIVATE_CACHE": "1", "HF_HUB_OFFLINE": "1"}, False),
+    ({"HF_HUB_OFFLINE": "0"}, False),
+], ids=["private", "offline", "shared"])  # fmt: skip
+def test_gpqa_download_cache_preserves_the_served_checkpoint(
+    agentic_env, openai, tmp_path, checkpoint, settings, private
+):
+    hub, datasets = tmp_path / "hub", tmp_path / "datasets"
+    blobs = hub / "datasets--Idavidrein--gpqa" / "blobs"
+    blobs.mkdir(parents=True)
+    blobs.chmod(0o555)
+    env = {
+        **agentic_env, **settings, "HF_HUB_CACHE": str(hub),
+        "HF_DATASETS_CACHE": str(datasets), "MODEL_PATH": str(checkpoint),
+    }
+    del env["EVAL_MAX_MODEL_LEN"]
+    if private:
+        env["STUB_WRITE_GPQA"] = "1"
+
+    assert evaluate(openai.url, "32", tmp_path / "out", environ=env) == 0
+
+    [run] = trace(tmp_path / "lm_eval.jsonl")
+    assert "max_length=8192" in model_args(run)
+    if private:
+        assert not any(blobs.iterdir()) and not datasets.exists()
+        assert not Path(run["hub"]).exists() and not Path(run["datasets"]).exists()
+    else:
+        assert (run["hub"], run["datasets"]) == (str(hub), str(datasets))
 
 
 def test_generation_kwargs_reads_a_task_yaml_with_function_tags(tmp_path):

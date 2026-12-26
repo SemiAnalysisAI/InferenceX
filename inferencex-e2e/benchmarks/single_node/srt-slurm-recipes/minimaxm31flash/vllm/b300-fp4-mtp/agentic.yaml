@@ -81,6 +81,8 @@ override_tp4_c24:
   benchmark:
     env:
       CONC: '24'
+      # cpu_bytes_to_use of the SimpleCPUOffloadConnector.
+      KV_OFFLOAD_DRAM_SIZE: '1499GB'
 
 zip_override_tp4_dram:
   roles:
@@ -95,6 +97,8 @@ zip_override_tp4_dram:
   benchmark:
     env:
       CONC: ['40', '48', '56']
+      # cpu_bytes_to_use of the SimpleCPUOffloadConnector.
+      KV_OFFLOAD_DRAM_SIZE: '1499GB'
 
 override_tp4_c32:
   roles:
@@ -124,3 +128,5 @@ zip_override_tp2:
   benchmark:
     env:
       CONC: ['24', '32', '40', '48']
+      # cpu_bytes_to_use of the SimpleCPUOffloadConnector.
+      KV_OFFLOAD_DRAM_SIZE: '749GB'

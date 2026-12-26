@@ -464,49 +464,39 @@ def test_overlap_index_keeps_only_klaud_candidate_prs():
     assert [pr["number"] for pr in planner.klaud_pulls(pulls)] == [3, 4]
 
 
-def test_capacity_is_idle_headroom_on_clusters_without_waiting_human_jobs():
+def test_capacity_is_the_schedulable_nodes_of_every_cluster_whatever_runs_or_waits():
     now = "2026-10-15T00:05:00Z"
 
     def metric(name, schedulable, allocated):
         return {"clusterLabel": f"cluster:{name}", "schedulableNodes": schedulable,
                 "allocatedNodes": allocated}
 
-    def job(name, clusters, nodes, runner=None):
-        return {"name": name, "clusterIds": [f"cluster:{cluster}" for cluster in clusters],
-                "nodeCount": nodes, "runnerName": runner, "queuedAt": now}
-
     metrics = [
-        metric("idle", 4, 0), metric("human", 10, 2), metric("shared", 10, 2), metric("full", 6, 4),
-        metric("over", 6, 5), metric("admitted", 8, 6), metric("unlabeled", 3, 1),
+        metric("idle", 4, 0), metric("busy", 10, 10), metric("waited", 6, 5),
         metric("drained", 0, 0), metric("corrupt", 10, -1),
     ]
     queue = [
-        job("sweep / p1 | klaud | dsr1 fp8", ["human"], 1),
-        job("sweep / klaud | p3 | dsr1 fp8", ["shared"], 3),
-        job("Klaud | p3 | dsr1 fp4", ["shared", "full", "over"], 2),
-        job("sweep / p1 | dsr1 fp4", ["admitted"], 2, runner="admitted_00"),
-        job("sweep / klaud | p3 | dsr1 fp4", ["admitted"], 2, runner="admitted_02"),
-        job("e2e / klaud | p3 | dsr1 fp8", ["unlabeled"], None),
-    ]
+        {"name": "sweep / p1 | dsr1 fp8", "clusterIds": ["cluster:busy"], "nodeCount": 8,
+         "runnerName": None, "queuedAt": now},
+        {"name": "sweep / klaud | p3 | dsr1 fp4", "clusterIds": ["cluster:waited"], "nodeCount": 2,
+         "runnerName": None, "queuedAt": "2026-10-14T00:00:00Z"},
+    ]  # fmt: skip
 
-    def headroom(metrics=metrics, queue=queue, snapshot_at="2026-10-15T00:00:00Z",
-                 generated_at=now, stalled=False):
+    def sizes(metrics=metrics, snapshot_at="2026-10-15T00:00:00Z", generated_at=now,
+              stalled=False):
         payload = {"kind": "inferencex.status.scheduler", "generatedAt": generated_at, "data": {
             "available": True, "snapshot": {"snapshotAt": snapshot_at, "stalled": stalled,
                                             "packingMetrics": metrics, "queue": queue},
         }}
         feed = Feed(url=api.ENDPOINTS["scheduler"], retrieved_at=now, sha256="0" * 64,
                     payload=payload)
-        capacity = api.cluster_capacity(feed, api.Policy(), api.utc(now))
-        return None if capacity is None else capacity.headroom({})
+        return api.cluster_capacity(feed, api.Policy(), api.utc(now))
 
-    assert headroom() == {"idle": 4, "shared": 3, "admitted": 2, "unlabeled": 1}
-    assert headroom(snapshot_at="2026-10-14T23:59:59Z") is None
-    assert headroom(generated_at="2026-10-15T00:02:59Z") is None
-    assert headroom(stalled=True) is None
-    assert headroom(metrics=[*metrics, metric("idle", 4, 0)]) is None
-    for malformed in ({"nodeCount": 0}, {"clusterIds": "cluster:idle"}, {"runnerName": 7}):
-        assert headroom(queue=[*queue, {**queue[1], **malformed}]) is None
+    assert sizes() == {"idle": 4, "busy": 10, "waited": 6, "drained": 0}
+    assert sizes(snapshot_at="2026-10-14T23:59:59Z") is None
+    assert sizes(generated_at="2026-10-15T00:02:59Z") is None
+    assert sizes(stalled=True) is None
+    assert sizes(metrics=[*metrics, metric("idle", 4, 0)]) is None
 
 
 @pytest.mark.parametrize(("run_status", "reconcile_status", "taken"), [
@@ -1990,7 +1980,7 @@ def test_select_continues_after_one_baseline_state_failure(tmp_path, monkeypatch
     ]
     (tmp_path / "candidates.json").write_text(json.dumps(contexts))
     (tmp_path / "cluster-state.json").write_text(
-        json.dumps({"committed-demand": {}, "infra-backoff": [], "finished-backlog": {}})
+        json.dumps({"infra-backoff": [], "finished-backlog": {}})
     )
     review = {
         "decisions": [
@@ -2023,8 +2013,7 @@ def test_select_continues_after_one_baseline_state_failure(tmp_path, monkeypatch
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/project")
     monkeypatch.setenv("GITHUB_RUN_ID", "42")
     monkeypatch.setenv("KLAUD_PR_REVIEW", json.dumps(review))
-    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
-        idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}))
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: {"cluster-a": 1})
     monkeypatch.setattr(baselines, "resolve_baseline", resolve)
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: {"single_node": {"all": []}})
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
@@ -2046,13 +2035,13 @@ def test_select_continues_after_one_baseline_state_failure(tmp_path, monkeypatch
     assert selected["baseline-model"] == "Model"
 
 
-@pytest.mark.parametrize(("headroom", "selected", "deferred"), [
+@pytest.mark.parametrize(("size", "selected", "deferred"), [
     ({"h100-dsxe": 2, "h200-dgxc": 1}, ["exact", "elsewhere"], ["spanning"]),
-    ({"h100-cw": 1, "h100-dsxe": 2, "h200-dgxc": 1}, ["spanning", "elsewhere"], ["exact"]),
-    ({"h100-cw": 1, "h100-dsxe": 3, "h200-dgxc": 1}, ["spanning", "exact", "elsewhere"], []),
-])  # fmt: skip
-def test_select_needs_headroom_on_every_target_cluster_and_shares_it_within_a_wave(
-    tmp_path, monkeypatch, headroom, selected, deferred
+    ({"h100-cw": 1, "h100-dsxe": 1, "h200-dgxc": 1}, ["spanning", "elsewhere"], ["exact"]),
+    ({"h100-cw": 1, "h100-dsxe": 2, "h200-dgxc": 1}, ["spanning", "exact", "elsewhere"], []),
+], ids=["target-cluster-unknown", "job-wider-than-cluster", "one-cluster-twice"])  # fmt: skip
+def test_select_needs_every_target_cluster_to_hold_the_largest_job_and_shares_clusters(
+    tmp_path, monkeypatch, size, selected, deferred
 ):
     ids = {"spanning": "1" * 16 + "-" + "2" * 16, "exact": "3" * 16 + "-" + "4" * 16,
            "elsewhere": "5" * 16 + "-" + "6" * 16}
@@ -2066,7 +2055,7 @@ def test_select_needs_headroom_on_every_target_cluster_and_shares_it_within_a_wa
     ]  # fmt: skip
     (tmp_path / "candidates.json").write_text(json.dumps(contexts))
     (tmp_path / "cluster-state.json").write_text(
-        json.dumps({"committed-demand": {}, "infra-backoff": [], "finished-backlog": {}})
+        json.dumps({"infra-backoff": [], "finished-backlog": {}})
     )
     (tmp_path / "producers.json").write_text("{}\n")
     review = {"decisions": [
@@ -2085,8 +2074,7 @@ def test_select_needs_headroom_on_every_target_cluster_and_shares_it_within_a_wa
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/project")
     monkeypatch.setenv("GITHUB_RUN_ID", "42")
     monkeypatch.setenv("KLAUD_PR_REVIEW", json.dumps(review))
-    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
-        idle=dict(headroom), queued={}, size=dict(headroom)))
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: size)
     monkeypatch.setattr(baselines, "resolve_baseline", resolve)
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: {"single_node": {"all": []}})
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
@@ -2122,7 +2110,7 @@ def test_select_leaves_the_slots_of_running_and_resumed_sessions_to_them(
     ]  # fmt: skip
     (tmp_path / "candidates.json").write_text(json.dumps(contexts))
     (tmp_path / "cluster-state.json").write_text(
-        json.dumps({"committed-demand": {}, "infra-backoff": [], "finished-backlog": {}})
+        json.dumps({"infra-backoff": [], "finished-backlog": {}})
     )
     (tmp_path / "producers.json").write_text("{}\n")
     review = {"decisions": [
@@ -2145,8 +2133,7 @@ def test_select_leaves_the_slots_of_running_and_resumed_sessions_to_them(
                         ("GITHUB_STEP_SUMMARY", str(summary))):
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
-    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
-        idle={"cluster-a": 3}, queued={}, size={"cluster-a": 3}))
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: {"cluster-a": 3})
     monkeypatch.setattr(github, "api_budget", lambda: budget)
     monkeypatch.setattr(baselines, "resolve_baseline", resolve)
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: {"single_node": {"all": []}})
@@ -2610,7 +2597,7 @@ def test_select_freezes_a_mixed_image_curve_or_defers_a_key_without_published_po
     }]))  # fmt: skip
     (tmp_path / "producers.json").write_text(json.dumps({MIXED_FAMILY: producers}))
     (tmp_path / "cluster-state.json").write_text(
-        json.dumps({"committed-demand": {}, "infra-backoff": [], "finished-backlog": {}})
+        json.dumps({"infra-backoff": [], "finished-backlog": {}})
     )
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/project")
     monkeypatch.setenv("GITHUB_RUN_ID", "42")
@@ -2618,8 +2605,7 @@ def test_select_freezes_a_mixed_image_curve_or_defers_a_key_without_published_po
         "candidate-id": CANDIDATE_ID, "decision": "proceed", "family": MIXED_FAMILY,
         "pull-requests": [], "reason": "No overlap",
     }]}))  # fmt: skip
-    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
-        idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}))  # fmt: skip
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: {"cluster-a": 1})
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: matrix)
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
 
@@ -2930,8 +2916,7 @@ def review_candidate(directory, monkeypatch, source):
           "sweep-node-demand": 1}]
     ))
     (directory / "cluster-state.json").write_text(json.dumps({
-        "committed-demand": {}, "infra-backoff": [], "headroom": {"cluster-a": 1},
-        "size": {"cluster-a": 1}, "finished-backlog": {}}))  # fmt: skip
+        "infra-backoff": [], "size": {"cluster-a": 1}, "finished-backlog": {}}))
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/project")
     monkeypatch.setenv("GITHUB_RUN_ID", "42")
     monkeypatch.setenv("KLAUD_PR_REVIEW", json.dumps({"decisions": [{
@@ -2963,8 +2948,7 @@ def test_select_builds_baselines_from_regenerated_producers_without_starting_a_p
         raise AssertionError(f"select started {args!r}")
 
     monkeypatch.setattr(subprocess, "Popen", no_process)
-    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
-        idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}))
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: {"cluster-a": 1})
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
 
     wave.select(directory, 5)
@@ -2997,8 +2981,7 @@ def test_select_defers_a_baseline_the_current_family_no_longer_generates(tmp_pat
     def no_claim(*_args):
         raise AssertionError("a deferred candidate must not be claimed")
 
-    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
-        idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}))
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: {"cluster-a": 1})
     monkeypatch.setattr(claims, "claim_family", no_claim)
 
     wave.select(directory, 5)
@@ -3039,10 +3022,7 @@ def test_select_defers_a_baseline_whose_agentx_corpus_is_unpublished(
 
         monkeypatch.setattr(api, "fetch", without_ids)
     wave.regenerate_producers(directory, 5)
-    monkeypatch.setattr(
-        wave, "fetch_capacity",
-        lambda _policy: api.Capacity(idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}),
-    )
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: {"cluster-a": 1})
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
 
     wave.select(directory, 5)
@@ -3200,8 +3180,7 @@ def test_select_exempts_only_points_models_md_retired_after_the_baseline(
     directory = tmp_path / "klaud"
     review_candidate(directory, monkeypatch, source)
     (directory / "producers.json").write_text(json.dumps({FAMILY: producers}))
-    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
-        idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}))
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: {"cluster-a": 1})
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
 
     wave.select(directory, 5)
@@ -3828,7 +3807,7 @@ def test_historical_families_ignore_leftover_nested_results(tmp_path, family_con
     }
 
 
-def test_choose_needs_node_demand_on_every_target_cluster_and_skips_unresolved_runners(
+def test_a_curve_needs_its_largest_job_on_every_target_cluster_and_skips_unresolved_runners(
     tmp_path, family_configs, capsys
 ):
     master, runners = family_configs
@@ -3891,20 +3870,15 @@ def test_choose_needs_node_demand_on_every_target_cluster_and_skips_unresolved_r
         "osl": None, "image": "example/image:stable", "date": "2026-09-19",
     }  # fmt: skip
     items = [{"source-status": "baseline", "source-id": "1", "source": source,
-              "benchmark-age-days": 0}]
+              "benchmark-age-days": 14}]
 
-    def chosen(headroom):
-        return sorted(
-            (candidate["family"].removeprefix("configs/nvidia-master.yaml:"),
-             candidate["clusters"], candidate["node-demand"])
-            for candidate in planner.choose(items, headroom, set(), families)
-        )
+    [candidate] = planner.choose(items, set(), families)
 
-    assert chosen({"h100-dsxe": 4}) == []
-    assert chosen({"h100-cw": 3, "h100-dsxe": 4}) == []
-    assert chosen({"h100-cw": 4, "h100-dsxe": 4}) == [
-        ("exact,wide", ["h100-cw", "h100-dsxe"], 4),
-    ]
+    assert (candidate["family"], candidate["clusters"], candidate["node-demand"]) == (
+        "configs/nvidia-master.yaml:exact,wide", ["h100-cw", "h100-dsxe"], 4)  # fmt: skip
+    assert not planner.startable(candidate, {"h100-dsxe": 4})
+    assert not planner.startable(candidate, {"h100-cw": 3, "h100-dsxe": 4})
+    assert planner.startable(candidate, {"h100-cw": 4, "h100-dsxe": 4})
 
 
 def write_curve(root, record, *, mtp_image="example/image:stable", mtp_file="nvidia-master.yaml"):
@@ -4014,9 +3988,9 @@ def test_a_mixed_image_curve_yields_one_candidate_from_its_newest_observation(
     older = mixed_observation("mtp", False, "example/image:next", "2026-08-01")
     published = [agg, disagg, mtp, older] if stable_published else [mtp, older]
     items = [{"source-status": "baseline", "source-id": str(index), "source": source,
-              "benchmark-age-days": 1} for index, source in enumerate(published)]  # fmt: skip
+              "benchmark-age-days": 15} for index, source in enumerate(published)]  # fmt: skip
 
-    candidates = planner.choose(items, {"h100-cw": 3, "h100-dsxe": 3}, set(), families)
+    candidates = planner.choose(items, set(), families)
 
     mixed = (
         {"sources": {"agg": disagg, "disagg": disagg, "mtp": mtp}, "unbaselined-keys": {}}
@@ -4060,9 +4034,9 @@ def test_a_single_key_branch_or_claim_occupies_its_curve(occupant, chosen):
     }
     occupied = {occupant.format(**names)} if occupant else set()
     items = [{"source-status": "baseline", "source-id": "1", "source": source,
-              "benchmark-age-days": 0}]  # fmt: skip
+              "benchmark-age-days": 14}]  # fmt: skip
 
-    candidates = planner.choose(items, {"h100-cw": 1}, occupied, families)
+    candidates = planner.choose(items, occupied, families)
 
     assert [candidate["family"] for candidate in candidates] == ([curve] if chosen else [])
 
@@ -4086,11 +4060,10 @@ def test_plan_blocks_a_curve_sharing_a_key_with_a_blocked_or_held_family(
     monkeypatch.setattr(klaud.subprocess, "check_output", lambda *_a, **_k: "a" * 40 + "\n")
     monkeypatch.setattr(planner, "fetch_catalog", lambda _policy: ([{
         "source-status": "baseline", "source-id": "1", "source": source,
-        "benchmark-age-days": 0}], []))  # fmt: skip
+        "benchmark-age-days": 14}], []))  # fmt: skip
     monkeypatch.setattr(planner, "display_models", lambda: {"dsr1": "DeepSeek-R1-0528"})
     monkeypatch.setattr(github, "read", lambda *_a, **_k: [[]])
-    monkeypatch.setattr(planner, "fetch_capacity", lambda _policy: api.Capacity(
-        idle={"h100-cw": 1}, queued={}, size={"h100-cw": 1}))
+    monkeypatch.setattr(planner, "fetch_capacity", lambda _policy: {"h100-cw": 1})
     monkeypatch.setattr(planner, "live_families", lambda _root: families)
     monkeypatch.setattr(claims, "family_owners", lambda _r: [Ownership(run_id=7, candidates=[
         OwnedCandidate(id=CANDIDATE_ID, family="configs/nvidia-master.yaml:claimed,more",
@@ -4922,36 +4895,28 @@ def test_a_session_gate_starts_only_first_attempts_and_later_sessions_before_rea
         assert output.read_text() == f"run={str(planner and attempt == 1).lower()}\nresume=false\n"
 
 
-CHOICE_CLUSTERS = ("h100-cw", "h100-dsxe", "h100-nv")
+@given(ages=st.dictionaries(st.from_regex(r"[a-z]{1,8}", fullmatch=True), st.integers(0, 60),
+                            max_size=6),
+       reverse=st.booleans())  # fmt: skip
+def test_choose_offers_every_family_and_none_before_one_benchmarked_longer_ago(ages, reverse):
+    def source(model):
+        return {
+            "model": model, "hardware": "h100", "framework": "sglang", "precision": "fp8",
+            "spec_method": "none", "disagg": False, "benchmark_type": "agentic_traces",
+            "isl": None, "osl": None, "image": "example/image:stable", "date": "2026-09-19",
+        }  # fmt: skip
 
+    items = [{"source-status": "baseline", "source-id": name, "source": source(name),
+              "benchmark-age-days": age} for name, age in ages.items()]  # fmt: skip
+    index = {discovery.observation_key(source(name)): {
+        f"configs/nvidia-master.yaml:{name}": discovery.Family(frozenset({"h100-cw"}), 1, 1, False)
+    } for name in ages}  # fmt: skip
 
-@given(families=st.dictionaries(
-    st.from_regex(r"[a-z]{1,8}", fullmatch=True),
-    st.tuples(st.sets(st.sampled_from(CHOICE_CLUSTERS), min_size=1), st.integers(1, 8)),
-    max_size=6),
-    headroom=st.dictionaries(st.sampled_from(CHOICE_CLUSTERS), st.integers(0, 8)))  # fmt: skip
-def test_choose_offers_a_family_only_when_every_target_cluster_has_room_for_it(
-    families, headroom
-):
-    source = {
-        "model": "dsr1", "hardware": "h100", "framework": "sglang", "precision": "fp8",
-        "spec_method": "none", "disagg": False, "benchmark_type": "agentic_traces", "isl": None,
-        "osl": None, "image": "example/image:stable", "date": "2026-09-19",
-    }  # fmt: skip
-    items = [{"source-status": "baseline", "source-id": "1", "source": source,
-              "benchmark-age-days": 0}]  # fmt: skip
-    index = {discovery.observation_key(source): {
-        f"configs/nvidia-master.yaml:{name}": discovery.Family(frozenset(clusters), demand, demand,
-                                                           False)
-        for name, (clusters, demand) in families.items()
-    }}  # fmt: skip
+    candidates = planner.choose(items[::-1] if reverse else items, set(), index)
+    chosen = [candidate["family"].rsplit(":", 1)[1] for candidate in candidates]
 
-    chosen = planner.choose(items, headroom, set(), index)
-
-    assert sorted(candidate["family"] for candidate in chosen) == sorted(
-        f"configs/nvidia-master.yaml:{name}" for name, (clusters, demand) in families.items()
-        if all(headroom.get(cluster, 0) >= demand for cluster in clusters)
-    )  # fmt: skip
+    assert sorted(chosen) == sorted(ages)
+    assert all(ages[earlier] >= ages[later] for earlier, later in zip(chosen, chosen[1:]))
 
 
 @settings(max_examples=30)
