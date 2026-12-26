@@ -15568,4 +15568,4 @@
     - "Prefill admits one store load at a time and waits up to 60 s for a store lookup. Decode sets kv_load_failure_policy to fail, so a failed transfer from prefill is a request error and decode never recomputes the prompt. Prefill keeps recompute for store misses."
     - "Prefill runs at gpu-memory-utilization 0.95. Each decode rank holds 68.1 GiB of weights and allocates 93.1 GiB of KV (2,052,117 tokens) at 0.92. Routed experts run on the TRT-LLM monolithic MXFP8 kernel on prefill and the aggregated engine, and on DeepGEMM MegaMoE on decode."
     - "Tachometer is off on every point. Its periodic compaction reached 56 GiB on the head node, and a prefill worker bound to the same NUMA node was OOM-killed at concurrency 48."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6021
