@@ -2,6 +2,7 @@ schema: 2
 
 base:
   name: glm5.4-fp8-gb300-vllm-agentx-mtp-disagg
+  setup_script: glm5.4-mxfp8-1x32-draft.sh
   identity:
     model:
       revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
@@ -27,6 +28,11 @@ base:
     HF_HOME: /hf_hub_cache
     HF_HUB_CACHE: /hf_hub_cache/hub
     HF_HUB_DOWNLOAD_TIMEOUT: "120"
+
+  # The collector's compaction can fill the head node's memory. InferenceX does not read its output.
+  observability:
+    tachometer:
+      enabled: false
 
   slurm:
     time_limit: "04:00:00"
@@ -151,6 +157,12 @@ base:
           gpu-memory-utilization: 0.92
         # One tray, TP4. Prefill context parallel is off: with two KV groups the Mooncake store
         # refuses PCP, and NIXL takes a PCP engine only as kv_producer.
+        # The checkpoint's own quantization config without weight_block_size: vLLM then runs every quantized
+        # linear on FlashInfer MXFP8 with one activation scale per 32 values, not DeepGEMM with one per 128.
+        # The MTP head does not get this override, so it loads the same files from a directory with the same
+        # config, which the setup script links.
+        hf-overrides: '{"quantization_config":{"quant_method":"mxfp8","activation_scheme":"dynamic","fmt":"e4m3","scale_fmt":"ue8m0","modules_to_not_convert":["visual","embed_tokens","loop_damp_gates","*.mlp.gate","*.indexer.weights_proj","eh_proj"]}}'
+        speculative-config: '{"method":"mtp","model":"/tmp/models--zai-org--GLM-5.4/mxfp8-1x32","num_speculative_tokens":3}'
         tensor-parallel-size: 4
         enable-prefix-caching: true
         # Every rank holds about 200 GiB of weights and the full KV. One 1,048,576-token request
@@ -212,7 +224,13 @@ override_1p_tp4_c1: &o_1p_tp4
     decode:
       nodes: 1
       # One tray holds about 200 GiB of weights per GPU, as on prefill.
-      args: { tensor-parallel-size: 4, gpu-memory-utilization: 0.95 }
+      args:
+        tensor-parallel-size: 4
+        gpu-memory-utilization: 0.95
+        <<: &mxfp8_1x32
+          # As on prefill.
+          hf-overrides: '{"quantization_config":{"quant_method":"mxfp8","activation_scheme":"dynamic","fmt":"e4m3","scale_fmt":"ue8m0","modules_to_not_convert":["visual","embed_tokens","loop_damp_gates","*.mlp.gate","*.indexer.weights_proj","eh_proj"]}}'
+          speculative-config: '{"method":"mtp","model":"/tmp/models--zai-org--GLM-5.4/mxfp8-1x32","num_speculative_tokens":3}'
   benchmark:
     env:
       KV_OFFLOAD_DRAM_SIZE: '1280GiB'
@@ -227,6 +245,7 @@ override_1p_tp8_c1: &o_1p_tp8
       # The second tray starts its four workers from threads when binding is left on auto,
       # and they race on the numactl wrapper. Explicit binding starts them one at a time.
       args: &tp8_numa_args
+        <<: *mxfp8_1x32
         numa-bind: true
         numa-bind-nodes: [0, 0, 1, 1]
   benchmark:
@@ -255,6 +274,7 @@ override_1p_dep8_c24: &o_1p_dep8
     decode:
       nodes: 2
       args: &dep8_args
+        # DP engines keep the checkpoint config: MegaMoE fuses the shared expert at one scale per 32 values.
         # DP with EP runs the stock decode; 40 sequences x 4 rows per rank.
         tensor-parallel-size: 1
         data-parallel-size: 8
@@ -269,6 +289,22 @@ override_1p_dep8_c24: &o_1p_dep8
   benchmark:
     env:
       KV_OFFLOAD_DRAM_SIZE: '1920GiB'
+
+# One KV load at a time on prefill. Without the cap, concurrency 32 can stall for good: in one run five requests
+# with finished Mooncake loads held 98.8% of the KV pool and nothing ran. It matches the sliding-window
+# under-reservation fixed in vllm-project/vllm#75724, which this image predates.
+override_1p_dep8_c32:
+  roles:
+    prefill:
+      nodes: 1
+      args: { max-num-inflight-kv-loads: 1 }
+    decode:
+      nodes: 2
+      args: *dep8_args
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1920GiB'
+
 override_2p_dep8_c48: &o_2p_dep8
   roles:
     prefill: { nodes: 2 }
@@ -305,6 +341,40 @@ override_3p_dep16_c160: &o_3p_dep16
     env:
       KV_OFFLOAD_DRAM_SIZE: '4480GiB'
 override_3p_dep16_c192: *o_3p_dep16
+
+# At most three KV loads at a time: without a cap one of the four prefill engines stalled in warmup
+# at 99.7% KV use, and a cap of one gave about 16% less throughput than three. Mooncake lookups also
+# passed the 1 s default timeout, and each timeout recomputes the whole prompt.
+override_4p_dep16_c256:
+  roles:
+    prefill:
+      nodes: 4
+      args:
+        max-num-inflight-kv-loads: 3
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"transfer_mode":"pull","enforce_handshake_compat":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"lookup_timeout_s":60}}]}}'
+    decode:
+      nodes: 4
+      args: *dep16_args
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '5120GiB'
+
+# 5 prefill trays + DP16 with EP16 decode, 36 GPUs.
+# Prefill has the concurrency 256 settings: without them one of the five prefill engines stalled in
+# warmup at 99.3% KV use.
+override_5p_dep16_c320:
+  roles:
+    prefill:
+      nodes: 5
+      args:
+        max-num-inflight-kv-loads: 3
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"transfer_mode":"pull","enforce_handshake_compat":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"lookup_timeout_s":60}}]}}'
+    decode:
+      nodes: 4
+      args: *dep16_args
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '5760GiB'
 
 # 5 prefill trays + DP16 with EP16 decode, 36 GPUs.
 override_5p_dep16_c384: &o_5p_dep16
