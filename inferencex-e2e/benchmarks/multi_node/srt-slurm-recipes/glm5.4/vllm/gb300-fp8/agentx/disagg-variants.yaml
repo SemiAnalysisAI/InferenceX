@@ -282,7 +282,7 @@ override_1p_dep8_c24: &o_1p_dep8
         enable-expert-parallel: true
         api-server-count: 1
         max-num-seqs: 40
-        max-num-batched-tokens: 160
+        max-num-batched-tokens: 2048
         # The specialized decode needs TP >= 2 without DP or EP.
         additional-config: '{"decode_backend":"stock"}'
         compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":160}'
