@@ -15563,3 +15563,11 @@
     - "TP8 with KV in GPU memory at concurrency 1 to 6, where the pool of about 1.3M tokens holds the sessions."
     - "TP8 with HiCache at concurrency 8, 10, 12, 14, 16, 18, 20 and 24: write-back and direct I/O with 180 GB of host KV per rank, about 764 GB pinned per tray including the DSA indexer."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6015
+
+- config-keys:
+    - glm5.2-fp4-b200-dynamo-sglang-agentic-agg
+    - glm5.2-fp4-b200-dynamo-sglang-agentic-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v1.0.0-cu130 to v1.0.1 and the aggregated recipe's Dynamo to 1.9.0.dev20261218."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5918
