@@ -15562,6 +15562,6 @@
     - "Shared experts of the vLLM TP engines and prefill engines run at MXFP8 1x32: hf-overrides gives vLLM the checkpoint's quantization config without weight_block_size, which selects FlashInfer MXFP8 for every quantized linear instead of DeepGEMM with one activation scale per 128 values. The MTP layer runs the same kernels. Weights, scales and the vLLM image are unchanged."
     - "DP engines keep the checkpoint config: DeepGEMM MegaMoE runs routed and shared experts at 1x32, and their attention and dense linears stay on DeepGEMM with one activation scale per 128 values."
     - "MXFP8 weights, FP8 KV including the sliding window, FP8 indexer K cache, FP8 attention query on FlashInfer sparse MLA, native MTP (K=3)."
-    - "Full resweep of the GLM-5.4 GB300 vLLM curve plus three new prefill/decode points: concurrency 32, 256 and 320. Those prefill engines admit one KV load at a time, and at 256 and 320 wait up to 60 s for a store lookup. Without the cap they stalled in warmup with their KV full."
+    - "Full resweep of the GLM-5.4 GB300 vLLM curve plus three new prefill/decode points: concurrency 32, 256 and 320. Those prefill engines cap concurrent KV loads (one at 32, three at 256 and 320), and at 256 and 320 wait up to 60 s for a store lookup. Without a cap they stalled in warmup with their KV full."
     - "Tachometer is off on every point."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6020
