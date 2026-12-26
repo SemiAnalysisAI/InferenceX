@@ -36,7 +36,9 @@ base:
         hybrid-cache-checkpoints-level: 3
         chunked-prefill-size: 16384
         max-prefill-tokens: 16384
-        mem-fraction-static: 0.85
+        # The fraction also covers a 3.46 GiB MoE workspace reserved at load; at 0.85 the KV pool
+        # is smaller than the longest AgentX turns.
+        mem-fraction-static: 0.865
         reasoning-parser: kimi_k3
         tool-call-parser: kimi_k3
         speculative-algorithm: DFLASH
