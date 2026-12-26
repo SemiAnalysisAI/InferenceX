@@ -167,8 +167,7 @@ base:
         numa-bind: true
         numa-bind-nodes: [0, 0, 1, 1]
         enable-prefix-caching: true
-        # Weights, graphs and warmup take 111 GiB of a 184 GiB GPU. One 1,048,576-token request
-        # needs 48.3 GiB of KV: 0.95 leaves 63.1 GiB, 0.92 about 58 GiB.
+        # One 1,048,576-token request needs 48.3 GiB of KV. The aggregated engine has 71 GiB at 0.95.
         gpu-memory-utilization: 0.95
         max-num-seqs: 32
         max-num-batched-tokens: 8192
