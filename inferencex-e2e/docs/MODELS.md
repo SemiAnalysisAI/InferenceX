@@ -141,9 +141,13 @@ The 3 TB limit prevents an unrealistic memory-capacity race in which hardware ve
 
 Other offloading tiers, including NVMe KV cache offloading, are outside the initial scope and may be introduced after the InferenceX v3 release. NVMe KV cache offloading is tentatively targeted as a fast follow-up in InferenceX v3.5 or as part of InferenceX v4.
 
+### Lossless NF12 counts as BF16
+
+Wherever a precision policy on this page says BF16, lossless NF12 with an escape index is also allowed. [NF12](https://github.com/dphnAI/nf12/blob/master/docs/SPEC.md) stores BF16 values in 12 bits. Groups that do not fit are kept as their original BF16 values and found through the escape index, so every value must decode to exactly the same BF16 bits. NF12 without an escape index, or any version that rounds or clips values, does not count as BF16.
+
 ### Kimi K3.1 Pro week-1 precision policy
 
-Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "Native" means the precision of the original released checkpoint.
+Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "Native" means the precision of the original released checkpoint. BF16 includes [lossless NF12](#lossless-nf12-counts-as-bf16).
 
 | Component | Rule |
 |---|---|
@@ -167,7 +171,7 @@ Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "N
 
 ### Amazon Ergo precision policy
 
-Applies to every submitter of official AgentX results on Amazon Ergo (vLLM, SGLang, NVIDIA, AMD, Amazon and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [Amazon-FMR/Ergo](https://huggingface.co/Amazon-FMR/Ergo) (MXFP4 routed experts).
+Applies to every submitter of official AgentX results on Amazon Ergo (vLLM, SGLang, NVIDIA, AMD, Amazon and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [Amazon-FMR/Ergo](https://huggingface.co/Amazon-FMR/Ergo) (MXFP4 routed experts). BF16 includes [lossless NF12](#lossless-nf12-counts-as-bf16).
 
 InferenceX is an accelerator benchmark. Official submissions from both vLLM and SGLang are supported on this model, but vLLM and SGLang results on the same accelerator SKU are not shown side by side on the same dashboard.
 
@@ -202,7 +206,7 @@ InferenceX is an accelerator benchmark. Official submissions from both vLLM and 
 
 ### GLM-5.4 precision policy
 
-Applies to every submitter of official AgentX results on GLM-5.4 (vLLM, SGLang, TokenSpeed, NVIDIA, AMD, Z.ai and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [zai-org/GLM-5.4](https://huggingface.co/zai-org/GLM-5.4/tree/cd20088dd857fdd2f08cf7a040e7d82a1133e32c) (MXFP8: E4M3 weights with one UE8M0 scale per 32 values; embedding, LM head, router, norms, loop gates and vision tower in BF16). The full-precision release is [zai-org/GLM-5.4-BF16](https://huggingface.co/zai-org/GLM-5.4-BF16).
+Applies to every submitter of official AgentX results on GLM-5.4 (vLLM, SGLang, TokenSpeed, NVIDIA, AMD, Z.ai and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [zai-org/GLM-5.4](https://huggingface.co/zai-org/GLM-5.4/tree/cd20088dd857fdd2f08cf7a040e7d82a1133e32c) (MXFP8: E4M3 weights with one UE8M0 scale per 32 values; embedding, LM head, router, norms, loop gates and vision tower in BF16). The full-precision release is [zai-org/GLM-5.4-BF16](https://huggingface.co/zai-org/GLM-5.4-BF16). BF16 includes [lossless NF12](#lossless-nf12-counts-as-bf16).
 
 | Component | Rule |
 |---|---|
