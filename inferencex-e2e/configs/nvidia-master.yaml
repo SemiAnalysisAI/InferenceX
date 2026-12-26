@@ -10123,6 +10123,13 @@ glm5.4-fp8-gb300-vllm-agentic-mtp-disagg:
       - spec-decoding: mtp
         kv-offloading: dram
         kv-offload-backend: { name: mooncake, version: 0.3.14 }
+        conc-list: [320]
+        srt-recipe: disagg-variants.yaml:override_5p_dep16_c320
+        prefill: { num-worker: 5, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
+        decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: 0.3.14 }
         conc-list: [384]
         srt-recipe: disagg-variants.yaml:override_5p_dep16_c384
         prefill: { num-worker: 5, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
