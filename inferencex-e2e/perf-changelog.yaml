@@ -15530,7 +15530,8 @@
     - "agg (moonshotai/Kimi-K3.1-Pro): concurrency 1 with 7 draft tokens at TP16/DCP16 (4 nodes) and at TP32/DCP32 (8 nodes, prefix-match-unit 384)."
     - "dcp8-disagg (moonshotai/Kimi-K3.1-Pro): TP8/DCP8 1P5D at concurrency 46 and 68 (12 nodes each), with start_loads_early on the Mooncake store connector of prefill and decode, FlashInfer autotune on prefill (kernel-config enable_flashinfer_autotune true) and VLLM_RELOAD_MODE layerwise on decode."
     - "New ep-disagg (nvidia/Kimi-K3.1-Pro-NVFP4, served as shipped): PP4 x DEP3 prefill + four TP8/DCP8 decode engines in DP with MegaMoE EP32 at concurrency 200 (16 requests per engine, 7 draft tokens, prefill max-num-batched-tokens 2048) and 360 (11 nodes each); PP4 x DEP5 prefill + DEP32 decode at 720 (14 nodes) and PP4 x DEP7 prefill + DEP32 decode at 1050 (16 nodes), both with the frontend and client on their own node."
-    - "ep-disagg: VLLM_KIMI_K3_HIGH_THROUGHPUT 1 on prefill and decode (vllm/envs.py), NCCL_MIN_CTAS 1 and NCCL_MAX_CTAS 4 on decode, and the DSA indexer KV cache in FP8 with FP32 logits (attention-config indexer_kv_dtype fp8, indexer_logits_dtype float32)."
+    - "ep-disagg: VLLM_KIMI_K3_HIGH_THROUGHPUT 1 on prefill and decode (vllm/envs.py), NCCL_MIN_CTAS 1 and NCCL_MAX_CTAS 4 on decode, and the DSA indexer KV cache in FP8 (attention-config indexer_kv_dtype fp8)."
+    - "DSA indexer logits: BF16 on prefill of dcp8-disagg (attention-config indexer_logits_dtype bfloat16) and on the latency_specialized decode under DCP (concurrency 1 to 360, whatever indexer_logits_dtype says); FP32 on prefill of ep-disagg and on the DEP32 decode at 720 and 1050 (indexer_logits_dtype float32)."
     - "Turn off the srtctl Tachometer exporters (observability.tachometer.enabled false)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6004
 
