@@ -125,6 +125,8 @@ python -m evaluator.cli score-pairs <artifact-id>=<bundle> <artifact-id>=<bundle
 
 ## 本地检查
 
+用离线的 [VideoGenX 事件基准](JUDGE_BENCHMARK.md) 检查自动评判器能看到或听到哪些事件。
+
 ```bash
 cd video-generation
 PYTHONPATH=../inferencex-e2e uv run --no-project --python 3.12 \
