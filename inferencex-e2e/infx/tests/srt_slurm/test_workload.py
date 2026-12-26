@@ -350,6 +350,8 @@ DFLASH = {
 @pytest.mark.parametrize(("label", "decode_args", "expected"), [
     ("mtp", EAGLE, {"SPEC_ALGORITHM": "mtp", "SPEC_DRAFT_MODEL": "native"}),
     ("draft_model", DFLASH, {"SPEC_ALGORITHM": "dflash", "SPEC_DRAFT_MODEL": "Org/Drafter-DFlash2"}),
+    ("mtp", {**EAGLE, "speculative-draft-model-path": "/tmp/models--org--model/relinked"},
+     {"SPEC_ALGORITHM": "mtp", "SPEC_DRAFT_MODEL": "native"}),
     ("none", {}, {}),
     ("mtp", {}, "matrix 'mtp', but the generation worker does not draft"),
     ("none", EAGLE, "matrix 'none', but the generation worker drafts"),
