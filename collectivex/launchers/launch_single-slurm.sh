@@ -11,7 +11,6 @@ source "$HERE/../runtime/common.sh"
 
 RUNNER="${COLLX_SHARD_SKU:-}"
 ALLOC_EXTRA=(); SRUN_EXTRA=(); LOCAL_IMPORT=0
-DEFAULT_TIME=45
 case "$RUNNER" in
   h100-dgxc|b300)
     # Both AWS EFA pools take the same Slurm and pyxis flags and import the image on the login node.
@@ -37,8 +36,7 @@ export COLLX_RUNNER="$RUNNER" COLLX_BENCH="${COLLX_BENCH:-deepep-v2}"
 export COLLX_VENDOR=nvidia
 collx_launcher_prologue
 
-collx_set_placement 1 8 8 nvlink
-TIME_MIN="${COLLX_TIME:-$DEFAULT_TIME}"
+collx_set_placement nvlink
 IMAGE="$COLLX_IMAGE"
 case "$COLLX_BENCH" in
   deepep-v2 | deepep-v26 | uccl-ep | nccl-ep | flashinfer-ep | swap-blocks) ;;
@@ -65,7 +63,7 @@ collx_add_host_verbs_provider_mount
 
 command -v salloc >/dev/null || collx_die "salloc not found on this runner"
 allocation=(--partition="$COLLX_PARTITION" --nodes="$NODES" --gres=gpu:"$GPN"
-  --ntasks-per-node="$GPN" --exclusive --time="$TIME_MIN" "${ALLOC_EXTRA[@]}")
+  --ntasks-per-node="$GPN" --exclusive --time="$COLLX_TIME" "${ALLOC_EXTRA[@]}")
 [ -z "${COLLX_ACCOUNT:-}" ] || allocation+=(--account="$COLLX_ACCOUNT")
 [ -z "${COLLX_QOS:-}" ] || allocation+=(--qos="$COLLX_QOS")
 [ -z "${COLLX_NODELIST:-}" ] || allocation+=(--nodelist="$COLLX_NODELIST")

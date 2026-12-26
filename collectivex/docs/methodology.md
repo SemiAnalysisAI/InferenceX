@@ -477,7 +477,7 @@ each re-run. Unsupported or never-run cells produce none.
   with its version), `cpu` (per rank: torch intra-op and inter-op threads, `OMP_NUM_THREADS`, CPU
   affinity mask size) and `gpu_clocks`, each rank's SM clock after every
   burst, with `sm_clock_ratio_min` and `slow_gpu` (ratio below 0.95 or 5% of passes throttled).
-- `provenance`: image tag, source SHA and `source_dirty` (dirty results are never published).
+- `provenance`: image tag, `image_digest` from the squash stamp, source SHA and `source_dirty` (dirty results are never published).
 - `outcome`: `status` (`success` or `invalid`) and `reasons`.
 
 ## Identity

@@ -142,6 +142,18 @@ class MatrixTests(unittest.TestCase):
             else:
                 self.assertIn(case, scheduled)
 
+    def test_ep16_eligibility_is_independent_across_backends(self):
+        platform = {
+            "product": "test-gpu", "gpus_per_node": 8, "scale_up_domain": 8,
+            "scale_up_transport": "xgmi", "launcher": "test-launcher",
+            "backends": {"mori": [8], "uccl-ep": [8, 16]}, "ll_backends": {},
+        }
+        with mock.patch.object(sweep_matrix, "PLATFORMS", {"test-sku": platform}):
+            cases = [c for shard in matrix(backend="all")["include"] for c in shard["cases"]]
+        self.assertEqual({(c["backend"], c["mode"]) for c in cases if c["ep"] == 16},
+                         {("uccl-ep", "normal")})
+        self.assertTrue(any(c["backend"] == "mori" and c["ep"] == 8 for c in cases))
+
     def test_only_real_platform_cells_are_unsupported(self):
         platform = {
             "product": "test-gpu", "gpus_per_node": 8, "scale_up_domain": 8,

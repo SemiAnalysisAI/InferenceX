@@ -84,8 +84,15 @@ collectivex/run.sh h200-dgxc --shard h200-dgxc-nccl-ep-bf16-n2   # rerun one fai
 `run.sh` resolves the pool's cases with `sweep_matrix.py` (`--suite`, `--backend`, `--ep`,
 `--modes` and `--precisions` narrow it, and `--swap-profile` picks the swap-blocks grid), gives
 each shard (one backend, mode, precision and node count) its own allocation through the pool's
-launcher, and copies every result to `results/<sku>/<case_id>.json`, replacing the previous result
-for that case. A failed shard does not stop the others; the closing summary lists each shard's exit
+launcher, and copies results to `results/<sku>/<case_id>.json`. Before launch, each non-dry-run
+shard moves its selected cases' previous JSONs into `results/.attempts/`. A failed rerun can
+leave the canonical path empty, even if allocation fails. Unselected cases stay untouched.
+
+Never run the same case concurrently in one checkout. Use separate checkouts or wait for
+the first run to finish. CollectiveX skips locking because `flock` can hang on shared
+filesystems on some pools.
+
+A failed shard does not stop the others. The closing summary lists each shard's exit
 code and runs `summarize.py` over the pool's results. Interrupting `run.sh` (Ctrl-C, SIGTERM or a
 hangup) ends the run and releases its allocation: the shard in flight cancels its own Slurm job,
 queued or granted, and no later shard starts. Runtime logs stay under
@@ -112,7 +119,7 @@ result:
 | `COLLX_ALIGN_SPIN_US` | `2000` | the per-sample rank-alignment spin |
 
 `COLLX_TIME` (allocation minutes: 300 per EP shard and 45 per swap-blocks shard unless set),
-`COLLX_RUN_TIMEOUT` (the per-case hang guard, 5400 s), `COLLX_IMAGE_REFRESH=1` (re-import the
+`COLLX_RUN_TIMEOUT` (the per-case hang guard, 5400 s for EP and 1200 s for swap-blocks), `COLLX_IMAGE_REFRESH=1` (re-import the
 image) and `COLLX_ALLOCATION=sbatch` change only how a shard runs. `COLLX_ALLOCATION=sbatch` holds
 the nodes with a batch job that only sleeps instead of `salloc`. It is for a pool whose controller
 kills interactive allocations about ten seconds after granting them while batch jobs run; every
@@ -196,10 +203,19 @@ drives.
 
 Enroot caches images by tag and platform per pool (per node for node-local storage on mi355x).
 A registry digest change detected at launch or `COLLX_IMAGE_REFRESH=1` triggers re-import.
+Each squash needs a matching `.digest` sidecar. If the registry is unavailable, all nodes must
+agree on a valid stamp. Fresh imports require a resolved digest.
 Another account's readable, current squash can be reused. Replacement or deletion stops the launch.
 The cluster-local [backend cache](docs/methodology.md#image-pinning-and-build-isolation) mounts
 only at `/cx-cache` (DeepEP and UCCL-EP pins in `runtime/common.sh`, `nccl-extensions` wheels,
 FlashInfer at vLLM's pin and aws-ofi-nccl where EFA requires it).
+
+**First launch after this change.** An owned, unstamped squash is re-imported when the
+registry is reachable. Otherwise the launch fails. Prewarm the cache from a host with registry
+access and ensure each import host can resolve the digest. If another account owns a squash
+that needs replacement, the launcher refuses it. Point `squash_dir` or `storage_roots` at
+storage you own. `COLLX_IMAGE_REFRESH=1` cannot bypass digest resolution or ownership checks.
+Digest-specific backend caches require a one-time rebuild per pool.
 
 ## Local Checks
 

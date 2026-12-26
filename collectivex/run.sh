@@ -154,7 +154,7 @@ for row in "${rows[@]}"; do
   # A subshell keeps one shard's image and placement from leaking into the next. In the
   # background, because bash holds a trap until its foreground command returns.
   (
-    unset COLLX_NGPUS
+    unset COLLX_NGPUS COLLX_IMAGE_DIGEST
     export COLLX_SHARD_FILE="$control" COLLX_SHARD_SKU="$SKU" COLLX_BENCH="$backend"
     export COLLX_NODES="$nodes" COLLX_GPUS_PER_NODE="$gpn" COLLX_SCALE_UP_DOMAIN="$domain"
     export COLLECTIVEX_EXECUTION_ID="$execution"
@@ -174,6 +174,7 @@ for row in "${rows[@]}"; do
       echo "would run: bash collectivex/launchers/launch_$launcher.sh"
       exit 0
     fi
+    python3 "$HERE/runtime/config.py" archive-results "$control" "$SKU" "$HERE/results" || exit 1
     echo "logs: $COLLX_LOG_DIR"
     exec bash "$HERE/launchers/launch_$launcher.sh"
   ) </dev/null &

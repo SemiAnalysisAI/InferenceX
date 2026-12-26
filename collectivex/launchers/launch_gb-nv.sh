@@ -19,9 +19,7 @@ RUNNER="$PRODUCT"
 export COLLX_RUNNER="$RUNNER" COLLX_BENCH="${COLLX_BENCH:-deepep-v2}"
 export COLLX_VENDOR=nvidia
 collx_launcher_prologue
-collx_set_placement 2 4 72 mnnvl
-if [ "$PRODUCT" = gb200 ]; then default_time=30; else default_time=90; fi
-TIME_MIN="${COLLX_TIME:-$default_time}"
+collx_set_placement mnnvl
 IMAGE="$COLLX_IMAGE"
 case "$COLLX_BENCH" in
   deepep-v2 | deepep-v26 | nccl-ep | flashinfer-ep | swap-blocks) ;;
@@ -42,7 +40,7 @@ collx_stage_with_backend_cache
 command -v salloc >/dev/null || collx_die "salloc not found"
 allocation=(--partition="$PARTITION" --account="$ACCOUNT" --nodes="$NODES"
   --gres=gpu:"$GPN" --ntasks-per-node="$GPN" --exclusive --mem=0 --cpus-per-task=35
-  --time="$TIME_MIN")
+  --time="$COLLX_TIME")
 # Honour the registry's node denylist. Without this the key is accepted by
 # config.py and silently dropped here, so a quarantined tray keeps getting picked.
 [ -z "${COLLX_EXCLUDE_NODES:-}" ] || allocation+=(--exclude="$COLLX_EXCLUDE_NODES")

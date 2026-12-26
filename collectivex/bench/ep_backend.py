@@ -868,5 +868,7 @@ class EPBackend(abc.ABC):
             dist.barrier()
             dist.destroy_process_group()
         except Exception:
-            pass
+            import traceback
+            traceback.print_exc()
+            rc = rc or 1
         return rc

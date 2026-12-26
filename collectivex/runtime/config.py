@@ -6,7 +6,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
 import sys
+import tempfile
 
 
 OPERATOR_FIELDS = {
@@ -108,6 +110,22 @@ def load(path: str) -> dict:
         return json.load(stream)
 
 
+def archive_results(path: str, runner: str, results: str) -> None:
+    root = Path(results)
+    attempt = None
+    for case in load(path)["cases"]:
+        name = f"{case['case_id']}.json"
+        if Path(name).name != name:
+            raise ValueError("invalid case filename")
+        source = root / runner / name
+        if source.is_file():
+            if attempt is None:
+                attempts = root / ".attempts"
+                attempts.mkdir(exist_ok=True)
+                attempt = Path(tempfile.mkdtemp(dir=attempts, prefix=f"{runner}-"))
+            source.rename(attempt / name)
+
+
 def case_count(path: str) -> None:
     print(len(load(path)["cases"]), end="")
 
@@ -195,6 +213,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     for name, names in {
         "operator-config": ("path", "runner"),
+        "archive-results": ("path", "runner", "results"),
         "case-count": ("path",),
         "case-args": ("path", "index", "runner",
                       "ngpus", "nodes", "gpus_per_node", "scale_up_domain"),
@@ -203,6 +222,7 @@ def main() -> None:
         for arg in names: command.add_argument(arg)
     args = parser.parse_args()
     if args.command == "operator-config": operator_config(args.path, args.runner)
+    elif args.command == "archive-results": archive_results(args.path, args.runner, args.results)
     elif args.command == "case-count": case_count(args.path)
     elif args.command == "case-args":
         case_args(args.path, int(args.index), args.runner,

@@ -22,8 +22,7 @@ export COLLX_RUNNER="$RUNNER" COLLX_BENCH="${COLLX_BENCH:-mori}"
 export COLLX_VENDOR=amd
 collx_launcher_prologue
 
-collx_set_placement 1 8 8 xgmi
-TIME_MIN="${COLLX_TIME:-60}"
+collx_set_placement xgmi
 EXCLUDE_NODES="${COLLX_EXCLUDE_NODES:-}"
 NODELIST="${COLLX_NODELIST:-}"
 MOUNT_DIR=/ix
@@ -56,7 +55,7 @@ collx_select_image "$IMAGE"
 command -v salloc >/dev/null || collx_die "salloc not found on this runner"
 
 allocation=(--partition="$PARTITION" --nodes="$NODES" --gres=gpu:"$GPN"
-  --time="$TIME_MIN" --ntasks-per-node="$GPN")
+  --time="$COLLX_TIME" --ntasks-per-node="$GPN")
 [ -z "$CPUS_PER_NODE" ] || allocation+=(--cpus-per-task="$((CPUS_PER_NODE / GPN))")
 # Every pool runs alone on its nodes, as every other launcher allocates.
 allocation+=(--exclusive)
