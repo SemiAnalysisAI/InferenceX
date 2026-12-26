@@ -87,6 +87,8 @@ base:
           VLLM_ROCM_USE_AITER_FUSION_SHARED_EXPERTS: '0'
           VLLM_USE_V2_MODEL_RUNNER: '1'
           VLLM_USE_BREAKABLE_CUDAGRAPH: '1'
+          # This image's Python renderer bypasses its prefix token cache and re-encodes every prompt.
+          VLLM_USE_RUST_FRONTEND: '1'
           DEBUG_HIP_DYNAMIC_QUEUES: '0'
           DEBUG_HIP_IGNORE_STREAM_PRIORITY: '0'
           HIP_FORCE_DEV_KERNARG: '1'
