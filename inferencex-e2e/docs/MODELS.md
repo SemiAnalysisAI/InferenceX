@@ -207,7 +207,7 @@ Applies to every submitter of official AgentX results on GLM-5.4 (vLLM, SGLang, 
 | Component | Rule |
 |---|---|
 | Linear ops (MLA q_a, q_b, kv_a, kv_b and o projections; dense FFN in layers 0-2) weights | Must match native MXFP8, or BF16 |
-| Linear ops activations | FP8 |
+| Linear ops activations | MXFP8 or BF16. FP8 is allowed but not recommended |
 | Shared expert weights | Must match native MXFP8, or BF16 |
 | Shared expert activations | MXFP8 or BF16 |
 | MoE weights | Must match native MXFP8 (official zai-org/GLM-5.4 checkpoint), or BF16. FP4 (NVFP4, MXFP4) MoE weights are disallowed until DeepSWE accuracy is proven through InferenceX CI |
