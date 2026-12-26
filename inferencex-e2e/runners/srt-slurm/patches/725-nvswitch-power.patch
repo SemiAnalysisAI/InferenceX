@@ -1,0 +1,807 @@
+diff --git a/configs/dcgm-counters-nvswitch.csv b/configs/dcgm-counters-nvswitch.csv
+new file mode 100644
+index 00000000..2b7db1f3
+--- /dev/null
++++ b/configs/dcgm-counters-nvswitch.csv
+@@ -0,0 +1,10 @@
++# Format
++# If line starts with a '#' it is considered a comment
++# DCGM FIELD, Prometheus metric type, help message
++
++# NVSwitch rail power for telemetry.nvswitch_exporter. The GPU field only carries the
++# modelName label that tells NVLink 4 switches from NVLink 5 switches.
++DCGM_FI_DEV_GPU_TEMP,            gauge, GPU temperature (in C).
++DCGM_FI_DEV_NVSWITCH_POWER_VDD,  gauge, NVSwitch VDD rail power (in W).
++DCGM_FI_DEV_NVSWITCH_POWER_DVDD, gauge, NVSwitch DVDD rail power (in W).
++DCGM_FI_DEV_NVSWITCH_POWER_HVDD, gauge, NVSwitch HVDD rail power (in W).
+diff --git a/src/srtctl/cli/do_sweep.py b/src/srtctl/cli/do_sweep.py
+index 2ec61031..13f1127e 100644
+--- a/src/srtctl/cli/do_sweep.py
++++ b/src/srtctl/cli/do_sweep.py
+@@ -954,6 +954,7 @@ class SweepOrchestrator(
+                 else:
+                     self.start_power_telemetry(registry)
+                     self.start_cpu_power_telemetry(registry)
++                    self.start_nvswitch_power_telemetry(registry)
+                     self.start_cpu_power_host_telemetry(registry)
+                     self.start_incremental_power_report()
+ 
+@@ -1028,6 +1029,7 @@ class SweepOrchestrator(
+             run_exit_code = exit_code
+             exit_code = self.finalize_power_telemetry(exit_code, interrupted=stop_event.is_set())
+             exit_code = self.finalize_cpu_power_telemetry(exit_code, interrupted=stop_event.is_set())
++            self.finalize_nvswitch_power_telemetry()
+             exit_code = self.finalize_cpu_power_host_telemetry(exit_code, interrupted=stop_event.is_set())
+             if run_exit_code == 0 and exit_code != 0 and not self.failures.written:
+                 self.failures.write(
+diff --git a/src/srtctl/cli/mixins/telemetry_stage.py b/src/srtctl/cli/mixins/telemetry_stage.py
+index 621186d8..ba2844f9 100644
+--- a/src/srtctl/cli/mixins/telemetry_stage.py
++++ b/src/srtctl/cli/mixins/telemetry_stage.py
+@@ -23,7 +23,13 @@ from srtctl.core.power.contract import Reason
+ from srtctl.core.power.cpu_session import CpuPowerCollector, CpuPowerSessionSettings
+ from srtctl.core.power.identity import WORKER_PROBE_SCRIPTS, WorkerGpuIdentity, WorkerIdentityProof, parse_node_probe
+ from srtctl.core.power.manifest import ExpectedWindow
+-from srtctl.core.power.mapping import DCGM_EXPORTER_COMMAND_TEMPLATE, TACHOMETER_SCRAPE
++from srtctl.core.power.mapping import (
++    DCGM_EXPORTER_COMMAND_TEMPLATE,
++    NVSWITCH_EXPORTER_COMMAND_TEMPLATE,
++    TACHOMETER_SCRAPE,
++)
++from srtctl.core.power.nvswitch_session import NvSwitchPowerCollector
++from srtctl.core.power.scrape_collector import ScrapeSettings
+ from srtctl.core.power.session import PowerSessionSettings, PowerTelemetrySession
+ from srtctl.core.power.topology import DeviceAssignment, build_expected_devices, build_pool_expected_devices
+ from srtctl.core.processes import ManagedProcess, ProcessRegistry, list_step_ids
+@@ -359,6 +365,43 @@ class TelemetryStageMixin:
+                 )
+         return tuple(identities)
+ 
++    def start_nvswitch_power_telemetry(self, registry: ProcessRegistry) -> NvSwitchPowerCollector | None:
++        """Launch the NVSwitch exporter on each worker node and start its collector; never raises."""
++        telemetry = self.config.telemetry
++        exporter_config = telemetry.nvswitch_exporter
++        if not telemetry.enabled or exporter_config is None:
++            return None
++        worker_nodes = self._telemetry_nodes()
++        collector = NvSwitchPowerCollector(
++            settings=ScrapeSettings(
++                power_dir=self.runtime.log_dir / telemetry.storage_subdir,
++                sample_interval_seconds=telemetry.collect_interval_ms / 1000.0,
++                request_timeout_seconds=telemetry.request_timeout_seconds,
++                collector_join_timeout_seconds=telemetry.resolved_collector_join_timeout_seconds,
++                exporter_port=exporter_config.port,
++                network_interface=self.runtime.network_interface,
++            ),
++            nodes=worker_nodes,
++        )
++        self._nvswitch_power_collector = collector
++        try:
++            self._start_exporter_container(
++                exporter_config=exporter_config,
++                name="telemetry_nvswitch_exporter",
++                nodelist=worker_nodes,
++                log_file=self.runtime.log_dir / "telemetry_nvswitch_exporter.out",
++                default_command_template=NVSWITCH_EXPORTER_COMMAND_TEMPLATE,
++                use_bash_wrapper=False,  # distroless exporter images have no shell
++                critical=False,
++                on_started=registry.add_process,
++            )
++        except Exception:
++            logger.exception("NVSwitch power exporter launch failed")
++            return collector
++        collector.start()
++        logger.info("NVSwitch power telemetry started (%s)", collector.samples_path)
++        return collector
++
+     def start_cpu_power_telemetry(self, registry: ProcessRegistry) -> CpuPowerCollector | None:
+         """Launch cpu-power-exporter on each worker node and start the head-node collector.
+ 
+@@ -437,7 +480,6 @@ class TelemetryStageMixin:
+                     critical=False,
+                 )
+                 registry.add_process(process)
+-                collector.add_exporter(process)
+         except Exception:
+             logger.exception("CPU power exporter launch failed")
+             return collector
+@@ -612,6 +654,15 @@ class TelemetryStageMixin:
+             logger.exception("CPU power telemetry finalization failed")
+         return exit_code
+ 
++    def finalize_nvswitch_power_telemetry(self) -> None:
++        """Stop the NVSwitch collector; switch power never changes the exit code."""
++        collector = getattr(self, "_nvswitch_power_collector", None)
++        if collector is not None:
++            try:
++                collector.stop_and_finalize()
++            except Exception:
++                logger.exception("NVSwitch power telemetry finalization failed")
++
+     def finalize_cpu_power_host_telemetry(self, exit_code: int, *, interrupted: bool = False) -> int:
+         """Stop host collectors, aggregate node CSVs, and apply required-mode policy."""
+         session = getattr(self, "_cpu_power_host_session", None)
+diff --git a/src/srtctl/cli/submit.py b/src/srtctl/cli/submit.py
+index b25d8d78..fe202fd4 100755
+--- a/src/srtctl/cli/submit.py
++++ b/src/srtctl/cli/submit.py
+@@ -912,6 +912,14 @@ def show_config_details(config: SrtConfig) -> None:
+                 details.add_row("telemetry", "dcgm_exporter", f"{exporter.container_image} (port {exporter.port})")
+                 details.add_row("telemetry", "power_metric", exporter.power_mapping.power_metric)
+ 
++            switch_exporter = config.telemetry.nvswitch_exporter
++            if switch_exporter is not None:
++                details.add_row(
++                    "telemetry",
++                    "nvswitch_exporter",
++                    f"{switch_exporter.container_image} (port {switch_exporter.port})",
++                )
++
+             cpu_exporter = config.telemetry.cpu_power_exporter
+             if cpu_exporter is not None:
+                 details.add_row(
+diff --git a/src/srtctl/core/config.py b/src/srtctl/core/config.py
+index 77f41b4c..376851e4 100755
+--- a/src/srtctl/core/config.py
++++ b/src/srtctl/core/config.py
+@@ -306,6 +306,14 @@ def resolve_config_with_defaults(user_config: dict[str, Any], cluster_config: di
+     ):
+         telemetry["dcgm_exporter"] = copy.deepcopy(cluster_gpu_exporter)
+         logger.debug("Applied cluster default_gpu_exporter to telemetry.dcgm_exporter")
++    cluster_nvswitch_exporter = cluster_config.get("default_nvswitch_exporter")
++    if (
++        isinstance(telemetry, dict)
++        and telemetry.get("enabled")
++        and isinstance(cluster_nvswitch_exporter, dict)
++        and "nvswitch_exporter" not in telemetry
++    ):
++        telemetry["nvswitch_exporter"] = copy.deepcopy(cluster_nvswitch_exporter)
+ 
+     # Resolve every container alias in one pass (model.container,
+     # frontend.container_image / nginx_container, benchmark.container_image,
+diff --git a/src/srtctl/core/power/contract.py b/src/srtctl/core/power/contract.py
+index c87663c6..de8e63e6 100644
+--- a/src/srtctl/core/power/contract.py
++++ b/src/srtctl/core/power/contract.py
+@@ -59,6 +59,7 @@ UTILIZATION_METRICS: tuple[UtilizationMetric, ...] = (
+ 
+ MANIFEST_FILENAME = "manifest.json"
+ SAMPLES_FILENAME = "samples.csv"
++NVSWITCH_SAMPLES_FILENAME = "nvswitch_samples.csv"
+ WINDOWS_DIRNAME = "windows"
+ 
+ SAMPLES_HEADER_V1 = (
+diff --git a/src/srtctl/core/power/cpu_session.py b/src/srtctl/core/power/cpu_session.py
+index e7b3be0e..08a32e36 100644
+--- a/src/srtctl/core/power/cpu_session.py
++++ b/src/srtctl/core/power/cpu_session.py
+@@ -19,33 +19,15 @@ from collections.abc import Sequence
+ from dataclasses import dataclass
+ from pathlib import Path
+ 
+-import requests
+-
+ from srtctl.core.power.contract import CPU_MANIFEST_FILENAME, CPU_SAMPLES_FILENAME, atomic_write_json
+ from srtctl.core.power.cpu_parser import parse_cpu_scrape
+ from srtctl.core.power.cpu_samples import CpuSampleRow, CpuSampleWriter
+-from srtctl.core.power.session import _run_daemon_workers
+-from srtctl.core.processes import ManagedProcess
+-from srtctl.core.slurm import get_hostname_ip
++from srtctl.core.power.scrape_collector import ScrapeCollector, ScrapeSettings
+ 
+ logger = logging.getLogger(__name__)
+ 
+ 
+-@dataclass(frozen=True)
+-class CpuPowerEndpoint:
+-    hostname: str
+-    url: str
+-
+-
+-@dataclass(frozen=True)
+-class CpuPowerSessionSettings:
+-    power_dir: Path
+-    sample_interval_seconds: float
+-    request_timeout_seconds: float
+-    collector_join_timeout_seconds: float
+-    exporter_port: int
+-    network_interface: str | None = None
+-    producer_git_commit: str | None = None
++CpuPowerSessionSettings = ScrapeSettings
+ 
+ 
+ @dataclass
+@@ -55,20 +37,16 @@ class _NodeStats:
+     error_count: int = 0
+ 
+ 
+-class CpuPowerCollector:
++class CpuPowerCollector(ScrapeCollector):
+     """Best-effort head-node collector for ``cpu-power-exporter``."""
+ 
++    label = "CPU power"
++
+     def __init__(self, *, settings: CpuPowerSessionSettings, nodes: Sequence[str]):
+-        self._settings = settings
+-        self._nodes = list(nodes)
+-        self._endpoints: list[CpuPowerEndpoint] = []
++        super().__init__(settings=settings, nodes=nodes)
+         self._writer_lock = threading.Lock()
+         self._stats_lock = threading.Lock()
+-        self._exporters_lock = threading.Lock()
+-        self._stop = threading.Event()
+-        self._thread: threading.Thread | None = None
+         self._writer: CpuSampleWriter | None = None
+-        self._exporters: list[ManagedProcess] = []
+         self._started_at_unix: float | None = None
+         self._stats: dict[str, _NodeStats] = {node: _NodeStats() for node in self._nodes}
+ 
+@@ -80,60 +58,35 @@ class CpuPowerCollector:
+     def manifest_path(self) -> Path:
+         return self._settings.power_dir / CPU_MANIFEST_FILENAME
+ 
+-    def add_exporter(self, process: ManagedProcess) -> None:
+-        """Track an exporter process the registry already owns (unused by finalize; kept for parity/logging)."""
+-        with self._exporters_lock:
+-            self._exporters.append(process)
+-
+     def start(self) -> None:
+-        """Resolve endpoints, open the writer, and start the collector thread."""
++        """Open the writer, resolve endpoints, and start the collector thread."""
+         try:
+             self._writer = CpuSampleWriter(self.samples_path)
+         except OSError:
+             logger.exception("Failed to open cpu/samples.csv writer; CPU power collection disabled")
+             return
++        self._started_at_unix = time.time()
++        super().start()
+ 
+-        for node in self._nodes:
+-            try:
+-                ip = get_hostname_ip(node, self._settings.network_interface)
+-            except Exception:
+-                logger.warning("CPU power endpoint resolution failed for %s", node, exc_info=True)
+-                continue
+-            if not ip:
+-                continue
+-            self._endpoints.append(
+-                CpuPowerEndpoint(hostname=node, url=f"http://{ip}:{self._settings.exporter_port}/metrics")
++    def _parse(self, hostname: str, timestamp_unix: float, body: str) -> tuple[str, list[CpuSampleRow]]:
++        scrape = parse_cpu_scrape(body)
++        if not scrape.readings:
++            return "unknown", []
++        rows = [
++            CpuSampleRow(
++                timestamp_unix=timestamp_unix,
++                hostname=hostname,
++                sample=sample,
++                total_power_w=scrape.total_power_w,
+             )
++            for sample in scrape.sockets
++        ]
++        return scrape.mode, rows
+ 
+-        self._started_at_unix = time.time()
+-        self._thread = threading.Thread(target=self._run, name="CpuPowerCollector", daemon=True)
+-        self._thread.start()
+-
+-    def _run(self) -> None:
+-        interval = self._settings.sample_interval_seconds
+-        next_cycle = time.monotonic()
+-        while not self._stop.is_set():
+-            try:
+-                self._collect_once()
+-            except Exception:
+-                logger.exception("CPU power collector cycle failed; continuing")
+-            next_cycle += interval
+-            self._stop.wait(max(0.0, next_cycle - time.monotonic()))
+-
+-    def _collect_once(self) -> None:
+-        endpoints = list(self._endpoints)
+-        if not endpoints:
+-            return
+-        deadline = time.monotonic() + 2 * self._settings.request_timeout_seconds + 1.0
+-        results, failures = _run_daemon_workers(
+-            [(f"CpuPowerScrape-{endpoint.hostname}", self._poll, endpoint) for endpoint in endpoints],
+-            deadline=deadline,
+-        )
+-        for failure in failures:
+-            logger.warning("CPU power scrape worker raised: %s", failure)
+-
++    def _record(self, results: list[tuple[str, tuple[str, list[CpuSampleRow]] | None]]) -> None:
+         rows: list[CpuSampleRow] = []
+-        for hostname, mode, node_rows in results:
++        for hostname, parsed in results:
++            mode, node_rows = parsed or ("unknown", [])
+             rows.extend(node_rows)
+             with self._stats_lock:
+                 stats = self._stats.setdefault(hostname, _NodeStats())
+@@ -148,43 +101,9 @@ class CpuPowerCollector:
+                 self._writer.append(rows)
+                 self._writer.flush()
+ 
+-    def _poll(self, endpoint: CpuPowerEndpoint) -> tuple[str, str, list[CpuSampleRow]]:
+-        try:
+-            response = requests.get(endpoint.url, timeout=self._settings.request_timeout_seconds)
+-            response.raise_for_status()
+-            body = response.text
+-        except requests.RequestException as exc:
+-            logger.debug("CPU power scrape failed for %s: %s", endpoint.hostname, exc)
+-            return endpoint.hostname, "unknown", []
+-
+-        timestamp_unix = time.time()
+-        scrape = parse_cpu_scrape(body)
+-        if not scrape.readings:
+-            return endpoint.hostname, "unknown", []
+-
+-        rows = [
+-            CpuSampleRow(
+-                timestamp_unix=timestamp_unix,
+-                hostname=endpoint.hostname,
+-                sample=sample,
+-                total_power_w=scrape.total_power_w,
+-            )
+-            for sample in scrape.sockets
+-        ]
+-        return endpoint.hostname, scrape.mode, rows
+-
+     def stop_and_finalize(self) -> None:
+         """Stop the collector, close the writer, and write the provenance manifest."""
+-        self._stop.set()
+-        thread = self._thread
+-        if thread is not None:
+-            thread.join(timeout=self._settings.collector_join_timeout_seconds)
+-            if thread.is_alive():
+-                logger.warning(
+-                    "CPU power collector thread did not stop within %.1fs",
+-                    self._settings.collector_join_timeout_seconds,
+-                )
+-
++        self._stop_thread()
+         with self._writer_lock:
+             if self._writer is not None:
+                 try:
+diff --git a/src/srtctl/core/power/mapping.py b/src/srtctl/core/power/mapping.py
+index b314764c..199053a4 100644
+--- a/src/srtctl/core/power/mapping.py
++++ b/src/srtctl/core/power/mapping.py
+@@ -27,6 +27,11 @@ from srtctl.core.power.contract import (
+ # Power telemetry's DCGM template: 100ms NVML sampling is its purpose (dense power
+ # curves inside sa-bench measurement windows). Never used for tachometer.
+ DCGM_EXPORTER_COMMAND_TEMPLATE = "dcgm-exporter --collect-interval=100 --address :{port}"
++# NVSwitch template: switches are visible only to the host's root hostengine, and no stock
++# counters file lists fields 705-707, so the repo's `configs/` file (mounted at /configs) does.
++NVSWITCH_EXPORTER_COMMAND_TEMPLATE = (
++    "dcgm-exporter --collect-interval=1000 --address :{port} -r localhost:5555 -f /configs/dcgm-counters-nvswitch.csv"
++)
+ 
+ 
+ @dataclass(frozen=True)
+diff --git a/src/srtctl/core/power/nvswitch_session.py b/src/srtctl/core/power/nvswitch_session.py
+new file mode 100644
+index 00000000..6e5a60b7
+--- /dev/null
++++ b/src/srtctl/core/power/nvswitch_session.py
+@@ -0,0 +1,170 @@
++# SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
++# SPDX-License-Identifier: Apache-2.0
++
++"""Head-node NVSwitch power collector for ``telemetry.nvswitch_exporter``.
++
++Switch power comes from the host's DCGM hostengine, which can restart under a running
++job, so it has its own exporter and collector: losing the hostengine stops only
++``nvswitch_samples.csv``, never GPU power. The file is outside the manifest and validator.
++"""
++
++from __future__ import annotations
++
++import csv
++import logging
++import math
++import threading
++from collections import Counter
++from collections.abc import Sequence
++from typing import TextIO
++
++from prometheus_client.parser import text_string_to_metric_families
++
++from srtctl.core.power.contract import NVSWITCH_SAMPLES_FILENAME
++from srtctl.core.power.scrape_collector import ScrapeCollector, ScrapeEndpoint, ScrapeSettings
++
++logger = logging.getLogger(__name__)
++
++# DCGM fields 705-707 on FE_SWITCH entities, in watts (DCGM dcgm_fields.h). DCGM maps only
++# VDD on NVLink 5 switches (DcgmNvsdmManager.cpp); NVLink 4 switches split their power across
++# all three. go-dcgm before 1.4601 knows only the names without _WATTS.
++RAILS = ("vdd_w", "dvdd_w", "hvdd_w")
++_RAIL_BY_METRIC = {
++    f"DCGM_FI_DEV_NVSWITCH_POWER_{rail.removesuffix('_w').upper()}{suffix}": rail
++    for rail in RAILS
++    for suffix in ("", "_WATTS")
++}
++SCHEMA_VERSION = 1
++HEADER = ("schema_version", "timestamp_unix", "scrape_seq", "hostname", "switch", "gpu_model", *RAILS)
++
++
++def parse_switch_scrape(text: str) -> tuple[str, dict[str, dict[str, float]]]:
++    """Return the scrape's GPU ``modelName`` and each switch's rail watts.
++
++    The n-th repeat of a label becomes ``<label>#<n>`` (label shapes per exporter version are
++    in docs/power-telemetry.md). A label whose rails repeat unevenly cannot be aligned and is dropped.
++    """
++    rails: dict[tuple[str, str], list[float]] = {}
++    gpu_models: set[str] = set()
++    for family in text_string_to_metric_families(text):
++        for sample in family.samples:
++            rail = _RAIL_BY_METRIC.get(sample.name)
++            label = sample.labels.get("nvswitch", "").strip()
++            if rail is None:
++                if "modelName" in sample.labels:
++                    gpu_models.add(sample.labels["modelName"].strip())
++            elif label:
++                rails.setdefault((label, rail), []).append(sample.value)
++
++    repeats: dict[str, set[int]] = {}
++    for (label, _), values in rails.items():
++        repeats.setdefault(label, set()).add(len(values))
++    switches: dict[tuple[str, int], dict[str, float]] = {}
++    for (label, rail), values in rails.items():
++        if len(repeats[label]) == 1:
++            for n, watts in enumerate(values):
++                # A 0 W rail is unreported, but its switch still counts toward the label's repeats.
++                found = switches.setdefault((label, n), {})
++                if math.isfinite(watts) and watts > 0:
++                    found[rail] = float(watts)
++    gpu_model = next(iter(gpu_models)) if len(gpu_models) == 1 else ""
++    return gpu_model, {f"{label}#{n}" if n else label: found for (label, n), found in sorted(switches.items())}
++
++
++class NvSwitchPowerCollector(ScrapeCollector):
++    """Writes one ``nvswitch_samples.csv`` row per switch per scrape."""
++
++    label = "NVSwitch power"
++
++    def __init__(
++        self,
++        *,
++        settings: ScrapeSettings,
++        nodes: Sequence[str],
++        endpoints: Sequence[ScrapeEndpoint] | None = None,
++    ):
++        super().__init__(settings=settings, nodes=nodes, endpoints=endpoints)
++        self.samples_path = settings.power_dir / NVSWITCH_SAMPLES_FILENAME
++        self._file: TextIO | None = None
++        # A cycle that outlives the join timeout must not write after finalize closes the file.
++        self._writer_lock = threading.Lock()
++        self._closed = False
++        self._failed = False
++        self._scrape_seq = 0
++        # Repeats of one label are named by scrape order, so a host reporting fewer repeats
++        # than before skipped a switch and its rows would land on the wrong switch.
++        self._repeats: dict[str, Counter[str]] = {}
++        self._tallies: dict[str, Counter[str]] = {node: Counter() for node in nodes}
++
++    def _parse(
++        self, hostname: str, timestamp_unix: float, body: str
++    ) -> tuple[float, str, dict[str, dict[str, float]]] | None:
++        try:
++            return (timestamp_unix, *parse_switch_scrape(body))
++        except ValueError as exc:
++            logger.debug("NVSwitch scrape from %s did not parse: %s", hostname, exc)
++            return None
++
++    def _record(self, results: list[tuple[str, tuple[float, str, dict[str, dict[str, float]]] | None]]) -> None:
++        scrape_seq, self._scrape_seq = self._scrape_seq, self._scrape_seq + 1
++        rows = []
++        for hostname, scrape in results:
++            tally = self._tallies[hostname]
++            if scrape is None:
++                tally["failed"] += 1
++                continue
++            timestamp_unix, gpu_model, switches = scrape
++            repeats = Counter(switch.partition("#")[0] for switch in switches)
++            seen = self._repeats.setdefault(hostname, Counter())
++            if not switches or any(n > 1 and repeats[label] < n for label, n in seen.items()):
++                tally["empty"] += 1
++                continue
++            seen |= repeats
++            tally["rows"] += sum(1 for found in switches.values() if found)
++            rows += [
++                [SCHEMA_VERSION, repr(timestamp_unix), scrape_seq, hostname, switch, gpu_model]
++                + [repr(found[rail]) if rail in found else "" for rail in RAILS]
++                for switch, found in switches.items()
++                if found
++            ]
++        with self._writer_lock:
++            if not rows or self._failed or self._closed:
++                return
++            try:
++                if self._file is None:
++                    self.samples_path.parent.mkdir(parents=True, exist_ok=True)
++                    self._file = open(self.samples_path, "w", newline="", encoding="utf-8")  # noqa: SIM115
++                    csv.writer(self._file).writerow(HEADER)
++                csv.writer(self._file).writerows(rows)
++                self._file.flush()
++            except OSError:
++                logger.exception("NVSwitch samples write failed; switch power is no longer recorded")
++                self._failed = True
++
++    def stop_and_finalize(self) -> None:
++        self._stop_thread()
++        with self._writer_lock:
++            self._closed = True
++            if self._file is not None:
++                self._file.close()
++        # Endpoints stay None only when start() never ran; the telemetry stage skips start()
++        # after a failed exporter launch, so that is the cause named here.
++        started = self._endpoints is not None
++        resolved = {endpoint.hostname for endpoint in self._endpoints or ()}
++        for hostname, tally in sorted(self._tallies.items()):
++            if not started:
++                logger.info(
++                    "NVSwitch power on %s: no rows, collection never started (see the exporter launch error above)",
++                    hostname,
++                )
++                continue
++            if hostname not in resolved:
++                logger.info("NVSwitch power on %s: no rows, its address did not resolve", hostname)
++                continue
++            logger.info(
++                "NVSwitch power on %s: %d rows, %d failed scrapes, %d scrapes without switch rows",
++                hostname,
++                tally["rows"],
++                tally["failed"],
++                tally["empty"],
++            )
+diff --git a/src/srtctl/core/power/scrape_collector.py b/src/srtctl/core/power/scrape_collector.py
+new file mode 100644
+index 00000000..fa412e1e
+--- /dev/null
++++ b/src/srtctl/core/power/scrape_collector.py
+@@ -0,0 +1,125 @@
++# SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
++# SPDX-License-Identifier: Apache-2.0
++
++"""Best-effort head-node loop that scrapes one exporter port on every worker node.
++
++Nothing here is raised into the caller: an unresolvable node, an unreachable
++exporter or a failing cycle is logged and the loop goes on.
++"""
++
++from __future__ import annotations
++
++import logging
++import threading
++import time
++from collections.abc import Sequence
++from dataclasses import dataclass
++from pathlib import Path
++from typing import Any, ClassVar
++
++import requests
++
++from srtctl.core.power.session import _run_daemon_workers
++from srtctl.core.slurm import get_hostname_ip
++
++logger = logging.getLogger(__name__)
++
++
++@dataclass(frozen=True)
++class ScrapeEndpoint:
++    hostname: str
++    url: str
++
++
++@dataclass(frozen=True)
++class ScrapeSettings:
++    power_dir: Path
++    sample_interval_seconds: float
++    request_timeout_seconds: float
++    collector_join_timeout_seconds: float
++    exporter_port: int
++    network_interface: str | None = None
++    producer_git_commit: str | None = None
++
++
++class ScrapeCollector:
++    """Scrape every endpoint each interval; subclasses parse a body and record a cycle."""
++
++    label: ClassVar[str]
++
++    def __init__(
++        self,
++        *,
++        settings: ScrapeSettings,
++        nodes: Sequence[str],
++        endpoints: Sequence[ScrapeEndpoint] | None = None,
++    ):
++        self._settings = settings
++        self._nodes = list(nodes)
++        self._endpoints = list(endpoints) if endpoints is not None else None
++        self._stop = threading.Event()
++        self._thread: threading.Thread | None = None
++
++    def start(self) -> None:
++        if self._endpoints is None:
++            self._endpoints = []
++            for node in self._nodes:
++                try:
++                    ip = get_hostname_ip(node, self._settings.network_interface)
++                except Exception:
++                    logger.warning("%s endpoint resolution failed for %s", self.label, node, exc_info=True)
++                    continue
++                if ip:
++                    url = f"http://{ip}:{self._settings.exporter_port}/metrics"
++                    self._endpoints.append(ScrapeEndpoint(hostname=node, url=url))
++        self._thread = threading.Thread(target=self._run, name=type(self).__name__, daemon=True)
++        self._thread.start()
++
++    def _run(self) -> None:
++        next_cycle = time.monotonic()
++        while not self._stop.is_set():
++            try:
++                self.collect_once()
++            except Exception:
++                logger.exception("%s collector cycle failed; continuing", self.label)
++            next_cycle += self._settings.sample_interval_seconds
++            self._stop.wait(max(0.0, next_cycle - time.monotonic()))
++
++    def collect_once(self) -> None:
++        if not self._endpoints:
++            return
++        results, failures = _run_daemon_workers(
++            [(f"{type(self).__name__}-{endpoint.hostname}", self._poll, endpoint) for endpoint in self._endpoints],
++            deadline=time.monotonic() + 2 * self._settings.request_timeout_seconds + 1.0,
++        )
++        for failure in failures:
++            logger.warning("%s scrape worker raised: %s", self.label, failure)
++        self._record(sorted(results, key=lambda result: result[0]))
++
++    def _poll(self, endpoint: ScrapeEndpoint) -> tuple[str, Any]:
++        try:
++            response = requests.get(endpoint.url, timeout=self._settings.request_timeout_seconds)
++            response.raise_for_status()
++        except requests.RequestException as exc:
++            logger.debug("%s scrape failed for %s: %s", self.label, endpoint.hostname, exc)
++            return endpoint.hostname, None
++        return endpoint.hostname, self._parse(endpoint.hostname, time.time(), response.text)
++
++    def _parse(self, hostname: str, timestamp_unix: float, body: str) -> Any:
++        """One node's scrape, in the scrape worker thread."""
++        raise NotImplementedError
++
++    def _record(self, results: list[tuple[str, Any]]) -> None:
++        """One cycle's ``(hostname, parsed or None)`` pairs, sorted by host, in the collector thread."""
++        raise NotImplementedError
++
++    def _stop_thread(self) -> None:
++        self._stop.set()
++        if self._thread is not None:
++            self._thread.join(timeout=self._settings.collector_join_timeout_seconds)
++            if self._thread.is_alive():
++                logger.warning(
++                    "%s collector thread did not stop within %.1fs",
++                    self.label,
++                    self._settings.collector_join_timeout_seconds,
++                )
+diff --git a/src/srtctl/core/schema.py b/src/srtctl/core/schema.py
+index 498c6b96..ad25c63c 100755
+--- a/src/srtctl/core/schema.py
++++ b/src/srtctl/core/schema.py
+@@ -744,6 +744,8 @@ class ClusterConfig:
+     port_bases: dict[str, int] | None = None
+     # Recipe exporter settings win. Explicit null disables the GPU default only.
+     default_gpu_exporter: "TelemetryExporterConfig | None" = field(default_factory=lambda: DEFAULT_DCGM_EXPORTER)
++    # NVSwitch power exporter for recipes that enable telemetry without `telemetry.nvswitch_exporter`.
++    default_nvswitch_exporter: "TelemetryExporterConfig | None" = None
+     # Emit `#SBATCH --gpus-per-node`. Set false on clusters that reject or ignore it.
+     use_gpus_per_node_directive: bool = True
+     # Emit `#SBATCH --segment` so the allocation stays inside one topology segment (NVL72 domain).
+@@ -2467,6 +2469,9 @@ class TelemetryConfig:
+     cpu_power_exporter: CpuPowerExporterConfig | None = None
+     # In-job CPU power collector on each node, independent of `cpu_power_exporter`.
+     cpu_power: CpuPowerConfig = field(default_factory=CpuPowerConfig)
++    # DCGM exporter for NVSwitch rail power (fields 705-707), apart from `dcgm_exporter` so a
++    # host hostengine restart loses only switch rows. Unset inherits the cluster default.
++    nvswitch_exporter: TelemetryExporterConfig | None = None
+ 
+     Schema: ClassVar[type[Schema]] = Schema
+ 
+@@ -4755,13 +4760,38 @@ class SrtConfig:
+         exporter = self.telemetry.cpu_power_exporter
+         if exporter is None:
+             return
+-        if not 1 <= exporter.port <= 65535:
+-            raise ValidationError("telemetry.cpu_power_exporter.port must be in 1..65535")
+         sources = get_args(CpuPowerExporterSource)
+         if exporter.source not in sources:
+             raise ValidationError(f"telemetry.cpu_power_exporter.source must be one of: {', '.join(sources)}")
++        self._validate_worker_exporter_port("telemetry.cpu_power_exporter", exporter.port)
+ 
+-        neighbours = [("telemetry.dcgm_exporter", self.telemetry.dcgm_exporter)]
++    def _validate_nvswitch_exporter(self) -> None:
++        exporter = self.telemetry.nvswitch_exporter
++        if exporter is None:
++            return
++        if not exporter.container_image and not exporter.binary:
++            raise ValidationError("telemetry.nvswitch_exporter.container_image must be non-empty")
++        if exporter.binary and not exporter.command:
++            raise ValidationError(
++                "telemetry.nvswitch_exporter.command is required with `binary`: the default command reads "
++                "/configs/dcgm-counters-nvswitch.csv, which is mounted only into a container"
++            )
++        if exporter.kind != "dcgm" or exporter.gpu_metrics is not None:
++            raise ValidationError(
++                "telemetry.nvswitch_exporter does not read `kind`, `gpu_labels` or `gpu_metrics`; "
++                "it records DCGM NVSwitch fields only"
++            )
++        self._validate_worker_exporter_port("telemetry.nvswitch_exporter", exporter.port)
++
++    def _validate_worker_exporter_port(self, name: str, port: int) -> None:
++        """A best-effort exporter's port must be free on every worker node."""
++        if not 1 <= port <= 65535:
++            raise ValidationError(f"{name}.port must be in 1..65535")
++        neighbours = [
++            ("telemetry.dcgm_exporter", self.telemetry.dcgm_exporter),
++            ("telemetry.cpu_power_exporter", self.telemetry.cpu_power_exporter),
++            ("telemetry.nvswitch_exporter", self.telemetry.nvswitch_exporter),
++        ]
+         if self.observability.tachometer_enabled:
+             tachometer = self.observability.tachometer
+             # Compare against the *resolved* exporters: with no explicit block the
+@@ -4770,17 +4800,15 @@ class SrtConfig:
+                 ("observability.tachometer.dcgm_exporter", tachometer.resolved_dcgm_exporter),
+                 ("observability.tachometer.node_exporter", tachometer.resolved_node_exporter),
+             ]
+-        for name, neighbour_exporter in neighbours:
+-            if neighbour_exporter is not None and neighbour_exporter.port == exporter.port:
++        for neighbour_name, neighbour_exporter in neighbours:
++            if neighbour_name != name and neighbour_exporter is not None and neighbour_exporter.port == port:
+                 raise ValidationError(
+-                    f"telemetry.cpu_power_exporter.port={exporter.port} collides with "
+-                    f"{name}.port; both run on every worker node"
++                    f"{name}.port={port} collides with {neighbour_name}.port; both run on every worker node"
+                 )
+ 
+-        if exporter.port in self._dynamo_system_ports():
++        if port in self._dynamo_system_ports():
+             raise ValidationError(
+-                f"telemetry.cpu_power_exporter.port={exporter.port} collides with a Dynamo system port "
+-                "assigned to a backend process on a worker node"
++                f"{name}.port={port} collides with a Dynamo system port assigned to a backend process on a worker node"
+             )
+ 
+     def _validate_cpu_power(self) -> None:
+@@ -4913,6 +4941,7 @@ class SrtConfig:
+             )
+         self._validate_collector_budget()
+         self._validate_cpu_power_exporter()
++        self._validate_nvswitch_exporter()
+ 
+     @classmethod
+     def from_yaml(cls, yaml_path: Path) -> "SrtConfig":
+diff --git a/src/srtctl/core/validation.py b/src/srtctl/core/validation.py
+index adaa382a..7e1ceff1 100644
+--- a/src/srtctl/core/validation.py
++++ b/src/srtctl/core/validation.py
+@@ -284,6 +284,7 @@ _TACHOMETER_IMAGE_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+ )
+ _POWER_IMAGE_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+     ("telemetry.dcgm_exporter.container_image", ("dcgm_exporter", "container_image")),
++    ("telemetry.nvswitch_exporter.container_image", ("nvswitch_exporter", "container_image")),
+ )
+ 
+ 
+diff --git a/src/srtctl/mock.py b/src/srtctl/mock.py
+index 5fffb96b..eb5620f8 100644
+--- a/src/srtctl/mock.py
++++ b/src/srtctl/mock.py
+@@ -354,7 +354,7 @@ def mock_infrastructure(*, options: MockOptions, output_dir: Path):
+         ("srtctl.cli.mixins.worker_stage.get_hostname_ip", _fake_hostname_ip),
+         ("srtctl.chaos.targets.get_hostname_ip", _fake_hostname_ip),
+         ("srtctl.core.power.session.get_hostname_ip", _fake_hostname_ip),
+-        ("srtctl.core.power.cpu_session.get_hostname_ip", _fake_hostname_ip),
++        ("srtctl.core.power.scrape_collector.get_hostname_ip", _fake_hostname_ip),
+         # Port / model readiness checks.
+         ("srtctl.core.health.wait_for_port", _fake_wait_for_port),
+         ("srtctl.cli.do_sweep.wait_for_port", _fake_wait_for_port),
