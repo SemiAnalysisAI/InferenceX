@@ -15553,3 +15553,12 @@
     - "No points at 32, 256, 320 or 512. At 32, 256 and 320 a prefill engine stopped admitting requests during warmup with its KV full. At 512 a prefill worker died about 36 minutes into the profile, twice."
     - "Decode sets kv_load_failure_policy to fail, so a failed NIXL transfer from prefill is a request error and decode never recomputes the prompt. Prefill keeps recompute for Mooncake store misses."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5980
+
+- config-keys:
+    - glm5.4-fp8-b200-vllm-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Shared experts of the vLLM TP engines run at MXFP8 1x32: hf-overrides gives vLLM the checkpoint's quantization config without weight_block_size, which selects FlashInfer MXFP8 for every quantized linear instead of DeepGEMM with one activation scale per 128 values. The MTP layer runs the same kernels. Weights, scales and the vLLM image are unchanged."
+    - "Run GLM-5.4 on eight B200 GPUs with vLLM TP8 specialized decode, native MXFP8 weights, FP8 KV and FlashInfer sparse MLA with FP8 queries. Use native MTP with three drafts at concurrency 1, 2 and 4."
+    - "Add TP8 DRAM offload at concurrency 4, 6, 8, 10, 12, 14 and 16. SimpleCPUOffloadConnector copies KV eagerly to a 1,280 GB host pool (160 GB per rank, 51,364 blocks per rank)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6022
