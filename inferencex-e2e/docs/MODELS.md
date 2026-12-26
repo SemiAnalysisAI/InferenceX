@@ -202,11 +202,43 @@ InferenceX is an accelerator benchmark. Official submissions from both vLLM and 
 
 ### GLM-5.4 precision policy
 
-- Use the [native MXFP8 checkpoint](https://huggingface.co/zai-org/GLM-5.4/tree/cd20088dd857fdd2f08cf7a040e7d82a1133e32c) as shipped. No FP4 weights, activations or caches.
-- Use FP8 KV for the target and native MTP head, including the sliding window. Pin the indexer K cache to FP8.
+Applies to every submitter of official AgentX results on GLM-5.4 (vLLM, SGLang, TokenSpeed, NVIDIA, AMD, Z.ai and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [zai-org/GLM-5.4](https://huggingface.co/zai-org/GLM-5.4/tree/cd20088dd857fdd2f08cf7a040e7d82a1133e32c) (MXFP8: E4M3 weights with one UE8M0 scale per 32 values; embedding, LM head, router, norms, loop gates and vision tower in BF16). The full-precision release is [zai-org/GLM-5.4-BF16](https://huggingface.co/zai-org/GLM-5.4-BF16).
+
+| Component | Rule |
+|---|---|
+| Linear ops (MLA q_a, q_b, kv_a, kv_b and o projections; dense FFN in layers 0-2) weights | Must match native MXFP8, or BF16 |
+| Linear ops activations | MXFP8 or BF16. FP8 is allowed but not recommended |
+| Shared expert weights | Must match native MXFP8, or BF16 |
+| Shared expert activations | MXFP8 or BF16 |
+| MoE weights | Must match native MXFP8 (official zai-org/GLM-5.4 checkpoint), or BF16. FP4 (NVFP4, MXFP4) MoE weights are disallowed until DeepSWE accuracy is proven through InferenceX CI |
+| MoE activations | MXFP8 or BF16. W4A8 and W4A4 not allowed |
+| MoE EP dispatch communication | MX-style quantization allowed |
+| MoE EP combine communication | Native: BF16 input, FP32 accumulation |
+| Chip-to-chip communication reductions (AllReduce, ReduceScatter, MoE EP combine, etc.) | Native: BF16 input, FP32 accumulation |
+| KV cache storage (main model) | BF16 or FP8 allowed. FP4 KV cache is not allowed |
+| KV cache (128-token loop-window bank) | Same dtype as the main MLA KV cache |
+| Attention query (Q) | BF16 or FP8 |
+| DSA indexer wq_b and wk weights | Must match native MXFP8, or BF16 |
+| DSA indexer weights_proj and k_norm | Must match native (BF16) |
+| Indexer K cache | BF16 or FP8 allowed. FP4 indexer cache is not allowed |
+| Loop damp gates | Must match native (BF16) |
+| Loop layers (run twice with shared weights) | Both passes use the same stored weights and scales |
+| Embedding | Must match native (BF16) |
+| LM head weights | Must match native (BF16) |
+| Router / gating weights | Must match native (BF16 gate, FP32 bias) |
+| Norms and residual scales | BF16 or FP32 (native BF16) |
+| Draft model (native MTP) | Native MTP only, served as it ships |
+| Draft KV cache | Same dtype rule as the main KV cache |
+
+- EPLB: none or dynamic; static EPLB not allowed.
+- No FP4 of any kind: no FP4 weights or activations, no FP4 KV cache (for example `nvfp4_ds_mla`) and no FP4 indexer cache. FP4 MoE may be reconsidered once DeepSWE accuracy is proven through InferenceX CI, with public reproduction scripts and full logs.
+- Requantized checkpoints (NVFP4, MXFP4, INT8 or block FP8 conversions of the official weights) are not allowed.
+- Speculative decoding: every submission uses the native GLM-5.4 MTP head. External drafters are not allowed.
+- Each submission states its KV cache, indexer cache and attention query dtypes explicitly.
 - FP8 attention queries are allowed with FlashInfer sparse MLA on Blackwell and AITER sparse MLA on AMD. Both use `--kv-cache-dtype fp8`.
 - For each run, record the FP8 activation group size (DeepGEMM 1x128 or MXFP8 1x32), the selected attention and MoE backends and the sliding-window KV dtype from the server log. Weight scales alone do not identify the activation group size.
-- Use only native MTP for speculative decoding. Leave expert load balancing off or use dynamic balancing. Integer-quantized all-reduce is prohibited.
+- Integer-quantized all-reduce is prohibited.
+- Any rule may be revisited with a passing hard SOTA evals result. Passing requires public reproduction scripts and full logs.
 
 ## Model support matrix
 
