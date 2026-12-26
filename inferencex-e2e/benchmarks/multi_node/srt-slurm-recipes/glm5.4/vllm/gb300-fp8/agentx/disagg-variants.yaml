@@ -350,7 +350,7 @@ override_4p_dep16_c256:
     prefill:
       nodes: 4
       args:
-        max-num-inflight-kv-loads: 1
+        max-num-inflight-kv-loads: 3
         kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"transfer_mode":"pull","enforce_handshake_compat":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"lookup_timeout_s":60}}]}}'
     decode:
       nodes: 4
@@ -367,7 +367,7 @@ override_5p_dep16_c320:
     prefill:
       nodes: 5
       args:
-        max-num-inflight-kv-loads: 1
+        max-num-inflight-kv-loads: 3
         kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"transfer_mode":"pull","enforce_handshake_compat":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"lookup_timeout_s":60}}]}}'
     decode:
       nodes: 4
