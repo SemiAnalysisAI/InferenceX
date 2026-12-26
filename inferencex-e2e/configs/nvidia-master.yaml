@@ -6553,7 +6553,7 @@ glm5.4-fp8-b300-vllm-agentic-mtp:
     agentic-coding:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [16, 32, 64, 128, 192, 256], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [16, 32, 64, 128, 192, 256, 20], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
     # vLLM Simple CPU offload, 2400 GB of host DRAM over the 8 ranks.
     - search-space:
       - { gpus-per-worker: 8, tp: 8, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, spec-decoding: mtp, conc-list: [8, 12, 16, 24, 32], srt-recipe: agentic-dram.yaml }

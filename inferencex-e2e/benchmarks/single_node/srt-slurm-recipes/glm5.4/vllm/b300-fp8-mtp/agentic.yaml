@@ -71,9 +71,9 @@ zip_override_dep8:
         data-parallel-size: 8
         enable-expert-parallel: true
         # DP engines keep the checkpoint config: MegaMoE fuses the shared expert at one scale per 32.
-        max-num-seqs: [4, 8, 16, 32, 48, 64]
+        max-num-seqs: [4, 8, 16, 32, 48, 64, 5]
       env:
         VLLM_RPC_TIMEOUT: '600000'
   benchmark:
     env:
-      CONC: ['16', '32', '64', '128', '192', '256']
+      CONC: ['16', '32', '64', '128', '192', '256', '20']
