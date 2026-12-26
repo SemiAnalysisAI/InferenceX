@@ -96,6 +96,7 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
 ### GPU keys
 
 - `power_valid`, `avg_power_w`, `avg_total_gpu_power_w`, `total_gpu_energy_j`, and joules per query, input token, output token and total token (`joules_per_*`). They appear on multi-node srt-slurm results and on single-node fixed-sequence and AgentX results that keep a native telemetry package.
+- The AgentX window ends at the last successful request, where the row's throughput span ends, not when AIPerf closes the phase.
 - Disaggregated multi-node results add `prefill_gpu_energy_j`, `decode_gpu_energy_j`, `prefill_avg_power_w`, `decode_avg_power_w`, `prefill_joules_per_input_token` and `decode_joules_per_output_token`.
   - Role energy covers the whole formal benchmark window, not kernel-level phases.
   - Role watts = role energy ÷ window duration ÷ role GPU count.

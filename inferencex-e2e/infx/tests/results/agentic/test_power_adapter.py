@@ -293,7 +293,7 @@ def test_build_power_window_applies_captured_offset_to_naive_aiperf_times(tmp_pa
     assert reasons == []
     assert window is not None
     assert window["benchmark_start_time_unix"] == 1_700_000_001.0
-    assert window["benchmark_end_time_unix"] == 1_700_000_004.0
+    assert window["benchmark_end_time_unix"] == 1_700_000_003.5
 
 
 @pytest.mark.parametrize(
@@ -340,6 +340,7 @@ def test_build_power_window_rejects_naive_times_without_valid_captured_offset(
             [_record(start_ns=1, end_ns=2, output_tokens=None)],
             "incomplete_token_accounting",
         ),
+        (None, [_record(start_ns=1, end_ns=2)], "profile_window_invalid"),
         (
             None,
             [_record(start_ns=1, end_ns=2, phase="warmup")],
@@ -492,8 +493,8 @@ def test_multinode_window_writer_publishes_boundary_identical_result_last(
     assert result_payload == {
         "max_concurrency": 8,
         "benchmark_start_time_unix": 1_700_000_001.0,
-        "benchmark_end_time_unix": 1_700_000_004.0,
-        "duration": 3.0,
+        "benchmark_end_time_unix": 1_700_000_003.5,
+        "duration": 2.5,
         "completed": 2,
         "total_input_tokens": 300,
         "total_output_tokens": 150,

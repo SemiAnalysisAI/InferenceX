@@ -129,6 +129,10 @@ def build_power_window(
         or sum(output_tokens) <= 0
     ):
         return None, ["incomplete_token_accounting"]
+    # AIPerf's grace and cancel timeouts can close the phase minutes after the last success.
+    end = min(end, max(int(record["metadata"]["request_end_ns"]) for record in records) / 1e9)
+    if end <= start:
+        return None, ["profile_window_invalid"]
     # AIPerf's name for usage.prompt_tokens_details.cached_tokens, sent only by some engines.
     cached_tokens = extract_per_record_ints(records, "usage_prompt_cache_read_tokens")
     cached_counted = len(cached_tokens) == completed and _measures_prefix_hits(
