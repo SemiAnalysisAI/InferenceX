@@ -1267,7 +1267,7 @@ dsv41flash-fp4-mi355x-atom-agentic-dspark:
 glm5.3-fp4-mi355x-sglang-agentic-mtp:
   # Its sgl-amd-mono serves this Quark MXFP4 checkpoint (#126) and takes verify steps of
   # up to 12 rows at TP4 and 16 at TP8 (#133 with its follow-ups); the monokernel points need both.
-  image: lmsysorg/sglang-rocm-nightly:v1.0.1-rocm10-mi35x-20261223
+  image: lmsysorg/sglang-rocm-nightly:v1.0.1-rocm724-mi35x-20261225
   model: amd/GLM-5.3-Quark-MXFP4-AttnFP8
   model-prefix: glm5.3
   runner: cluster:mi355x-amds
