@@ -11,9 +11,7 @@ from infx.agentx_harness import harness_version
 from infx.partner.__main__ import WORKSPACE, main
 from infx.tests.partner.sweep import RECORDS, write_artifacts
 
-# The harness line every model defaults to comes from the repo's own policy file.
 pytestmark = pytest.mark.repo_data
-VERSION = harness_version("demo", WORKSPACE).removeprefix("~=")
 # A progress bar's carriage returns stay on one line, as ``grep -n`` counts it.
 BOOT = "loading  10%\rloading 100%\n"
 STATES = "[2026-01-01 00:00:01] server_args={{'model_path': '{}', 'tp_size': 2}}\n"
@@ -23,6 +21,11 @@ WEIGHTS = {
     "pattern": "'model_path': '([^']+)'",
     "expect": "/models/demo",
 }
+
+
+def _version() -> str:
+    """The harness line every model defaults to, from the repo's own policy file."""
+    return harness_version("demo", WORKSPACE).removeprefix("~=")
 
 
 def _policy(**changes: Any) -> dict[str, Any]:
@@ -40,12 +43,14 @@ def _point(
     root: Path,
     concurrency: int = 1,
     weights: str = "/models/demo",
-    version: str = VERSION,
+    version: str | None = None,
     **artifacts: Any,
 ) -> Path:
     """A point as a launcher with per-point servers writes it: ``c<N>/output`` and ``c<N>/server``."""
     point = root / f"c{concurrency}"
-    write_artifacts(point / "output" / "aiperf_artifacts", concurrency, version, **artifacts)
+    write_artifacts(
+        point / "output" / "aiperf_artifacts", concurrency, version or _version(), **artifacts
+    )
     for rank in (0, 1):
         log = point / "server" / f"rank{rank}" / "worker.log"
         log.parent.mkdir(parents=True)
@@ -70,7 +75,7 @@ def _statuses(report: dict[str, Any]) -> dict[str, str]:
 def test_untouched_sweep_passes_with_cited_lines(tmp_path: Path) -> None:
     _point(tmp_path / "sweep")
     # An acceptance replay is an AIPerf run too, but not a point of the sweep.
-    write_artifacts(tmp_path / "sweep" / "al_gate" / "aiperf_artifacts", 8, VERSION, scenario="")
+    write_artifacts(tmp_path / "sweep" / "al_gate" / "aiperf_artifacts", 8, _version(), scenario="")
     code, report = _review(tmp_path, _policy())
     assert (code, report["verdict"]) == (0, "PASS")
     rows = {row["field"]: row["evidence"] for row in report["rows"]}
@@ -95,7 +100,7 @@ def test_points_sharing_servers_read_the_logs_above_them(tmp_path: Path) -> None
     job = tmp_path / "sweep" / "job-7" / "logs"
     for concurrency in (1, 4):
         write_artifacts(
-            job / "agentic" / f"conc_{concurrency}" / "aiperf_artifacts", concurrency, VERSION
+            job / "agentic" / f"conc_{concurrency}" / "aiperf_artifacts", concurrency, _version()
         )
     (job / "node-a_decode_w0.out").write_text(BOOT + STATES.format("/models/demo"))
     shared = {**WEIGHTS, "files": "*_w0.out"}

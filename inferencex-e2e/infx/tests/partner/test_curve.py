@@ -59,4 +59,3 @@ def test_panels_place_points_by_their_own_axis() -> None:
     assert intvty_x[0] > intvty_x[1]
     assert e2el_x[0] < e2el_x[1]
     assert tput_y[0] > tput_y[1]
-
