@@ -15553,3 +15553,27 @@
     - "No points at 32, 256, 320 or 512. At 32, 256 and 320 a prefill engine stopped admitting requests during warmup with its KV full. At 512 a prefill worker died about 36 minutes into the profile, twice."
     - "Decode sets kv_load_failure_policy to fail, so a failed NIXL transfer from prefill is a request error and decode never recomputes the prompt. Prefill keeps recompute for Mooncake store misses."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5980
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-ep-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the Kimi-K3.1-Pro GB300 Dynamo+vLLM AgentX configs to vllm/vllm-openai:kimi-k31-pro-cu132-bb0604870774 (vLLM 0.23.1rc1.dev10601+gbb0604870) with Dynamo 1.8.0.dev20261203 and replace their points with eight new ones."
+    - "agg (moonshotai/Kimi-K3.1-Pro): concurrency 1 with 7 draft tokens at TP16/DCP16 (4 nodes) and at TP32/DCP32 (8 nodes, prefix-match-unit 384)."
+    - "dcp8-disagg (moonshotai/Kimi-K3.1-Pro): TP8/DCP8 1P5D at concurrency 46 and 68 (12 nodes each), with start_loads_early on the Mooncake store connector of prefill and decode, FlashInfer autotune on prefill (kernel-config enable_flashinfer_autotune true) and VLLM_RELOAD_MODE layerwise on decode."
+    - "New ep-disagg (nvidia/Kimi-K3.1-Pro-NVFP4, served as shipped): PP4 x DEP3 prefill + four TP8/DCP8 decode engines in DP with MegaMoE EP32 at concurrency 200 (16 requests per engine, 7 draft tokens, prefill max-num-batched-tokens 2048) and 360 (11 nodes each); PP4 x DEP5 prefill + DEP32 decode at 720 (14 nodes) and PP4 x DEP7 prefill + DEP32 decode at 1050 (16 nodes), both with the frontend and client on their own node."
+    - "ep-disagg: VLLM_KIMI_K3_HIGH_THROUGHPUT 1 on prefill and decode (vllm/envs.py), NCCL_MIN_CTAS 1 and NCCL_MAX_CTAS 4 on decode, and the DSA indexer KV cache in FP8 (attention-config indexer_kv_dtype fp8)."
+    - "DSA indexer logits: BF16 on prefill of dcp8-disagg (attention-config indexer_logits_dtype bfloat16) and on the latency_specialized decode of agg and dcp8-disagg (concurrency 1 to 68, whatever indexer_logits_dtype says); FP32 on prefill and decode of ep-disagg (indexer_logits_dtype float32), except decode steps at concurrency 200 and 360 whose requests do not fit the request-owned attention buffers, which compute BF16."
+    - "Turn off the srtctl Tachometer exporters (observability.tachometer.enabled false)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6004
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep16-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep32-disagg
+  retired: true
+  description:
+    - "Retire the Kimi-K3.1-Pro GB300 Dynamo+vLLM dep16-disagg (c352) and dep32-disagg (c960) configs and delete their recipes; the ep-disagg points replace them."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6004
