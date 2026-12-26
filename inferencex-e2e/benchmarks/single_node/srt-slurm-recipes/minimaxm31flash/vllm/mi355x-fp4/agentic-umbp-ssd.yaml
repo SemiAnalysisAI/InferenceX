@@ -74,7 +74,7 @@ override_tp4_umbp_c32:
   container_mounts: &umbp_mounts
     /dev/shm: /umbp-host
     /tmp: /umbp-ssd
-  services: &umbp_server_16g
+  services: &umbp_server
   - name: umbp-server
     type: generic
     start: before_workers
@@ -101,7 +101,7 @@ override_tp4_umbp_c32:
       cleanup() { kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; rm -rf "$RUN_DIR"; };
       trap cleanup TERM INT EXIT;
       wait "$PID";
-    env: &umbp_env_16g
+    env: &umbp_env
       UMBP_STANDALONE_ADDRESS: unix:///umbp-host/umbp/standalone.grpc.sock
       UMBP_DRAM_CAPACITY: '64000000000'
       UMBP_DRAM_USE_HUGEPAGES: '0'
@@ -116,7 +116,8 @@ override_tp4_umbp_c32:
       UMBP_DISTRIBUTED_CACHE_REMOTE_FETCHES: '0'
       UMBP_DISTRIBUTED_RANGED_LOCALITY_PREFETCH: '0'
       MORI_UMBP_LOG_LEVEL: INFO
-      STAGING_SLOTS: '262144'
+      # One lazy store batch can exceed a 16 GiB staging arena; its rejected puts stall every transfer.
+      STAGING_SLOTS: '1048576'
     readiness: &umbp_readiness
       log:
         pattern: '\[StandaloneServer\] listening'
@@ -133,7 +134,7 @@ override_tp4_umbp_c32:
 
 override_tp4_umbp_c64:
   container_mounts: *umbp_mounts
-  services: *umbp_server_16g
+  services: *umbp_server
   roles:
     agg:
       args:
@@ -156,9 +157,7 @@ override_tp4_umbp_c96:
     critical: true
     preamble: mkdir -p /umbp-host/umbp
     command: *umbp_command
-    env:
-      <<: *umbp_env_16g
-      STAGING_SLOTS: '1048576'
+    env: *umbp_env
     readiness: *umbp_readiness
   roles:
     agg:
