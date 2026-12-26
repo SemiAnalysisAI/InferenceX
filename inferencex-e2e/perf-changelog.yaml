@@ -15517,7 +15517,7 @@
   scenario-type:
     - agentic-coding
   description:
-    - "Move to lmsysorg/sglang-rocm-nightly:v1.0.1-rocm724-mi35x-20261225. Its sgl-amd-mono serves the GLM-5.3 Quark MXFP4 checkpoint (sgl-amd-mono #126) and takes verify steps of up to 12 rows at TP4 and 16 at TP8 (sgl-amd-mono #133 with its follow-ups): the sliced top-k, the owner-rank TP reduce on long rows and HiCache on the MXFP4 checkpoint. SGLang and AITER are not patched."
+    - "Move to lmsysorg/sglang-rocm-nightly:v1.0.1-rocm10-mi35x-20261225. Its sgl-amd-mono serves the GLM-5.3 Quark MXFP4 checkpoint (sgl-amd-mono #126) and takes verify steps of up to 12 rows at TP4 and 16 at TP8 (sgl-amd-mono #133 with its follow-ups): the sliced top-k, the owner-rank TP reduce on long rows and HiCache on the MXFP4 checkpoint. SGLang and AITER are not patched."
     - "TP4 HiCache at concurrency 4, 8, 10 and 12 moves to EP1 on the monokernel (--enable-amd-monokernel) with MTP 3/1/4 and a prefill hold: --prefill-decode-interval 64 with --prefill-decode-interval-min-bs 2 at concurrency 4, 128 with min-bs 2 at 8 and 10, 128 with min-bs 3 at 12. The host tier (180 GB a rank, write_back) and 2x CONC admission are unchanged."
     - "The dense TP4/EP4 arm keeps concurrency 14, 16 and 20 on MTP 5/1/6 as before, where most verify steps exceed the 12 rows the monokernel launches at TP4."
     - "The TP8/EP1 arm at concurrency 1, 2 and 4 is unchanged; it already runs the monokernel with MTP 3/1/4."
