@@ -1,5 +1,5 @@
 schema: 2
-name: h3-vllm-omni-agg-tp2-ulysses2
+name: h3-vllm-omni-agg-ulysses
 
 resources:
   gpu_type: h100
@@ -25,13 +25,16 @@ services:
       - fl2va
       - --num-gpus
       - "{gpus_per_node}"
-      # H3 does not fit one 80 GB GPU, and Ulysses replicates the DiT on every rank.
       - --tensor-parallel-size
-      - "2"
+      - "1"
       - --usp
-      - "2"
+      - "{gpus_per_node}"
       - --ring
       - "1"
+      # Shard BF16 DiT weights with HSDP so 4 and 8 80 GB GPUs run pure Ulysses without TP2.
+      - --use-hsdp
+      - --hsdp-shard-size
+      - "{gpus_per_node}"
       - --text-encoder-tp-size
       - "{gpus_per_node}"
       - --vae-patch-parallel-size

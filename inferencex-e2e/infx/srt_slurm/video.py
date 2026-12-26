@@ -363,7 +363,7 @@ _REVIEWED = {
     # is the only check of every other setting. --cache-config is judged by its JSON.
     "vllm-omni": _Reviewed(
         engine="vLLM-Omni",
-        switches=frozenset({"--omni", "--trust-remote-code", "--vae-use-tiling"}),
+        switches=frozenset({"--omni", "--trust-remote-code", "--use-hsdp", "--vae-use-tiling"}),
         flags={
             "--served-model-name": None,
             "--host": None,
@@ -376,6 +376,7 @@ _REVIEWED = {
             "--cfg-parallel-size": None,
             "--usp": None,
             "--ring": None,
+            "--hsdp-shard-size": None,
             "--text-encoder-tp-size": None,
             "--vae-parallel-mode": None,
             "--vae-patch-parallel-size": None,
