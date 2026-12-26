@@ -72,24 +72,34 @@ block verification.
 
 ## DFlash
 
-The `agentic-dflash.yaml` recipe backs the
-`kimik3.1-fp4-mi355x-tokenspeed-agentic-dflash` matrix with the same worker,
-KV cache, context, Host L2 and per-concurrency caps and intervals as
-`agentic.yaml`. The draft is `RadixArk/Kimi-K3.1-Dflash2-Preview-v2` at
-revision `b5459bb8`, the revision of the committed DFlash2 v2 golden curve: a
-five-layer MLA stack attended through TokenSpeed's MLA drafter backend and
-served as it ships, in BF16. It proposes five tokens per step, seven at
-concurrency 1 and 4 and four at concurrency 32. The memory fraction is 0.92,
-and 0.95 at concurrency 1 and 4, which run without Host L2.
+The single-node and disaggregated recipes use the December 18 TokenSpeed
+wheels, SMG `1.17.1.post20261217` and the same ROCm runner. The gateway
+uses the `plain` reasoning and tool-call parsers. The worker uses
+`passthrough` for its reasoning parser.
 
-The recipe installs the December 5 TokenSpeed, kernel, kernel-amd and engine
-wheels by release URL and SHA256, the first nightly that serves the v2 draft on
-gfx950 (lightseekorg/tokenspeed PR 4203), `tokenspeed-scheduler` `0.1.58` from
-PyPI, and `tokenspeed-smg` `1.16.0.post20261204`, the gateway that TokenSpeed
-revision pins.
+| AgentX concurrency | Layout | Active sequences per decoder | Extra KV transfer slots | Drafts per step | Prefill chunk |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | Single node | 1 | — | 7 | 16,384 |
+| 4 | Single node | 1 | — | 7 | 16,384 |
+| 48 | Single node | 32 | — | 5 | 16,384 |
+| 40 | 1 prefill and 2 decode nodes | 8 | 6 | 5 | 16,384 |
+| 48 | 1 prefill and 2 decode nodes | 10 | 6 | 5 | 16,384 |
+| 64 | 1 prefill and 2 decode nodes | 15 | 5 | 5 | 16,384 |
+| 256 | 2 prefill and 2 decode nodes | 84 | 20 | 2 | 16,384 |
 
-For synthetic throughput, the golden-AL connector derives acceptance from the
-DFlash2 v2 curve (block verification) at each override's draft count and, as
-for DSpark, selects the greedy sampler and removes the speculative-sampling and
-block-verification settings. Eval runs verify for real with the triton sampler,
-speculative sampling and block verification.
+Each worker uses eight MI355X GPUs with TP8 and EP1. At concurrency 1 and
+4, the single-node recipe replicates KV across ranks and disables Host L2.
+C1 and C4 capture prefill graphs through 3,072 tokens.
+At concurrency 48, the single node uses DCP8, a 128 GB Host L2 per GPU and
+wait-rounds aging. The disaggregated recipe uses a 176 GB Host L2 per
+prefill GPU and transfers KV to two DCP8 workers through Mooncake. The
+single-node and disaggregated C48 points use 8 and 24 GPUs respectively.
+Disable KDA prefill graph preparation on disaggregated prefill workers.
+At C256, SMG uses in-process Grand Central with cache-aware routing
+across two prefill and two decode workers. Throughput includes all 32 GPUs.
+
+Both recipes use the MLA drafter backend with
+`RadixArk/Kimi-K3.1-Dflash2-Preview-v2` at revision `b5459bb8`.
+Throughput uses the committed golden acceptance length of 4.05 for seven
+drafts, 3.66 for five drafts and 2.50 for two drafts. Evaluation uses real speculative sampling
+with Triton block verification.
