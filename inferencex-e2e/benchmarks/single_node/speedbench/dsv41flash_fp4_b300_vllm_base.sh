@@ -99,7 +99,7 @@ if ! python3 -c 'import socket, sys; socket.socket().bind(("0.0.0.0", int(sys.ar
 fi
 
 # Pin the image's HF stack so datasets does not upgrade huggingface-hub past transformers.
-pip install -q -c <(pip freeze | grep -iE '^(huggingface[-_]hub|transformers|tokenizers)==') datasets tiktoken
+pip install -q -c <(pip freeze | grep -iE '^(huggingface[-_]hub|transformers|tokenizers)==') datasets tiktoken 'pyarrow<27'
 curl -LsSf https://raw.githubusercontent.com/NVIDIA-NeMo/Skills/5ac8609a56ac941540b10c92e68d556e6343cd4c/nemo_skills/dataset/speed-bench/prepare.py \
   | python3 - --config qualitative --output_dir "$SPEEDBENCH_DIR"
 if [[ ! -f "$SPEEDBENCH_DIR/qualitative.jsonl" ]]; then
