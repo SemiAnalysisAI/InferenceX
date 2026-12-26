@@ -15555,6 +15555,16 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5980
 
 - config-keys:
+    - glm5.4-fp8-gb200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Run GLM-5.4 on GB200 with SGLang, native MXFP8 weights, FP8 E4M3 KV and native MTP (K=3). The checkpoint does not fit on one 4-GPU tray, so the worker is TP8 across two trays."
+    - "FP8 E4M3 KV cache for the model, loop window and MTP layer, and FP8 indexer K cache. Attention query is FP8 E4M3 on FlashInfer TRT-LLM sparse MLA, and BF16 on SGLang's split-K kernel for small decode batches."
+    - "TP8 with KV in GPU memory at concurrency 1 to 6, where the pool of about 1.3M tokens holds the sessions."
+    - "TP8 with HiCache at concurrency 8, 10, 12, 14, 16, 18, 20 and 24: write-back and direct I/O with 180 GB of host KV per rank, about 764 GB pinned per tray including the DSA indexer."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6015
+
+- config-keys:
     - kimik3.1-fp4-b300-sglang-agentic-dflash
   scenario-type: [agentic-coding]
   description:
