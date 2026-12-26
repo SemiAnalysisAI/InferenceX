@@ -35,6 +35,8 @@ base:
         attention-config: '{"indexer_kv_dtype":"nvfp4","use_prefill_query_quantization":true}'
         disable-hybrid-kv-cache-manager: true
         enable-prefix-caching: true
+        # Measured-memory KV sizing leaves ~7% fewer GPU KV tokens at TP2, raising DRAM reloads and TTFT.
+        no-enable-extensible-kv-cache: true
         gpu-memory-utilization: 0.92
         max-model-len: 1048576
         max-num-batched-tokens: 16384
@@ -124,7 +126,8 @@ zip_override_tp2:
         max-num-batched-tokens: 32768
         compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256,320,384,448,512,576,640,704,768,832,896,960,1024,1536,2048,3072,4096,6144,8192]}'
         gpu-memory-utilization: 0.9
-        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":749000000000,"lazy_offload":true}}'
+        # With lazy offload this image recomputes twice the prompt tokens at TP2 (70M vs 35M at c48).
+        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":749000000000,"lazy_offload":false}}'
   benchmark:
     env:
       CONC: ['24', '32', '40', '48']
