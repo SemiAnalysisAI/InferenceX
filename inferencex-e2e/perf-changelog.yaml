@@ -15562,4 +15562,4 @@
     - "DP engines keep the checkpoint config: DeepGEMM MegaMoE runs routed and shared experts at 1x32, and their attention and dense linears stay on DeepGEMM with one activation scale per 128 values."
     - "MXFP8 weights, FP8 KV including the sliding window, FP8 indexer K cache, FP8 attention query on FlashInfer sparse MLA, native MTP (K=3)."
     - "Full resweep of the GLM-5.4 B300 vLLM curve, all 23 points: TP8 at concurrency 1 to 16 and DP8 with EP8 at 16 to 256 with KV in GPU memory, TP8 at 8 to 32 and DP8 with EP8 at 32 to 256 with host DRAM KV offload."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6019
