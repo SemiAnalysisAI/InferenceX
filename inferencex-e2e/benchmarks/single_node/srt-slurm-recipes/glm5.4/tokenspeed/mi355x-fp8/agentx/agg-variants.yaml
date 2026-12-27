@@ -101,6 +101,14 @@ override_tp8:
       args:
         decode-monokernel: true
 
+# The same, but while an answer runs, at least one decode round passes between two prefill chunks.
+override_tp8_c4:
+  roles:
+    agg:
+      args:
+        decode-monokernel: true
+        prefill-decode-min-interval: 1
+
 # Each GPU stores one eighth of every request's KV pages, so the long shared histories stay in
 # the prefix cache. The fused launches read the whole history on each GPU and stay off.
 override_tp8_dcp8:

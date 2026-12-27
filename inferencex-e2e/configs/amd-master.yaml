@@ -1420,7 +1420,8 @@ glm5.4-fp8-mi355x-tokenspeed-agentic-mtp:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 4], srt-recipe: agg-variants.yaml:override_tp8 }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: agg-variants.yaml:override_tp8 }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [4], srt-recipe: agg-variants.yaml:override_tp8_c4 }
       - { gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [16, 32], srt-recipe: agg-variants.yaml:override_tp8_dcp8 }
       - { gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 8, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [48], srt-recipe: agg-variants.yaml:override_tp8_dcp8_c48 }
 

@@ -8,7 +8,8 @@ from the AMD options of the TokenSpeed
 
 | Override | Concurrency | `max-num-seqs` | KV cache | Decode |
 | --- | --- | ---: | --- | --- |
-| `override_tp8` | 1, 4 | 32 | full copy on every GPU | fused launches up to four requests |
+| `override_tp8` | 1 | 32 | full copy on every GPU | fused launches up to four requests |
+| `override_tp8_c4` | 4 | 32 | full copy on every GPU | the same, with at least one decode round between two prefill chunks |
 | `override_tp8_dcp8` | 16, 32 | 32 | sharded over the eight GPUs | regular kernels |
 | `override_tp8_dcp8_c48` | 48 | 48 | sharded, with a 128 GB Host L2 per GPU | regular kernels |
 
