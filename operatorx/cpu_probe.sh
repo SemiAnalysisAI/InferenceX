@@ -23,6 +23,7 @@ JOB_LIMIT_MIN=900      # timeout-minutes of the probe job
 ALLOC_LIMIT_MIN=600    # salloc --time asked first; 375 if the partition refuses it
 IMPORT_LIMIT_MIN=240   # upper bound for one image import pass; the cache carries over to the next run
 IMPORT_STALL_MIN=45    # stop the import when no image finished for this long, so its logs come back early
+SCALE_MIN=21           # parallel copies: levels that no longer fit are left out
 KILL_GRACE_S=300       # SIGTERM to SIGKILL; the harness needs up to 180 s to stop a point
 # age v1.4.0 linux-arm64 (the gb200-nv runner hosts are ARM64); digest matches the GitHub
 # release asset digest.
@@ -512,6 +513,20 @@ run() {
     stop_file="$stage_dir/out/compute/stop"
     extra_args+=(--kernel-counts --stop-file "$stop_file")
   fi
+  local harness_cmd=(bash "$stage_dir/bundle/scripts/ci_fullpass.sh"
+    --socket "$CPUPROBE_SOCKET" --harness-socket "$HARNESS_SOCKET" --points "${CPUPROBE_POINTS:?}"
+    --seed 20261220 --sessions 112 --mem 8G --timeout 30
+    --session-dir "$SESSION_DIR" --out "$stage_dir/out/compute"
+    --images "$stage_dir/bundle/images.json" --image-dir "$(img_dir)"
+    --venv-dir "$stage_dir/pyenv" --import-jobs 16 "${rootfs_args[@]}" "${extra_args[@]}")
+  if [[ "${CPUPROBE_SCALE:-false}" == true ]]; then
+    # Fixed commands as parallel copies on socket 0 instead of the points, with the same early end.
+    stop_file="$stage_dir/out/compute/stop"
+    harness_cmd=(bash "$stage_dir/bundle/scripts/ci_scale.sh" --out "$stage_dir/out/compute"
+      --work "$SESSION_DIR" --images "$(img_dir)" --minutes "$SCALE_MIN" --stop-file "$stop_file")
+    if (( budget_s > (SCALE_MIN + 2) * 60 )); then budget_s=$(( (SCALE_MIN + 2) * 60 )); fi
+    if [[ "$CPUPROBE_SOCKET" != 0 ]]; then say "parallel copies need socket 0"; budget_s=0; (( rc != 0 )) || rc=2; fi
+  fi
   node_step /tmp bash -c '
     out="$1" rd="$2"; { echo "# pagesize $(getconf PAGESIZE)"; printf "t\tkey\tkib\n"; } > "$out"
     while :; do
@@ -541,13 +556,7 @@ run() {
     ENROOT_CACHE_PATH="$stage_dir/enroot-cache" ENROOT_DATA_PATH="$stage_dir/enroot-data" \
     ENROOT_TEMP_PATH="$stage_dir/enroot-tmp" \
     node_step "$stage_dir/bundle" timeout --preserve-status -k "$KILL_GRACE_S" "${budget_s}s" \
-      bash "$stage_dir/bundle/scripts/ci_fullpass.sh" \
-        --socket "$CPUPROBE_SOCKET" --harness-socket "$HARNESS_SOCKET" --points "${CPUPROBE_POINTS:?}" \
-        --seed 20261220 --sessions 112 --mem 8G --timeout 30 \
-        --session-dir "$SESSION_DIR" --out "$stage_dir/out/compute" \
-        --images "$stage_dir/bundle/images.json" --image-dir "$(img_dir)" \
-        --venv-dir "$stage_dir/pyenv" --import-jobs 16 "${rootfs_args[@]}" "${extra_args[@]}" \
-      > "$LOGS/harness.log" 2>&1 &
+      "${harness_cmd[@]}" > "$LOGS/harness.log" 2>&1 &
     pid=$!
     while kill -0 "$pid" 2>/dev/null; do
       for _ in $(seq 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
@@ -555,7 +564,7 @@ run() {
       if [[ -n "$stop_file" && ! -e "$stop_file" ]]; then
         # Two looks in a row, so a job that is just about to start does not count.
         if (( $(jobs_waiting) > 0 )); then waited=$((waited + 1)); else waited=0; fi
-        if (( waited >= 2 )); then : > "$stop_file"; say "another job is waiting for a node: later points are dropped"; fi
+        if (( waited >= 2 )); then : > "$stop_file"; say "another job is waiting for a node: the rest is dropped"; fi
       fi
     done
     wait "$pid" || rc=$?
@@ -614,6 +623,8 @@ finalize() {
   if [[ -s "$STATE/imgdir" ]]; then
     local img keep=1; img="$(img_dir)"
     [[ -e "$STATE/run-done" && "${CPUPROBE_KEEP_IMAGES:-false}" != true ]] && keep=0
+    # The parallel copies are not repeated from the cache: remove it however the run ended.
+    [[ "${CPUPROBE_SCALE:-false}" == true && "${CPUPROBE_KEEP_IMAGES:-false}" != true ]] && keep=0
     # Caches of other bundles are never reused.
     find "$(dirname "$img")" -mindepth 1 -maxdepth 1 -name 'img-*' ! -path "$img" -exec rm -rf {} + \
       >> "$LOGS/finalize.log" 2>&1 || true

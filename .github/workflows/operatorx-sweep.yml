@@ -99,6 +99,10 @@ on:
         description: CPU socket probe only. Time kernel operations on the idle socket first and count kernel activity during the points; points after the first are dropped when another job waits for a node
         type: boolean
         default: false
+      probe_scale:
+        description: CPU socket probe only. Instead of the points, run fixed commands as 1 to 32 parallel copies on socket 0 (about 20 min; ends early when another job waits for a node)
+        type: boolean
+        default: false
       probe_keep_images:
         description: CPU socket probe only. Keep the imported images on shared storage for the next run
         type: boolean
@@ -454,12 +458,14 @@ jobs:
           CPUPROBE_CALL_WRAPPER: ${{ inputs.probe_call_wrapper }}
           CPUPROBE_EXTRAS: ${{ inputs.probe_extras }}
           CPUPROBE_KERNEL_COUNTS: ${{ inputs.probe_kernel_counts }}
+          CPUPROBE_SCALE: ${{ inputs.probe_scale }}
           CPUPROBE_AGE_RECIPIENT: ${{ inputs.probe_recipient }}
         run: bash operatorx/cpu_probe.sh run
       - name: Release the allocation and remove the stage
         if: always()
         env:
           CPUPROBE_KEEP_IMAGES: ${{ inputs.probe_keep_images }}
+          CPUPROBE_SCALE: ${{ inputs.probe_scale }}
         run: bash operatorx/cpu_probe.sh finalize
       - name: Upload encrypted results
         if: always()
