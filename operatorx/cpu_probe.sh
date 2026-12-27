@@ -148,7 +148,8 @@ fetch() {
   phase_rc age-fetch "$rc"; (( rc == 0 )) || { say "phase=age-fetch rc=$rc"; exit "$rc"; }
   # Image cache outside the per-run stage, keyed by the bundle's images.json, so an import cut
   # by its time limit carries over to the next run (ci_images.py skips images whose digest
-  # matches). finalize removes it after a run that reached the harness's end.
+  # matches). finalize removes it after a run that reached the harness's end, unless the run
+  # asked to keep it.
   local key; key="$(sha256sum "$stage_dir/bundle/images.json" | cut -c1-16)"
   private_dir "$base/img-$key"
   printf '%s' "$base/img-$key" > "$STATE/imgdir"
@@ -612,7 +613,7 @@ finalize() {
   fi
   if [[ -s "$STATE/imgdir" ]]; then
     local img keep=1; img="$(img_dir)"
-    [[ -e "$STATE/run-done" ]] && keep=0
+    [[ -e "$STATE/run-done" && "${CPUPROBE_KEEP_IMAGES:-false}" != true ]] && keep=0
     # Caches of other bundles are never reused.
     find "$(dirname "$img")" -mindepth 1 -maxdepth 1 -name 'img-*' ! -path "$img" -exec rm -rf {} + \
       >> "$LOGS/finalize.log" 2>&1 || true
