@@ -379,7 +379,11 @@ override_5p_dep16_c320:
 # 5 prefill trays + DP16 with EP16 decode, 36 GPUs.
 override_5p_dep16_c384: &o_5p_dep16
   roles:
-    prefill: { nodes: 5 }
+    prefill:
+      nodes: 5
+      args:
+        max-num-inflight-kv-loads: 3
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"transfer_mode":"pull","enforce_handshake_compat":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"lookup_timeout_s":60}}]}}'
     decode:
       nodes: 4
       args: *dep16_args
