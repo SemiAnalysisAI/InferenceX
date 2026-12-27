@@ -98,6 +98,8 @@ roles:
       HSA_ENABLE_IPC_MODE_LEGACY: "1"
       # The pull all-reduce + norm writes QKV's MXFP8 input, and the draft folds its all-reduce into the next MXFP8 norm.
       AITER_FLY_AR_PULL_MXFP8: "1"
+      # Keeps GPU memory free for RCCL and ROCr, which abort once torch's cache fills the device.
+      ATOM_TORCH_CAP_HEADROOM_GIB: "8"
     args:
       <<: *server
       moe-backend: mega
