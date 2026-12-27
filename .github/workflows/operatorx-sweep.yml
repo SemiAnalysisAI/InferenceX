@@ -95,6 +95,10 @@ on:
         description: CPU socket probe only. Record host facts, busy CPUs per socket and session CPU time
         type: boolean
         default: false
+      probe_kernel_counts:
+        description: CPU socket probe only. Time kernel operations on the idle socket first and count kernel activity during the points; points after the first are dropped when another job waits for a node
+        type: boolean
+        default: false
   pull_request:
     paths:
       - operatorx/**
@@ -445,6 +449,7 @@ jobs:
           CPUPROBE_LOCAL_DISK: ${{ inputs.probe_local_disk }}
           CPUPROBE_CALL_WRAPPER: ${{ inputs.probe_call_wrapper }}
           CPUPROBE_EXTRAS: ${{ inputs.probe_extras }}
+          CPUPROBE_KERNEL_COUNTS: ${{ inputs.probe_kernel_counts }}
           CPUPROBE_AGE_RECIPIENT: ${{ inputs.probe_recipient }}
         run: bash operatorx/cpu_probe.sh run
       - name: Release the allocation and remove the stage

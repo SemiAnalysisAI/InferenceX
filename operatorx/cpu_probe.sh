@@ -391,6 +391,12 @@ print(line)
 PY
 }
 
+jobs_waiting() {
+  # How many jobs in this partition wait for nodes (held or dependent jobs do not). 0 on any error.
+  { timeout 30 squeue -h -t PD -p "$(partition)" -o '%r' 2>> "$LOGS/queue.log" || true; } \
+    | awk '$1 ~ /^(Resources|Priority)/ {n++} END {print n + 0}' || echo 0
+}
+
 node_step() {
   # A host step sharing the allocation (--overlap) with every allocated CPU (--whole), pinned to
   # the harness socket's NUMA CPUs so orchestration and sampling stay off the socket under test
@@ -499,6 +505,12 @@ run() {
   esac
   [[ "${CPUPROBE_CALL_WRAPPER:-false}" != true ]] || extra_args+=(--call-wrapper)
   [[ "${CPUPROBE_EXTRAS:-false}" != true ]] || extra_args+=(--extras)
+  # With the kernel counts, a job waiting for a node ends the run after the first point.
+  local stop_file="" waited=0
+  if [[ "${CPUPROBE_KERNEL_COUNTS:-false}" == true ]]; then
+    stop_file="$stage_dir/out/compute/stop"
+    extra_args+=(--kernel-counts --stop-file "$stop_file")
+  fi
   node_step /tmp bash -c '
     out="$1" rd="$2"; { echo "# pagesize $(getconf PAGESIZE)"; printf "t\tkey\tkib\n"; } > "$out"
     while :; do
@@ -539,6 +551,11 @@ run() {
     while kill -0 "$pid" 2>/dev/null; do
       for _ in $(seq 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
       progress_line "$stage_dir/out/compute/progress.json"
+      if [[ -n "$stop_file" && ! -e "$stop_file" ]]; then
+        # Two looks in a row, so a job that is just about to start does not count.
+        if (( $(jobs_waiting) > 0 )); then waited=$((waited + 1)); else waited=0; fi
+        if (( waited >= 2 )); then : > "$stop_file"; say "another job is waiting for a node: later points are dropped"; fi
+      fi
     done
     wait "$pid" || rc=$?
     # rc 21 at the end of the budget is the planned cut, not a failure.
