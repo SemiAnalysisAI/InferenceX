@@ -77,6 +77,8 @@ override_tp2_c1:
         max-running-requests: 2
         enable-amd-monokernel: true
       env: &dspark_folds
+        # Unset, sgl-amd-mono passes DsparkVerifyEpilogue a fused_accept_tail argument it rejects.
+        SGLANG_DSPARK_FUSED_ACCEPT_TAIL: '0'
         SGLANG_OPT_DSV41_DSPARK_POST_FOLD: '1'
         SGLANG_OPT_DSV41_POST_FORWARD_CUDA_GRAPH: '1'
         SGLANG_OPT_DSV41_DSPARK_PREPARE_INPUTS_ONCE: '1'
