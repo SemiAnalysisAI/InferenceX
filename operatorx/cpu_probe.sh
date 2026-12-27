@@ -629,8 +629,8 @@ finalize() {
     find "$(dirname "$img")" -mindepth 1 -maxdepth 1 -name 'img-*' ! -path "$img" -exec rm -rf {} + \
       >> "$LOGS/finalize.log" 2>&1 || true
     if (( keep == 0 )); then
-      rm -rf "$img" >> "$LOGS/finalize.log" 2>&1 || say "image cache removal failed"
-      say "image cache removed"
+      if rm -rf "$img" >> "$LOGS/finalize.log" 2>&1 && [[ ! -e "$img" ]]; then say "image cache removed"
+      else say "image cache removal failed"; fi
     else
       find "$img" -maxdepth 1 \( -name '.import-work-*' -o -name '*.tmp' \) -exec rm -rf {} + 2>/dev/null || true
       say "image cache kept for the next run: $(find "$img" -maxdepth 1 -name '*.digest' | wc -l) images"
@@ -640,11 +640,38 @@ finalize() {
   say "phase=released"
 }
 
+clean() {
+  # Removes image caches that earlier runs left on shared storage. Needs no node. Prints only
+  # numbers and fixed words; other entries of the private directory are counted, not touched.
+  local base dirs left=1 i w
+  base="$(shared_root)/.cpuprobe-$(id -u)"
+  [[ -e "$base" ]] || { say "image caches: none"; rm -rf "$LOGS" "$STATE"; return 0; }
+  private_dir "$base"
+  count_caches() { find "$base" -mindepth 1 -maxdepth 1 -type d -name 'img-*' | wc -l; }
+  dirs=$(count_caches)
+  say "image caches: $dirs, files=$(find "$base" -mindepth 2 -path "$base/img-*" -type f 2>/dev/null | wc -l) other entries=$(find "$base" -mindepth 1 -maxdepth 1 ! -name 'img-*' | wc -l)"
+  for i in 1 2 3; do
+    find "$base" -mindepth 1 -maxdepth 1 -type d -name 'img-*' -exec chmod -R u+rwX {} + 2>> "$LOGS/clean.log" || true
+    find "$base" -mindepth 1 -maxdepth 1 -type d -name 'img-*' -exec rm -rf --one-file-system {} + 2>> "$LOGS/clean.log" || true
+    left=$(count_caches)
+    (( left > 0 )) || break
+    (( i == 3 )) || sleep 20
+  done
+  for w in "Directory not empty" "Permission denied" "Device or resource busy" "Stale file handle" "Read-only file system" "Input/output error"; do
+    i=$(grep -c "$w" "$LOGS/clean.log" 2>/dev/null) || true
+    (( ${i:-0} == 0 )) || say "removal errors: $w x$i"
+  done
+  say "image caches left: $left, files=$(find "$base" -mindepth 2 -path "$base/img-*" -type f 2>/dev/null | wc -l)"
+  rm -rf "$LOGS" "$STATE"
+  (( left == 0 ))
+}
+
 case "${1:-}" in
+  clean) clean ;;
   fetch) fetch ;;
   import) import_images ;;
   allocate) allocate ;;
   run) run ;;
   finalize) finalize ;;
-  *) say "usage: fetch|import|allocate|run|finalize"; exit 2 ;;
+  *) say "usage: fetch|import|allocate|run|finalize|clean"; exit 2 ;;
 esac

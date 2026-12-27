@@ -103,6 +103,10 @@ on:
         description: CPU socket probe only. Instead of the points, run fixed commands as 1 to 32 parallel copies on socket 0 (about 20 min; ends early when another job waits for a node)
         type: boolean
         default: false
+      probe_clean_only:
+        description: CPU socket probe only. Only remove images that earlier probe runs left on shared storage; allocates no node
+        type: boolean
+        default: false
       probe_keep_images:
         description: CPU socket probe only. Keep the imported images on shared storage for the next run
         type: boolean
@@ -438,17 +442,21 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Fetch the harness bundle and age
+        if: ${{ !inputs.probe_clean_only }}
         env:
           CPUPROBE_BUNDLE_REPO: ${{ needs.probe-setup.outputs.bundle-repo }}
           CPUPROBE_BUNDLE_DIGEST: ${{ needs.probe-setup.outputs.bundle-digest }}
         run: bash operatorx/cpu_probe.sh fetch
       - name: Import task images and build the Python env on the runner host
+        if: ${{ !inputs.probe_clean_only }}
         env:
           CPUPROBE_SQUASH_OPTS: ${{ inputs.probe_squash_opts }}
         run: bash operatorx/cpu_probe.sh import
       - name: Allocate one exclusive node
+        if: ${{ !inputs.probe_clean_only }}
         run: bash operatorx/cpu_probe.sh allocate
       - name: Run the probe
+        if: ${{ !inputs.probe_clean_only }}
         env:
           CPUPROBE_SOCKET: ${{ inputs.probe_socket }}
           CPUPROBE_POINTS: ${{ inputs.probe_points }}
@@ -461,14 +469,17 @@ jobs:
           CPUPROBE_SCALE: ${{ inputs.probe_scale }}
           CPUPROBE_AGE_RECIPIENT: ${{ inputs.probe_recipient }}
         run: bash operatorx/cpu_probe.sh run
+      - name: Remove images left on shared storage
+        if: ${{ inputs.probe_clean_only }}
+        run: bash operatorx/cpu_probe.sh clean
       - name: Release the allocation and remove the stage
-        if: always()
+        if: ${{ always() && !inputs.probe_clean_only }}
         env:
           CPUPROBE_KEEP_IMAGES: ${{ inputs.probe_keep_images }}
           CPUPROBE_SCALE: ${{ inputs.probe_scale }}
         run: bash operatorx/cpu_probe.sh finalize
       - name: Upload encrypted results
-        if: always()
+        if: ${{ always() && !inputs.probe_clean_only }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cpu-probe-${{ github.run_id }}-${{ github.run_attempt }}
