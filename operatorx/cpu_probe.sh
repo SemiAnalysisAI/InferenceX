@@ -641,29 +641,45 @@ finalize() {
 }
 
 clean() {
-  # Removes image caches that earlier runs left on shared storage. Needs no node. Prints only
-  # numbers and fixed words; other entries of the private directory are counted, not touched.
-  local base dirs left=1 i w
-  base="$(shared_root)/.cpuprobe-$(id -u)"
-  [[ -e "$base" ]] || { say "image caches: none"; rm -rf "$LOGS" "$STATE"; return 0; }
-  private_dir "$base"
-  count_caches() { find "$base" -mindepth 1 -maxdepth 1 -type d -name 'img-*' | wc -l; }
-  dirs=$(count_caches)
-  say "image caches: $dirs, files=$(find "$base" -mindepth 2 -path "$base/img-*" -type f 2>/dev/null | wc -l) other entries=$(find "$base" -mindepth 1 -maxdepth 1 ! -name 'img-*' | wc -l)"
+  # Removes the one image cache named by CPUPROBE_CLEAN_CACHE (16 hex digits, from images.json) that
+  # an earlier run left in the private directory. Needs no node. Prints only numbers and fixed
+  # words. Anything unexpected stops it before a deletion.
+  local root base img key="${CPUPROBE_CLEAN_CACHE:-}" i w others foreign
+  stop_clean() { say "cleanup stopped, nothing deleted: $1"; rm -rf "$LOGS" "$STATE"; exit 1; }
+  cache_size() {
+    [[ -e "$img" ]] || { say "image cache $1: files=0 entries=0 mib=0"; return 0; }
+    say "image cache $1: files=$(find -P "$img" -type f 2>/dev/null | wc -l) entries=$(find -P "$img" -mindepth 1 2>/dev/null | wc -l) mib=$(( $({ du -skP "$img" 2>/dev/null || true; } | awk '{n = $1} END {print n + 0}') / 1024 ))"
+  }
+  [[ "$key" =~ ^[0-9a-f]{16}$ ]] || stop_clean "bad cache name"
+  root="$(realpath -e "$(shared_root)")" || stop_clean "no shared root"
+  base="$root/.cpuprobe-$(id -u)"; img="$base/img-$key"
+  [[ -d "$base" && ! -L "$base" && "$(realpath -e "$base")" == "$base" && "$(stat -c '%u %a' "$base")" == "$(id -u) 700" ]] \
+    || stop_clean "private directory not as expected"
+  others=$(find -P "$base" -mindepth 1 -maxdepth 1 -name 'img-*' ! -name "img-$key" | wc -l)
+  say "other image caches: $others, other entries: $(find -P "$base" -mindepth 1 -maxdepth 1 ! -name 'img-*' | wc -l)"
+  (( others == 0 )) || stop_clean "other image caches present"
+  if [[ ! -e "$img" && ! -L "$img" ]]; then
+    say "image cache: already gone"; rm -rf "$LOGS" "$STATE"; return 0
+  fi
+  [[ -d "$img" && ! -L "$img" && "$(realpath -e "$img")" == "$img" && "$(stat -c %u "$img")" == "$(id -u)" ]] \
+    || stop_clean "cache folder not as expected"
+  foreign=$(find -P "$img" ! -user "$(id -u)" | wc -l)
+  (( foreign == 0 )) || stop_clean "entries of another user: $foreign"
+  cache_size before
   for i in 1 2 3; do
-    find "$base" -mindepth 1 -maxdepth 1 -type d -name 'img-*' -exec chmod -R u+rwX {} + 2>> "$LOGS/clean.log" || true
-    find "$base" -mindepth 1 -maxdepth 1 -type d -name 'img-*' -exec rm -rf --one-file-system {} + 2>> "$LOGS/clean.log" || true
-    left=$(count_caches)
-    (( left > 0 )) || break
+    find -P "$img" -type d ! -perm -u+rwx -exec chmod u+rwx {} \; 2>> "$LOGS/clean.log" || true
+    rm -rf --one-file-system "$img" 2>> "$LOGS/clean.log" || true
+    [[ -e "$img" ]] || break
     (( i == 3 )) || sleep 20
   done
   for w in "Directory not empty" "Permission denied" "Device or resource busy" "Stale file handle" "Read-only file system" "Input/output error"; do
     i=$(grep -c "$w" "$LOGS/clean.log" 2>/dev/null) || true
     (( ${i:-0} == 0 )) || say "removal errors: $w x$i"
   done
-  say "image caches left: $left, files=$(find "$base" -mindepth 2 -path "$base/img-*" -type f 2>/dev/null | wc -l)"
+  cache_size after
   rm -rf "$LOGS" "$STATE"
-  (( left == 0 ))
+  if [[ -e "$img" ]]; then say "image cache NOT fully removed"; return 1; fi
+  say "image cache folder is gone"
 }
 
 case "${1:-}" in
