@@ -377,7 +377,7 @@ try:
     point, done, total = str(p["point"]), int(p["done"]), int(p["total"])
 except Exception:
     sys.exit(0)
-if not (re.fullmatch(r"c[0-9]{1,4}", point) and 0 <= done <= total < 10**9):
+if not (re.fullmatch(r"c[0-9]{1,4}(_sn)?(_r[0-9]{1,2})?", point) and 0 <= done <= total < 10**9):
     sys.exit(0)
 line = f"[cpu-probe] point {point}: {done}/{total} actions"
 state = p.get("state")
@@ -457,7 +457,7 @@ run() {
 
   # Node memory every 15 s (per NUMA node, /dev/shm and the rootfs dir), encrypted with the results:
   # on 64 KiB-page kernels an unpacked rootfs takes several times its 4 KiB-page size in tmpfs.
-  local rootfs_args=() rootfs_dir=""
+  local rootfs_args=() rootfs_dir="" images_dir="" extra_args=()
   if [[ "${CPUPROBE_ROOTFS:-shm}" == disk ]]; then
     local pick
     pick=$(node_step /tmp bash -c '
@@ -473,12 +473,32 @@ run() {
       printf '%s' "$rootfs_dir" > "$STATE/rootfsdir"
       rootfs_args=(--rootfs-dir "$rootfs_dir")
       say "rootfs: local disk fs=$(cut -f2 <<< "$pick") free_gib=$(cut -f3 <<< "$pick")"
+      if [[ "${CPUPROBE_LOCAL_DISK:-false}" == true ]]; then
+        # Images and session folder on the same disk; finalize reads both paths from $STATE.
+        SESSION_DIR="${pick%%$'\t'*}/cpuprobe-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        images_dir="${pick%%$'\t'*}/cpuprobe-images-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        printf '%s' "$SESSION_DIR" > "$STATE/sessiondir"
+        printf '%s' "$images_dir" > "$STATE/imagesdir"
+        extra_args+=(--image-copy-dir "$images_dir")
+        say "images and session folder: local disk"
+      fi
     else
       say "rootfs: no local disk with 1 TiB free, using shm"
     fi
   else
     say "rootfs: shm"
   fi
+  if [[ "${CPUPROBE_LOCAL_DISK:-false}" == true && -z "$images_dir" ]]; then
+    say "local disk requested, none usable"
+    phase_rc run no-local-disk; budget_s=0; (( rc != 0 )) || rc=19
+  fi
+  case "${CPUPROBE_ROOTFS_NODE:-default}" in
+    default) ;;
+    harness|session) extra_args+=(--rootfs-node "$CPUPROBE_ROOTFS_NODE") ;;
+    *) say "rootfs node not allowed"; budget_s=0; (( rc != 0 )) || rc=2 ;;
+  esac
+  [[ "${CPUPROBE_CALL_WRAPPER:-false}" != true ]] || extra_args+=(--call-wrapper)
+  [[ "${CPUPROBE_EXTRAS:-false}" != true ]] || extra_args+=(--extras)
   node_step /tmp bash -c '
     out="$1" rd="$2"; { echo "# pagesize $(getconf PAGESIZE)"; printf "t\tkey\tkib\n"; } > "$out"
     while :; do
@@ -513,7 +533,7 @@ run() {
         --seed 20261220 --sessions 112 --mem 8G --timeout 30 \
         --session-dir "$SESSION_DIR" --out "$stage_dir/out/compute" \
         --images "$stage_dir/bundle/images.json" --image-dir "$(img_dir)" \
-        --venv-dir "$stage_dir/pyenv" --import-jobs 16 "${rootfs_args[@]}" \
+        --venv-dir "$stage_dir/pyenv" --import-jobs 16 "${rootfs_args[@]}" "${extra_args[@]}" \
       > "$LOGS/harness.log" 2>&1 &
     pid=$!
     while kill -0 "$pid" 2>/dev/null; do
@@ -533,7 +553,7 @@ run() {
 
   kill "$spid" "$mpid" 2>/dev/null || true; wait "$spid" 2>/dev/null || true; wait "$mpid" 2>/dev/null || true
   local src=0
-  node_step /tmp rm -rf "$SESSION_DIR" ${rootfs_dir:+"$rootfs_dir"} > "$LOGS/session-cleanup.log" 2>&1 || src=$?
+  node_step /tmp rm -rf "$SESSION_DIR" ${rootfs_dir:+"$rootfs_dir"} ${images_dir:+"$images_dir"} > "$LOGS/session-cleanup.log" 2>&1 || src=$?
   phase_rc session-cleanup "$src"
   # The node is no longer needed: release it before encrypting on the runner host.
   scancel --quiet "$(job_id)" >> "$LOGS/finalize.log" 2>&1 || true
@@ -553,9 +573,10 @@ finalize() {
     chmod -R u+rwX "$wr" 2>/dev/null || true; rm -rf --one-file-system "$wr" 2>/dev/null || true
   fi
   if [[ -n "$job" ]]; then
-    local rfs; rfs="$(cat "$STATE/rootfsdir" 2>/dev/null || true)"
+    local rfs sdir idir; rfs="$(cat "$STATE/rootfsdir" 2>/dev/null || true)"
+    sdir="$(cat "$STATE/sessiondir" 2>/dev/null || true)"; idir="$(cat "$STATE/imagesdir" 2>/dev/null || true)"
     timeout 60 srun --quiet --jobid="$job" --overlap --nodes=1 --ntasks=1 --chdir=/tmp \
-      rm -rf "$SESSION_DIR" ${rfs:+"$rfs"} >> "$LOGS/finalize.log" 2>&1 || true
+      rm -rf "$SESSION_DIR" ${rfs:+"$rfs"} ${sdir:+"$sdir"} ${idir:+"$idir"} >> "$LOGS/finalize.log" 2>&1 || true
   fi
   # By name too: a salloc killed while pending never wrote its id.
   scancel --quiet --name="$JOB_NAME" --user="$(id -u)" >> "$LOGS/finalize.log" 2>&1 || true
