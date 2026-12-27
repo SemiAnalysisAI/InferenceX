@@ -194,7 +194,7 @@ base:
         # DP engines keep the checkpoint config: MegaMoE fuses the shared expert at one scale per 32 values.
         # DP with EP runs the stock decode; 40 sequences x 4 verification rows (3 drafts + 1) per rank.
         max-num-seqs: 40
-        max-num-batched-tokens: 160
+        max-num-batched-tokens: 2048
         # The specialized decode needs TP >= 2 without DP or EP.
         additional-config: '{"decode_backend":"stock"}'
         compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":160}'
