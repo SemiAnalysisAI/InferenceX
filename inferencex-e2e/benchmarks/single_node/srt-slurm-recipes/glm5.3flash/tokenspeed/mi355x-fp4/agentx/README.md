@@ -50,10 +50,10 @@ steadier decode. No point uses a Host L2
 (`disable-kvstore`).
 
 Up to concurrency 16, `decode-monokernel` speeds up decode: a decode step of
-one or two requests runs each MoE layer's FFN half, from the attention
-output's all-reduce through the router, the MXFP4 experts and the MoE
-all-reduce, as one persistent kernel launch per GPU; larger steps keep the
-regular kernels at the same dtypes. From concurrency 24 the decode
+one or two requests runs each decoder layer's FFN half, from the attention
+output's all-reduce through the FP8 dense MLP, or the router and the MXFP4
+experts, to the FFN all-reduce, as one persistent kernel launch per GPU;
+larger steps keep the regular kernels at the same dtypes. From concurrency 24 the decode
 steps are too large for the monokernel, so those points run without it.
 
 The draft is the checkpoint's own NextN layer (`draft-model-path-use-base`),
@@ -62,11 +62,11 @@ loaded as it ships: FP8 E4M3 128x128 block-scale linears and experts, with
 Its KV cache uses the target's FP8 KV cache dtype. The verify window is the
 draft count plus one, with one draft per position (`speculative-eagle-topk: 1`).
 
-The recipe installs the TokenSpeed `0.1.1.post20261222`, ROCm 7.2 kernel
-`0.1.5.post20261222`, kernel-amd `0.1.4.post20261222` and engine
-`0.1.1.post20261222` wheels by release URL and SHA256, all built from
-`lightseekorg/tokenspeed@06ff128ec677790826df403b7e161e75b75fde0e`, with `tokenspeed-scheduler`
-`0.1.58` and `tokenspeed-smg` `1.17.1.post20261217`, the gateway that revision
+The recipe installs the TokenSpeed `0.1.1.post20261227`, ROCm 7.2 kernel
+`0.1.5.post20261227`, kernel-amd `0.1.4.post20261227` and engine
+`0.1.1.post20261227` wheels by release URL and SHA256, all built from
+`lightseekorg/tokenspeed@0b68d9e5a27718310bc6f346e8b159ad6b94ffe0`, with `tokenspeed-scheduler`
+`0.1.58` and `tokenspeed-smg` `1.18.0.post20261224`, the gateway that revision
 pins. The runner image, pinned by digest in the master config, provides ROCm
 torch; `tokenspeed-nightly-rocm.sh` installs the pinned packages without
 replacing it. The worker pins the checkpoint revision
@@ -74,7 +74,7 @@ replacing it. The worker pins the checkpoint revision
 
 Workers launch headless behind SMG's ZMQ transport. srtctl runs SMG directly,
 so the recipe passes its settings: the plain reasoning and tool-call parsers
-(SMG 1.17 takes Symphony parser names; plain passes the engine's text through
+(SMG 1.18 takes Symphony parser names; plain passes the engine's text through
 unparsed, as the engine runs the passthrough reasoning parser), passthrough
 routing, L0 and L1 tokenizer caches, warn logging, and no retries, circuit
 breaker or load monitoring.
