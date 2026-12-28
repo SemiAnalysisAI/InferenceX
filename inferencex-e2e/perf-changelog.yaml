@@ -15563,3 +15563,11 @@
     - "TP8 with KV in GPU memory at concurrency 1 to 6, where the pool of about 1.3M tokens holds the sessions."
     - "TP8 with HiCache at concurrency 8, 10, 12, 14, 16, 18, 20 and 24: write-back and direct I/O with 180 GB of host KV per rank, about 764 GB pinned per tray including the DSA indexer."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6015
+
+- config-keys:
+    - minimaxm31flash-fp4-b300-vllm-agentic-dspark-cpu-kv-capacity
+  scenario-type: [agentic-coding]
+  description:
+    - "Measure MiniMax-M3.1-Flash FP4 on B300 with vLLM TP4 at concurrency 32. Rerun the existing no-offload point alongside Simple CPU KV pools of 128, 256, 512 and 1000 GB across four GPUs."
+    - "Keep the serving image, DSpark settings, GPU memory utilization and request concurrency fixed to isolate the effect of the host cache budget."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5867
