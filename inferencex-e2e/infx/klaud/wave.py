@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import github
-from .api import KLAUD_QUEUE_MAX_AGE, ReadError, fetch_capacity
+from .api import ReadError, fetch_capacity
 from .github import STATE_ERRORS, VerificationError
 from .holds import INFRA_BACKOFF_HOURS, INFRA_BACKOFF_OUTCOMES
 from .hooks import execution_diagnostics
@@ -19,7 +19,6 @@ from .models import OwnedCandidate, Ownership, Policy, PRReview, identity
 from .planner import (
     CLUSTER_STATE,
     FINISHED_BACKLOG_CAP,
-    PRODUCER_ALTERNATES,
     PRODUCER_MARGIN,
     PRODUCERS,
     WaveCapacity,
@@ -62,12 +61,11 @@ def regenerate_producers(directory: Path, max_candidates: int, active_sessions: 
     """Write ``producers.json``: proceed candidates' producer families, by family and head.
 
     ``select`` takes candidates in order up to ``max_candidates`` less ``active_sessions``,
-    skipping those the wave's capacity cannot take, and one full sweep usually fills a cluster
-    for the wave. So this prepares, in order, candidates that fit the plan's headroom from
-    CLUSTER_STATE, at most PRODUCER_ALTERNATES per target cluster in case earlier ones are
-    deferred, up to that many plus PRODUCER_MARGIN, none without a slot. Producer revisions
-    regenerate their own families, so this step runs without credentials. A producer that fails
-    is logged and left out; ``select`` defers the candidates needing it.
+    skipping those the wave cannot take. So this prepares, in order, candidates the wave of
+    CLUSTER_STATE can take, up to that many plus PRODUCER_MARGIN in case earlier ones are
+    deferred, none without a slot. Producer revisions regenerate their own families, so this
+    step runs without credentials. A producer that fails is logged and left out; ``select``
+    defers the candidates needing it.
     """
     from .public import publication
     from .validation import ProducerRegenerationError, producer_matrix
@@ -82,12 +80,9 @@ def regenerate_producers(directory: Path, max_candidates: int, active_sessions: 
     }
     slots = max(0, max_candidates - active_sessions)
     state = json.loads((directory / CLUSTER_STATE).read_text())
-    wave = WaveCapacity(
-        state["headroom"], state["size"], set(state["infra-backoff"]), state["finished-backlog"]
-    )
+    wave = WaveCapacity(state["size"], set(state["infra-backoff"]), state["finished-backlog"])
     proceeding = []
     taken: set[str] = set()
-    prepared: Counter[str] = Counter()
     for candidate in contexts:
         if len(proceeding) >= (slots + PRODUCER_MARGIN if slots else 0):
             break
@@ -95,10 +90,8 @@ def regenerate_producers(directory: Path, max_candidates: int, active_sessions: 
             candidate["id"] in proceeds
             and candidate["family"] not in taken
             and not wave.blocker(candidate)
-            and all(prepared[cluster] < PRODUCER_ALTERNATES for cluster in candidate["clusters"])
         ):
             taken.add(candidate["family"])
-            prepared.update(candidate["clusters"])
             proceeding.append(candidate)
     repository = os.environ["GITHUB_REPOSITORY"]
     families: dict[str, dict[str, dict]] = {}
@@ -172,13 +165,8 @@ def select(
         except ReadError:
             deferred = "capacity-unavailable"
         else:
-            deferred = None if capacity else "capacity-snapshot-unusable"
-    wave = WaveCapacity(
-        capacity.headroom(state["committed-demand"]) if capacity else {},
-        capacity.size if capacity else {},
-        backoff,
-        state["finished-backlog"],
-    )
+            deferred = None if capacity is not None else "capacity-snapshot-unusable"
+    wave = WaveCapacity(capacity or {}, backoff, state["finished-backlog"])
     selected = []
     preflights = {}
     deferrals: dict[str, list[str]] = {"capacity": [], "backoff": [], "backlog": []}
@@ -336,9 +324,8 @@ def deferral_summary(selection: dict) -> str:
     if capacity := selection["capacity-deferred-candidates"]:
         summary += (
             f" {len(capacity)} reviewed candidates deferred by the latest capacity check"
-            " (a target cluster had queued human jobs, Klaud jobs queued over"
-            f" {KLAUD_QUEUE_MAX_AGE.total_seconds() / 3600:g}h, or too few idle nodes"
-            " beyond the full sweeps of claimed families)."
+            " (a target cluster was missing from the scheduler snapshot or had fewer schedulable"
+            " nodes than their largest job needs)."
         )
     if backoff := selection["infra-backoff-clusters"]:
         summary += (

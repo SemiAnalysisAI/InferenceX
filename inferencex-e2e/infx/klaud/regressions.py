@@ -13,7 +13,10 @@ from .reporting import final_evals, final_points
 from .schemas import Baseline, request_counts
 
 MAX_THROUGHPUT_DROP = 0.3
+# How much worse the second-worst point of a dashboard axis may get, or its only point
 MAX_DASHBOARD_REGRESSION = 0.1
+# How much worse any one point may get
+MAX_DASHBOARD_POINT_REGRESSION = 0.2
 # The name a regression reports for each Dashboard field
 DASHBOARD_AXES = {
     "intvty": "interactivity",
@@ -48,13 +51,13 @@ def check_regressions(
     """Raise VerificationError if passed final sweep ``run`` regressed against ``baseline``.
 
     Validation is blocked by a matched point whose output throughput fell more than
-    MAX_THROUGHPUT_DROP or cannot be compared (missing or zero), by one that got more than
-    MAX_DASHBOARD_REGRESSION worse on a dashboard x axis both sides report, except WARN_ONLY_AXES,
-    which only print a workflow warning, and by any point whose
-    profiled request error rate exceeds the serving client's MAX_FAILURE_RATE. A frozen point
-    without a dataset is assumed to share the new corpus, and only a different known corpus is
-    skipped. An eval is blocked below MIN_EVAL_RETENTION of its baseline score, and
-    FLOORED_EVAL_SUITES below MIN_EVAL_SCORE whatever the baseline. Labels come from the
+    MAX_THROUGHPUT_DROP or cannot be compared (missing or zero), by a dashboard x axis both
+    sides report on which more than one matched point got over MAX_DASHBOARD_REGRESSION worse
+    or any got over MAX_DASHBOARD_POINT_REGRESSION worse (see dashboard_regressions), and by
+    any point whose profiled request error rate exceeds the serving client's MAX_FAILURE_RATE.
+    A frozen point without a dataset is assumed to share the new corpus, and only a different
+    known corpus is skipped. An eval is blocked below MIN_EVAL_RETENTION of its baseline score,
+    and FLOORED_EVAL_SUITES below MIN_EVAL_SCORE whatever the baseline. Labels come from the
     canonical matrix, never artifact text.
     """
     from infx.bench_serving.benchmark_outcome import MAX_FAILURE_RATE
@@ -62,55 +65,80 @@ def check_regressions(
     from .validation import listed
 
     matrix, rows, eval_rows = evidence
-    slower, failing, unknown, worse = point_regressions(run, matrix, rows, baseline)
+    slower, failing, unknown, changes = point_regressions(run, matrix, rows, baseline)
     dropped, weak = eval_regressions(run, matrix, eval_rows, baseline)
+
+    def at(reason: str, items: list[str]) -> list[str]:
+        return [f"{reason} at {listed(items)}"] if items else []
+
     problems = [
-        f"{reason} at {listed(items)}"
-        for reason, items in (
-            (f"output tok/s/GPU fell more than {MAX_THROUGHPUT_DROP:.0%}", slower),
-            *(
-                (
-                    f"dashboard {name} "
-                    + ("rose" if field.endswith("_ms") else "fell")
-                    + f" more than {MAX_DASHBOARD_REGRESSION:.0%}",
-                    worse[field],
-                )
-                for field, name in DASHBOARD_AXES.items()
-                if field not in WARN_ONLY_AXES
-            ),
-            (f"request errors exceed {MAX_FAILURE_RATE:.0%}", failing),
-            ("output throughput cannot be compared (missing or zero)", unknown),
-            (f"eval score fell below {MIN_EVAL_RETENTION:.0%} of its baseline", dropped),
-            (f"eval score below {MIN_EVAL_SCORE:.0%}", weak),
-        )
-        if items
+        *at(f"output tok/s/GPU fell more than {MAX_THROUGHPUT_DROP:.0%}", slower),
+        *dashboard_regressions(changes),
+        *at(f"request errors exceed {MAX_FAILURE_RATE:.0%}", failing),
+        *at("output throughput cannot be compared (missing or zero)", unknown),
+        *at(f"eval score fell below {MIN_EVAL_RETENTION:.0%} of its baseline", dropped),
+        *at(f"eval score below {MIN_EVAL_SCORE:.0%}", weak),
     ]
-    for field in WARN_ONLY_AXES:
-        if worse[field]:
-            print(
-                f"::warning::Klaud: dashboard {DASHBOARD_AXES[field]} fell more than "
-                f"{MAX_DASHBOARD_REGRESSION:.0%} at {', '.join(worse[field])}"
-            )
     if problems:
         raise VerificationError(
             "Final sweep cannot be validated against the frozen baseline: " + "; ".join(problems)
         )
 
 
+def higher_is_better(field: str) -> bool:
+    """Whether a larger value of Dashboard ``field`` is the better one."""
+    return X_AXES[field.removesuffix("_ms")] == "max"
+
+
+def dashboard_regressions(changes: dict[str, list[tuple[float, str]]]) -> list[str]:
+    """The dashboard axes that regressed in the sweep, as blocking problems.
+
+    ``changes`` holds, by Dashboard field, how much worse each matched point got as a share of
+    its frozen value (a fall where higher is better, else a rise) with its label. An axis
+    regressed when its second-worst point is more than MAX_DASHBOARD_REGRESSION worse, so one
+    outlying point does not block alone, or when any point is more than
+    MAX_DASHBOARD_POINT_REGRESSION worse. An axis with a single point holds it to
+    MAX_DASHBOARD_REGRESSION. The problem names the points past the limit that blocked, worst
+    first. WARN_ONLY_AXES only print it as a workflow warning.
+    """
+    from .validation import listed
+
+    problems = []
+    for field, name in DASHBOARD_AXES.items():
+        worst = sorted(changes[field], key=lambda pair: -pair[0])
+        limit = MAX_DASHBOARD_REGRESSION
+        over = [label for change, label in worst if change > limit]
+        if len(over) < min(2, len(worst)):
+            limit = MAX_DASHBOARD_POINT_REGRESSION
+            over = [label for change, label in worst if change > limit]
+        if not over:
+            continue
+        problem = (
+            f"dashboard {name} {'fell' if higher_is_better(field) else 'rose'} more than "
+            f"{limit:.0%} at {len(over)} of {len(worst)} point(s): {listed(over)}"
+        )
+        if field in WARN_ONLY_AXES:
+            print(f"::warning::Klaud: {problem}")
+        else:
+            problems.append(problem)
+    return problems
+
+
 def point_regressions(
     run: dict, matrix: dict, rows: list[dict], baseline: Baseline
-) -> tuple[list[str], list[str], list[str], dict[str, list[str]]]:
+) -> tuple[list[str], list[str], list[str], dict[str, list[tuple[float, str]]]]:
     """The final sweep's points that fell in throughput, failed requests or lost comparability.
 
-    Returns them as labels with their change, in that order, then by dashboard field those that
-    regressed on it. Only a point comparable with its frozen point counts as slower or worse.
+    Returns them as labels with their change, in that order, then by dashboard field how much
+    worse every point both sides measured got, with its label. Only a point comparable with
+    its frozen point counts as slower or enters those changes.
     """
     from infx.bench_serving.benchmark_outcome import MAX_FAILURE_RATE
 
     old = {point.key: point for point in baseline.points}
     unbaselined = unbaselined_reasons(baseline)
     slower, failing, unknown = [], [], []
-    worse: dict[str, list[str]] = {field: [] for field in DASHBOARD_AXES}
+    changes: dict[str, list[tuple[float, str]]] = {field: [] for field in DASHBOARD_AXES}
     for point, row in zip(final_points(run, matrix, rows), rows, strict=True):
         rate = request_error_rate(row)
         if rate is not None and rate > MAX_FAILURE_RATE:
@@ -133,13 +161,9 @@ def point_regressions(
             a, b = getattr(previous.values.dashboard, field), getattr(point.values.dashboard, field)
             if not a or b is None:
                 continue
-            if X_AXES[field.removesuffix("_ms")] == "max":
-                regressed = b < (1 - MAX_DASHBOARD_REGRESSION) * a
-            else:
-                regressed = b > (1 + MAX_DASHBOARD_REGRESSION) * a
-            if regressed:
-                worse[field].append(f"{point.label} ({delta(a, b)})")
-    return slower, failing, unknown, worse
+            worse = 1 - b / a if higher_is_better(field) else b / a - 1
+            changes[field].append((worse, f"{point.label} ({delta(a, b)})"))
+    return slower, failing, unknown, changes
 
 
 def eval_regressions(

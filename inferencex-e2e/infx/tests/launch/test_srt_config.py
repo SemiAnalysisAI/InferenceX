@@ -19,13 +19,20 @@ from infx.launch.backends.slurm import SlurmBackend
 from infx.launch.context import Launch, LaunchError
 from infx.launch.drivers.srt import write_single_node_job
 from infx.launch.drivers.srt.checkout import Checkout, compute_workspace, install_srtctl
-from infx.launch.drivers.srt.config import SrtJob, binder_inputs, pyxis_spelling, render, write
-from infx.launch.drivers.srt.lanes import SrtLane
+from infx.launch.drivers.srt.config import (
+    SrtJob,
+    _lane_volumes,
+    binder_inputs,
+    pyxis_spelling,
+    render,
+    write,
+)
+from infx.launch.drivers.srt.lanes import LaneMount, SrtLane
 from infx.launch.drivers.srt.power import PowerDecision, skip_power
 from infx.launch.drivers.srt.recipe import HEALTH_ATTEMPTS, prepare_recipe
 from infx.launch.drivers.srt.run import SrtRun
 from infx.launch.lifecycle import Lifecycle
-from infx.launch.policy import LaunchPath
+from infx.launch.policy import LaunchPath, Match
 from infx.launch.request import MultiNodeRequest, SrtRequest
 from infx.tests.agentx_power_window import open_window_in_srt_log_mount
 
@@ -198,6 +205,48 @@ def test_a_job_without_a_rapl_cpu_exporter_keeps_the_cluster_host_setup(source):
 def test_workspace_mounts_reject_paths_outside_the_repository_or_container(source, target):
     with pytest.raises(ValueError, match="workspace-mounts"):
         cluster(srt={"workspace-mounts": {source: target}})
+
+
+def test_compile_cache_mounts_the_volume_and_points_engine_caches_at_one_dir_per_image(tmp_path, monkeypatch):
+    record = cluster(
+        slurm={"volumes": {"cc": {"path": "/share/cc"}}},
+        srt={"compile-cache": "cc", "extra": {"default_bash_preamble": "export TRITON_CACHE_DIR=/tmp/t"}},
+    )  # fmt: skip
+    config = render(record, job())
+    assert config["default_mounts"]["/share/cc"] == "/infx_compile_cache"
+    preamble = config["default_bash_preamble"]
+    assert preamble.startswith("export TRITON_CACHE_DIR=/tmp/t\n")
+    assert ClusterConfig(**config).default_bash_preamble == preamble
+    assert render(record, job())["default_bash_preamble"] == preamble
+    assert render(record, job(image="lmsysorg/sglang:v2"))["default_bash_preamble"] != preamble
+
+    monkeypatch.setattr("infx.launch.drivers.srt.config.COMPILE_CACHE_TARGET", str(tmp_path))
+    preamble = render(record, job())["default_bash_preamble"]
+    names = ["AMD_COMGR_CACHE_DIR", "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", "VLLM_CACHE_ROOT"]
+    shown = subprocess.run(
+        ["bash", "-c", preamble + "\n" + " && ".join(f'echo "${name}"' for name in names)],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()  # fmt: skip
+    assert len(shown) == 4
+    assert len({Path(path).parent for path in shown}) == 1
+    assert all(Path(path).is_dir() and Path(path).is_relative_to(tmp_path) for path in shown)
+
+    monkeypatch.setattr("infx.launch.drivers.srt.config.COMPILE_CACHE_TARGET", str(tmp_path / "unmounted"))
+    preamble = render(record, job())["default_bash_preamble"]
+    host = subprocess.run(
+        ["bash", "-c", preamble + "\n" + 'echo "${TRITON_CACHE_DIR}"'],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    assert (host.stdout.strip(), host.stderr) == ("/tmp/t", "")
+    assert not (tmp_path / "unmounted").exists()
+
+
+def test_compile_cache_refuses_a_node_local_volume():
+    record = cluster(
+        slurm={"volumes": {"cc": {"path": "/tmp/cc", "visibility": "node-local"}}}, srt={"compile-cache": "cc"}
+    )
+    with pytest.raises(LaunchError, match="must be shared"):
+        render(record, job())
 
 
 def test_a_host_directory_cannot_be_mounted_at_three_targets():
@@ -532,3 +581,17 @@ def test_srtctl_installs_copy_files_whatever_link_mode_the_runner_sets(tmp_path,
     install_srtctl(run, checkout, python=python)
 
     assert log.read_text().splitlines() == ["venv copy", "pip copy"]
+
+
+def test_a_lane_mount_that_repeats_a_clusters_agentic_mount_is_bound_once():
+    """A volume the cluster's agentic mounts and the lane both bind at one target mounts once."""
+    record = cluster(
+        slurm={"volumes": {"aiperf-cache": {"path": "/srv/aiperf"}}},
+        srt={"agentic-volume-mounts": {"aiperf-cache": "/aiperf_mmap_cache"}},
+    )
+    lane = SrtLane(mounts=(LaneMount(Match(), "aiperf-cache", "/aiperf_mmap_cache"),))
+    request = SimpleNamespace(is_agentic=True)
+
+    volumes = _lane_volumes(slurm_settings(record).srt_slurm, lane, request)
+
+    assert volumes == [("aiperf-cache", "/aiperf_mmap_cache", True)]

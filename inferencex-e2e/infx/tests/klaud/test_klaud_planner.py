@@ -18,7 +18,6 @@ from infx.klaud import baselines, discovery, holds, hooks, parking, planner, pub
 from infx.klaud.github import VerificationError
 from infx.klaud.models import (
     CandidateOutcome,
-    Feed,
     OwnedCandidate,
     Ownership,
     identity,
@@ -452,75 +451,19 @@ def test_infrastructure_and_route_reason_codes_pair_with_their_outcomes(name, ph
             CandidateOutcome.model_validate(record)
 
 
-def scheduler(queue, metrics, now=NOW):
-    payload = {"kind": "inferencex.status.scheduler", "generatedAt": now, "data": {
-        "available": True, "snapshot": {"snapshotAt": now, "stalled": False,
-                                        "packingMetrics": metrics, "queue": queue},
-    }}  # fmt: skip
-    feed = Feed(url=api.ENDPOINTS["scheduler"], retrieved_at=now, sha256="0" * 64, payload=payload)
-    return api.cluster_capacity(feed, api.Policy(), utc(now))
-
-
-def metric(name, schedulable, allocated=0):
-    return {"clusterLabel": f"cluster:{name}", "schedulableNodes": schedulable,
-            "allocatedNodes": allocated}  # fmt: skip
-
-
-def job(name, cluster, nodes, hours, runner=None):
-    return {"name": name, "clusterIds": [f"cluster:{cluster}"], "nodeCount": nodes,
-            "runnerName": runner, "queuedAt": ago(hours)}  # fmt: skip
-
-
-def test_capacity_skips_clusters_whose_klaud_queue_waited_over_six_hours():
-    capacity = scheduler(
-        [job("sweep / klaud | p3 | a", "waited", 2, 6), job("sweep / klaud | p3 | b", "stuck", 1, 1),
-         job("sweep / klaud | p3 | c", "stuck", 1, 6 + 1 / 3600),
-         job("sweep / klaud | p3 | d", "admitted", 1, 30, runner="admitted_00")],
-        [metric("waited", 8, 1), metric("stuck", 8), metric("admitted", 8, 1)],
-    )  # fmt: skip
-
-    assert capacity == api.Capacity(
-        idle={"waited": 7, "admitted": 7},
-        queued={"waited": 2, "stuck": 2},
-        size={"waited": 8, "stuck": 8, "admitted": 8},
-    )
-    # Claimed families' committed demand includes their queued jobs: only the larger counts.
-    assert capacity.headroom({"waited": 1, "admitted": 5}) == {"waited": 5, "admitted": 2}
-    assert capacity.headroom({"waited": 6, "admitted": 7}) == {"waited": 1}
-    unqueued = {**job("sweep / klaud | p3 | e", "waited", 1, 1), "queuedAt": None}
-    assert scheduler([unqueued], [metric("waited", 8)]) is None
-
-
-def test_claimed_families_commit_their_full_sweep_capped_at_cluster_size():
-    def family(clusters, sweep):
-        return discovery.Family(frozenset(clusters), 1, sweep, False)
-
-    families = {
-        ("observation", 1): {"configs/nvidia-master.yaml:wide": family(["gb300", "b300"], 30),
-                             "configs/nvidia-master.yaml:idle": family(["gb300"], 4)},
-        ("observation", 2): {"configs/nvidia-master.yaml:small": family(["gb300"], 3)},
-    }  # fmt: skip
-    claimed = {"configs/nvidia-master.yaml:wide", "configs/nvidia-master.yaml:small",
-               "configs/nvidia-master.yaml:retired"}  # fmt: skip
-
-    assert planner.committed_demand(claimed, families, {"gb300": 35, "b300": 8}) == {
-        "gb300": 33, "b300": 8}
-
-
 def wave_context(name, clusters, demand=1, sweep=None):
     return {"id": candidate_id(name), "family": f"configs/nvidia-master.yaml:{name}",
             "base": "a" * 40, "source": {}, "baseline-model": "Model", "clusters": clusters,
             "node-demand": demand, "sweep-node-demand": demand if sweep is None else sweep}  # fmt: skip
 
 
-def select_wave(tmp_path, monkeypatch, contexts, capacity, committed=None, backoff=(),
-                backlog=None, active=0, running=None):  # fmt: skip
+def select_wave(tmp_path, monkeypatch, contexts, capacity, backoff=(), backlog=None, active=0,
+                running=None):  # fmt: skip
     """Select a wave whose review proceeds with every context; return selection and summary."""
     (tmp_path / "candidates.json").write_text(json.dumps(contexts))
     (tmp_path / "producers.json").write_text("{}\n")
     (tmp_path / planner.CLUSTER_STATE).write_text(
-        json.dumps({"committed-demand": committed or {}, "infra-backoff": list(backoff),
-                    "finished-backlog": backlog or {}}))  # fmt: skip
+        json.dumps({"infra-backoff": list(backoff), "finished-backlog": backlog or {}}))
     review = {"decisions": [
         {"candidate-id": context["id"], "decision": "proceed", "family": context["family"],
          "pull-requests": [], "reason": "No overlap"}
@@ -552,23 +495,25 @@ def select_wave(tmp_path, monkeypatch, contexts, capacity, committed=None, backo
     return json.loads((tmp_path / "selection.json").read_text()), summary.read_text()
 
 
-def test_select_gates_on_committed_demand_and_commits_each_selected_sweep(tmp_path, monkeypatch):
-    capacity = api.Capacity(idle={"a": 10, "b": 4}, queued={"a": 3}, size={"a": 10, "b": 4})
-    contexts = [wave_context("too-wide", ["a"], 4), wave_context("fits", ["a"], 3, sweep=25),
-                wave_context("after-commit", ["a"]), wave_context("other", ["b"], 4)]  # fmt: skip
+def test_select_takes_every_candidate_its_clusters_can_start_and_names_the_others(
+    tmp_path, monkeypatch
+):
+    contexts = [wave_context("first", ["a"], 4, sweep=25), wave_context("second", ["a"]),
+                wave_context("unknown", ["gone"])]  # fmt: skip
 
-    selection, _ = select_wave(
-        tmp_path, monkeypatch, contexts, lambda _policy: capacity, committed={"a": 7})
+    selection, summary = select_wave(tmp_path, monkeypatch, contexts, lambda _policy: {"a": 4})
 
-    ids = {context["family"].rsplit(":", 1)[1]: context["id"] for context in contexts}
-    assert selection["candidates"] == [ids["fits"], ids["other"]]
-    assert selection["capacity-deferred-candidates"] == [ids["too-wide"], ids["after-commit"]]
+    assert selection["candidates"] == [contexts[0]["id"], contexts[1]["id"]]
+    assert selection["capacity-deferred-candidates"] == [contexts[2]["id"]]
     assert selection["deferred-reason"] is None
+    assert (
+        "1 reviewed candidates deferred by the latest capacity check (a target cluster was missing"
+        " from the scheduler snapshot or had fewer schedulable nodes than their largest job needs)."
+    ) in summary
 
 
 def test_select_takes_one_candidate_per_backed_off_cluster_and_says_so(tmp_path, monkeypatch):
-    capacity = api.Capacity(idle={"gb300": 4, "b300": 4}, queued={},
-                            size={"gb300": 4, "b300": 4})  # fmt: skip
+    capacity = {"gb300": 4, "b300": 4}  # fmt: skip
     contexts = [wave_context("oversized", ["gb300"], 5), wave_context("first", ["gb300"]),
                 wave_context("second", ["b300", "gb300"]), wave_context("elsewhere", ["b300"])]  # fmt: skip
 
@@ -614,7 +559,7 @@ def unreadable_runs(_repository):
 def test_select_counts_the_sessions_running_when_it_selects(
     tmp_path, monkeypatch, active, running, selected, reason
 ):
-    capacity = api.Capacity(idle=dict.fromkeys("abcd", 4), queued={}, size=dict.fromkeys("abcd", 4))
+    capacity = dict.fromkeys("abcd", 4)
     contexts = [wave_context(name, [name]) for name in "abcd"]
 
     selection, summary = select_wave(tmp_path, monkeypatch, contexts, lambda _policy: capacity,
@@ -629,7 +574,7 @@ def test_select_counts_the_sessions_running_when_it_selects(
 def test_select_defers_candidates_of_a_master_config_whose_backlog_the_wave_fills(
     tmp_path, monkeypatch
 ):
-    capacity = api.Capacity(idle=dict.fromkeys("abc", 4), queued={}, size=dict.fromkeys("abc", 4))
+    capacity = dict.fromkeys("abc", 4)
     busy = wave_context("busy", ["a"])
     quiet, later = ({**wave_context(name, [cluster]), "family": f"configs/amd-master.yaml:{name}"}
                     for name, cluster in (("quiet", "b"), ("later", "c")))  # fmt: skip
@@ -674,14 +619,18 @@ def feed_source(model, image):
             "isl": None, "osl": None, "image": image, "date": "2026-10-20"}  # fmt: skip
 
 
-def test_plan_holds_no_op_images_and_claimed_demand_and_orders_idle_clusters_first(
+def test_plan_holds_no_op_images_skips_unstartable_families_and_orders_oldest_first(
     tmp_path, monkeypatch
 ):
     undated, dated = "example/sglang:v1", "example/sglang:nightly-20261020"
     sources = {"held-a": feed_source("m1", undated), "held-b": feed_source("m2", undated),
                "dated": feed_source("m3", dated), "idle": feed_source("m4", "example/vllm:v2"),
-               "big": feed_source("m5", "example/vllm:v3")}  # fmt: skip
-    clusters = {"held-a": "b", "held-b": "b", "dated": "a", "idle": "b", "big": "big"}
+               "big": feed_source("m5", "example/vllm:v3"),
+               "recent-a": feed_source("m6", "example/vllm:v4"),
+               "recent-b": feed_source("m7", "example/vllm:v5"),
+               "retried": feed_source("m8", "example/vllm:v6")}  # fmt: skip
+    clusters = {"held-a": "b", "held-b": "b", "dated": "a", "idle": "b", "big": "big",
+                "recent-a": "b", "recent-b": "b", "retried": "b"}  # fmt: skip
     families = {
         discovery.observation_key(source): {
             f"configs/nvidia-master.yaml:{name}": discovery.Family(
@@ -691,8 +640,14 @@ def test_plan_holds_no_op_images_and_claimed_demand_and_orders_idle_clusters_fir
     }  # fmt: skip
     families[("unpublished",)] = {
         "configs/nvidia-master.yaml:claimed": discovery.Family(frozenset({"big"}), 1, 30, False)}
+    # "big" is the oldest but its cluster has no schedulable node; "retried" found no capacity
+    # last wave, and both "recent" families are inside the 14-day bump interval.
+    ages = {"held-a": 40, "held-b": 40, "dated": 30, "idle": 15, "big": 50, "recent-a": 5,
+            "recent-b": 9, "retried": 60}  # fmt: skip
+    retried = candidate_id("configs/nvidia-master.yaml:retried",
+                           identity("example/vllm:v6")[:16])  # fmt: skip
     items = [{"source-status": "baseline", "source-id": name, "source": source,
-              "benchmark-age-days": 15} for name, source in sources.items()]  # fmt: skip
+              "benchmark-age-days": ages[name]} for name, source in sources.items()]  # fmt: skip
     claimed = OwnedCandidate(id=candidate_id("claimed"), family="configs/nvidia-master.yaml:claimed",
                              base="a" * 40)  # fmt: skip
 
@@ -714,10 +669,10 @@ def test_plan_holds_no_op_images_and_claimed_demand_and_orders_idle_clusters_fir
     monkeypatch.setattr(planner, "live_families", lambda _root: families)
     monkeypatch.setattr(claims, "family_owners", lambda _repository: [
         Ownership(run_id=7, candidates=[claimed])])
-    monkeypatch.setattr(planner, "fetch_capacity", lambda _policy: api.Capacity(
-        idle={"a": 2, "b": 6, "big": 20}, queued={}, size={"a": 8, "b": 8, "big": 20}))
+    monkeypatch.setattr(planner, "fetch_capacity", lambda _policy: {"a": 8, "b": 8, "big": 0})
     monkeypatch.setattr(planner, "recent_candidate_outcomes", lambda _repository, _hours: (
-        holds.History(recent={}, paused_weights=set(), infra_clusters={"a"}, held_families=set(),
+        holds.History(recent={retried: "no-capacity"}, paused_weights=set(),
+                      infra_clusters={"a"}, held_families=set(),
                       held_images={identity(undated)[:16]: utc(ago(80)),
                                    identity(dated)[:16]: utc(ago(80))})))
     directory = tmp_path / "klaud"
@@ -727,10 +682,10 @@ def test_plan_holds_no_op_images_and_claimed_demand_and_orders_idle_clusters_fir
     contexts = json.loads((directory / "candidates.json").read_text())
     assert [(context["family"].rsplit(":", 1)[1], context["sweep-node-demand"],
              context["smoke-covers-full"]) for context in contexts] == [
-        ("idle", 2, True), ("dated", 2, False)]  # fmt: skip
+        ("dated", 2, False), ("idle", 2, True), ("retried", 2, False), ("recent-b", 2, False),
+        ("recent-a", 2, False)]  # fmt: skip
     assert json.loads((directory / planner.CLUSTER_STATE).read_text()) == {
-        "committed-demand": {"big": 20}, "infra-backoff": ["a"], "headroom": {"a": 2, "b": 6},
-        "size": {"a": 8, "b": 8, "big": 20},
+        "infra-backoff": ["a"], "size": {"a": 8, "b": 8, "big": 0},
         "finished-backlog": {"nvidia-master.yaml": 1}}  # fmt: skip
 
 
@@ -777,8 +732,7 @@ def plan_curves(tmp_path, monkeypatch, curves, *, history=None, closed=None, pul
     monkeypatch.setattr(planner, "live_families", lambda _root: {
         discovery.observation_key(source): dict.fromkeys(curves, target)})  # fmt: skip
     monkeypatch.setattr(claims, "family_owners", lambda _repository: list(owners))
-    monkeypatch.setattr(planner, "fetch_capacity", lambda _policy: api.Capacity(
-        idle={"a": 8}, queued={}, size={"a": 8}))  # fmt: skip
+    monkeypatch.setattr(planner, "fetch_capacity", lambda _policy: {"a": 8})  # fmt: skip
     monkeypatch.setattr(planner, "maintainer_closed_families", lambda _repository, _now: (
         closed or (set(), set())))  # fmt: skip
     monkeypatch.setattr(planner, "recent_candidate_outcomes", lambda _repository, _hours: (
@@ -833,18 +787,19 @@ def test_plan_retries_a_requeued_candidate_despite_its_maintainer_close(tmp_path
 def test_plan_counts_finished_and_claimed_candidates_per_master_config_and_orders_backlog_last(
     tmp_path, monkeypatch
 ):
-    busy, quiet = "configs/nvidia-master.yaml:busy", "configs/amd-master.yaml:quiet"
-    pulls = [*((number, "nvidia-master.yaml", True) for number in range(6)),
-             (8, "nvidia-master.yaml", False), (9, "amd-master.yaml", True)]  # fmt: skip
+    # Both curves serve one observation, so only the backlog keeps "busy" from leading by name.
+    busy, quiet = "configs/amd-master.yaml:busy", "configs/nvidia-master.yaml:quiet"
+    pulls = [*((number, "amd-master.yaml", True) for number in range(6)),
+             (8, "amd-master.yaml", False), (9, "nvidia-master.yaml", True)]  # fmt: skip
     claimed = [OwnedCandidate(id=f"{number:016x}-{'0' * 16}",
-                              family=f"configs/nvidia-master.yaml:running-{number}", base="a" * 40)
+                              family=f"configs/amd-master.yaml:running-{number}", base="a" * 40)
                for number in (0, 10, 11)]  # fmt: skip
 
     planned, state = plan_curves(tmp_path, monkeypatch, [busy, quiet], pulls=pulls,
                                  owners=[Ownership(run_id=42, candidates=claimed)])  # fmt: skip
 
     assert planned == [quiet, busy]
-    assert state["finished-backlog"] == {"nvidia-master.yaml": 8, "amd-master.yaml": 1}
+    assert state["finished-backlog"] == {"amd-master.yaml": 8, "nvidia-master.yaml": 1}
 
 
 @pytest.mark.parametrize(("slots", "batch", "reviewed"), [
@@ -865,7 +820,7 @@ def regeneration_wave(tmp_path, monkeypatch, proceeding, blocked=0, cluster=None
     """Write a review of ``proceeding`` candidates plus a duplicate and its family's sibling.
 
     Each candidate targets its own cluster, or all share ``cluster``. ``blocked`` more
-    candidates lead the order on cluster "full", which has no headroom.
+    candidates lead the order on cluster "full", which the scheduler snapshot lacks.
     """
     contexts = [wave_context(f"family-{n}", [cluster or f"c{n}"]) for n in range(proceeding)]
     duplicate, sibling = wave_context("duplicate", ["d"]), wave_context("duplicate", ["d"])
@@ -875,8 +830,7 @@ def regeneration_wave(tmp_path, monkeypatch, proceeding, blocked=0, cluster=None
     (tmp_path / "candidates.json").write_text(json.dumps(contexts))
     clusters = {c for context in contexts for c in context["clusters"]} - {"full"}
     (tmp_path / planner.CLUSTER_STATE).write_text(json.dumps({
-        "committed-demand": {}, "infra-backoff": [], "headroom": dict.fromkeys(clusters, 100),
-        "size": {**dict.fromkeys(clusters, 100), "full": 8},
+        "infra-backoff": [], "size": dict.fromkeys(clusters, 100),
         "finished-backlog": backlog or {}}))  # fmt: skip
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/project")
     monkeypatch.setenv("KLAUD_PR_REVIEW", json.dumps({"decisions": [
@@ -928,12 +882,14 @@ def test_regeneration_skips_candidates_the_waves_capacity_cannot_take(tmp_path, 
     assert published == [f"family-{n}" for n in range(6)]
 
 
-def test_regeneration_prepares_a_few_alternates_per_cluster(tmp_path, monkeypatch):
+def test_regeneration_prepares_every_candidate_a_wave_can_take_on_one_cluster(
+    tmp_path, monkeypatch
+):
     published = regeneration_wave(tmp_path, monkeypatch, 6, cluster="a")
 
     wave.regenerate_producers(tmp_path, 5, active_sessions=0)
 
-    assert published == ["family-0", "family-1", "family-2"]
+    assert published == [f"family-{n}" for n in range(6)]
 
 
 @pytest.mark.parametrize(("finished", "regenerated"), [
@@ -1008,7 +964,7 @@ MASTER_CONFIGS = ("nvidia-master.yaml", "amd-master.yaml")
 def test_a_wave_fills_each_master_configs_review_backlog_to_its_cap_and_no_further(
     backlog, offered
 ):
-    wave = planner.WaveCapacity({"a": 1000}, {"a": 1000}, set(), backlog)
+    wave = planner.WaveCapacity({"a": 1}, set(), backlog)
     taken = Counter()
 
     for number, config in enumerate(offered):
@@ -1036,10 +992,10 @@ REGENERATION_CANDIDATES = st.lists(
 
 @given(drawn=REGENERATION_CANDIDATES, max_candidates=st.integers(1, 5),
        active=st.integers(0, 3),
-       headroom=st.fixed_dictionaries(
-           dict.fromkeys(WAVE_CLUSTERS, st.integers(0, 10))))  # fmt: skip
-def test_regeneration_prepares_alternates_only_for_candidates_the_wave_can_take(
-    drawn, max_candidates, active, headroom
+       size=st.fixed_dictionaries(
+           dict.fromkeys(WAVE_CLUSTERS, st.integers(0, 4))))  # fmt: skip
+def test_regeneration_prepares_only_candidates_the_wave_can_take_one_per_family(
+    drawn, max_candidates, active, size
 ):
     contexts = [
         {**wave_context(f"family-{item['family']}", item["clusters"], item["demand"],
@@ -1059,15 +1015,14 @@ def test_regeneration_prepares_alternates_only_for_candidates_the_wave_can_take(
     eligible = [
         context for context in contexts
         if proceeding[context["id"]] and context["family"] not in excluded
-        and all(headroom[cluster] >= context["node-demand"] for cluster in context["clusters"])
+        and all(size[cluster] >= context["node-demand"] for cluster in context["clusters"])
     ]  # fmt: skip
     published = []
     with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)
         (directory / "candidates.json").write_text(json.dumps(contexts))
         (directory / planner.CLUSTER_STATE).write_text(json.dumps({
-            "committed-demand": {}, "infra-backoff": [], "headroom": headroom,
-            "size": dict.fromkeys(WAVE_CLUSTERS, 10), "finished-backlog": {}}))  # fmt: skip
+            "infra-backoff": [], "size": size, "finished-backlog": {}}))
         mp.setenv("GITHUB_REPOSITORY", "example/project")
         mp.setenv("KLAUD_PR_REVIEW", json.dumps(review))
         mp.setattr(public, "publication", lambda _repository, candidate, _model: (
@@ -1077,18 +1032,13 @@ def test_regeneration_prepares_alternates_only_for_candidates_the_wave_can_take(
 
     slots = max(0, max_candidates - active)
     prepared = [context for context in contexts if context["id"] in published]
-    per_cluster = Counter(cluster for context in prepared for cluster in context["clusters"])
     assert published == [context["id"] for context in prepared]
     assert len(prepared) <= (slots + 5 if slots else 0)
     assert all(context in eligible for context in prepared)
     assert len({context["family"] for context in prepared}) == len(prepared)
-    assert max(per_cluster.values(), default=0) <= 3
     if len(prepared) < (slots + 5 if slots else 0):
-        assert all(
-            context["family"] in {other["family"] for other in prepared}
-            or any(per_cluster[cluster] == 3 for cluster in context["clusters"])
-            for context in eligible
-        )
+        assert {context["family"] for context in eligible} == {
+            context["family"] for context in prepared}  # fmt: skip
 
 
 RETRIED_NEXT_WAVE = ("no-capacity", "agent-not-started")
@@ -1198,15 +1148,14 @@ def test_select_claims_a_candidate_only_within_budget_and_when_its_family_keeps_
         (directory / "candidates.json").write_text(json.dumps([context]))
         (directory / "producers.json").write_text("{}\n")
         (directory / planner.CLUSTER_STATE).write_text(json.dumps(
-            {"committed-demand": {}, "infra-backoff": [], "finished-backlog": {}}))
+            {"infra-backoff": [], "finished-backlog": {}}))
         for name, value in (("GITHUB_REPOSITORY", "example/project"), ("GITHUB_RUN_ID", "42"),
                             ("KLAUD_PR_REVIEW", json.dumps(review))):  # fmt: skip
             mp.setenv(name, value)
         mp.delenv("GITHUB_OUTPUT", raising=False)
         mp.delenv("GITHUB_STEP_SUMMARY", raising=False)
         mp.setattr(github, "api_budget", lambda: budget)
-        mp.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
-            idle={"a": 8}, queued={}, size={"a": 8}))  # fmt: skip
+        mp.setattr(wave, "fetch_capacity", lambda _policy: {"a": 8})  # fmt: skip
         mp.setattr(baselines, "resolve_baseline", resolve)
         mp.setattr(validation, "canonical_matrix", lambda *_: {
             "single_node": {"all": [{**SELECTED_ENTRY, "conc": sorted(generated)}]}})
@@ -1257,7 +1206,7 @@ def test_any_unreadable_history_listing_fails_the_plan_instead_of_dropping_holds
 @settings(max_examples=30)
 @given(active=st.integers(0, 6), running=st.one_of(st.integers(0, 6), st.none()))
 def test_select_leaves_every_slot_a_session_holds_however_it_was_counted(active, running):
-    capacity = api.Capacity(idle=dict.fromkeys("abcd", 4), queued={}, size=dict.fromkeys("abcd", 4))
+    capacity = dict.fromkeys("abcd", 4)
     contexts = [wave_context(name, [name]) for name in "abcd"]
     with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as scratch:
         selection, _ = select_wave(
@@ -1270,6 +1219,30 @@ def test_select_leaves_every_slot_a_session_holds_however_it_was_counted(active,
     assert selection["deferred-reason"] == (
         "active-sessions-unavailable" if running is None and active < 5 else None)
 
+
+
+def test_choose_orders_families_oldest_benchmark_first_then_by_source_id():
+    def row(model, image="example/sglang:v1", date="2026-10-20"):
+        return {**feed_source(model, image), "date": date}
+
+    target = discovery.Family(frozenset({"a"}), 1, 1, False)
+    # (benchmark age in days, source ID); "twice" was benchmarked again 16 days ago.
+    newest = {"tie-x": (20, "b"), "oldest": (90, "d"), "tie-y": (20, "a"), "middle": (45, "c"),
+              "twice": (16, "e")}  # fmt: skip
+    superseded = row("twice", "example/sglang:v0", "2026-04-01")
+    families = {discovery.observation_key(row(name)): {f"configs/nvidia-master.yaml:{name}": target}
+                for name in newest}  # fmt: skip
+    families[discovery.observation_key(superseded)] = {"configs/nvidia-master.yaml:twice": target}
+    items = [{"source-status": "baseline", "source-id": source_id, "source": row(name),
+              "benchmark-age-days": age} for name, (age, source_id) in newest.items()]  # fmt: skip
+    items.append({"source-status": "baseline", "source-id": "0", "source": superseded,
+                  "benchmark-age-days": 200})  # fmt: skip
+
+    for feed in (items, items[::-1]):
+        chosen = planner.choose(feed, set(), families)
+
+        assert [candidate["family"].rsplit(":", 1)[1] for candidate in chosen] == [
+            "oldest", "middle", "tie-y", "tie-x", "twice"]  # fmt: skip
 
 
 def test_choose_gates_a_family_benchmarked_within_the_bump_interval():
@@ -1285,8 +1258,8 @@ def test_choose_gates_a_family_benchmarked_within_the_bump_interval():
                 {"source-status": "baseline", "source-id": "old", "source": older,
                  "benchmark-age-days": 49}]  # fmt: skip
 
-    gated = planner.choose(items(planner.BUMP_INTERVAL_DAYS - 1), {"a": 8}, set(), families)
-    due = planner.choose(items(planner.BUMP_INTERVAL_DAYS), {"a": 8}, set(), families)
+    gated = planner.choose(items(planner.BUMP_INTERVAL_DAYS - 1), set(), families)
+    due = planner.choose(items(planner.BUMP_INTERVAL_DAYS), set(), families)
 
     assert [(c["source"], c["interval-gate"]) for c in gated] == [
         (source, {"benchmark-age-days": planner.BUMP_INTERVAL_DAYS - 1,
