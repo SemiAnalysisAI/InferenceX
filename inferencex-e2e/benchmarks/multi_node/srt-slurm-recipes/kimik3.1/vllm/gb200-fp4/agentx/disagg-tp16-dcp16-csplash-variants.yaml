@@ -167,6 +167,7 @@ override_1p1d_tp16_dcp16_c64:
         max-cudagraph-capture-size: 512
     decode:
       args:
-        max-num-seqs: 128
-        # One graph per four requests: a graph per request (128 of them) leaves the 1M-token KV cache 4 GiB short.
-        compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[32,64,96,128,160,192,224,256,288,320,352,384,416,448,480,512,544,576,608,640,672,704,736,768,800,832,864,896,928,960,992,1024]}'
+        # 128 sequences leave the 1M-token KV cache 2.6 GiB short: activations and CUDA graphs grow with the batch.
+        max-num-seqs: 88
+        # One graph per four requests.
+        compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[32,64,96,128,160,192,224,256,288,320,352,384,416,448,480,512,544,576,608,640,672,704]}'
