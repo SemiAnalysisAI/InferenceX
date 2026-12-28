@@ -20,7 +20,6 @@ from infx.clusters.slurm import SlurmSettings
 from infx.config import repository_root
 from infx.launch import policy
 from infx.launch.backends.base import BackendError, JobStatus
-from infx.launch.backends.slurm import srtctl_job_name
 from infx.launch.context import Launch, LaunchError
 from infx.launch.drivers.srt import collect, config, lanes, models, power, submit
 from infx.launch.drivers.srt.checkout import (
@@ -51,6 +50,7 @@ from infx.srt_slurm.workload import (
     BOUND_RECIPE,
     selects_dedicated_discovery,
     selects_frontend_image,
+    selects_role_images,
 )
 
 if TYPE_CHECKING:
@@ -311,7 +311,7 @@ def run_multinode(launch: Launch) -> int:
         if not request.eval_only and decision.agentx:
             require(request, "INFERENCEX_RESULTS_PYTHON")
         preflight = run.srt.preflight and not (model_paths and model and model.node_local)
-        if request.framework == "tilert":
+        if request.framework in ("tilert", "dynamo-tilert"):
             require(request, "PREFILL_IMAGE")
         shared = any(match(request) for match in lane.shared_run_root)
 
@@ -324,7 +324,12 @@ def run_multinode(launch: Launch) -> int:
         frontend_image = selects_frontend_image(
             mirrored, agentic=request.is_agentic, root=repository_root()
         )
-        config.write_lane_config(run, lane, checkout, decision, model_paths, frontend_image)
+        role_images = selects_role_images(
+            mirrored, agentic=request.is_agentic, root=repository_root()
+        )
+        config.write_lane_config(
+            run, lane, checkout, decision, model_paths, frontend_image, role_images
+        )
         if rc := run_setup(run, checkout, cpu_power_exporter=decision.cpu):
             return rc
         infmax = compute_workspace(run, checkout, shared=shared)
@@ -338,7 +343,7 @@ def run_multinode(launch: Launch) -> int:
             run, checkout, staged, recipe, gpu_power, cpu_source, client_env
         ):
             return rc
-        prepare_recipe(Path(recipe), srtctl_job_name(request.runner_name), run.srt.dist_timeout_s)
+        prepare_recipe(Path(recipe), run.backend.srtctl_job_name, run.srt.dist_timeout_s)
         submit.request_al_gate(run)
         arguments = submit.multinode_arguments(run, lane, recipe, overrides, preflight=preflight)
         manifest = run.workspace / submit.MULTINODE_SUBMISSION

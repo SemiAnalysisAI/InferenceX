@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from infx.bench import env as inputs
 from infx.bench.agentic import traces
@@ -92,7 +91,7 @@ class ReplayConfig:
                 if max_context
                 else None
             ),
-            server_metrics_urls=with_sglang_dp_followers(metrics_urls(env), env),
+            server_metrics_urls=metrics_urls(env),
             artifact_dir=result_dir / "aiperf_artifacts",
             unsafe_override=duration < MIN_SCENARIO_DURATION_S,
             loader=loader,
@@ -126,9 +125,6 @@ def metrics_urls(env: Mapping[str, str], path: str = "/metrics") -> tuple[str, .
         endpoints = endpoints.removesuffix(",")
         if endpoints:
             urls = ",".join(f"http://{e}{path}" if e else "" for e in endpoints.split(","))
-    hybrid = env.get("AIPERF_VLLM_HYBRID_DP") == "1" and env.get("EVAL_ONLY") != "true"
-    if hybrid and not urls:
-        raise inputs.InputError("Missing hybrid DP metrics URLs")
     if not urls:
         return ()
     parts = urls.split(",")
@@ -139,98 +135,7 @@ def metrics_urls(env: Mapping[str, str], path: str = "/metrics") -> tuple[str, .
             "AIPERF_SERVER_METRICS_URLS must be a comma-separated list of non-empty URLs, "
             f"got {urls!r}"
         )
-    if hybrid:
-        return _hybrid_dp_urls(tuple(parts), env)
     return tuple(parts)
-
-
-def _hybrid_dp_urls(urls: tuple[str, ...], env: Mapping[str, str]) -> tuple[str, ...]:
-    """Include node-local vLLM engines for hybrid DP with one full-node decode group.
-
-    The per-node CPU exporter identifies worker hosts. Packed prefill leaders can
-    have additional ports; unlisted hosts use the full-node decode leader's port.
-    """
-    decode = env.get("SRT_DECODE_ENDPOINTS", "")
-    if env.get("FRAMEWORK") != "dynamo-vllm" or not decode or "," in decode:
-        raise inputs.InputError("Hybrid DP metrics require one Dynamo vLLM decode group")
-    leaders = {*env.get("SRT_PREFILL_ENDPOINTS", "").split(","), decode}
-    targets = [urlsplit(url) for url in urls]
-    if not leaders.issubset({target.netloc for target in targets}):
-        raise inputs.InputError("Hybrid DP metrics require all prefill and decode leaders")
-    engine = next(target for target in targets if target.netloc == decode)
-    if engine.port is None:
-        raise inputs.InputError("Missing hybrid DP engine port")
-    hosts = {target.hostname for target in targets if target.netloc in leaders}
-    by_host: dict[str, set[int]] = {}
-    for target in targets:
-        if target.hostname and target.port and target.netloc not in leaders:
-            by_host.setdefault(target.hostname, set()).add(target.port)
-    if not hosts or None in hosts or not hosts.issubset(by_host):
-        raise inputs.InputError("Missing per-node exporters for hybrid DP")
-    shared = set.intersection(*(by_host[host] for host in hosts if host))
-    if not shared:
-        raise inputs.InputError("No common per-node exporter for hybrid DP")
-    extra = (
-        engine._replace(
-            netloc=f"[{host}]:{engine.port}" if ":" in host else f"{host}:{engine.port}"
-        ).geturl()
-        for host, ports in by_host.items()
-        if host not in hosts and ports & shared and engine.port not in ports
-    )
-    return (*urls, *extra)
-
-
-def with_sglang_dp_followers(
-    urls: tuple[str, ...], env: Mapping[str, str], path: str = "/metrics"
-) -> tuple[str, ...]:
-    """``urls`` plus the engine URL of every SGLang worker node they leave unscraped.
-
-    In a Dynamo sidecar job srt-slurm gives a custom benchmark one engine URL per logical
-    worker, its leader, yet each node of an SGLang attention-DP worker exports only the DP
-    ranks it schedules, so the other nodes of a multi-node worker go uncounted. The list
-    still names every worker node through a per-node exporter (srt-slurm's CPU power
-    exporter), and every node of an SGLang worker serves ``/metrics`` on the worker's
-    ``--port``. A node that serves that per-node port but not the engine port is such a
-    follower. The engines must share one port; anything else returns ``urls`` unchanged.
-    """
-    if "sglang" not in env.get("FRAMEWORK", "").lower():
-        return urls
-    endpoints = [
-        endpoint.strip()
-        for var in ("SRT_PREFILL_ENDPOINTS", "SRT_DECODE_ENDPOINTS", "SRT_AGG_ENDPOINTS")
-        for endpoint in env.get(var, "").split(",")
-        if endpoint.strip()
-    ]
-    engine_ports = {endpoint.rpartition(":")[2] for endpoint in endpoints}
-    port = engine_ports.pop() if len(engine_ports) == 1 else ""
-    if not port.isdigit():
-        return urls
-    engine_port = int(port)
-    engine_hosts = {urlsplit(f"http://{endpoint}").hostname for endpoint in endpoints}
-
-    ports_by_host: dict[str, set[int]] = {}
-    for url in urls:
-        parts = urlsplit(url)
-        if parts.hostname is None or parts.port is None:
-            continue
-        if parts.port == engine_port and parts.hostname not in engine_hosts:
-            # The list already names engines beyond the leaders, so it covers the followers.
-            return urls
-        ports_by_host.setdefault(parts.hostname, set()).add(parts.port)
-
-    per_node_ports = set.intersection(
-        *(ports_by_host.get(host, set()) for host in engine_hosts)
-    ) - {engine_port}
-    if not per_node_ports:
-        return urls
-    followers = [
-        host
-        for host, ports in ports_by_host.items()
-        if host not in engine_hosts and ports & per_node_ports and engine_port not in ports
-    ]
-    return urls + tuple(
-        f"http://{f'[{host}]' if ':' in host else host}:{engine_port}{path}" for host in followers
-    )
 
 
 def replay_argv(cfg: ReplayConfig, cli: str | Path) -> list[str]:

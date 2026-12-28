@@ -43,7 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--review-batch-size",
         type=int,
         required=True,
-        help="Most shuffled candidates sent to one overlap review, which takes "
+        help="Most candidates sent to one overlap review, which takes "
         f"{REVIEW_PER_SLOT} per free slot plus {REVIEW_MARGIN} (1-256)",
     )
     prepare.add_argument(
@@ -296,7 +296,36 @@ def run_check_final(args: argparse.Namespace, _parser: argparse.ArgumentParser) 
     check_baseline_coverage(
         session.repository, session.candidate, canonical, baseline_for(session, pull)
     )
+    context_file = Path(os.environ.get("KLAUD_EVIDENCE", ".")) / "candidate.json"
+    if context_file.exists():
+        check_interval_gate(json.loads(context_file.read_text()), matrix)
     return 0
+
+
+def check_interval_gate(context: dict, matrix: dict) -> None:
+    """Raise VerificationError if an interval-gated candidate's matrix is not a new release.
+
+    A family benchmarked within the planner's bump interval may only move each key to a stable
+    major, minor or patch release newer than that key's current image.
+    """
+    from .models import new_release, normalized_image
+    from .validation import benchmark_entries
+
+    gate = context.get("interval-gate")
+    if not gate:
+        return
+    current = {normalized_image(context["source"]["image"])}
+    current |= {normalized_image(row["image"]) for row in context.get("sources", {}).values()}
+    current |= {normalized_image(image) for image in context.get("unbaselined-keys", {}).values()}
+    for entry in benchmark_entries(matrix):
+        image = normalized_image(entry["image"])
+        if image in current or any(new_release(old, image) for old in current):
+            continue
+        raise VerificationError(
+            f"interval-gate: {image} is not a stable release newer than"
+            f" {', '.join(sorted(current))}; the family was benchmarked"
+            f" {gate['benchmark-age-days']} days ago, under {gate['interval-days']}"
+        )
 
 
 def run_prepare_baseline(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:

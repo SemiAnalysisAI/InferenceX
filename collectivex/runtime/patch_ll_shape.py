@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Add hidden 3584 to the legacy launch switch and raise DeepEP's shared top-k caps to 16.
+"""Raise DeepEP's two legacy low-latency top-k caps from 11 to 16.
 
-usage: patch_ll_shape.py <launch header> [<internode_ll.cu>]
+The hidden size needs no patch: the benchmark pads to a width the stock kernels are compiled for,
+as vLLM does (bench/ep_legacy_ll.py). UCCL-EP already caps top-k at 16 and builds unpatched.
+
+usage: patch_ll_shape.py <internode_ll.cu>
 """
 from __future__ import annotations
 
@@ -9,7 +12,6 @@ import re
 import sys
 from pathlib import Path
 
-HIDDEN = 3584
 TOPK = 16
 NON_CODE = re.compile(
     r'//(?:\\\n|[^\n])*|/\*.*?\*/'
@@ -18,29 +20,6 @@ NON_CODE = re.compile(
     r'|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])*\'',
     re.S,
 )
-
-
-def arm(size: int) -> re.Pattern[str]:
-    return re.compile(
-        rf"^[ \t]*case {size}:[ \t]*\\\n[ \t]*case_macro\({size}\);[ \t]*\\\n", re.M
-    )
-
-
-def patch_launch(path: Path) -> str:
-    src = path.read_text()
-    anchors = list(arm(2560).finditer(src))
-    if len(anchors) != 1:
-        raise SystemExit(f"{path}: expected one hidden-size switch arm for 2560")
-    anchor = anchors[0]
-    pos = anchor.end()
-    # Only the arm next to the anchor belongs to the switch we patched.
-    if not re.search(rf"\bcase\s+{HIDDEN}\s*:", src):
-        src = src[:pos] + anchor.group().replace("2560", str(HIDDEN)) + src[pos:]
-    if (not arm(HIDDEN).match(src, pos)
-            or len(re.findall(rf"\bcase\s+{HIDDEN}\s*:", src)) != 1
-            or len(re.findall(rf"\bcase_macro\s*\(\s*{HIDDEN}\s*\)", src)) != 1):
-        raise SystemExit(f"{path}: expected exactly one complete hidden-size switch arm for {HIDDEN}")
-    return src
 
 
 def patch_caps(path: Path) -> str:
@@ -67,9 +46,7 @@ def patch_caps(path: Path) -> str:
 
 
 if __name__ == "__main__":
-    launch = Path(sys.argv[1])
-    header = patch_launch(launch)
-    if len(sys.argv) > 2:
-        kernel = Path(sys.argv[2])
-        kernel.write_text(patch_caps(kernel))
-    launch.write_text(header)
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: patch_ll_shape.py <internode_ll.cu>")
+    kernel = Path(sys.argv[1])
+    kernel.write_text(patch_caps(kernel))
