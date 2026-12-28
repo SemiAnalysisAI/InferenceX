@@ -10,20 +10,31 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from infx.clusters import Cluster, load_inventory
 from infx.clusters.slurm import slurm_settings
 from infx.launch.backends.slurm import SlurmBackend
 from infx.launch.context import Launch, LaunchError
-from infx.launch.drivers.srt.checkout import Checkout, compute_workspace
-from infx.launch.drivers.srt.config import SrtJob, binder_inputs, pyxis_spelling, render, write
-from infx.launch.drivers.srt.lanes import SrtLane
-from infx.launch.drivers.srt.power import NO_POWER, PowerDecision
+from infx.launch.drivers.srt import write_single_node_job
+from infx.launch.drivers.srt.checkout import Checkout, compute_workspace, install_srtctl
+from infx.launch.drivers.srt.config import (
+    SrtJob,
+    _lane_volumes,
+    binder_inputs,
+    pyxis_spelling,
+    render,
+    write,
+)
+from infx.launch.drivers.srt.lanes import LaneMount, SrtLane
+from infx.launch.drivers.srt.power import PowerDecision, skip_power
 from infx.launch.drivers.srt.recipe import HEALTH_ATTEMPTS, prepare_recipe
 from infx.launch.drivers.srt.run import SrtRun
 from infx.launch.lifecycle import Lifecycle
-from infx.launch.policy import LaunchPath
+from infx.launch.policy import LaunchPath, Match
 from infx.launch.request import MultiNodeRequest, SrtRequest
+from infx.tests.agentx_power_window import open_window_in_srt_log_mount
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "utils/srt-slurm/src"))
@@ -196,6 +207,48 @@ def test_workspace_mounts_reject_paths_outside_the_repository_or_container(sourc
         cluster(srt={"workspace-mounts": {source: target}})
 
 
+def test_compile_cache_mounts_the_volume_and_points_engine_caches_at_one_dir_per_image(tmp_path, monkeypatch):
+    record = cluster(
+        slurm={"volumes": {"cc": {"path": "/share/cc"}}},
+        srt={"compile-cache": "cc", "extra": {"default_bash_preamble": "export TRITON_CACHE_DIR=/tmp/t"}},
+    )  # fmt: skip
+    config = render(record, job())
+    assert config["default_mounts"]["/share/cc"] == "/infx_compile_cache"
+    preamble = config["default_bash_preamble"]
+    assert preamble.startswith("export TRITON_CACHE_DIR=/tmp/t\n")
+    assert ClusterConfig(**config).default_bash_preamble == preamble
+    assert render(record, job())["default_bash_preamble"] == preamble
+    assert render(record, job(image="lmsysorg/sglang:v2"))["default_bash_preamble"] != preamble
+
+    monkeypatch.setattr("infx.launch.drivers.srt.config.COMPILE_CACHE_TARGET", str(tmp_path))
+    preamble = render(record, job())["default_bash_preamble"]
+    names = ["AMD_COMGR_CACHE_DIR", "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", "VLLM_CACHE_ROOT"]
+    shown = subprocess.run(
+        ["bash", "-c", preamble + "\n" + " && ".join(f'echo "${name}"' for name in names)],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()  # fmt: skip
+    assert len(shown) == 4
+    assert len({Path(path).parent for path in shown}) == 1
+    assert all(Path(path).is_dir() and Path(path).is_relative_to(tmp_path) for path in shown)
+
+    monkeypatch.setattr("infx.launch.drivers.srt.config.COMPILE_CACHE_TARGET", str(tmp_path / "unmounted"))
+    preamble = render(record, job())["default_bash_preamble"]
+    host = subprocess.run(
+        ["bash", "-c", preamble + "\n" + 'echo "${TRITON_CACHE_DIR}"'],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    assert (host.stdout.strip(), host.stderr) == ("/tmp/t", "")
+    assert not (tmp_path / "unmounted").exists()
+
+
+def test_compile_cache_refuses_a_node_local_volume():
+    record = cluster(
+        slurm={"volumes": {"cc": {"path": "/tmp/cc", "visibility": "node-local"}}}, srt={"compile-cache": "cc"}
+    )
+    with pytest.raises(LaunchError, match="must be shared"):
+        render(record, job())
+
+
 def test_a_host_directory_cannot_be_mounted_at_three_targets():
     record = cluster(slurm={"volumes": {"hub": {"path": "/share/hub"}}}, srt={"volume-mounts": {"hub": "/hf_hub_cache"}})
     with pytest.raises(ValueError, match="conflicting container paths"):
@@ -357,11 +410,8 @@ def test_the_staged_workspace_drops_run_artifacts_but_keeps_srt_slurm_sources(tm
 
 
 @pytest.mark.parametrize(("agentic", "decision", "expected"), [
-    ("1", NO_POWER, (None, "true", "0", "0")),
-    ("1", PowerDecision(dcgm=True, agentx=False), (9401, "true", "0", "0")),
+    ("1", skip_power("no_gpu_exporter"), (None, "true", "0", "0")),
     ("1", PowerDecision(dcgm=True, agentx=True), (9401, "true", "1", "0")),
-    ("1", PowerDecision(dcgm=True, agentx=True, require=True), (9401, "true", "1", "1")),
-    ("1", PowerDecision(dcgm=True, agentx=False, adapter=True), (9401, "true", "1", "0")),
     ("0", PowerDecision(dcgm=True, agentx=False), (9401, None, None, None)),
 ])  # fmt: skip
 def test_the_agentx_client_measures_power_exactly_when_the_launcher_collects_it(
@@ -389,6 +439,41 @@ def test_the_agentx_client_measures_power_exactly_when_the_launcher_collects_it(
     assert (port, *switches) == expected
 
 
+@pytest.mark.repo_data
+@pytest.mark.parametrize("block", ["telemetry-dcgm.yaml", "telemetry-native.yaml"])
+def test_the_agentx_clients_result_dir_opens_its_power_window_in_srt_slurms_log_mount(
+    tmp_path, monkeypatch, block
+):
+    """The multi-node ``RESULT_DIR`` the launcher binds sits under srt-slurm's log mount, so the
+    client opens its power window there."""
+    record = cluster(srt={"power-exporter-port": 9401})
+    request = MultiNodeRequest.from_env({
+        "RUNNER_NAME": "c_0", "GITHUB_WORKSPACE": str(tmp_path), "IMAGE": "i",
+        "FRAMEWORK": "dynamo-sglang", "MODEL_PREFIX": "m", "PRECISION": "fp8",
+        "SPEC_DECODING": "none", "RESULT_FILENAME": "r", "IS_AGENTIC": "1", "RUN_EVAL": "false",
+        "EVAL_ONLY": "false", "IS_MULTINODE": "true", "SRT_RECIPE": "r.yaml", "CONC": "4",
+        "CONC_LIST": "4",
+    })  # fmt: skip
+    *_, client_env = binder_inputs(
+        record,
+        slurm_settings(record).srt_slurm,
+        SrtLane(),
+        request,
+        PowerDecision(dcgm=True, agentx=True),
+    )
+    telemetry = yaml.safe_load((ROOT / "configs/srt-recipes" / block).read_text())["telemetry"]
+
+    accepted = open_window_in_srt_log_mount(
+        tmp_path,
+        monkeypatch,
+        storage_subdir=telemetry["storage_subdir"],
+        result_dir=f"{client_env['RESULT_DIR']}/conc_4",
+        concurrency=4,
+    )
+
+    assert accepted == ["agentic/conc_4/agentic_power_concurrency_4.json"]
+
+
 @pytest.mark.parametrize("declared", [True, False])
 def test_cpu_power_binds_the_clusters_grace_exporter_or_fails_before_binding(tmp_path, declared):
     srt = {"power-exporter-port": 9401}
@@ -410,3 +495,103 @@ def test_cpu_power_binds_the_clusters_grace_exporter_or_fails_before_binding(tmp
     assert binder_inputs(record, settings, SrtLane(), request, cpu)[:2] == (9401, "acpi")
     gpu_only = PowerDecision(dcgm=True, agentx=False)
     assert binder_inputs(record, settings, SrtLane(), request, gpu_only)[:2] == (9401, None)
+
+
+USES_TMP_PATH = settings(max_examples=25, suppress_health_check=[HealthCheck.function_scoped_fixture])
+
+
+@USES_TMP_PATH
+@given(
+    dram=st.integers(1024, 4_000_000),
+    per_node=st.sampled_from([1, 2, 4, 8]),
+    exclusive=st.booleans(),
+    data=st.data(),
+)
+def test_single_node_jobs_sharing_a_node_never_request_more_than_its_dram(
+    tmp_path, dram, per_node, exclusive, data
+):
+    record = {
+        "gpus-per-node": per_node, "arch": "x86_64", "scheduler": "slurm", "available-cpu-dram-mib": dram,
+        "slurm": {"partition": "batch", "exclusive": True,
+                  "srt-slurm": {"network-interface": "", "single-node-exclusive": exclusive}},
+    }  # fmt: skip
+    node = load_inventory({"labels": {"cluster:c": ["c_0"]}, "clusters": {"c": record}}).clusters["c"]
+    staged = SimpleNamespace(stage_image=lambda image, single_node: SimpleNamespace(reference="/sq/i.sqsh"))
+    run = SimpleNamespace(
+        cluster=node, srt=slurm_settings(node).srt_slurm, workspace=tmp_path, account=None, backend=staged
+    )
+    cuts = sorted(data.draw(st.sets(st.integers(1, per_node - 1))) if per_node > 1 else set())
+    gpus = [high - low for low, high in zip([0, *cuts], [*cuts, per_node], strict=True)]
+    gpus = [count for count in gpus if data.draw(st.booleans())] or gpus[:1]
+
+    requested = []
+    for count in gpus:
+        write_single_node_job(
+            run, SimpleNamespace(gpu_count=count, image="i"), SimpleNamespace(root=tmp_path), "60"
+        )
+        rendered = yaml.safe_load((tmp_path / "srtslurm.yaml").read_text())
+        requested.append(rendered["default_sbatch_directives"]["mem"])
+
+    if exclusive:
+        assert requested == ["0"] * len(gpus)
+        return
+    mib = [int(mem.removesuffix("M")) for mem in requested]
+    assert sum(mib) <= dram
+    for count, share in zip(gpus, mib, strict=True):
+        assert 0 < share * per_node <= dram * count < (share + 1) * per_node
+
+
+FAKE_UV = r"""#!/bin/bash
+printf '%s %s\n' "$1" "${UV_LINK_MODE-unset}" >> "$FAKE_UV_LOG"
+if [[ "$1" == venv ]]; then
+  dest="${@: -1}"; mkdir -p "$dest/bin"; printf '#!/bin/sh\n' > "$dest/bin/srtctl"; chmod +x "$dest/bin/srtctl"
+fi
+"""
+
+
+@USES_TMP_PATH
+@given(
+    inherited=st.sampled_from([None, "hardlink", "symlink", "clone", "copy"]),
+    python=st.sampled_from([None, "3.12"]),
+)
+def test_srtctl_installs_copy_files_whatever_link_mode_the_runner_sets(tmp_path, inherited, python):
+    tools = tmp_path / "bin"
+    tools.mkdir(exist_ok=True)
+    (tools / "uv").write_text(FAKE_UV)
+    (tools / "uv").chmod(0o755)
+    log = tmp_path / "uv.log"
+    log.unlink(missing_ok=True)
+    record = cluster(slurm={"account": "bench"})
+    request = SrtRequest.from_env({
+        "RUNNER_NAME": "c_0", "GITHUB_WORKSPACE": str(tmp_path), "IMAGE": "i", "FRAMEWORK": "sglang",
+        "MODEL_PREFIX": "m", "PRECISION": "fp8", "SPEC_DECODING": "none", "RESULT_FILENAME": "r",
+        "IS_AGENTIC": "0", "RUN_EVAL": "false", "EVAL_ONLY": "false",
+    })  # fmt: skip
+    life = Lifecycle()
+    launch = Launch(record, SlurmBackend(record, request, life), request, life, LaunchPath.SRT_MULTI)
+    run = SrtRun.create(launch, request)
+    run.env.update(PATH=f"{tools}:/usr/bin:/bin", FAKE_UV_LOG=str(log))
+    run.env.pop("UV_LINK_MODE", None)
+    if inherited is not None:
+        run.env["UV_LINK_MODE"] = inherited
+
+    checkout = Checkout(tmp_path / "srt-slurm", "sha")
+    checkout.root.mkdir(exist_ok=True)
+
+    install_srtctl(run, checkout, python=python)
+
+    assert log.read_text().splitlines() == ["venv copy", "pip copy"]
+
+
+def test_a_lane_mount_that_repeats_a_clusters_agentic_mount_is_bound_once():
+    """A volume the cluster's agentic mounts and the lane both bind at one target mounts once."""
+    record = cluster(
+        slurm={"volumes": {"aiperf-cache": {"path": "/srv/aiperf"}}},
+        srt={"agentic-volume-mounts": {"aiperf-cache": "/aiperf_mmap_cache"}},
+    )
+    lane = SrtLane(mounts=(LaneMount(Match(), "aiperf-cache", "/aiperf_mmap_cache"),))
+    request = SimpleNamespace(is_agentic=True)
+
+    volumes = _lane_volumes(slurm_settings(record).srt_slurm, lane, request)
+
+    assert volumes == [("aiperf-cache", "/aiperf_mmap_cache", True)]

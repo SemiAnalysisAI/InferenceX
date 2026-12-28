@@ -1,6 +1,7 @@
 """Slurm CLI wrappers of the Slurm backend against fake salloc/srun/squeue/sacct/scontrol binaries."""
 
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -8,6 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from infx.clusters import load_inventory
 from infx.launch.backends import slurm
@@ -253,19 +256,32 @@ def test_backend_cancel_skips_a_job_squeue_reports_as_purged(fake_bin, tmp_path,
     assert calls(scancel) == []
 
 
-def test_workflow_cleanup_cancels_the_runners_jobs_and_those_srtctl_submitted(fake_bin, tmp_path, monkeypatch):
+@pytest.mark.parametrize(("phase", "suffix"), [("pre", "9001-2"), ("post", "9002-1")])
+def test_workflow_cleanup_cancels_the_runners_jobs_and_those_srtctl_submitted(
+    fake_bin, tmp_path, monkeypatch, phase, suffix
+):
     scancel, squeue = tmp_path / "scancel.log", tmp_path / "squeue.log"
     fake_bin("scancel", recorder(scancel))
-    fake_bin("squeue", recorder(squeue))
+    fake_bin("squeue", f'{recorder(squeue)}\n'
+             'if [[ "$*" == *"--format=%j"* ]]; then\n'
+             '  echo inferencex-b300-dsxe_03-9001-2\n'
+             '  echo inferencex-b300-dsxe_031-9001-2\n'
+             '  echo inferencex-b300-dsxe_03-other\n'
+             'fi')
     monkeypatch.setenv("USER", "runner")
+    monkeypatch.setenv("INFX_CLEANUP_PHASE", phase)
+    monkeypatch.setenv("GITHUB_RUN_ID", "9002")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
 
     slurm.SlurmBackend.cleanup(None, "b300-dsxe_03")
 
+    owner = f"--user={os.getuid()}"
     assert calls(scancel) == [
-        ["--user=runner", "--name=b300-dsxe_03"], ["--user=runner", "--name=inferencex-b300-dsxe_03"],
+        [owner, "--name=b300-dsxe_03"], [owner, "--name=inferencex-b300-dsxe_03"],
+        [owner, f"--name=inferencex-b300-dsxe_03-{suffix}"],
     ]
-    [query] = calls(squeue)
-    assert "--name=b300-dsxe_03,inferencex-b300-dsxe_03" in query
+    assert all(owner in query for query in calls(squeue))
+    assert f"--name=b300-dsxe_03,inferencex-b300-dsxe_03,inferencex-b300-dsxe_03-{suffix}" in calls(squeue)[-1]
 
 
 def test_workflow_cleanup_stops_waiting_for_a_job_that_never_leaves_the_queue(fake_bin, monkeypatch, capsys):
@@ -328,3 +344,78 @@ def test_a_running_allocation_records_no_end_from_the_controllers_projection(fak
 def test_srun_rejects_env_value_that_would_split_export():
     with pytest.raises(ValueError, match="UCX_NET_DEVICES"):
         srun_argv(None, ["true"], container=ContainerSpec(image="i", env={"UCX_NET_DEVICES": "a,b"}))
+
+
+ENDED = ["COMPLETED", "FAILED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "BOOT_FAIL",
+         "PREEMPTED", "CANCELLED", "CANCELLED by 1001"]  # fmt: skip
+PATCHES_SLURM = settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
+
+
+@given(state=st.sampled_from(ENDED), code=st.integers(0, 255), signal=st.integers(0, 200))
+def test_an_ended_job_exits_128_plus_its_signal_or_else_with_its_status(state, code, signal):
+    status = cli.job_status(state, f"{code}:{signal}")
+
+    if (state, code, signal) == ("COMPLETED", 0, 0):
+        assert (status.state, status.exit_code) == (JobState.SUCCEEDED, 0)
+    else:
+        assert status.state in {JobState.FAILED, JobState.CANCELLED}
+        assert status.exit_code == (128 + signal if 1 <= signal <= 64 else code)
+
+
+@PATCHES_SLURM
+@given(
+    state=st.sampled_from(["PENDING", "CONFIGURING", "RUNNING", "COMPLETED", "FAILED", "TIMEOUT"]),
+    times=st.lists(st.integers(1_700_000_000, 1_900_000_000), min_size=3, max_size=3).map(sorted),
+    accounting=st.booleans(),
+)
+def test_an_unfinished_job_reports_no_projected_start_or_end(monkeypatch, state, times, accounting):
+    submitted, started, ended = times
+    fields = f"JobState={state} ExitCode=0:0 NodeList=gpu01 SubmitTime={submitted} StartTime={started} EndTime={ended}"
+    answers = {
+        "sacct": f"{state}|0:0|gpu01|{submitted}|{started}|{ended}|cpu=1" if accounting else "",
+        "scontrol": f"JobId=42 {fields} AllocTRES=cpu=1",
+    }
+    monkeypatch.setattr(cli, "_query", lambda argv, env=None: answers[argv[0]])
+
+    status = cli.observe(Job("42"))
+
+    def moment(epoch):
+        return datetime.fromtimestamp(epoch, UTC)
+
+    assert status.submitted_at == moment(submitted)
+    assert status.started_at == (None if state == "PENDING" else moment(started))
+    finished = state not in {"PENDING", "CONFIGURING", "RUNNING"}
+    assert status.ended_at == (moment(ended) if finished else None)
+
+
+LOST = {"NODE_FAIL": "JobNodeFail", "BOOT_FAIL": "JobBootFail", "PREEMPTED": "JobPreempted",
+        "CANCELLED": "JobCancelled", "CANCELLED by 1001": "JobCancelled"}  # fmt: skip
+
+
+class FinishedStep:
+    """A container step that already exited with ``returncode``."""
+
+    def __init__(self, returncode: int) -> None:
+        self.returncode = returncode
+
+    def poll(self) -> int:
+        return self.returncode
+
+
+@PATCHES_SLURM
+@given(
+    allocation=st.sampled_from([*LOST, "RUNNING", "COMPLETING", "COMPLETED", "FAILED", "TIMEOUT", ""]),
+    returncode=st.integers(1, 255) | st.integers(-64, -1),
+)
+def test_a_failed_container_step_is_retriable_exactly_when_its_allocation_was_lost(
+    monkeypatch, allocation, returncode
+):
+    monkeypatch.setattr(cli, "observe", lambda job: cli.job_status(allocation, "0:0"))
+    backend = slurm_backend()
+
+    backend.state(slurm.SlurmJob("42", step=FinishedStep(returncode)))
+
+    error = backend.life.event.finish(1).error
+    assert (error.type, error.retriable) == (
+        (LOST[allocation], True) if allocation in LOST else ("JobFailed", False)
+    )

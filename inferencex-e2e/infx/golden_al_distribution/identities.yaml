@@ -37,6 +37,32 @@ deepseek-v4.1-flash__dspark__native__probabilistic-block:
     draft_kv_cache_dtype: {value: null, source: unknown}
     kv_cache_dtype: {value: null, source: unknown}
 
+deepseek-v4.1-flash__dspark__native__greedy-default:
+  select: {model_prefixes: [dsv41flash], method: dspark, draft_sample: greedy}
+  collection:
+    engine: vllm
+    draft: native
+    draft_sample: {value: greedy, source: explicit}
+    verify: {value: standard, source: documented}
+    adaptive: {value: false, source: explicit}
+    topology: {value: chain, source: documented}
+    draft_precision: {value: null, source: default}
+    draft_kv_cache_dtype: {value: null, source: default}
+    kv_cache_dtype: {value: fp8, source: explicit}
+
+deepseek-v4.1-flash__dspark__native__probabilistic-default:
+  select: {model_prefixes: [dsv41flash], method: dspark, draft_sample: probabilistic, verify: standard}
+  collection:
+    engine: vllm
+    draft: native
+    draft_sample: {value: probabilistic, source: explicit}
+    verify: {value: standard, source: documented}
+    adaptive: {value: false, source: explicit}
+    topology: {value: chain, source: documented}
+    draft_precision: {value: null, source: default}
+    draft_kv_cache_dtype: {value: null, source: default}
+    kv_cache_dtype: {value: fp8, source: explicit}
+
 ergo-mxfp8__dspark__ergo-dspark__probabilistic-block:
   select: {model_prefixes: [ergo], method: dspark}
   collection:
@@ -44,6 +70,19 @@ ergo-mxfp8__dspark__ergo-dspark__probabilistic-block:
     draft: Amazon-FMR/Ergo-dspark
     draft_sample: {value: probabilistic, source: explicit}
     verify: {value: block, source: explicit}
+    adaptive: {value: false, source: documented}
+    topology: {value: chain, source: documented}
+    draft_precision: {value: bf16, source: documented}
+    draft_kv_cache_dtype: {value: null, source: default}
+    kv_cache_dtype: {value: fp8, source: explicit}
+
+ergo-mxfp8__dspark__ergo-dspark__probabilistic-default:
+  select: {model_prefixes: [ergo], method: dspark, verify: standard}
+  collection:
+    engine: vllm
+    draft: Amazon-FMR/Ergo-dspark
+    draft_sample: {value: probabilistic, source: explicit}
+    verify: {value: standard, source: documented}
     adaptive: {value: false, source: documented}
     topology: {value: chain, source: documented}
     draft_precision: {value: bf16, source: documented}
@@ -89,6 +128,19 @@ glm-5.3-nvfp4__mtp__native__default-default:
     draft_kv_cache_dtype: {value: null, source: default}
     kv_cache_dtype: {value: null, source: default}
 
+glm-5.4-mxfp8__mtp__native__default-default:
+  select: {model_prefixes: [glm5.4], method: mtp}
+  collection:
+    engine: vllm
+    draft: native
+    draft_sample: {value: null, source: default}
+    verify: {value: standard, source: documented}
+    adaptive: {value: false, source: documented}
+    topology: {value: chain, source: documented}
+    draft_precision: {value: null, source: default}
+    draft_kv_cache_dtype: {value: null, source: default}
+    kv_cache_dtype: {value: fp8, source: explicit}
+
 kimi-k3__dspark__kimi-k3-dspark__default-default:
   select: {model_prefixes: [kimik3], method: dspark, draft_sample: greedy}
   collection:
@@ -133,7 +185,7 @@ kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block:
   collection:
     engine: sglang
     draft: RadixArk/Kimi-K3.1-Dflash2-Preview
-    draft_sample: {value: null, source: default}
+    draft_sample: {value: probabilistic, source: documented}
     verify: {value: block, source: explicit}
     adaptive: {value: false, source: documented}
     topology: {value: chain, source: documented}
@@ -146,12 +198,38 @@ kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block:
   collection:
     engine: sglang
     draft: RadixArk/Kimi-K3.1-Dflash2-Preview-v2
-    draft_sample: {value: null, source: default}
+    draft_sample: {value: probabilistic, source: documented}
     verify: {value: block, source: explicit}
     adaptive: {value: false, source: documented}
     topology: {value: chain, source: documented}
     draft_precision: {value: null, source: default}
     draft_kv_cache_dtype: {value: fp8, source: explicit}
+    kv_cache_dtype: {value: fp8, source: explicit}
+
+kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-default:
+  select: {model_prefixes: [kimik3.1], method: dflash, draft: RadixArk/Kimi-K3.1-Dflash2-Preview-v2, verify: standard}
+  collection:
+    engine: sglang
+    draft: RadixArk/Kimi-K3.1-Dflash2-Preview-v2
+    draft_sample: {value: probabilistic, source: documented}
+    verify: {value: standard, source: documented}
+    adaptive: {value: false, source: documented}
+    topology: {value: chain, source: documented}
+    draft_precision: {value: null, source: default}
+    draft_kv_cache_dtype: {value: fp8, source: explicit}
+    kv_cache_dtype: {value: fp8, source: explicit}
+
+kimi-k3.1-pro__dflash__kimi-k3.1-pro-csplash__probabilistic-block:
+  select: {model_prefixes: [kimik3.1], method: dflash, draft: Celeris-AI/Kimi-K3.1-Pro-CSplash}
+  collection:
+    engine: vllm
+    draft: Celeris-AI/Kimi-K3.1-Pro-CSplash
+    draft_sample: {value: probabilistic, source: explicit}
+    verify: {value: block, source: explicit}
+    adaptive: {value: false, source: documented}
+    topology: {value: chain, source: documented}
+    draft_precision: {value: null, source: default}
+    draft_kv_cache_dtype: {value: null, source: default}
     kv_cache_dtype: {value: fp8, source: explicit}
 
 kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block:
@@ -232,13 +310,39 @@ minimax-m3.1-flash__dspark__native__probabilistic-block:
     draft_kv_cache_dtype: {value: fp8, source: explicit}
     kv_cache_dtype: {value: nvfp4, source: explicit}
 
+minimax-m3.1-flash__dspark__native__greedy-default:
+  select: {model_prefixes: [minimaxm31flash], method: dspark, draft_sample: greedy}
+  collection:
+    engine: vllm
+    draft: native
+    draft_sample: {value: greedy, source: explicit}
+    verify: {value: standard, source: documented}
+    adaptive: {value: false, source: documented}
+    topology: {value: chain, source: documented}
+    draft_precision: {value: null, source: default}
+    draft_kv_cache_dtype: {value: fp8, source: explicit}
+    kv_cache_dtype: {value: nvfp4, source: explicit}
+
 muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-default:
   select: {model_prefixes: [musespark], method: dflash}
   collection:
     engine: sglang
     draft: RadixArk/Muse-Spark-Open-DFlash2
-    draft_sample: {value: null, source: default}
+    draft_sample: {value: probabilistic, source: documented}
     verify: {value: standard, source: documented}
+    adaptive: {value: false, source: documented}
+    topology: {value: chain, source: documented}
+    draft_precision: {value: null, source: default}
+    draft_kv_cache_dtype: {value: null, source: default}
+    kv_cache_dtype: {value: fp8, source: explicit}
+
+muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-block:
+  select: {model_prefixes: [musespark], method: dflash, verify: block}
+  collection:
+    engine: sglang
+    draft: RadixArk/Muse-Spark-Open-DFlash2
+    draft_sample: {value: probabilistic, source: documented}
+    verify: {value: block, source: explicit}
     adaptive: {value: false, source: documented}
     topology: {value: chain, source: documented}
     draft_precision: {value: null, source: default}

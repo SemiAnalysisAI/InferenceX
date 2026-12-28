@@ -8,12 +8,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-
-def as_bool(value: Any) -> bool:
-    """Parse booleans stored as bools or strings."""
-    if isinstance(value, bool):
-        return value
-    return str(value).lower() == "true"
+from infx.core.identity import freeze
+from infx.results.evals import as_bool
 
 
 def as_int(value: Any, default: int = 0) -> int:
@@ -40,84 +36,40 @@ def json_rows(paths: Iterable[Path]) -> Iterable[tuple[Path, dict[str, Any]]]:
                 yield path, row
 
 
-def benchmark_key(row: dict[str, Any]) -> tuple[Any, ...]:
-    """Build a fixed-sequence identity from one result row."""
-    if as_bool(row.get("is_multinode", False)):
+def topology_key(row: dict[str, Any], multinode: bool) -> tuple[Any, ...]:
+    """The parallelism and concurrency that end every agentic and eval identity."""
+    if not multinode:
         return (
-            "multi",
-            row.get("hw"),
-            row.get("infmax_model_prefix"),
-            row.get("framework"),
-            row.get("precision"),
-            row.get("spec_decoding", "none"),
-            as_bool(row.get("disagg", False)),
-            as_int(row.get("isl")),
-            as_int(row.get("osl")),
-            as_int(row.get("prefill_tp")),
-            as_int(row.get("prefill_pp", 1), 1),
-            as_int(row.get("prefill_dcp_size", 1), 1),
-            as_int(row.get("prefill_pcp_size", 1), 1),
-            *(
-                ("dwdp", as_int(row["prefill_dwdp_size"], 1))
-                if as_int(row.get("prefill_dwdp_size", 1), 1) > 1
-                else ()
-            ),
-            as_int(row.get("prefill_ep", 1)),
-            as_bool(row.get("prefill_dp_attention", False)),
-            as_int(row.get("prefill_num_workers", 0)),
-            as_int(row.get("decode_tp")),
-            as_int(row.get("decode_pp", 1), 1),
-            as_int(row.get("decode_dcp_size", 1), 1),
-            as_int(row.get("decode_pcp_size", 1), 1),
-            as_int(row.get("decode_ep", 1)),
-            as_bool(row.get("decode_dp_attention", False)),
-            as_int(row.get("decode_num_workers", 0)),
+            as_int(row.get("tp")),
+            as_int(row.get("pp", 1), 1),
+            as_int(row.get("dcp_size", 1), 1),
+            as_int(row.get("pcp_size", 1), 1),
+            as_int(row.get("ep", 1)),
+            as_bool(row.get("dp_attention", False)),
             as_int(row.get("conc")),
         )
     return (
-        "single",
-        row.get("hw"),
-        row.get("infmax_model_prefix"),
-        row.get("framework"),
-        row.get("precision"),
-        row.get("spec_decoding", "none"),
-        as_bool(row.get("disagg", False)),
-        as_int(row.get("isl")),
-        as_int(row.get("osl")),
-        as_int(row.get("tp")),
-        as_int(row.get("pp", 1), 1),
-        as_int(row.get("dcp_size", 1), 1),
-        as_int(row.get("pcp_size", 1), 1),
-        as_int(row.get("ep", 1)),
-        as_bool(row.get("dp_attention", False)),
+        as_int(row.get("prefill_tp")),
+        as_int(row.get("prefill_pp", 1), 1),
+        as_int(row.get("prefill_dcp_size", 1), 1),
+        as_int(row.get("prefill_pcp_size", 1), 1),
+        *(
+            ("dwdp", as_int(row["prefill_dwdp_size"], 1))
+            if as_int(row.get("prefill_dwdp_size", 1), 1) > 1
+            else ()
+        ),
+        as_int(row.get("prefill_ep", 1)),
+        as_bool(row.get("prefill_dp_attention", False)),
+        as_int(row.get("prefill_num_workers", 0)),
+        as_int(row.get("decode_tp")),
+        as_int(row.get("decode_pp", 1), 1),
+        as_int(row.get("decode_dcp_size", 1), 1),
+        as_int(row.get("decode_pcp_size", 1), 1),
+        as_int(row.get("decode_ep", 1)),
+        as_bool(row.get("decode_dp_attention", False)),
+        as_int(row.get("decode_num_workers", 0)),
         as_int(row.get("conc")),
     )
-
-
-def actual_benchmark_key_rows(
-    artifacts_dir: Path,
-) -> list[tuple[Any, ...]]:
-    """Build actual fixed-sequence identity rows from results_bmk."""
-    paths = (artifacts_dir / "results_bmk").glob("*.json")
-    return [
-        benchmark_key(row)
-        for _, row in json_rows(paths)
-        if row.get("scenario_type") != "agentic-coding"
-    ]
-
-
-def actual_benchmark_keys(artifacts_dir: Path) -> set[tuple[Any, ...]]:
-    """Build the set of actual fixed-sequence identities."""
-    return set(actual_benchmark_key_rows(artifacts_dir))
-
-
-def freeze_identity_value(value: Any) -> Any:
-    """Convert nested JSON values into deterministic, hashable identities."""
-    if isinstance(value, dict):
-        return tuple(sorted((key, freeze_identity_value(item)) for key, item in value.items()))
-    if isinstance(value, (list, tuple)):
-        return tuple(freeze_identity_value(item) for item in value)
-    return value
 
 
 def agentic_key(row: dict[str, Any]) -> tuple[Any, ...]:
@@ -126,63 +78,25 @@ def agentic_key(row: dict[str, Any]) -> tuple[Any, ...]:
         kv_offloading = row.get("kv_offloading") or "none"
         offload_key: Any = (
             kv_offloading,
-            freeze_identity_value(row.get("kv_offload_backend") or "")
-            if kv_offloading != "none"
-            else "",
+            freeze(row.get("kv_offload_backend") or "") if kv_offloading != "none" else "",
         )
     else:
         offload_key = row.get("offloading", "none")
 
-    if as_bool(row.get("is_multinode", False)):
-        key = (
-            "multi",
-            row.get("hw"),
-            row.get("infmax_model_prefix"),
-            row.get("framework"),
-            row.get("precision"),
-            row.get("spec_decoding", "none"),
-            as_bool(row.get("disagg", False)),
-            as_int(row.get("prefill_tp")),
-            as_int(row.get("prefill_pp", 1), 1),
-            as_int(row.get("prefill_dcp_size", 1), 1),
-            as_int(row.get("prefill_pcp_size", 1), 1),
-            *(
-                ("dwdp", as_int(row["prefill_dwdp_size"], 1))
-                if as_int(row.get("prefill_dwdp_size", 1), 1) > 1
-                else ()
-            ),
-            as_int(row.get("prefill_ep", 1)),
-            as_bool(row.get("prefill_dp_attention", False)),
-            as_int(row.get("prefill_num_workers", 0)),
-            as_int(row.get("decode_tp")),
-            as_int(row.get("decode_pp", 1), 1),
-            as_int(row.get("decode_dcp_size", 1), 1),
-            as_int(row.get("decode_pcp_size", 1), 1),
-            as_int(row.get("decode_ep", 1)),
-            as_bool(row.get("decode_dp_attention", False)),
-            as_int(row.get("decode_num_workers", 0)),
-            as_int(row.get("conc")),
-        )
-        if "kv_offloading" in row or "offloading" in row:
-            return (*key, offload_key)
-        return key
-    return (
-        "single",
+    multinode = as_bool(row.get("is_multinode", False))
+    key = (
+        "multi" if multinode else "single",
         row.get("hw"),
         row.get("infmax_model_prefix"),
         row.get("framework"),
         row.get("precision"),
         row.get("spec_decoding", "none"),
         as_bool(row.get("disagg", False)),
-        as_int(row.get("tp")),
-        as_int(row.get("pp", 1), 1),
-        as_int(row.get("dcp_size", 1), 1),
-        as_int(row.get("pcp_size", 1), 1),
-        as_int(row.get("ep", 1)),
-        as_bool(row.get("dp_attention", False)),
-        as_int(row.get("conc")),
-        offload_key,
+        *topology_key(row, multinode),
     )
+    if not multinode or "kv_offloading" in row or "offloading" in row:
+        return (*key, offload_key)
+    return key
 
 
 def agentic_point_files(artifacts_dir: Path) -> list[Path]:
@@ -215,22 +129,6 @@ def superseded_attempt_files(paths: Iterable[Path]) -> set[Path]:
     }
 
 
-def agentic_keys_from_paths(paths: Iterable[Path]) -> list[tuple[Any, ...]]:
-    """Build agentic identity rows from aggregate or point-result paths."""
-    return [
-        agentic_key(row)
-        for _, row in json_rows(paths)
-        if row.get("scenario_type") == "agentic-coding"
-    ]
-
-
-def actual_agentic_keys(artifacts_dir: Path) -> set[tuple[Any, ...]]:
-    """Build actual agentic identities from aggregate and point results."""
-    paths = list((artifacts_dir / "results_bmk").glob("*.json"))
-    paths.extend(agentic_point_files(artifacts_dir))
-    return set(agentic_keys_from_paths(paths))
-
-
 def validate_identity_set(
     label: str,
     expected: set[tuple[Any, ...]],
@@ -238,18 +136,15 @@ def validate_identity_set(
 ) -> list[str]:
     """Return detailed errors for an exact identity-set comparison."""
     errors: list[str] = []
-    missing = expected - actual
-    extra = actual - expected
-    if missing:
-        errors.append(f"{label} artifacts are missing {len(missing)} expected row(s)")
-        errors.extend(f"  missing: {key}" for key in sorted(missing, key=repr)[:20])
-        if len(missing) > 20:
-            errors.append(f"  ... and {len(missing) - 20} more")
-    if extra:
-        errors.append(f"{label} artifacts contain {len(extra)} unexpected row(s)")
-        errors.extend(f"  unexpected: {key}" for key in sorted(extra, key=repr)[:20])
-        if len(extra) > 20:
-            errors.append(f"  ... and {len(extra) - 20} more")
+    for keys, summary, kind in (
+        (expected - actual, "are missing {} expected row(s)", "missing"),
+        (actual - expected, "contain {} unexpected row(s)", "unexpected"),
+    ):
+        if keys:
+            errors.append(f"{label} artifacts {summary.format(len(keys))}")
+            errors.extend(f"  {kind}: {key}" for key in sorted(keys, key=repr)[:20])
+            if len(keys) > 20:
+                errors.append(f"  ... and {len(keys) - 20} more")
     return errors
 
 
@@ -273,66 +168,3 @@ def duplicate_identity_errors(
     if len(duplicates) > 20:
         errors.append(f"  ... and {len(duplicates) - 20} more identities")
     return errors
-
-
-def validate_fixed_artifacts(
-    artifacts_dir: Path,
-) -> list[str]:
-    """Return duplicate-identity errors for the fixed-sequence rows in ``artifacts_dir``."""
-    actual_rows = actual_benchmark_key_rows(artifacts_dir)
-    return duplicate_identity_errors("fixed-sequence", actual_rows)
-
-
-def validate_agentic_artifacts(
-    artifacts_dir: Path,
-) -> list[str]:
-    """Return errors where the agentic point, raw and aggregate artifacts in ``artifacts_dir`` disagree.
-
-    Raw dirs of attempts replaced by a later rerun still download and are ignored.
-    """
-    point_files = agentic_point_files(artifacts_dir)
-    point_rows = agentic_keys_from_paths(point_files)
-    errors = duplicate_identity_errors("agentic point", point_rows)
-
-    results_bmk = artifacts_dir / "results_bmk"
-    if results_bmk.is_dir():
-        aggregate_rows = agentic_keys_from_paths(results_bmk.glob("*.json"))
-        errors.extend(duplicate_identity_errors("agentic aggregate", aggregate_rows))
-        errors.extend(
-            validate_identity_set(
-                "agentic aggregate",
-                set(point_rows),
-                set(aggregate_rows),
-            )
-        )
-
-    point_names = {
-        path.relative_to(artifacts_dir).parts[0].removeprefix("bmk_") for path in point_files
-    }
-    superseded_names = {
-        path.relative_to(artifacts_dir).parts[0].removeprefix("bmk_")
-        for path in artifacts_dir.glob("bmk_agentic_*/**/*.json")
-    } - point_names
-    raw_names = {
-        path.name
-        for path in artifacts_dir.iterdir()
-        if path.is_dir() and path.name.startswith("agentic_")
-    } - superseded_names
-    if point_names != raw_names:
-        missing_raw = point_names - raw_names
-        extra_raw = raw_names - point_names
-        for name in sorted(missing_raw):
-            errors.append(f"missing raw agentic artifact dir: {name}")
-        for name in sorted(extra_raw):
-            errors.append(f"unexpected raw agentic artifact dir: {name}")
-
-    return errors
-
-
-def validate_run_stats(artifacts_dir: Path, required: bool) -> list[str]:
-    """Return an error when ``required`` and ``artifacts_dir`` holds no run-stats JSON, else []."""
-    if not required:
-        return []
-    if list((artifacts_dir / "run-stats").glob("*.json")):
-        return []
-    return ["missing run-stats artifact for fixed-sequence benchmarks"]

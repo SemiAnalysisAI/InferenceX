@@ -19,6 +19,7 @@ import math
 import os
 import statistics
 import tempfile
+from importlib.util import find_spec
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -131,24 +132,6 @@ def chain_sections(calls):
 
 
 class ChainedPairPeriod(unittest.TestCase):
-    def test_the_loop_is_free_running_dispatch_combine_pairs(self):
-        # A host sync inside the loop drains the GPU and turns the period back into a sequence of
-        # drained roundtrips; a cross-rank call between pairs re-aligns the ranks and buys back
-        # the very stagger the chain exists to amortise. Neither may appear. Each sibling is
-        # aligned once, before its first event, by the all-reduce alone: a spin in front would let
-        # a host-bound chain queue a backlog the GPU then drains at a second speed.
-        iters = 6
-        backend = _ChainBackend()
-        run_chain(backend, iters, 2)
-        self.assertEqual(
-            timed_tail(backend.calls, iters, 2), ["dispatch", "combine"] * iters
-        )
-        for section in chain_sections(backend.calls):
-            self.assertEqual(section[0], "all_reduce")
-            self.assertNotIn("all_reduce", section[1:])
-        self.assertNotIn("dist_barrier", backend.calls)
-        self.assertNotIn("align_spin", backend.calls)
-
     def test_a_hoisted_stage_runs_once_and_stays_out_of_every_pair_window(self):
         # The conversion is materialised once, untimed, so the pair is dispatch -> combine in
         # both chains. The dequant hatch is fp8-only, so a bf16 row keeps its hoist regardless.
@@ -162,7 +145,14 @@ class ChainedPairPeriod(unittest.TestCase):
                 series = run_chain(backend, iters, 2)
                 self.assertEqual(backend.calls.count("stage"), 1)
                 self.assertEqual(backend.consumed, ["staged-by-stage"] * (3 * iters + 1))
+                # Host sync drains the GPU and cross-rank calls erase stagger. A leading
+                # spin lets a host-bound chain queue a backlog that drains at a second speed.
+                self.assertEqual(timed_tail(backend.calls, iters, 2), ["dispatch", "combine"] * iters)
+                self.assertNotIn("dist_barrier", backend.calls)
+                self.assertNotIn("align_spin", backend.calls)
                 for section in chain_sections(backend.calls):
+                    self.assertEqual(section[0], "all_reduce")
+                    self.assertNotIn("all_reduce", section[1:])
                     self.assertEqual(ops_only(section), ["dispatch", "combine"] * iters)
                 # The staged cost is absent from the pair window, not merely from the trace.
                 for value in series["pair"]:
@@ -184,8 +174,6 @@ class ChainedPairPeriod(unittest.TestCase):
                     ["combine", "combined", "dispatch", "host_retries", "host_stalled", "pair",
                      "span", "start_to_start"],
                 )
-                # Only a dispatch that waits on the host passes its chain through the host gate.
-                self.assertEqual((series["host_retries"], series["host_stalled"]), (None, None))
                 for key in ("pair", "dispatch", "combine"):
                     self.assertEqual(len(series[key]), kept)
                 # Start-to-start is a difference series: one fewer than the kept pairs.
@@ -655,6 +643,20 @@ class EagerAlignment(unittest.TestCase):
 
 
 class GraphAlignmentAndValueCheck(unittest.TestCase):
+    @unittest.skipUnless(find_spec("torch") is not None, "replay poisoning requires torch")
+    def test_replay_poison_reaches_exposed_tensors_only(self):
+        import torch
+
+        timing = ep_timing.GraphTiming(mock.Mock())
+        received, scales, dispatched, staged, combined = torch.ones(5, 1).unbind()
+        handle = SimpleNamespace(recv_x=(received,), dispatch_output=dispatched,
+                                 dispatch_scales=scales, combine_input=SimpleNamespace(tensor=staged))
+        timing.capture_pairs = mock.Mock(return_value=(mock.Mock(), {}, combined, handle))
+        with mock.patch.object(torch.cuda, "synchronize"), mock.patch.object(torch.distributed, "barrier"):
+            result = timing.replay_output(new_problem())
+        self.assertTrue(torch.isnan(torch.stack([received, dispatched, result])).all().item())
+        self.assertEqual((scales.item(), staged.item()), (1.0, 1.0))
+
     def test_the_replay_value_check_poisons_what_dispatch_wrote_before_replaying(self):
         backend = _ChainBackend(stage_device_work=True, fp8_consume="native", precision="fp8")
         order, combined = [], _Combined(1.0)
@@ -681,6 +683,34 @@ class GraphAlignmentAndValueCheck(unittest.TestCase):
             ("poison", combined), "barrier", "replay",
         ])
         self.assertTrue(result.cloned)
+
+    def test_a_backend_poisons_and_verifies_outputs_the_result_does_not_depend_on(self):
+        # DeepEP's captured dispatch globalizes the receive IDs in place; combine never reads them,
+        # so the backend poisons them with the rest and reports whether the replay rewrote them.
+        for verdict in (True, False):
+            with self.subTest(verdict=verdict):
+                backend = _ChainBackend()
+                order, combined = [], _Combined(1.0)
+                handle = types.SimpleNamespace(recv_x="recv", recv_scales=None, combine_input=None)
+                graph = types.SimpleNamespace(replay=lambda: order.append("replay"))
+                backend.warm = lambda problem, count: None
+                backend.poison_replay_outputs = lambda h: order.append(("backend-poison", h))
+                backend.replay_outputs_rewritten = (
+                    lambda p, h: order.append(("backend-verify", h)) or verdict)
+                timing = ep_timing.GraphTiming(backend)
+                timing.capture_pairs = lambda problem, staged, pairs, marks: (graph, {}, combined, handle)
+                dist = types.SimpleNamespace(barrier=lambda: order.append("barrier"))
+                fake = types.SimpleNamespace(cuda=types.SimpleNamespace(synchronize=lambda: None),
+                                             distributed=dist)
+                problem = new_problem()
+                with mock.patch.dict(sys.modules, {"torch": fake, "torch.distributed": dist}), \
+                        mock.patch.object(ep_timing, "poison", lambda tensor: None):
+                    timing.replay_output(problem)
+                # Poisoned before the barrier, verified only after the checked replay; a verdict,
+                # never an exception, because a collective pair follows on every rank.
+                self.assertEqual(order, ["replay", ("backend-poison", handle), "barrier", "replay",
+                                         ("backend-verify", handle)])
+                self.assertIs(problem._replay_outputs_rewritten, verdict)
 
     def test_the_checked_replay_runs_on_rescaled_inputs_that_come_back_bitwise(self):
         # A replay that re-sent its captured inputs instead of re-reading them would still produce
@@ -832,8 +862,8 @@ class ChainComponentContract(unittest.TestCase):
         )
         self.assertIsNone(ep_harness._component(None, 0)["origin"])
 
-        overridden = ep_harness._component(percentiles, 3, origin="chained-span-median")
-        self.assertEqual(overridden["origin"], "chained-span-median")
+        overridden = ep_harness._component(percentiles, 3, origin="chained-span-trial-median")
+        self.assertEqual(overridden["origin"], "chained-span-trial-median")
         self.assertEqual(overridden["availability"], "measured")
         self.assertEqual(overridden["percentiles_us"], percentiles)
         self.assertEqual(overridden["sample_count"], 3)
@@ -957,12 +987,12 @@ class _SweepBackend(ep_backend.EPBackend):
 
     def make_inputs(self, args):
         spec = ep_backend.WorkloadSpec(
-            ep_size=1, experts_per_rank=256, cap=None, dropped=[],
+            cap=None, dropped=[],
             max_tokens_per_rank=max(LADDER), ladder=list(LADDER),
         )
         for tokens in spec.ladder:
             spec.points[tokens] = ep_backend.RankInputs(
-                tokens_per_rank=tokens, topk_idx=_ValueTensor([0]),
+                topk_idx=_ValueTensor([0]),
                 topk_weights=_ValueTensor([1.0]), activations=_ValueTensor([1.0]),
                 global_idx=_ValueTensor([0]), global_weights=_ValueTensor([1.0]),
             )
@@ -1130,6 +1160,15 @@ class _BrokenGraphSweepBackend(_GraphSweepBackend):
         samples = super().benchmark_component(component, problem, warmup, iters)
         problem._cuda_graph_output_rewritten = False
         return samples
+
+
+class _UnverifiedGraphSweepBackend(_GraphSweepBackend):
+    """The replay matched the drained pair, but an output the result does not depend on was
+    left poisoned (GraphTiming.replay_output's backend verdict)."""
+
+    def graph_replay_output(self, problem):
+        problem._replay_outputs_rewritten = False
+        return super().graph_replay_output(problem)
 
 
 def make_args(out):
@@ -1371,7 +1410,7 @@ class ChainedPublication(unittest.TestCase):
                 # The span chain's time per pair, not the pair windows' PAIR_US + WINDOW_US.
                 self.assertEqual(period["percentiles_us"]["p50"], PAIR_US)
                 self.assertEqual(period["percentiles_us"]["p99"], PAIR_US)
-                self.assertEqual(period["origin"], "chained-span-median")
+                self.assertEqual(period["origin"], "chained-span-trial-median")
                 self.assertEqual(period["availability"], "measured")
                 self.assertEqual(period["sample_count"], 12)  # six kept pairs in each of two trials
                 for op, expected in (
@@ -1394,6 +1433,18 @@ class ChainedPublication(unittest.TestCase):
                 drift = health["settle_drift_us"]
                 self.assertEqual(drift["percentiles_us"]["p50"], 0.0)
                 self.assertEqual(drift["sample_count"], CHAIN_TRIALS)
+                # The trials' raw levels ride along: both chains of both trials agreed.
+                trials = health["trials"]
+                self.assertEqual(trials["count"], CHAIN_TRIALS)
+                self.assertEqual(trials["span_us"], [PAIR_US] * CHAIN_TRIALS)
+                self.assertEqual(trials["window_p50_us"], [PAIR_US + WINDOW_US] * CHAIN_TRIALS)
+                self.assertEqual(trials["window_minus_span_us"], [WINDOW_US] * CHAIN_TRIALS)
+                self.assertEqual(trials["tail_excluded"], [False] * CHAIN_TRIALS)
+                self.assertEqual(trials["tail_excluded_count"], 0)
+                self.assertEqual(trials["tail_sample_count"], 12)
+                self.assertEqual(trials["level_us"], {"min": PAIR_US, "median": PAIR_US, "max": PAIR_US})
+                self.assertEqual(trials["level_range_fraction"], 0.0)
+                self.assertIs(trials["multimodal"], False)
                 # What the event window adds to a pair, so a reader can tell it from the period.
                 overhead = health["window_overhead_us"]
                 self.assertEqual(overhead["percentiles_us"]["p50"], WINDOW_US)
@@ -1439,33 +1490,36 @@ class AlignmentMissPublication(unittest.TestCase):
                 self.assertEqual(row["rank_alignment"], _alignment())
                 self.assertIsNotNone(row["components"]["roundtrip"]["percentiles_us"]["p99"])
 
-    def test_missed_roundtrips_withhold_the_row_tails(self):
-        swept = drive(backend_factory=_MisalignedSweepBackend)
-        self.assertEqual(swept.rc, 0)
-        for row in swept.rows:
-            with self.subTest(tokens=row["tokens_per_rank"]):
-                self.assertEqual(row["rank_alignment"], _alignment(missed=8))
-                for block in (row["components"]["roundtrip"], row["components"]["dispatch"],
-                              row["cross_rank_min_us"]["roundtrip"]):
-                    _assert_tails_withheld(self, block, p50=10.0)
-                self.assertIsNone(row["token_rate_at_latency_percentile"]["p99"])
-                # The chained family aligns once per sibling and keeps its tails.
-                self.assertIsNotNone(row["components"]["pair_period"]["percentiles_us"]["p99"])
-
-    def test_host_stalled_dispatches_withhold_the_row_tails(self):
+    def test_alignment_failures_withhold_row_tails(self):
         # A host throttled around a host-synced dispatch stretched the relaunch inside its window
         # on every rank, so those samples gate the tails the way missed ones do; misses stay apart.
-        swept = drive(backend_factory=_HostStalledSweepBackend)
-        self.assertEqual(swept.rc, 0)
-        for row in swept.rows:
-            with self.subTest(tokens=row["tokens_per_rank"]):
-                self.assertEqual(row["rank_alignment"], _alignment(held=(0, 0), stalled=(8, 0)))
-                for block in (row["components"]["roundtrip"], row["components"]["dispatch"],
-                              row["cross_rank_min_us"]["dispatch"]):
-                    _assert_tails_withheld(self, block, p50=10.0)
-                self.assertIsNone(row["token_rate_at_latency_percentile"]["p99"])
-                self.assertIsNotNone(row["components"]["pair_period"]["percentiles_us"]["p99"])
-        self.assertIn("missed=0.00% held=0.00% stalled=100.00% correct=True", swept.stdout)
+        # A replay call that outlasted the spin may have opened its peers' windows before this
+        # rank's dispatch was submitted; graphed tails are gated exactly as eager ones.
+        for factory, alignment, component, median, message in (
+            (_MisalignedSweepBackend, _alignment(missed=8), "roundtrip", 10.0, None),
+            (_HostStalledSweepBackend, _alignment(held=(0, 0), stalled=(8, 0)), "dispatch",
+             10.0, "missed=0.00% held=0.00% stalled=100.00% correct=True"),
+            (_MissedGraphSweepBackend, None, "roundtrip", None, "missed=100.00%"),
+        ):
+            with self.subTest(backend=factory):
+                swept = drive(backend_factory=factory)
+                self.assertEqual(swept.rc, 0)
+                if message:
+                    self.assertIn(message, swept.stdout)
+                for row in swept.rows:
+                    with self.subTest(tokens=row["tokens_per_rank"]):
+                        if alignment is None:
+                            self.assertEqual(row["rank_alignment"]["missed_samples"],
+                                             {"combine": 0, "dispatch": 0, "roundtrip": 8})
+                        else:
+                            self.assertEqual(row["rank_alignment"], alignment)
+                            self.assertIsNone(row["token_rate_at_latency_percentile"]["p99"])
+                        components = row["components"]
+                        for block in (components["roundtrip"], components["dispatch"],
+                                      row["cross_rank_min_us"][component]):
+                            _assert_tails_withheld(self, block, p50=median)
+                        # The chained family aligns once per sibling and keeps its tails.
+                        self.assertIsNotNone(components["pair_period"]["percentiles_us"]["p99"])
 
     def test_held_samples_opened_at_speed_and_keep_the_row_tails(self):
         # A held sample waited for its host before the window opened, so it is counted but gates
@@ -1480,21 +1534,6 @@ class AlignmentMissPublication(unittest.TestCase):
                     self.assertIsNotNone(block["percentiles_us"]["p99"])
                 self.assertIsNotNone(row["token_rate_at_latency_percentile"]["p99"])
         self.assertIn("missed=0.00% held=100.00% stalled=0.00% correct=True", swept.stdout)
-
-    def test_missed_replays_withhold_the_graphed_row_tails(self):
-        # A replay call that outlasted the spin may have opened its peers' windows before this
-        # rank's dispatch was submitted; graphed tails are gated exactly as eager ones.
-        swept = drive(backend_factory=_MissedGraphSweepBackend)
-        self.assertEqual(swept.rc, 0)
-        for row in swept.rows:
-            with self.subTest(tokens=row["tokens_per_rank"]):
-                self.assertEqual(row["rank_alignment"]["missed_samples"],
-                                 {"combine": 0, "dispatch": 0, "roundtrip": 8})
-                for block in (row["components"]["roundtrip"], row["components"]["dispatch"],
-                              row["cross_rank_min_us"]["roundtrip"]):
-                    _assert_tails_withheld(self, block)
-                self.assertIsNotNone(row["components"]["pair_period"]["percentiles_us"]["p99"])
-        self.assertIn("missed=100.00%", swept.stdout)
 
 
 class PublicationContract(unittest.TestCase):
@@ -1601,6 +1640,14 @@ class CudaGraphPublication(unittest.TestCase):
             self.assertIs(row["correctness"]["cuda_graph_output_rewritten"], False)
             self.assertIs(row["correctness"]["passed"], False)
 
+    def test_a_replay_that_leaves_a_backend_output_poisoned_reds_the_case(self):
+        swept = drive(backend_factory=_UnverifiedGraphSweepBackend)
+        self.assertEqual(swept.rc, 3)
+        for row in swept.rows:
+            self.assertIs(row["correctness"]["cuda_graph_output_rewritten"], True)
+            self.assertIs(row["correctness"]["cuda_graph_last_output_passed"], False)
+            self.assertIs(row["correctness"]["passed"], False)
+
 
 class _DriftingBackend(_SweepBackend):
     """A chain whose late half runs DRIFT_US slower -- an unconverged (or down-clocking) run."""
@@ -1637,6 +1684,123 @@ class SettleDrift(unittest.TestCase):
                 self.assertEqual(period["p99"], PAIR_US + DRIFT_US / 2 + DRIFT_US)
                 overhead = row["chain_health"]["window_overhead_us"]["percentiles_us"]
                 self.assertEqual(overhead["p50"], WINDOW_US - DRIFT_US / 2)
+
+
+class _ModeSwitchingBackend(_SweepBackend):
+    """A chain that settles on a level per run of it: the first trial's span chain runs MODE_US
+    above its windowed chain, the second trial's two chains agree."""
+
+    MODE_US = 150.0
+
+    def __init__(self):
+        super().__init__()
+        self.trials = {}
+
+    def benchmark_chain(self, problem, warmup, iters, drop):
+        result = super().benchmark_chain(problem, warmup, iters, drop)
+        trial = self.trials[problem.T] = self.trials.get(problem.T, -1) + 1
+        if trial == 0:
+            result["span"] += self.MODE_US
+        return result
+
+
+class TrialLevels(unittest.TestCase):
+    """A chain settles on one level per trial, so the trials are the observations: the published
+    p50 is their median, and a trial whose two chains disagree gives no tails."""
+
+    WINDOWS = [300.0 + WINDOW_US, 301.0 + WINDOW_US, 302.0 + WINDOW_US, 310.0 + WINDOW_US]
+
+    def period(self, spans, centers=None):
+        centers = spans if centers is None else centers
+        windows = [[value - 300.0 + center for value in self.WINDOWS] for center in centers]
+        return ep_harness.chain_period(spans, windows)
+
+    def test_the_median_trial_level_is_published_not_the_pooled_pairs(self):
+        # The measured B200 UCCL-EP levels at one token: five trials near 302 us, seven above.
+        spans = [495.0, 449.0, 302.0, 301.0, 459.0, 457.0, 301.0, 302.0, 303.0, 447.0, 412.0, 356.0]
+        percentiles, count, trials = self.period(spans)
+        self.assertEqual(percentiles["p50"], (356.0 + 412.0) / 2)
+        self.assertEqual(count, len(spans) * len(self.WINDOWS))
+        self.assertEqual(trials["level_us"], {"min": 301.0, "median": 384.0, "max": 495.0})
+        self.assertAlmostEqual(trials["level_range_fraction"], 194.0 / 384.0)
+        self.assertIs(trials["multimodal"], True)
+        # Every trial's two chains agreed, so all give tails, each on its own level.
+        self.assertEqual(trials["tail_excluded_count"], 0)
+        self.assertEqual(trials["tail_sample_count"], count)
+        self.assertEqual(percentiles["p99"], 495.0 + 9.0)
+
+    def test_a_trial_whose_chains_ran_at_different_levels_gives_no_tails(self):
+        # Trial 1's windowed chain ran slow and trial 2's ran fast: neither is event overhead.
+        spans = [301.0, 301.0, 459.0, 302.0, 300.0]
+        centers = [301.0, 459.0, 301.0, 302.0, 300.0]
+        percentiles, count, trials = self.period(spans, centers)
+        self.assertEqual(trials["tail_excluded"], [False, True, True, False, False])
+        self.assertEqual(trials["tail_excluded_count"], 2)
+        self.assertEqual(trials["tail_sample_count"], 3 * len(self.WINDOWS))
+        self.assertEqual(count, 5 * len(self.WINDOWS))
+        self.assertEqual(trials["window_minus_span_us"],
+                         [WINDOW_US + 1.0, WINDOW_US + 159.0, WINDOW_US - 157.0,
+                          WINDOW_US + 1.0, WINDOW_US + 1.0])
+        self.assertEqual(percentiles["p50"], 301.0)
+        # The kept trials keep their own spread; nothing was shifted by a level change.
+        self.assertEqual(percentiles["p99"], 302.0 + 9.0)
+
+    def test_the_tolerance_is_a_share_of_the_level_with_a_floor(self):
+        # A fast row: 1 us off the row's overhead is inside the 2 us floor, 3 us is outside it.
+        _, _, trials = self.period([30.0] * 5, [30.0, 31.0, 30.0, 30.0, 33.0])
+        self.assertEqual(trials["tail_excluded"], [False, False, False, False, True])
+        # A slow row: 40 us off at 1000 us is inside 5%, 60 us is outside it.
+        _, _, trials = self.period([1000.0] * 5, [1000.0, 1040.0, 1000.0, 1000.0, 1060.0])
+        self.assertEqual(trials["tail_excluded"], [False, False, False, False, True])
+        self.assertIs(trials["multimodal"], False)
+
+    def test_tails_need_most_trials_to_agree_on_the_overhead(self):
+        # Every trial's chains ran at different levels: the row's median difference is then just
+        # another level change, and the trial that happens to sit near it must not give tails.
+        spans = [300.0, 301.0, 302.0, 459.0, 459.0]
+        centers = [458.0, 451.0, 441.0, 314.0, 301.0]
+        percentiles, count, trials = self.period(spans, centers)
+        self.assertEqual(trials["tail_excluded"], [True, False, False, True, True])
+        self.assertEqual(count, 5 * len(self.WINDOWS))
+        _assert_tails_withheld(self, {"percentiles_us": percentiles}, p50=302.0)
+        # The reverse: the one matched trial sits far from the median difference and is excluded.
+        spans = [301.0, 302.0, 459.0, 457.0, 300.0]
+        centers = [301.0, 459.0, 302.0, 560.0, 380.0]
+        percentiles, _, trials = self.period(spans, centers)
+        self.assertIs(trials["tail_excluded"][0], True)
+        _assert_tails_withheld(self, {"percentiles_us": percentiles}, p50=302.0)
+
+    def test_tails_are_withheld_when_they_would_sit_below_the_median(self):
+        # 22 trials split evenly over two levels; the 12 that agree are all but one fast, so
+        # their pooled p90 is a fast pair while the median trial sits between the levels.
+        spans = [100.0] * 11 + [300.0] * 11
+        centers = [100.0] * 11 + [300.0] + [500.0] * 5 + [150.0] * 5
+        percentiles, _, trials = self.period(spans, centers)
+        self.assertEqual(trials["tail_excluded_count"], 10)
+        _assert_tails_withheld(self, {"percentiles_us": percentiles}, p50=200.0)
+
+    def test_no_trials_publish_no_period(self):
+        self.assertEqual(ep_harness.chain_period([], []), (None, 0, None))
+
+    def test_a_sweep_publishes_the_mismatched_trial_and_withholds_what_it_cannot_place(self):
+        run = drive(backend_factory=_ModeSwitchingBackend)
+        self.assertEqual(run.rc, 0)
+        mode = _ModeSwitchingBackend.MODE_US
+        for row in run.rows:
+            with self.subTest(tokens=row["tokens_per_rank"]):
+                period = row["components"]["pair_period"]
+                # Two trials: the median is between them and the range is flagged, not hidden.
+                self.assertEqual(period["percentiles_us"]["p50"], PAIR_US + mode / 2)
+                self.assertEqual(period["sample_count"], 12)
+                trials = row["chain_health"]["trials"]
+                self.assertEqual(trials["span_us"], [PAIR_US + mode, PAIR_US])
+                self.assertEqual(trials["window_minus_span_us"], [WINDOW_US - mode, WINDOW_US])
+                self.assertIs(trials["multimodal"], True)
+                # With two trials the row's typical overhead is their midpoint, so neither
+                # trial can be placed, and no tail is published.
+                self.assertEqual(trials["tail_excluded_count"], 2)
+                self.assertEqual(trials["tail_sample_count"], 0)
+                _assert_tails_withheld(self, period)
 
 
 class _Vec:
@@ -1709,7 +1873,7 @@ def document(with_period):
     }
     if with_period:
         components["pair_period"] = {
-            "percentiles_us": dict(PERIOD), "origin": "chained-span-median",
+            "percentiles_us": dict(PERIOD), "origin": "chained-span-trial-median",
         }
     return {
         "version": 1,
@@ -1743,6 +1907,15 @@ class Headline(unittest.TestCase):
         self.assertEqual((tokens, p50, p99), (64, PERIOD["p50"], PERIOD["p99"]))
         self.assertTrue(carries)
         self.assertIn("chained pair period", summarize.render([document(with_period=True)]))
+
+    def test_a_multimodal_period_is_called_out_under_the_table(self):
+        self.assertNotIn("different levels", summarize.render([document(with_period=True)]))
+        flagged = document(with_period=True)
+        flagged["identity"]["case_id"] = "stub-case"
+        flagged["measurement"]["rows"][0]["chain_health"] = {"trials": {"multimodal": True}}
+        self.assertIn("1 case(s) have a pair period whose chain trials settled on different "
+                      "levels", summarize.render([flagged]))
+        self.assertIn("`stub-case`", summarize.render([flagged]))
 
     def test_a_row_without_a_period_falls_back_to_the_roundtrip(self):
         _, p50, p99, _, _, carries = summarize._headline(document(with_period=False))

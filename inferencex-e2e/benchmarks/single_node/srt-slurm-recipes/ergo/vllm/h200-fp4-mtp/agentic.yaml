@@ -1,0 +1,124 @@
+base:
+  schema: 2
+  name: ergo-fp4-h200-vllm-agentic
+  resources:
+    gpu_type: h200
+    gpus_per_node: 8
+  frontend:
+    type: vllm-router
+    args:
+      policy: sticky_least_loaded
+      prometheus-host: 127.0.0.1
+      prometheus-port: 18000
+      request-timeout-secs: 14400
+      disable-retries: true
+  setup_script: vllm-router.sh
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine:
+    type: vllm
+    connector: null
+  # The first run downloads the 626 GB MXFP4 checkpoint from the Hub.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: Amazon-FMR/Ergo
+        tensor-parallel-size: 4
+        data-parallel-size: 2
+        enable-expert-parallel: true
+        # The pinned image runs Ergo's per-expert output norm only in Marlin on SM90;
+        # Marlin rounds both GEMM inputs to MXFP8 values (the experts' QAT activations).
+        moe-backend: marlin
+        all2all-backend: allgather_reducescatter
+        attention-backend: FLASHINFER
+        # BF16 KV on every layer; Q quantization stays off until the Ergo rules settle it.
+        attention-config: '{"disable_flashinfer_q_quantization":true}'
+        enable-prefix-caching: true
+        async-scheduling: true
+        max-model-len: 1048576
+        override-generation-config: '{"max_new_tokens": 131072}'
+        enable-auto-tool-choice: true
+        tool-call-parser: ergo
+        tool-strict-level: function
+        reasoning-parser: ergo
+        # Throughput runs replace block rejection with the golden acceptance length.
+        speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+        draft-kv-pool: true
+        # h200-dgxc's HF cache is VIRTIOFS, where lazy mmap of the shards is ~14x slower.
+        safetensors-load-strategy: prefetch
+        disable-uvicorn-access-log: true
+      env:
+        VLLM_USE_RUST_FRONTEND: '1'
+        NCCL_CUMEM_ENABLE: '1'
+        # PyTorch symm-mem multimem all-reduce can deadlock from two streams.
+        VLLM_ALLREDUCE_USE_SYMM_MEM: '0'
+        # Pooled router connections idle past the 5 s default during warmup.
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '900'
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        PYTHONUNBUFFERED: '1'
+  benchmark:
+    env:
+      # sticky_least_loaded checks X-Session-ID before X-Correlation-ID; send it explicitly.
+      AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+
+# max-num-seqs is per DP rank: 2x CONC (AgentX subagent fan-out) split over DP2, floor 16.
+override_dp2tp4_c1:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+  benchmark:
+    env:
+      CONC: '1'
+
+override_dp2tp4_c4:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+  benchmark:
+    env:
+      CONC: '4'
+
+override_dp2tp4_c8:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+  benchmark:
+    env:
+      CONC: '8'
+
+override_dp2tp4_c16:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+  benchmark:
+    env:
+      CONC: '16'
+
+override_dp2tp4_c32:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 32
+  benchmark:
+    env:
+      CONC: '32'
+
+override_dp2tp4_c64:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 64
+  benchmark:
+    env:
+      CONC: '64'

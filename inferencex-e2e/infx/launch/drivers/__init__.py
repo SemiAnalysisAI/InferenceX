@@ -7,7 +7,6 @@ launch's Lifecycle. Drivers say what runs; the cluster's backend runs it.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from infx.launch import policy
@@ -22,21 +21,13 @@ if TYPE_CHECKING:
     from infx.launch.request import LaunchRequest
 
 
-@dataclass(frozen=True)
-class Route:
-    """A launch path's driver and the scheduler it requires (None: any)."""
-
-    scheduler: str | None
-    run: Callable[[Launch], int]
-
-
-ROUTES: dict[LaunchPath, Route] = {
-    LaunchPath.SRT_SINGLE: Route("slurm", srt.run_single_node),
-    LaunchPath.SRT_BATCH: Route("slurm", srt.run_batch),
-    LaunchPath.SRT_MULTI: Route("slurm", srt.run_multinode),
-    LaunchPath.SRT_NATIVE: Route("slurm", srt.run_multinode),
-    LaunchPath.SRT_VIDEO: Route("slurm", srt.run_video),
-    LaunchPath.SCRIPT: Route(None, script.run),
+ROUTES: dict[LaunchPath, tuple[str | None, Callable[[Launch], int]]] = {
+    LaunchPath.SRT_SINGLE: ("slurm", srt.run_single_node),
+    LaunchPath.SRT_BATCH: ("slurm", srt.run_batch),
+    LaunchPath.SRT_MULTI: ("slurm", srt.run_multinode),
+    LaunchPath.SRT_NATIVE: ("slurm", srt.run_multinode),
+    LaunchPath.SRT_VIDEO: ("slurm", srt.run_video),
+    LaunchPath.SCRIPT: (None, script.run),
 }
 
 
@@ -58,12 +49,12 @@ def run(cluster: Cluster, request: LaunchRequest, life: Lifecycle) -> int:
     check_tables({cluster.id: cluster}, only=cluster.id)
     path = launch_path(cluster.id, request)
     life.event.set(launch_path=path.value)
-    route = ROUTES[path]
-    if route.scheduler not in (None, cluster.scheduler):
-        runnable = sorted(p for p, r in ROUTES.items() if r.scheduler in (None, cluster.scheduler))
+    scheduler, driver = ROUTES[path]
+    if scheduler not in (None, cluster.scheduler):
+        runnable = sorted(p for p, (s, _) in ROUTES.items() if s in (None, cluster.scheduler))
         raise LaunchError(
-            f"launch path {path} needs a {route.scheduler} cluster; {cluster.id!r} uses "
+            f"launch path {path} needs a {scheduler} cluster; {cluster.id!r} uses "
             f"scheduler {cluster.scheduler!r}, which runs only: {', '.join(runnable)}"
         )
     backend = backend_class(cluster.scheduler)(cluster, request, life)
-    return route.run(Launch(cluster, backend, request, life, path))
+    return driver(Launch(cluster, backend, request, life, path))

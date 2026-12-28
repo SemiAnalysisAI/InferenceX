@@ -1,10 +1,9 @@
-#!/usr/bin/env python3
-"""results/cases.json is the committed matrix the CollectiveX upload validates results against, so it
-must match the configs. Result files themselves are uploaded to the database, never committed."""
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -13,20 +12,49 @@ sys.path.insert(0, str(ROOT))
 
 import sweep_matrix  # noqa: E402
 
-RESULTS = ROOT / "results"
-CASES = RESULTS / "cases.json"
-SUITES = "ep,swap-blocks"
-
 
 class CasesJson(unittest.TestCase):
-    def test_cases_json_matches_the_configs(self) -> None:
-        resolved = sweep_matrix.resolve_matrix(suites=SUITES)
-        expected = {key: resolved[key] for key in ("version", "requested_cases")}
-        self.assertEqual(
-            json.loads(CASES.read_text(encoding="utf-8")), expected,
-            f"regenerate: python3 sweep_matrix.py --suites {SUITES} "
-            "--cases-json results/cases.json",
-        )
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.archive = Path(tmp.name) / "archive.json"
+        self.live = {"version": 3, "requested_cases": [
+            {"sku": "pool", "case": {"case_id": "shared"}, "disposition": "runnable"},
+        ]}
+
+    def test_live_case_wins_and_distinct_archive_entry_keeps_its_disposition(self) -> None:
+        self.archive.write_text(json.dumps({"version": 3, "requested_cases": [
+            {"sku": "pool", "case": {"case_id": "shared"}, "disposition": "unsupported"},
+            {"sku": "pool", "case": {"case_id": "old", "ep": 16}, "disposition": "unsupported",
+             "reason": "backend-platform-unsupported", "detail": "requires NVLink"},
+        ]}))
+        additions = sweep_matrix.archived_cases(self.live, self.archive)
+        self.assertEqual(self.live["requested_cases"] + additions, [
+            {"sku": "pool", "case": {"case_id": "shared"}, "disposition": "runnable"},
+            {"sku": "pool", "case": {"case_id": "old", "ep": 16}, "disposition": "unsupported",
+             "reason": "backend-platform-unsupported", "detail": "requires NVLink"},
+        ])
+
+    def test_mismatched_archive_version_fails(self) -> None:
+        self.archive.write_text(json.dumps({"version": 2, "requested_cases": []}))
+        with self.assertRaisesRegex(SystemExit, "archive.json is version 2.*3"):
+            sweep_matrix.archived_cases(self.live, self.archive)
+
+    def test_filtered_exports_fail_before_writing(self) -> None:
+        for flag, value in (
+            ("--suites", "ep"), ("--suites", "swap-blocks"), ("--backend", "deepep-v26"),
+            ("--sku", "gb200"), ("--ep-sizes", "8"), ("--precisions", "fp8"),
+            ("--modes", "normal"),
+        ):
+            with self.subTest(flag=flag, value=value):
+                suites = [] if flag == "--suites" else ["--suites", "ep,swap-blocks"]
+                result = subprocess.run(
+                    [sys.executable, ROOT / "sweep_matrix.py", *suites, flag, value,
+                     "--cases-json", self.archive], capture_output=True, text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--cases-json requires the unfiltered full matrix", result.stderr)
+                self.assertFalse(self.archive.exists())
 
 
 if __name__ == "__main__":

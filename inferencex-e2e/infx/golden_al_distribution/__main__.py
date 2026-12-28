@@ -23,6 +23,7 @@ from .curves import (
     list_curves,
     load_curve,
 )
+from .identity import VERIFIERS
 
 
 def token_range(tokens: list[int]) -> str:
@@ -155,8 +156,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     lookup_parser.add_argument(
         "--verify",
-        choices=("standard", "block", "relaxed"),
-        help="the run's verifier; omit when unknown (selects block-verified curves only by it)",
+        choices=VERIFIERS,
+        help="the run's verifier; omit when unknown (selects verifier-specific curves only by it)",
     )
     lookup_parser.add_argument("--json", action="store_true")
     lookup_parser.set_defaults(handler=lookup_command)
