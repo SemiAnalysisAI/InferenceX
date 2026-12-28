@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from infx.clusters.slurm import SlurmSettings
 from infx.config import repository_root
+from infx.core.cluster import CLUSTER_LABEL_PREFIX
 from infx.launch import policy
 from infx.launch.backends.base import BackendError, JobStatus
 from infx.launch.context import Launch, LaunchError
@@ -134,6 +135,13 @@ def run_video(launch: Launch) -> int:
     with event.stage("prepare"):
         request = VideoRequest.from_env(launch.request.env)
         run = SrtRun.create(launch, request)
+        label = run.env.get("RUNNER_TYPE")
+        if (
+            label
+            and label.startswith(CLUSTER_LABEL_PREFIX)
+            and label != f"{CLUSTER_LABEL_PREFIX}{run.cluster.id}"
+        ):
+            raise LaunchError(f"{label} does not match {run.cluster.id}")
         package = video_package(run.workspace)
         if not package.is_dir():
             raise LaunchError(f"video-generation harness not found at {package}")
