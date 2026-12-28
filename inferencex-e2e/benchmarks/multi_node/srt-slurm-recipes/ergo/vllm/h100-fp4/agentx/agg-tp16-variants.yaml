@@ -9,6 +9,18 @@ base:
   sbatch_directives:
     # One Slurm task per node; the default gave eight GPU workers just two CPUs.
     cpus-per-task: "64"
+  # The H100 enroot hooks bind only /dev/infiniband. Bind the host's EFA user space so NCCL uses
+  # RDMA between the two nodes; without it NCCL falls back to TCP sockets.
+  extra_mount:
+    - /opt/amazon/efa:/opt/amazon/efa:ro
+    - /opt/amazon/ofi-nccl:/opt/amazon/ofi-nccl:ro
+    - /usr/lib/x86_64-linux-gnu:/opt/host-efa/libdir:ro
+    - /usr/lib/x86_64-linux-gnu/libibverbs.so.1:/opt/host-efa/lib/libibverbs.so.1:ro
+    - /usr/lib/x86_64-linux-gnu/libibverbs.so.1:/opt/host-efa/lib/libibverbs.so:ro
+    - /usr/lib/x86_64-linux-gnu/libefa.so.1:/opt/host-efa/lib/libefa.so.1:ro
+    - /usr/lib/x86_64-linux-gnu/libefa.so.1:/opt/host-efa/lib/libefa.so:ro
+    - /usr/lib/x86_64-linux-gnu/libmlx5.so.1:/opt/host-efa/lib/libmlx5.so.1:ro
+    - /usr/lib/x86_64-linux-gnu/libmlx5.so.1:/opt/host-efa/lib/libmlx5.so:ro
   resources:
     gpu_type: h100
     gpus_per_node: 8
@@ -53,6 +65,10 @@ base:
       env:
         VLLM_USE_RUST_FRONTEND: '1'
         NCCL_CUMEM_ENABLE: '1'
+        FI_PROVIDER: efa
+        # Fail at startup rather than fall back to TCP sockets.
+        NCCL_NET: Libfabric
+        LD_LIBRARY_PATH: /opt/host-efa/lib:/opt/host-efa/libdir/libibverbs:/opt/amazon/efa/lib:/opt/amazon/ofi-nccl/lib:/usr/local/nvidia/lib64:/usr/local/cuda/lib64:/usr/local/nvidia/lib
         NCCL_DEBUG: INFO
         NCCL_DEBUG_SUBSYS: INIT,NET
         VLLM_ALLREDUCE_USE_SYMM_MEM: '0'

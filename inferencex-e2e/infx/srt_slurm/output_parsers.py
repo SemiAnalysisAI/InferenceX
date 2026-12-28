@@ -7,6 +7,7 @@ client reads a low end-to-end latency. Evals need the recipe's parsers and keep 
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 PARSERS = ("reasoning-parser", "tool-call-parser")
@@ -16,6 +17,9 @@ VLLM_TOOL_ARGS = ("enable-auto-tool-choice", "tool-strict-level")
 # TRT-LLM's own spellings: reasoning_parser is an engine argument, --tool_parser a CLI-only flag.
 TRTLLM_PARSER = "reasoning_parser"
 TRTLLM_FLAGS = ("--reasoning_parser", "--tool_parser")
+# SGLang defaults this model's parsers from its architecture when the flags are omitted, and no
+# flag value turns them off.
+SGLANG_PARSED_MODEL = "Muse-Spark"
 
 
 def _drop_flags(flags: list[Any], names: tuple[str, ...]) -> None:
@@ -50,7 +54,9 @@ def disable_output_parsers(recipe: dict[str, Any]) -> None:
     """Turn off every reasoning and tool-call parser in a bound ``recipe``, in place.
 
     Omitting the flag turns a parser off except where the server then picks the model's own:
-    vllm-rs takes ``none`` and SMG the ``plain`` table.
+    vllm-rs takes ``none`` and SMG the ``plain`` table. SGLang has no such value: requests to
+    Muse Spark, which it parses anyway, set ``separate_reasoning`` false, so reasoning streams
+    as content. AgentX requests carry no tools, which leaves its tool-call parser idle.
     """
     dynamo = recipe.get("dynamo") or {}
     _drop_flags(dynamo.get("sidecar_args") or [], tuple(f"--{name}" for name in DYNAMO_PARSERS))
@@ -59,6 +65,14 @@ def disable_output_parsers(recipe: dict[str, Any]) -> None:
         frontend["args"] = {**(frontend.get("args") or {}), **dict.fromkeys(PARSERS, "plain")}
     elif frontend.get("type") == "tilert-router" and "parser" in (frontend.get("args") or {}):
         frontend["args"]["parser"] = "none"
+    elif frontend.get("type") == "sglang" and SGLANG_PARSED_MODEL in str(
+        (recipe.get("model") or {}).get("path")
+    ):
+        env = recipe.setdefault("benchmark", {}).setdefault("env", {})
+        inputs = json.loads(env.get("AIPERF_EXTRA_INPUTS") or "{}")
+        env["AIPERF_EXTRA_INPUTS"] = json.dumps(
+            {**inputs, "separate_reasoning": False}, separators=(",", ":")
+        )
     for role in (recipe.get("roles") or {}).values():
         _drop_flags(role.get("extra_args") or [], TRTLLM_FLAGS)
         args = role.get("args")
