@@ -46,6 +46,11 @@ services:
       # cross-request conditioning reuse.
       - --cache-config
       - '{"minimax_h3_adaln_cache": false}'
+      # Loading from shared storage can outlast the 600 s default; match the readiness timeout.
+      - --init-timeout
+      - "1800"
+      - --stage-init-timeout
+      - "1800"
     env:
       VIDEO_RUNTIME_REVISION: 6793dedca04686cc093ba21f1c5f362df0ba08c9
       VLLM_WORKER_MULTIPROC_METHOD: spawn
