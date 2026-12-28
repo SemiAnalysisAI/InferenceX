@@ -7,7 +7,6 @@ base:
     container: {}
     frameworks:
       sglang: 0.0.0.dev1+g1c0856b665
-      sglang-router: 0.3.2
   resources:
     gpu_type: b300
     gpus_per_node: 8
@@ -190,13 +189,16 @@ override_tp2_c48:
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
 override_dep4_c256:
   frontend:
-    type: sglang-router
+    type: sgl-router
     enable_multiple_frontends: false
     args:
       policy: session_aware
       session-id-header: x-correlation-id
       dp-aware: true
       no-tokenizer: true
+      request-timeout-secs: 14400
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
   roles:
     agg:
       args:
@@ -227,13 +229,16 @@ override_dep4_c256:
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
 override_dep4_c384:
   frontend:
-    type: sglang-router
+    type: sgl-router
     enable_multiple_frontends: false
     args:
       policy: session_aware
       session-id-header: x-correlation-id
       dp-aware: true
       no-tokenizer: true
+      request-timeout-secs: 14400
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
   roles:
     agg:
       args:
@@ -264,13 +269,16 @@ override_dep4_c384:
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
 override_dep4_c512:
   frontend:
-    type: sglang-router
+    type: sgl-router
     enable_multiple_frontends: false
     args:
       policy: session_aware
       session-id-header: x-correlation-id
       dp-aware: true
       no-tokenizer: true
+      request-timeout-secs: 14400
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
   roles:
     agg:
       args:
@@ -301,7 +309,7 @@ override_dep4_c512:
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
 override_dep4_c768:
   frontend:
-    type: sglang-router
+    type: sgl-router
     enable_multiple_frontends: false
     args:
       chat-routing: legacy
@@ -310,6 +318,9 @@ override_dep4_c768:
       sticky-fallback-policy: load_based
       dp-aware: true
       no-tokenizer: true
+      request-timeout-secs: 14400
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
   roles:
     agg:
       args:
