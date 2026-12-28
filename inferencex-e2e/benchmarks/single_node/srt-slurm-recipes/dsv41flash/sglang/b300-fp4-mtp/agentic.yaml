@@ -204,8 +204,10 @@ override_dep4_c768:
     type: sglang-router
     enable_multiple_frontends: false
     args:
-      policy: session_aware
-      session-id-header: x-correlation-id
+      chat-routing: legacy
+      policy: sticky
+      routing-key-header: x-correlation-id
+      sticky-fallback-policy: load_based
       dp-aware: true
       no-tokenizer: true
   roles:
@@ -226,6 +228,7 @@ override_dep4_c768:
         chunked-prefill-size: 131072
         max-running-requests: 1536
         cuda-graph-max-bs-decode: 192
+        schedule-policy: shortest-prefill-first
       env:
         NCCL_CUMEM_ENABLE: '1'
         SGLANG_OPT_DEEPGEMM_MEGA_GATE: '1'
