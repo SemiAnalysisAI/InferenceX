@@ -340,6 +340,12 @@ override_1p4d_tp2_c48:
 override_1p4d_tp2_c64:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p4d-tp2-c64
   roles:
+    prefill:
+      args:
+        speculative-algorithm: EAGLE
+        speculative-num-steps: 5
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 6
     decode:
       nodes: 2
       env:
