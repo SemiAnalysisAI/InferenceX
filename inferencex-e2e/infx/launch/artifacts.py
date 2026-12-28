@@ -243,7 +243,7 @@ def validate_video_results(
 
 
 def build_video_bundle(
-    results_python: str,
+    python: str,
     workspace: Path,
     logs_dir: Path,
     *,
@@ -255,7 +255,7 @@ def build_video_bundle(
 ) -> int:
     """Assemble the app-facing video bundle from the job's results and validation sidecars."""
     argv = [
-        results_python, "-P", "-m", "evaluator.cli", "srt-finalize",
+        python, "-P", "-m", "evaluator.cli", "srt-finalize",
         "--video-dir", str(logs_dir / "video"), "--power-dir", str(logs_dir / "power"),
         "--server-log", str(logs_dir / "service_video-server.out"), "--precision", precision,
         "--workspace", str(workspace), "--result-filename", result_filename,
