@@ -6,8 +6,9 @@ already-running OpenAI-compatible server. It contains:
 - `benchmark_serving` (`infx.bench_serving`) and its tokenizer dependencies,
   without torch or CUDA.
 - The fixed-sequence driver, `python3 -m infx.bench fixed-seq point`.
-- The AgentX replay command, `python3 -m infx.bench agentic`, with the pinned
-  `agentx-harness` release pre-installed in a Python 3.11 runtime. Runs install nothing.
+- The AgentX replay command, `python3 -m infx.bench agentic`, with both
+  `agentx-harness` release lines of the [harness policy](agentx-harness-versions.md)
+  pre-installed, each in its own Python 3.11 runtime. Runs install nothing.
 
 The image needs no GPU. It is published for `linux/amd64` and `linux/arm64`.
 
@@ -21,7 +22,7 @@ The entrypoint is `python3 -m infx.bench.container`:
 | `fixed-seq point <flags>` | One fixed-sequence point (`fixed-seq point --help`) |
 | `agentic` | One AgentX concurrency point, configured by environment variables |
 | `wait --url URL` | Blocks until the server answers |
-| `version` | Image version, InferenceX revision, and `agentx-harness` version |
+| `version` | Image version, InferenceX revision, and installed `agentx-harness` versions |
 
 ## Running
 
@@ -73,8 +74,9 @@ docker run --rm --network host --user "$(id -u):$(id -g)" \
 ### AgentX
 
 `agentic` reads its configuration from the environment
-([AgentX replay](agentx-standalone.md) explains the scenario). The image sets only
-`AIPERF_RUNTIME_DIR`. Put every other input in an env file, including the output
+([AgentX replay](agentx-standalone.md) explains the scenario). `MODEL_PREFIX` selects
+the `agentx-harness` line from the [harness policy](agentx-harness-versions.md), as in CI.
+The image sets only `AGENTX_RUNTIMES_DIR`. Put every other input in an env file, including the output
 directories and the `EVAL_ONLY` and `IS_MULTINODE` flags:
 
 ```bash
@@ -133,10 +135,12 @@ Images use [Semantic Versioning](https://semver.org/). A release is the git tag
 | MINOR | A new command or capability, an `agentx-harness` release, or a major dependency upgrade |
 | PATCH | Base-image, security, or dependency fixes with no behavior change |
 
-The AgentX runtime installs `infx/bench/agentic/requirements.txt` with its
-dependencies resolved as of the `--exclude-newer` date in `docker/Dockerfile`, on a
-pinned Python 3.11 release. Rebuilding a version installs the same runtime. Move the
-date forward on purpose, together with an `agentx-harness` upgrade or a PATCH release.
+The image has one AgentX runtime per constraint in `configs/agentx-harness-versions.yaml`.
+Each installs that `agentx-harness` constraint and `infx/bench/agentic/requirements.txt`,
+resolved as of the `--exclude-newer` date in `docker/Dockerfile`, on a pinned Python 3.11
+release. Rebuilding a version installs the same runtimes. Move the date forward on purpose,
+for an `agentx-harness` upgrade or a PATCH release. When the policy requires a release
+newer than the date, the build fails until the date moves too.
 
 | Event | Tags |
 | --- | --- |
@@ -185,7 +189,7 @@ INFERENCEX_IMAGE=inferencex-bench:0.0.0-dev \
 
 The image tests need Docker and no network or GPU. They check that a
 fixed-sequence run writes a complete result owned by the caller, and that
-`agentic` uses the pre-installed AgentX runtime. A full AgentX run needs a real
+`agentic` uses the pre-installed AgentX runtime of its model prefix. A full AgentX run needs a real
 server and the Hugging Face trace dataset, so it is a manual check.
 
 ## Publishing

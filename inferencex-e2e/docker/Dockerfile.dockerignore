@@ -4,6 +4,7 @@
 !README.md
 !LICENSE
 !infx
+!configs/agentx-harness-versions.yaml
 infx/tests
 **/__pycache__
 **/*.pyc

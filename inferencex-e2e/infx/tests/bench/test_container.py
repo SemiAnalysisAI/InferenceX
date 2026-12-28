@@ -22,6 +22,9 @@ with open(os.environ["CALLS"], "a") as calls:
         "argv": sys.argv[1:],
         "pythonpath": os.environ["python_path"],
         "safe_path": os.environ.get("PYTHONSAFEPATH"),
+        **{key: os.environ[name] for key, name in (
+            ("runtime_dir", "AIPERF_RUNTIME_DIR"), ("harness", "AGENTX_HARNESS_VERSION"),
+        ) if name in os.environ},
     }) + "\\n")
 ' "$0" "$@"
 exit "${STUB_STATUS:-0}"
@@ -37,7 +40,7 @@ def run(tmp_path: Path):
     calls = tmp_path / "calls.jsonl"
 
     def invoke(*args: str, **environ: str) -> tuple[subprocess.CompletedProcess[str], list]:
-        base = {k: v for k, v in os.environ.items() if not k.startswith(("AIPERF_", "INFERENCEX_"))}
+        base = {k: v for k, v in os.environ.items() if not k.startswith(("AGENTX_", "AIPERF_", "INFERENCEX_"))}
         result = subprocess.run(
             [sys.executable, "-m", "infx.bench.container", *args],
             env={
@@ -92,43 +95,63 @@ def test_fixed_seq_point_keeps_the_safe_path_and_returns_the_client_status(run, 
     assert call["safe_path"] == "1"
 
 
-def test_agentic_runs_in_the_prebuilt_runtime_without_bootstrapping(run, tmp_path):
-    venv_bin = tmp_path / "runtime" / "venv" / "bin"
-    venv_bin.mkdir(parents=True)
-    executable(venv_bin / "python", RECORDER)
-
-    result, calls = run(
-        "agentic", AIPERF_RUNTIME_DIR=str(tmp_path / "runtime"), AGENTIC_OUTPUT_DIR=str(tmp_path)
+@pytest.fixture
+def policy(tmp_path: Path) -> dict[str, str]:
+    """A harness policy with one legacy prefix, and the environment that selects it."""
+    configs = tmp_path / "checkout" / "configs"
+    configs.mkdir(parents=True)
+    (configs / "agentx-harness-versions.yaml").write_text(
+        'default: "~=1.1.7"\nlegacy:\n  old: "~=1.0.5"\n'
     )
+    return {
+        "INFERENCEX_REPOSITORY_ROOT": str(tmp_path / "checkout"),
+        "AGENTX_RUNTIMES_DIR": str(tmp_path / "runtimes"),
+        "AGENTIC_OUTPUT_DIR": str(tmp_path),
+        "MODEL_PREFIX": "new",
+    }
+
+
+@pytest.mark.parametrize(("prefix", "minimum"), [("old", "1.0.5"), ("new", "1.1.7")])
+def test_agentic_runs_in_the_prebuilt_runtime_of_the_model_prefix(
+    run, tmp_path, policy, prefix, minimum
+):
+    for name in ("1.0.5", "1.1.7"):
+        venv_bin = tmp_path / "runtimes" / name / "venv" / "bin"
+        venv_bin.mkdir(parents=True)
+        executable(venv_bin / "python", RECORDER)
+
+    result, calls = run("agentic", **{**policy, "MODEL_PREFIX": prefix})
 
     assert result.returncode == 0, result.stderr
+    runtime = tmp_path / "runtimes" / minimum
     assert calls == [
         {
-            "argv": [str(venv_bin / "python"), "-m", "infx.bench.container", "agentic"],
+            "argv": [
+                str(runtime / "venv" / "bin" / "python"),
+                "-m", "infx.bench.container", "agentic",
+            ],
             "pythonpath": f"{ROOT}{os.pathsep}/elsewhere",
             "safe_path": None,
+            "runtime_dir": str(runtime),
+            "harness": f"~={minimum}",
         }
-    ]
-    assert not (tmp_path / "runtime" / "uv-cache").exists()
+    ]  # fmt: skip
 
 
 @pytest.mark.parametrize(
-    ("runtime_dir", "output_dir", "error"),
+    ("override", "error"),
     [
-        (None, True, "  - AIPERF_RUNTIME_DIR"),
-        ("empty", False, "  - AGENTIC_OUTPUT_DIR"),
-        ("empty", True, "no AgentX runtime interpreter at {tmp}/empty/venv/bin/python"),
+        ({"AGENTX_RUNTIMES_DIR": ""}, "  - AGENTX_RUNTIMES_DIR"),
+        ({"AGENTIC_OUTPUT_DIR": ""}, "  - AGENTIC_OUTPUT_DIR"),
+        ({"MODEL_PREFIX": ""}, "  - MODEL_PREFIX"),
+        ({"MODEL_PREFIX": "two words"}, "Invalid AgentX model prefix: 'two words'"),
+        ({}, "no AgentX runtime interpreter at {tmp}/runtimes/1.1.7/venv/bin/python"),
     ],
 )
-def test_agentic_without_a_prebuilt_runtime_or_output_dir_fails_before_running(
-    run, tmp_path, runtime_dir, output_dir, error
+def test_agentic_with_a_bad_input_or_no_runtime_fails_before_running(
+    run, tmp_path, policy, override, error
 ):
-    environ = {"AGENTIC_OUTPUT_DIR": str(tmp_path)} if output_dir else {}
-    if runtime_dir:
-        (tmp_path / runtime_dir).mkdir()
-        environ["AIPERF_RUNTIME_DIR"] = str(tmp_path / runtime_dir)
-
-    result, calls = run("agentic", **environ)
+    result, calls = run("agentic", **{**policy, **override})
 
     assert result.returncode == 1
     assert result.stderr.startswith("ERROR: ")
@@ -145,16 +168,20 @@ def test_unknown_or_malformed_commands_print_usage(run, argv):
     assert calls == []
 
 
-def test_version_reports_image_revision_and_pinned_harness(tmp_path, monkeypatch, capsys):
-    requirements = tmp_path / "requirements.txt"
-    requirements.write_text("agentx-harness==9.8.7\ndatasets>=4.7.0\n")
-    monkeypatch.setattr(container, "REQUIREMENTS", requirements)
+def test_version_reports_image_revision_and_every_installed_harness(tmp_path, monkeypatch, capsys):
+    for minimum, installed in (("1.1.7", "1.1.9"), ("1.0.5", "1.0.6")):
+        packages = tmp_path / minimum / "venv" / "lib" / "python3.11" / "site-packages"
+        info = packages / f"agentx_harness-{installed}.dist-info"
+        info.mkdir(parents=True)
+        (info / "METADATA").write_text(f"Name: agentx-harness\nVersion: {installed}\n")
+    monkeypatch.setenv("AGENTX_RUNTIMES_DIR", str(tmp_path))
     monkeypatch.setenv("INFERENCEX_IMAGE_VERSION", "1.2.3")
     monkeypatch.setenv("INFERENCEX_REVISION", "abc123")
 
     assert container.main(["version"]) == 0
 
-    assert capsys.readouterr().out == "image: 1.2.3\nrevision: abc123\nagentx-harness: 9.8.7\n"
+    out = capsys.readouterr().out
+    assert out == "image: 1.2.3\nrevision: abc123\nagentx-harness: 1.0.6, 1.1.9\n"
 
 
 def test_version_outside_an_image_names_every_missing_input(monkeypatch, capsys):

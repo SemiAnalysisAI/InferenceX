@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import os
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import NoReturn
 
 from infx.bench import env, proc
 from infx.bench.__main__ import main as bench_main
-from infx.bench.agentic.venv import REQUIREMENTS, Runtime, harness_version
+from infx.bench.agentic.venv import Runtime
 
 PYTHON = "python3"
 DELEGATED = ("fixed-seq", "wait")
@@ -21,7 +23,7 @@ commands:
   fixed-seq  run one fixed-sequence point (fixed-seq point --help)
   agentic    replay AgentX traces at one concurrency, configured by environment variables
   wait       block until a server answers (wait --help)
-  version    print the image version, InferenceX revision, and agentx-harness version
+  version    print the image version, InferenceX revision, and agentx-harness versions
 """
 
 
@@ -43,27 +45,40 @@ def serving(argv: list[str]) -> NoReturn:
 
 
 def agentic(argv: list[str]) -> int:
-    """Run ``agentic`` inside the image's pre-built AgentX runtime, so nothing is installed."""
-    # agentic.run falls back to the source tree, which the image user cannot write.
-    env.require("AIPERF_RUNTIME_DIR", "AGENTIC_OUTPUT_DIR")
-    runtime = Runtime.for_job(os.environ)
-    if runtime.active():
+    """Run ``agentic`` in the pre-built runtime of ``MODEL_PREFIX``'s agentx-harness line."""
+    if Runtime.for_job(os.environ).active():
         return bench_main(["agentic", *argv], keep_safe_path=True)
+    # agentic.run falls back to the source tree, which the image user cannot write.
+    values = env.require("AGENTX_RUNTIMES_DIR", "AGENTIC_OUTPUT_DIR", "MODEL_PREFIX")
+    # The policy needs pydantic and PyYAML, which the AgentX runtimes do not promise.
+    from infx.agentx_harness import harness_version
+    from infx.config import repository_root
+
+    try:
+        constraint = harness_version(values["MODEL_PREFIX"], repository_root())
+    except ValueError as error:
+        raise env.BenchError(str(error)) from error
+    runtime = Runtime(Path(values["AGENTX_RUNTIMES_DIR"]) / constraint.removeprefix("~="))
     if not os.access(runtime.python, os.X_OK):
         raise env.BenchError(f"no AgentX runtime interpreter at {runtime.python}")
     # Through this entrypoint again, so the runtime's children also keep PYTHONSAFEPATH.
-    return runtime.exec_python(["-m", "infx.bench.container", "agentic", *argv], _child_env())
+    selected = {"AIPERF_RUNTIME_DIR": str(runtime.root), "AGENTX_HARNESS_VERSION": constraint}
+    args = ["-m", "infx.bench.container", "agentic", *argv]
+    return runtime.exec_python(args, _child_env() | selected)
 
 
 def version() -> int:
-    """Print the image version, the InferenceX revision, and the pinned agentx-harness."""
-    values = env.require("INFERENCEX_IMAGE_VERSION", "INFERENCEX_REVISION")
-    harness = harness_version(REQUIREMENTS)
-    if harness is None:
-        raise env.BenchError(f"{REQUIREMENTS} pins no agentx-harness version")
+    """Print the image version, the InferenceX revision, and the installed agentx-harness versions."""
+    values = env.require("INFERENCEX_IMAGE_VERSION", "INFERENCEX_REVISION", "AGENTX_RUNTIMES_DIR")
+    runtimes = Path(values["AGENTX_RUNTIMES_DIR"])
+    packages = [str(path) for path in runtimes.glob("*/venv/lib/python*/site-packages")]
+    installed = importlib.metadata.distributions(name="agentx-harness", path=packages)
+    harness = sorted(dist.version for dist in installed)
+    if not harness:
+        raise env.BenchError(f"no agentx-harness is installed under {runtimes}")
     print(f"image: {values['INFERENCEX_IMAGE_VERSION']}")
     print(f"revision: {values['INFERENCEX_REVISION']}")
-    print(f"agentx-harness: {harness}")
+    print(f"agentx-harness: {', '.join(harness)}")
     return 0
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import threading
 from collections.abc import Iterator
@@ -128,12 +129,13 @@ def test_fixed_seq_point_writes_a_complete_result_owned_by_the_caller(
     assert {request["model"] for request in fake_server.requests} == {"fake"}
 
 
-def test_agentic_uses_the_baked_runtime_and_needs_no_installer(tmp_path):
+@pytest.mark.parametrize(("prefix", "line"), [("dsv41flash", "1.0"), ("fake", "1.1")])
+def test_agentic_uses_the_baked_runtime_and_needs_no_installer(tmp_path, prefix, line):
     results = tmp_path / "results"
     results.mkdir()
     plant_shadowing_package(results)
     environ = {
-        "MODEL": "fake", "MODEL_PREFIX": "fake", "FRAMEWORK": "vllm", "PRECISION": "fp8",
+        "MODEL": "fake", "MODEL_PREFIX": prefix, "FRAMEWORK": "vllm", "PRECISION": "fp8",
         "CONC": "1", "DURATION": "60", "RESULT_FILENAME": "agentic",
         "AIPERF_SERVER_URL": "http://127.0.0.1:9", "AIPERF_DYNAMO_SESSION_TIMEOUT_SECONDS": "0",
         "AIPERF_EXPERIMENTAL_FAST": "0", "AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING": "0",
@@ -148,7 +150,8 @@ def test_agentic_uses_the_baked_runtime_and_needs_no_installer(tmp_path):
     assert run.returncode != 0
     assert "Preparing the AgentX runtime" not in run.stdout
     assert "shadowed" not in run.stdout + run.stderr
-    assert "+ /opt/agentx-runtime/venv/bin/hf download --repo-type dataset " in run.stderr
+    download = rf"\+ /opt/agentx-runtimes/{re.escape(line)}\.\d+/venv/bin/hf download --repo-type dataset "
+    assert re.search(download, run.stderr), run.stdout + run.stderr
 
 
 def test_a_module_in_the_results_mount_cannot_shadow_the_entrypoint(tmp_path):

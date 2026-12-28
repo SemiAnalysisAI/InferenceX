@@ -20,15 +20,23 @@ RUN UV_PROJECT_ENVIRONMENT=/opt/venv uv sync --locked --no-dev --no-install-proj
         --extra bench-client --python /usr/local/bin/python3.12
 
 COPY infx/bench/agentic/requirements.txt /src/agentx-requirements.txt
-# The runtime infx.bench.agentic.venv.bootstrap builds per job, from the same requirements.txt.
-# requirements.txt leaves transitive versions open, so the exact Python and the resolution date
-# are pinned here to make rebuilds of one version install the same runtime.
-RUN uv python install 3.11.18 \
-    && uv venv --managed-python --python 3.11.18 /opt/agentx-runtime/venv \
-    && uv pip install --python /opt/agentx-runtime/venv/bin/python --no-config \
-        --exclude-newer 2026-11-20T00:00:00Z -r /src/agentx-requirements.txt \
-    && test -x /opt/agentx-runtime/venv/bin/agentx \
-    && test -x /opt/agentx-runtime/venv/bin/hf
+COPY infx/__init__.py infx/agentx_harness.py infx/fastcopy.py infx/yamlio.py /src/infx/
+COPY configs/agentx-harness-versions.yaml /src/configs/
+# The runtimes infx.bench.agentic.venv.bootstrap builds per job, one per constraint in the policy.
+# The constraints and requirements.txt leave versions open, so the exact Python and the resolution
+# date are pinned here to make rebuilds of one version install the same runtimes.
+RUN set -e; \
+    uv python install 3.11.18; \
+    constraints="$(/opt/venv/bin/python -c 'from pathlib import Path; from infx.agentx_harness import harness_versions; print(*harness_versions(Path.cwd()).constraints())')"; \
+    for constraint in $constraints; do \
+        venv="/opt/agentx-runtimes/${constraint#??}/venv"; \
+        uv venv --managed-python --python 3.11.18 "$venv"; \
+        uv pip install --python "$venv/bin/python" --no-config \
+            --exclude-newer 2026-12-22T00:00:00Z \
+            -r /src/agentx-requirements.txt "agentx-harness$constraint"; \
+        test -x "$venv/bin/agentx"; \
+        test -x "$venv/bin/hf"; \
+    done
 
 FROM python:3.12-slim-trixie@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
 
@@ -38,8 +46,9 @@ RUN apt-get update \
 
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=builder /opt/python /opt/python
-COPY --from=builder /opt/agentx-runtime /opt/agentx-runtime
+COPY --from=builder /opt/agentx-runtimes /opt/agentx-runtimes
 COPY infx /opt/inferencex/infx
+COPY configs/agentx-harness-versions.yaml /opt/inferencex/configs/
 
 # World-writable so `docker run --user "$(id -u):$(id -g)"` can write results and the HF cache.
 RUN useradd --uid 1000 --create-home bench \
@@ -64,7 +73,7 @@ ENV PATH=/opt/venv/bin:$PATH \
     PYTHONSAFEPATH=1 \
     PYTHONUNBUFFERED=1 \
     HF_HOME=/cache/huggingface \
-    AIPERF_RUNTIME_DIR=/opt/agentx-runtime \
+    AGENTX_RUNTIMES_DIR=/opt/agentx-runtimes \
     INFERENCEX_IMAGE_VERSION=${IMAGE_VERSION} \
     INFERENCEX_REVISION=${VCS_REF}
 
