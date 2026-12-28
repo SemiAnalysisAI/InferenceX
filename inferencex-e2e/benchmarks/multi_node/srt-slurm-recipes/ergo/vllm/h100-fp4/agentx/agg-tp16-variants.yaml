@@ -16,11 +16,8 @@ base:
     - /opt/amazon/ofi-nccl:/opt/amazon/ofi-nccl:ro
     - /usr/lib/x86_64-linux-gnu:/opt/host-efa/libdir:ro
     - /usr/lib/x86_64-linux-gnu/libibverbs.so.1:/opt/host-efa/lib/libibverbs.so.1:ro
-    - /usr/lib/x86_64-linux-gnu/libibverbs.so.1:/opt/host-efa/lib/libibverbs.so:ro
     - /usr/lib/x86_64-linux-gnu/libefa.so.1:/opt/host-efa/lib/libefa.so.1:ro
-    - /usr/lib/x86_64-linux-gnu/libefa.so.1:/opt/host-efa/lib/libefa.so:ro
     - /usr/lib/x86_64-linux-gnu/libmlx5.so.1:/opt/host-efa/lib/libmlx5.so.1:ro
-    - /usr/lib/x86_64-linux-gnu/libmlx5.so.1:/opt/host-efa/lib/libmlx5.so:ro
   resources:
     gpu_type: h100
     gpus_per_node: 8
@@ -68,6 +65,8 @@ base:
         FI_PROVIDER: efa
         # Fail at startup rather than fall back to TCP sockets.
         NCCL_NET: Libfabric
+        # NCCL's verbs code would load the image's older libibverbs.
+        NCCL_IB_DISABLE: '1'
         LD_LIBRARY_PATH: /opt/host-efa/lib:/opt/host-efa/libdir/libibverbs:/opt/amazon/efa/lib:/opt/amazon/ofi-nccl/lib:/usr/local/nvidia/lib64:/usr/local/cuda/lib64:/usr/local/nvidia/lib
         NCCL_DEBUG: INFO
         NCCL_DEBUG_SUBSYS: INIT,NET
