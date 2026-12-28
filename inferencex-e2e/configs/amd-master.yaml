@@ -1241,6 +1241,14 @@ minimaxm31flash-fp4-mi355x-atom-disagg-agentic-dspark-dep8:
         srt-recipe: disagg-1p1d-dep8-mcstore.yaml
         prefill: { num-worker: 1, gpus-per-worker: 4, tp: 1, pp: 4, ep: 1, dp-attn: false }
         decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      # Both nodes run all 8 GPUs and may each hold 3 TB of offloaded KV; the Store's owners hold 2319 GB and 2474 GB.
+      - spec-decoding: "mtp"
+        conc-list: [ 384 ]
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: "0.3.14" }
+        srt-recipe: disagg-2p1d-dep8-mcstore.yaml
+        prefill: { num-worker: 2, gpus-per-worker: 4, tp: 1, pp: 4, ep: 1, dp-attn: false }
+        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
 
 minimaxm31flash-fp4-mi355x-atom-disagg-agentic-dspark-agg:
   image: rocm/atom-dev:nightly_202612070634@sha256:5035759e31cc664274c45dc85a82d1e4dc31bfe26331dff250a0e7532d2ac999
