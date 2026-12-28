@@ -1294,7 +1294,7 @@ glm5.3-fp4-mi355x-sglang-agentic-mtp:
 # (1) 1P1D, 8-GPU decode (12 GPUs), conc [32, 48, 64, 88];
 # (2) 1P1D, 4-GPU decode (8 GPUs), conc [64, 80].
 glm5.3-fp4-mi355x-sglang-agentic-disagg-sglrouter:
-  image: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261120@sha256:d548ce1ad6479ec8004521e1964a464ebecd8b1f28b4625cf05b88646264a386
+  image: lmsysorg/sglang-rocm-nightly:v1.0.1-rocm10-mi35x-20261225
   model: amd/GLM-5.3-Quark-MXFP4-AttnFP8
   model-prefix: glm5.3
   runner: cluster:mi355x-amds
