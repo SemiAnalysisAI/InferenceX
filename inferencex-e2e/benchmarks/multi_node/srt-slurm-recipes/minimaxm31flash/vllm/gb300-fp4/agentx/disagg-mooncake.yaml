@@ -116,7 +116,7 @@ base:
         UCX_TLS: rc,cuda_copy
         UCX_MEMTYPE_REG_WHOLE: 'n'
         UCX_RNDV_PIPELINE_ERROR_HANDLING: 'y'
-        UCX_MODULE_DIR: /usr/local/lib/python3.12/dist-packages/nixl_cu13.libs/ucx
+        UCX_MODULE_DIR: /usr/local/lib/python3.14/dist-packages/nixl_cu13.libs/ucx
         NIXL_UCX_SGL_ENABLE: '1'
         NCCL_IB_HCA: '@fabric.rdma-devices'
         VLLM_USE_V2_MODEL_RUNNER: '1'
@@ -173,7 +173,7 @@ base:
         UCX_TLS: rc,cuda_copy
         UCX_MEMTYPE_REG_WHOLE: 'n'
         UCX_RNDV_PIPELINE_ERROR_HANDLING: 'y'
-        UCX_MODULE_DIR: /usr/local/lib/python3.12/dist-packages/nixl_cu13.libs/ucx
+        UCX_MODULE_DIR: /usr/local/lib/python3.14/dist-packages/nixl_cu13.libs/ucx
         NIXL_UCX_SGL_ENABLE: '1'
         NCCL_IB_HCA: '@fabric.rdma-devices'
         VLLM_USE_V2_MODEL_RUNNER: '1'

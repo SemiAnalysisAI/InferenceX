@@ -15568,5 +15568,5 @@
     - minimaxm31flash-fp4-gb300-dynamo-vllm-agentic-dspark-disagg
   scenario-type: [agentic-coding]
   description:
-    - "Rerun the full AgentX curve with reasoning and tool-call parsers off (#5878) and the current agentx-harness. Declare the size of the existing host KV pool. Images and serving settings are unchanged."
+    - "Rerun the full AgentX curve with reasoning and tool-call parsers off (#5878) and the current agentx-harness. Declare the size of the existing host KV pool. Update the vLLM image from cu134-arm64-1107-mdev to minimax-m31-flash-arm64-cu135-f900f4b."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5715
