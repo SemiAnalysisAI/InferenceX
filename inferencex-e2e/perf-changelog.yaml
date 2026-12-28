@@ -15247,3 +15247,15 @@
     - "The AgentX warm-up grace is 3600 s: its primers rebuild every lane's ~130K-token prefix from cold caches, which comes close to the 1800 s AgentX default at the highest concurrencies. The srt-slurm submodule pin includes NVIDIA/srt-slurm#678 (bfa81cb8a: per-rank vLLM prefill servers behind ATOMesh, setup script in the router container)."
     - "PD draft data type unchanged: the DSpark draft (mtp.0-2 in the target checkpoint) runs as shipped (MXFP4 routed experts, a8w4) with the per-tensor fp8_e4m3 KV cache of both PD roles; with EPLB on, the draft MoE layers join the rearrangement (vllm-project/vllm#74531), which moves expert replicas between GPUs without changing their weights or computation."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5603
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-disagg-atomesh
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the image of the MI355X vLLM DeepSeek-V4.1-Flash single-node and PD-disaggregated AgentX keys from vllm/vllm-openai-rocm:nightly-124544149d2b97548cbac09ded95dbe51da9255f to vllm/vllm-openai-rocm:nightly-5a75d5f1ae90e6fdc92997f247f6a850f01e6d12@sha256:20b0f0860d2af4b8ba5192aaa28dac091efbc2516da1960066afa3fca10a85fd. The new nightly carries the EPLB expert placement optimizations vllm-project/vllm#75188 (placement kernel vectorized over top-k) and #75197 (EPLB routes fused into the amd-kernels router), with amd-kernels v20261222.00+e6a4e44 (vllm-project/vllm#76654)."
+    - "Image change only: configs, recipes and search spaces are unchanged from #5603."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX

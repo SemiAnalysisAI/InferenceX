@@ -954,7 +954,7 @@ glm5.2-fp4-mi355x-atom-disagg-agentic-mtp-agg:
 dsv41flash-fp4-mi355x-vllm-agentic-dspark:
   # image carries vllm-project/vllm#59039 (decoder SWA bounded replay on ROCm), #61082 and #62131
   # (mono decode on the backbone and DSpark draft layers).
-  image: vllm/vllm-openai-rocm:nightly-124544149d2b97548cbac09ded95dbe51da9255f@sha256:fa6a0f2be0cde031fd4969c6df9538cc35804bcb0de27a9e4c4587aff61a566d
+  image: vllm/vllm-openai-rocm:nightly-5a75d5f1ae90e6fdc92997f247f6a850f01e6d12@sha256:20b0f0860d2af4b8ba5192aaa28dac091efbc2516da1960066afa3fca10a85fd
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:mi355x-amds
@@ -973,7 +973,7 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark:
 
 dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1:
   # image carries vllm-project/vllm#64101; --monokernel at TP8 is refused without it.
-  image: vllm/vllm-openai-rocm:nightly-124544149d2b97548cbac09ded95dbe51da9255f@sha256:fa6a0f2be0cde031fd4969c6df9538cc35804bcb0de27a9e4c4587aff61a566d
+  image: vllm/vllm-openai-rocm:nightly-5a75d5f1ae90e6fdc92997f247f6a850f01e6d12@sha256:20b0f0860d2af4b8ba5192aaa28dac091efbc2516da1960066afa3fca10a85fd
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:mi355x-amds
@@ -989,7 +989,7 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1:
 dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8:
   # image carries vllm-project/vllm#66927 (cross-DP prefill hold), #69415 (amd_kernels routes for
   # DeepSeek-V4.1-Flash, including the fused EP8 MoE) and #72383 (static EPLB initial placement).
-  image: vllm/vllm-openai-rocm:nightly-124544149d2b97548cbac09ded95dbe51da9255f@sha256:fa6a0f2be0cde031fd4969c6df9538cc35804bcb0de27a9e4c4587aff61a566d
+  image: vllm/vllm-openai-rocm:nightly-5a75d5f1ae90e6fdc92997f247f6a850f01e6d12@sha256:20b0f0860d2af4b8ba5192aaa28dac091efbc2516da1960066afa3fca10a85fd
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:mi355x-amds
@@ -1003,9 +1003,10 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8:
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [256, 512, 1024, 1280], router: { name: vllm-router, version: "0.1.18.1" }, srt-recipe: agentic.yaml }
 
 dsv41flash-fp4-mi355x-vllm-agentic-dspark-disagg-atomesh:
-  # vLLM main 124544149 nightly: carries vllm-project/vllm#67584 (MegaMoE route selection), #69415, #71195,
-  # #71196, #71862, #72215, #72322, #74254 and #74259 (lpt_2d EPLB) and #74481 (amd-kernels fused EP8 fix).
-  image: vllm/vllm-openai-rocm:nightly-124544149d2b97548cbac09ded95dbe51da9255f@sha256:fa6a0f2be0cde031fd4969c6df9538cc35804bcb0de27a9e4c4587aff61a566d
+  # vLLM main 5a75d5f1ae nightly: carries vllm-project/vllm#67584 (MegaMoE route selection), #69415, #71195,
+  # #71196, #71862, #72215, #72322, #74254 and #74259 (lpt_2d EPLB) and #74481 (amd-kernels fused EP8 fix),
+  # #75188 and #75197 (vectorized EPLB placement kernel, EPLB routes fused into the amd-kernels router).
+  image: vllm/vllm-openai-rocm:nightly-5a75d5f1ae90e6fdc92997f247f6a850f01e6d12@sha256:20b0f0860d2af4b8ba5192aaa28dac091efbc2516da1960066afa3fca10a85fd
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:mi355x-amds
