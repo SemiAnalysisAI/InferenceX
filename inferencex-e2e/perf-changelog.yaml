@@ -15572,4 +15572,4 @@
   scenario-type: [video-generation]
   description:
     - "Add MiniMax-H3 and Wan2.2-T2V-A14B on 1, 2 and 4 VR200 GPUs with SGLang and vLLM-Omni."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6050
