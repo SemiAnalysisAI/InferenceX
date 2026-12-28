@@ -33,12 +33,9 @@ base:
         speculative-algorithm: DSPARK
         speculative-dspark-block-size: 5
         speculative-use-block-verification: true
-        reasoning-parser: auto
-        tool-call-parser: auto
         tokenizer-backend: fastokens
         watchdog-timeout: 3600
         enable-metrics: true
-        enable-metrics-for-all-schedulers: true
       env:
         PYTHONNOUSERSITE: '1'
         PYTHONUNBUFFERED: '1'
@@ -55,10 +52,8 @@ override_tp4_c48:
     agg:
       args:
         tensor-parallel-size: 4
-        expert-parallel-size: 1
         mem-fraction-static: 0.86
         dsv4-attn-backend: flashmla
-        moe-a2a-backend: none
         enable-megakernel: true
         enable-decoder-swa-bounded-replay: true
         chunked-prefill-size: 16384
@@ -82,10 +77,8 @@ override_tp2_c48:
     agg:
       args:
         tensor-parallel-size: 2
-        expert-parallel-size: 1
         mem-fraction-static: 0.86
         dsv4-attn-backend: trtllm
-        moe-a2a-backend: none
         enable-decoder-swa-bounded-replay: true
         chunked-prefill-size: 16384
         max-running-requests: 96
