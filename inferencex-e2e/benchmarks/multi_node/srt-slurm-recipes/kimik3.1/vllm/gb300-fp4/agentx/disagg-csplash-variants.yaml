@@ -1,0 +1,369 @@
+schema: 2
+
+base:
+  name: kimik3.1-fp4-gb300-dynamo-vllm-agentx-disagg-dcp8
+  identity:
+    model: {}
+    container: {}
+    frameworks:
+      vllm: "0.1.dev25380+gf4c96184b"
+      dynamo: "ec06c09e7232e24f6faeec4069acdc61e4379916"
+
+  # Dynamo main ec06c09e72, the source of the 1.8.0.dev20261119 nightly (dynamo-tokenizers 4.3.0).
+  dynamo:
+    install: true
+    source:
+      rev: "ec06c09e7232e24f6faeec4069acdc61e4379916"
+
+  environment:
+    HF_HUB_CACHE: /hf_hub_cache
+
+  slurm:
+    time_limit: "04:00:00"
+
+  health_check:
+    max_attempts: 720
+    interval_seconds: 10
+
+  resources:
+    gpu_type: "gb300"
+    gpus_per_node: 4
+
+  services:
+  - name: etcd
+    type: etcd
+    placement:
+      node: infra
+  - name: nats
+    type: nats
+    placement:
+      node: infra
+    options:
+      max_payload_mb: 32
+  - name: mooncake-master
+    type: mooncake-master
+    args:
+    - "--default_kv_lease_ttl=60000"
+    - "--eviction_high_watermark_ratio=0.95"
+    - "--eviction_ratio=0.10"
+    options:
+      store_config:
+        metadata_server: "P2PHANDSHAKE"
+        global_segment_size: "160GB"
+        local_buffer_size: "4GB"
+        protocol: "rdma"
+        device_name: "@fabric.rdma-devices"
+        mode: "embedded"
+        enable_offload: false
+
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    args:
+      router-mode: "least-loaded"
+    env:
+      DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: "3600"
+      DYN_TOKENIZER_CACHE_BYTES: "8589934592"
+      DYN_TCP_REQUEST_TIMEOUT: "120"
+      DYN_DISABLE_OPENAI_STRICT_SCHEMA_VALIDATION: "1"
+
+  setup_script: vllm-dynamo-kimik31-csplash.sh
+
+  engine:
+    type: vllm
+    connector:
+    dp_launch_mode: per_node
+
+  roles:
+    prefill:
+      nodes: 2
+      env:
+        <<: &kimi_env
+          DYN_TCP_REQUEST_TIMEOUT: "120"
+          VLLM_USE_DIRECT_DCP_A2A: "1"
+          VLLM_USE_DIRECT_DCP_Q_GATHER: "1"
+          VLLM_USE_DIRECT_DCP_KV_GATHER: "1"
+          VLLM_ALLREDUCE_USE_FLASHINFER: "1"
+          VLLM_KIMI_K3_SHARD_SP_SHARED_EXPERT: "0"
+          DYN_REQUEST_PLANE: "tcp"
+          ETCD_LEASE_TTL: "600"
+          VLLM_RPC_TIMEOUT: "600000"
+          TILELANG_CLEANUP_TEMP_FILES: "1"
+          VLLM_USE_NCCL_SYMM_MEM: "0"
+          NCCL_CUMEM_ENABLE: "1"
+          NCCL_MNNVL_ENABLE: "1"
+          NCCL_NVLS_ENABLE: "1"
+          VLLM_SERVER_DEV_MODE: "1"
+          VLLM_USE_V2_MODEL_RUNNER: "1"
+          VLLM_USE_RUST_FRONTEND: "1"
+          VLLM_MOONCAKE_LOAD_RECV_THREADS: "4"
+          # Lookups lease only the store keys a hit loads.
+          VLLM_MOONCAKE_STORE_SELECTIVE_LEASE: "1"
+          MC_SLICE_SIZE: "1048576"
+          MC_MAX_MR_SIZE: "4294967296"
+          NCCL_P2P_LEVEL: "NVL"
+          MC_ENABLE_DEST_DEVICE_AFFINITY: "1"
+          WITH_NVIDIA_PEERMEM: "0"
+          NCCL_NET_PLUGIN: "none"
+          UCX_MEMTYPE_REG_WHOLE: "n"
+          UCX_TCP_AF_PRIO: "inet"
+          VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: "1800"
+          # NIXL transfers the KDA conv state in the DS layout.
+          VLLM_SSM_CONV_STATE_LAYOUT: "DS"
+          TOKENSPEED_MLA_FP16_PARTIALS: "0"
+          VLLM_ENGINE_READY_TIMEOUT_S: "3600"
+          CSPLASH_DRAFT_REPO: "Celeris-AI/Kimi-K3.1-Pro-CSplash"
+          CSPLASH_DRAFT_REVISION: "ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9"
+          CSPLASH_CACHE_DIR: "/tmp/csplash"
+          CSPLASH_VLLM_PATCH: "vllm-kimik31-csplash-f4c9618.patch"
+          K3_DFLASH_KV_GROUP_SIZE: "4"
+          K3_DFLASH_SWA_AS_FULL: "1"
+        VLLM_ENABLE_GEMM_RS: "1"
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: "1024"
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: "1024"
+      args:
+        kv-transfer-config: &kv_transfer '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"enforce_handshake_compat":false,"enable_cross_layers_blocks":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"lookup_timeout_s":60,"lookup_prefetch_limit":16,"lookup_prefetch_ttl_s":30,"enable_cross_layers_blocks":false,"enable_offload":false}}]}}'
+        served-model-name: "moonshotai/Kimi-K3.1-Pro"
+        prefix-match-unit: 128
+        load-format: "fastsafetensors"
+        kv-cache-dtype: "fp8"
+        attention-config: &attn_cfg '{"indexer_kv_dtype":"mxfp4","indexer_logits_dtype":"bfloat16"}'
+        # The image's sparse indexer top-k default needs deep_select on the prefill engines.
+        kernel-config: '{"sparse_indexer_topk_backend":"deep_select"}'
+        mamba-ssm-cache-dtype: "float32"
+        mamba-cache-dtype: "float32"
+        gpu-memory-utilization: 0.95
+        tensor-parallel-size: 8
+        decode-context-parallel-size: 8
+        dcp-comm-backend: "a2a"
+        # NIXL P/D would otherwise raise the DCP interleave after the specialized decode reads it.
+        cp-kv-cache-interleave-size: 1
+        no-enable-flashinfer-autotune: true
+        enable-cumem-allocator: true
+        trust-remote-code: true
+        max-cudagraph-capture-size: 8192
+        compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[4,8,12,16,20,24,32,40,48,64,80,96,128,160,256,384,512,640,768,896,1024,1152,1280,1408,1536,1664,1792,1920,2048,2304,2560,2816,3072,3328,3584,3840,4096,4608,5120,5632,6144,6656,7168,7680,8192]}'
+        stream-interval: 10
+        language-model-only: true
+        enable-prefix-caching: true
+        enable-expert-parallel: true
+        moe-backend: deep_gemm_mega_moe
+        max-num-seqs: 32
+        # The draft's code opens its sidecar relative to this path, so it is the snapshot directory the setup script fills.
+        speculative-config: &spec '{"method":"dflash","model":"/tmp/csplash/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","attention_backend":"FLASH_ATTN","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+    decode:
+      nodes: 2
+      env:
+        <<: *kimi_env
+        VLLM_ENABLE_GEMM_RS: "0"
+      args:
+        kv-transfer-config: *kv_transfer
+        served-model-name: "moonshotai/Kimi-K3.1-Pro"
+        prefix-match-unit: 128
+        load-format: "fastsafetensors"
+        kv-cache-dtype: "fp8"
+        attention-config: *attn_cfg
+        mamba-ssm-cache-dtype: "float32"
+        mamba-cache-dtype: "float32"
+        gpu-memory-utilization: 0.95
+        tensor-parallel-size: 8
+        decode-context-parallel-size: 8
+        dcp-comm-backend: "a2a"
+        cp-kv-cache-interleave-size: 1
+        no-enable-flashinfer-autotune: true
+        enable-cumem-allocator: true
+        trust-remote-code: true
+        stream-interval: 10
+        language-model-only: true
+        enable-prefix-caching: true
+        additional-config: '{"decode_backend":"latency_specialized"}'
+        use-replayssm: true
+        max-num-seqs: 64
+        max-cudagraph-capture-size: 512
+        compilation-config: '{"cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256,264,272,280,288,296,304,312,320,328,336,344,352,360,368,376,384,392,400,408,416,424,432,440,448,456,464,472,480,488,496,504,512]}'
+        speculative-config: *spec
+
+  sbatch_directives:
+    mem: "0"
+    # 72 pins every vLLM worker to socket 0.
+    cpus-per-task: "144"
+    comment: >-
+      '{"OccupiedIdleGPUsJobReaper":{"exemptIdleTimeMins":"60","reason":"model_loading","description":"Very large model will
+      take extra loading time."}}'
+
+  srun_options:
+    mem: "0"
+    container-remap-root: ""
+
+  telemetry:
+    collector_join_timeout_seconds: 12
+
+  benchmark:
+    placement:
+      node: head
+    env:
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
+      AIPERF_DYNAMO_SESSION_TIMEOUT_SECONDS: "14400"
+
+override_hyb4_3p1d:
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "8960GiB"
+  engine:
+    # Lets vLLM bind each spawned worker to its GPU's NUMA node.
+    set_visible_devices: true
+  roles:
+    prefill: &override_hyb4_3p1d_prefill
+      nodes: 6
+      env: &override_hyb_prefill_env
+        VLLM_WORKER_MULTIPROC_METHOD: "spawn"
+        # Mooncake store: keep the tail a hit loaded and drop consumed partial tails, so live prefixes are not evicted.
+        VLLM_MOONCAKE_STORE_KEEP_LOADED_TAIL: "1"
+        VLLM_MOONCAKE_STORE_DROP_CONSUMED_TAILS: "1"
+      args: &override_hyb4_3p1d_prefill_args
+        max-num-batched-tokens: 16384
+        # The KV groups of a TP8 x DCP8 engine with this draft hold 1536-token blocks, and the unit must divide them.
+        prefix-match-unit: 1536
+        speculative-config: &spec_hyb '{"method":"dflash","model":"/tmp/csplash/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","attention_backend":"FLASH_ATTN","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+        # Expert-parallel load balancing: re-place experts every 3000 steps from a 1000-step load window (symm_mem copy, no redundant experts).
+        enable-eplb: true
+        eplb-config: &eplb_cfg '{"num_redundant_experts":0,"window_size":1000,"step_interval":3000,"communicator":"symm_mem","log_balancedness":true,"log_balancedness_interval":500}'
+    decode: &override_hyb4_3p1d_decode
+      nodes: 8
+      env:
+        <<: &override_hyb_decode_env
+          VLLM_WORKER_MULTIPROC_METHOD: "spawn"
+          VLLM_MOONCAKE_STORE_KEEP_LOADED_TAIL: "1"
+          VLLM_MOONCAKE_STORE_DROP_CONSUMED_TAILS: "1"
+        # Run the hybrid decode's MegaMoE layers on the DEP EpMoeLayer schedule.
+        VLLM_KIMI_K3_HYBRID_EP_MOE: "1"
+      args: &override_hyb4_3p1d_decode_args
+        data-parallel-size: 4
+        data-parallel-rpc-port: 13345
+        enable-expert-parallel: true
+        moe-backend: deep_gemm_mega_moe
+        gpu-memory-utilization: 0.92
+        max-num-seqs: 256
+        prefix-match-unit: 1536
+        speculative-config: *spec_hyb
+        # Decode graphs in multiples of 8 rows (7 draft tokens), up to max-num-seqs x 8.
+        max-num-batched-tokens: 2048
+        max-cudagraph-capture-size: 2048
+        compilation-config: '{"cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256,264,272,280,288,296,304,312,320,328,336,344,352,360,368,376,384,392,400,408,416,424,432,440,448,456,464,472,480,488,496,504,512,520,528,536,544,552,560,568,576,584,592,600,608,616,624,632,640,648,656,664,672,680,688,696,704,712,720,728,736,744,752,760,768,776,784,792,800,808,816,824,832,840,848,856,864,872,880,888,896,904,912,920,928,936,944,952,960,968,976,984,992,1000,1008,1016,1024,1032,1040,1048,1056,1064,1072,1080,1088,1096,1104,1112,1120,1128,1136,1144,1152,1160,1168,1176,1184,1192,1200,1208,1216,1224,1232,1240,1248,1256,1264,1272,1280,1288,1296,1304,1312,1320,1328,1336,1344,1352,1360,1368,1376,1384,1392,1400,1408,1416,1424,1432,1440,1448,1456,1464,1472,1480,1488,1496,1504,1512,1520,1528,1536,1544,1552,1560,1568,1576,1584,1592,1600,1608,1616,1624,1632,1640,1648,1656,1664,1672,1680,1688,1696,1704,1712,1720,1728,1736,1744,1752,1760,1768,1776,1784,1792,1800,1808,1816,1824,1832,1840,1848,1856,1864,1872,1880,1888,1896,1904,1912,1920,1928,1936,1944,1952,1960,1968,1976,1984,1992,2000,2008,2016,2024,2032,2040,2048]}'
+        enable-eplb: true
+        eplb-config: *eplb_cfg
+
+override_hyb4_2p1d_lpt4k:
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "7680GiB"
+  engine:
+    # Lets vLLM bind each spawned worker to its GPU's NUMA node.
+    set_visible_devices: true
+  roles:
+    prefill:
+      <<: *override_hyb4_3p1d_prefill
+      nodes: 4
+      args:
+        <<: *override_hyb4_3p1d_prefill_args
+        long-prefill-token-threshold: 4096
+        long-prefill-token-threshold-adaptive: true
+    decode:
+      <<: *override_hyb4_3p1d_decode
+      args:
+        <<: *override_hyb4_3p1d_decode_args
+        # No decode EPLB at c256: with about 20 requests per decode engine there is little expert skew to rebalance.
+        enable-eplb: null
+        eplb-config: null
+
+override_1p5d_lpt:
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "7680GiB"
+  engine:
+    set_visible_devices: true
+  roles:
+    prefill:
+      nodes: 2
+      env:
+        VLLM_WORKER_MULTIPROC_METHOD: "spawn"
+      args:
+        speculative-config: &spec_lpt '{"method":"dflash","model":"/tmp/csplash/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","attention_backend":"FLASH_ATTN","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+        prefix-match-unit: 1536
+        long-prefill-token-threshold: 4096
+        long-prefill-token-threshold-adaptive: true
+    decode:
+      nodes: 10
+      # Opt-in TP8 x DCP8 decode paths of this image (default off) for the 1P5D points: specialized decode
+      # steps of up to 64 rows (T8T/T8M/S21/S22/S23), KDA and attention kernels (KDA8/TCS/E32/EXP8), one-pass
+      # decode prep (NP1), fused drafter layers (DRF/S31).
+      env: &k31_tp8_decode_env
+        VLLM_WORKER_MULTIPROC_METHOD: "spawn"
+        K31_DRF_ATTN: "1"
+        K31_DRF_ACT: "1"
+        K31_S31MK: "1"
+        K31_S31FC: "1"
+        K31_S31DG: "1"
+        K31_S31AR: "1"
+        K31_DCPV8: "1"
+        K31_NP1: "1"
+        K31_NP1_MAX_REQS: "8"
+        K31_T8T: "1"
+        K31_T8T_POLL0: "1"
+        K31_T8T_VOTE: "1"
+        K31_T8T_SD15: "1"
+        K31_T8M: "1"
+        K31_E32: "1"
+        K31_TCS: "1"
+        K31_TCS45: "1"
+        K31_EXP8: "1"
+        K31_EXP8W: "1"
+        K31_KDA8: "1"
+        K31_KDA8_TABLE: "12:1-8;6:1"
+        K31_KDA8_LEAN: "12:1-8"
+        K31_S20J: "1"
+        K31_S20QAF: "1"
+        K31_S20OPU: "1"
+        K31_S21N8: "1"
+        K31_S21T8M: "1"
+        K31_S21T8T: "1"
+        K31_S21W40: "1"
+        K31_S21E32W: "16"
+        K31_S22T56: "1"
+        K31_S22DG: "1"
+        K31_S22SP: "1"
+        K31_S22LC: "1"
+        K31_S22IP: "1"
+        K31_S23KS: "1"
+        K31_S23G4: "1"
+        K31_S23DR: "1"
+        K31_S24FM: "1"
+      args:
+        speculative-config: *spec_lpt
+        prefix-match-unit: 1536
+
+override_1p5d_k5:
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "7680GiB"
+  engine:
+    # Lets vLLM bind each spawned worker to its GPU's NUMA node.
+    set_visible_devices: true
+  roles:
+    prefill:
+      nodes: 2
+      env:
+        VLLM_WORKER_MULTIPROC_METHOD: "spawn"
+      args:
+        speculative-config: &spec_1p5d '{"method":"dflash","model":"/tmp/csplash/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","attention_backend":"FLASH_ATTN","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+        prefix-match-unit: 1536
+    decode:
+      nodes: 10
+      env:
+        <<: *k31_tp8_decode_env
+      args:
+        speculative-config: *spec_1p5d
+        prefix-match-unit: 1536
+        max-cudagraph-capture-size: 512
+        compilation-config: '{"cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256,264,272,280,288,296,304,312,320,328,336,344,352,360,368,376,384,392,400,408,416,424,432,440,448,456,464,472,480,488,496,504,512]}'
