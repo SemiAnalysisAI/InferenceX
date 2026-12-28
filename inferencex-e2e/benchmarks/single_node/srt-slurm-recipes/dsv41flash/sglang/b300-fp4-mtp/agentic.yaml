@@ -31,6 +31,8 @@ base:
         speculative-algorithm: DSPARK
         speculative-dspark-block-size: 5
         speculative-use-block-verification: true
+        chunked-prefill-size: 16384
+        engram-config: '{"placement":"cpu"}'
         tokenizer-backend: fastokens
         watchdog-timeout: 3600
         enable-metrics: true
@@ -45,140 +47,101 @@ base:
     env:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
+
 override_tp4_c8:
   roles:
     agg:
-      args:
+      args: &tp4_args
         tensor-parallel-size: 4
         mem-fraction-static: 0.84
         dsv4-attn-backend: flashmla
         enable-megakernel: true
-        chunked-prefill-size: 16384
         max-running-requests: 16
         cuda-graph-max-bs-decode: 16
         cuda-graph-backend-prefill: breakable
         swa-prefix-tails: 512
-        engram-config: '{"placement":"cpu"}'
-      env:
+      env: &tp4_env
         SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
         SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
         SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_hop,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,gate_route,gate_route_quant,gemm2_pipe,hop_mbar,attn_indexer_narrow,attn_indexer_fused,shared_fold,shared_fold_quant,shared_down_ll,prologue_fork,hc_coeff_fused,markov_lowlat,attn_q_norm_gemm,attn_compressor_priority,gate_route_early,markov_tail,draft_stage0_table,engram_publish,engram_wkv_ll,attn_indexer_logits_q6,gemm2_k128_3cta,gemm2_reg_pool,hop_b_quad_trigger,markov_shard_logits,target_lm_head_xload,swapab_h8,wo_a_g1,target_lm_head,target_lm_head_mxfp8,draft_shared_ll,hop_final_collapse,attn_compressor_fast,engram_gate_fuse,draft_lm_head_bf16,sm148
   benchmark:
     env:
       CONC: '8'
-      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
+
 override_tp4_c16:
   roles:
     agg:
       args:
-        tensor-parallel-size: 4
+        <<: *tp4_args
         mem-fraction-static: 0.84
-        dsv4-attn-backend: flashmla
-        enable-megakernel: true
-        chunked-prefill-size: 16384
         max-running-requests: 32
         cuda-graph-max-bs-decode: 32
-        cuda-graph-backend-prefill: breakable
         swa-prefix-tails: 4096
-        engram-config: '{"placement":"cpu"}'
-      env:
-        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
-        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
-        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_hop,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,gate_route,gate_route_quant,gemm2_pipe,hop_mbar,attn_indexer_narrow,attn_indexer_fused,shared_fold,shared_fold_quant,shared_down_ll,prologue_fork,hc_coeff_fused,markov_lowlat,attn_q_norm_gemm,attn_compressor_priority,gate_route_early,markov_tail,draft_stage0_table,engram_publish,engram_wkv_ll,attn_indexer_logits_q6,gemm2_k128_3cta,gemm2_reg_pool,hop_b_quad_trigger,markov_shard_logits,target_lm_head_xload,swapab_h8,wo_a_g1,target_lm_head,target_lm_head_mxfp8,draft_shared_ll,hop_final_collapse,attn_compressor_fast,engram_gate_fuse,draft_lm_head_bf16,sm148
+      env: *tp4_env
   benchmark:
     env:
       CONC: '16'
-      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
+
 override_tp4_c20:
   roles:
     agg:
       args:
-        tensor-parallel-size: 4
+        <<: *tp4_args
         mem-fraction-static: 0.8
-        dsv4-attn-backend: flashmla
-        enable-megakernel: true
-        chunked-prefill-size: 16384
         max-running-requests: 40
         cuda-graph-max-bs-decode: 40
-        cuda-graph-backend-prefill: breakable
         swa-prefix-tails: 4096
-        engram-config: '{"placement":"cpu"}'
-      env:
-        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
-        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
-        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_hop,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,gate_route,gate_route_quant,gemm2_pipe,hop_mbar,attn_indexer_narrow,attn_indexer_fused,shared_fold,shared_fold_quant,shared_down_ll,prologue_fork,hc_coeff_fused,markov_lowlat,attn_q_norm_gemm,attn_compressor_priority,gate_route_early,markov_tail,draft_stage0_table,engram_publish,engram_wkv_ll,attn_indexer_logits_q6,gemm2_k128_3cta,gemm2_reg_pool,hop_b_quad_trigger,markov_shard_logits,target_lm_head_xload,swapab_h8,wo_a_g1,target_lm_head,target_lm_head_mxfp8,draft_shared_ll,hop_final_collapse,attn_compressor_fast,engram_gate_fuse,draft_lm_head_bf16,sm148
+      env: *tp4_env
   benchmark:
     env:
       CONC: '20'
-      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
+
 override_tp4_c24:
   roles:
     agg:
       args:
-        tensor-parallel-size: 4
+        <<: *tp4_args
         mem-fraction-static: 0.8
-        dsv4-attn-backend: flashmla
-        enable-megakernel: true
-        chunked-prefill-size: 16384
         max-running-requests: 48
         cuda-graph-max-bs-decode: 48
-        cuda-graph-backend-prefill: breakable
         swa-prefix-tails: 6144
-        engram-config: '{"placement":"cpu"}'
-      env:
-        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
-        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
-        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_hop,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,gate_route,gate_route_quant,gemm2_pipe,hop_mbar,attn_indexer_narrow,attn_indexer_fused,shared_fold,shared_fold_quant,shared_down_ll,prologue_fork,hc_coeff_fused,markov_lowlat,attn_q_norm_gemm,attn_compressor_priority,gate_route_early,markov_tail,draft_stage0_table,engram_publish,engram_wkv_ll,attn_indexer_logits_q6,gemm2_k128_3cta,gemm2_reg_pool,hop_b_quad_trigger,markov_shard_logits,target_lm_head_xload,swapab_h8,wo_a_g1,target_lm_head,target_lm_head_mxfp8,draft_shared_ll,hop_final_collapse,attn_compressor_fast,engram_gate_fuse,draft_lm_head_bf16,sm148
+      env: *tp4_env
   benchmark:
     env:
       CONC: '24'
-      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
+
 override_tp4_c32:
   roles:
     agg:
       args:
-        tensor-parallel-size: 4
+        <<: *tp4_args
         mem-fraction-static: 0.8
-        dsv4-attn-backend: flashmla
-        enable-megakernel: true
-        chunked-prefill-size: 16384
         max-running-requests: 64
         cuda-graph-max-bs-decode: 64
-        cuda-graph-backend-prefill: breakable
         swa-prefix-tails: 8192
-        engram-config: '{"placement":"cpu"}'
-      env:
-        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
-        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
-        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_hop,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,gate_route,gate_route_quant,gemm2_pipe,hop_mbar,attn_indexer_narrow,attn_indexer_fused,shared_fold,shared_fold_quant,shared_down_ll,prologue_fork,hc_coeff_fused,markov_lowlat,attn_q_norm_gemm,attn_compressor_priority,gate_route_early,markov_tail,draft_stage0_table,engram_publish,engram_wkv_ll,attn_indexer_logits_q6,gemm2_k128_3cta,gemm2_reg_pool,hop_b_quad_trigger,markov_shard_logits,target_lm_head_xload,swapab_h8,wo_a_g1,target_lm_head,target_lm_head_mxfp8,draft_shared_ll,hop_final_collapse,attn_compressor_fast,engram_gate_fuse,draft_lm_head_bf16,sm148
+      env: *tp4_env
   benchmark:
     env:
       CONC: '32'
-      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
+
 override_tp4_c48:
   roles:
     agg:
       args:
-        tensor-parallel-size: 4
+        <<: *tp4_args
         mem-fraction-static: 0.86
-        dsv4-attn-backend: flashmla
-        enable-megakernel: true
-        chunked-prefill-size: 16384
         max-running-requests: 96
         cuda-graph-max-bs-decode: 64
-        cuda-graph-backend-prefill: breakable
         swa-prefix-tails: 8192
-        engram-config: '{"placement":"cpu"}'
       env:
-        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+        <<: *tp4_env
         SGLANG_USE_CUDA_MXFP4_DECODE_MOE: '1'
         SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: '1'
-        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
-        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_hop,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,gate_route,gate_route_quant,gemm2_pipe,hop_mbar,attn_indexer_narrow,attn_indexer_fused,shared_fold,shared_fold_quant,shared_down_ll,prologue_fork,hc_coeff_fused,markov_lowlat,attn_q_norm_gemm,attn_compressor_priority,gate_route_early,markov_tail,draft_stage0_table,engram_publish,engram_wkv_ll,attn_indexer_logits_q6,gemm2_k128_3cta,gemm2_reg_pool,hop_b_quad_trigger,markov_shard_logits,target_lm_head_xload,swapab_h8,wo_a_g1,target_lm_head,target_lm_head_mxfp8,draft_shared_ll,hop_final_collapse,attn_compressor_fast,engram_gate_fuse,draft_lm_head_bf16,sm148
   benchmark:
     env:
       CONC: '48'
-      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
+
 override_tp2_c48:
   roles:
     agg:
@@ -186,24 +149,21 @@ override_tp2_c48:
         tensor-parallel-size: 2
         mem-fraction-static: 0.86
         dsv4-attn-backend: trtllm
-        chunked-prefill-size: 16384
         max-running-requests: 96
         cuda-graph-max-bs-decode: 64
         cuda-graph-backend-prefill: breakable
         swa-prefix-tails: 5120
-        engram-config: '{"placement":"cpu"}'
       env:
         SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
         SGLANG_USE_CUDA_MXFP4_DECODE_MOE: '1'
   benchmark:
     env:
       CONC: '48'
-      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
+
 override_dep4_c256:
   frontend:
     type: sgl-router
-    enable_multiple_frontends: false
-    args:
+    args: &dep4_session_frontend_args
       policy: session_aware
       session-id-header: x-correlation-id
       dp-aware: true
@@ -214,7 +174,7 @@ override_dep4_c256:
       session-idle-secs: 14400
   roles:
     agg:
-      args:
+      args: &dep4_args
         tensor-parallel-size: 4
         attn-dp-size: 4
         expert-parallel-size: 4
@@ -223,106 +183,60 @@ override_dep4_c256:
         moe-a2a-backend: megamoe
         dsv4-attn-backend: flashmla_mega
         cuda-graph-backend-prefill: disabled
-        engram-config: '{"placement":"cpu"}'
         mem-fraction-static: 0.8
         enable-encoder-swa-bounded-replay: true
         chunked-prefill-size: 65536
         max-running-requests: 512
         cuda-graph-max-bs-decode: 64
-      env:
+      env: &dep4_env
         NCCL_CUMEM_ENABLE: '1'
         SGLANG_OPT_DEEPGEMM_MEGA_GATE: '1'
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '16384'
         SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: '1'
   benchmark:
-    env:
+    env: &dep4_bench_env
       CONC: '256'
-      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
+
 override_dep4_c384:
   frontend:
     type: sgl-router
-    enable_multiple_frontends: false
-    args:
-      policy: session_aware
-      session-id-header: x-correlation-id
-      dp-aware: true
-      no-tokenizer: true
-      request-timeout-secs: 14400
-      stream-idle-timeout-secs: 14400
-      stale-request-timeout-secs: 14400
-      session-idle-secs: 14400
+    args: *dep4_session_frontend_args
   roles:
     agg:
       args:
-        tensor-parallel-size: 4
-        attn-dp-size: 4
-        expert-parallel-size: 4
-        enable-dp-lm-head: true
-        enable-dp-attention-local-control-broadcast: true
-        moe-a2a-backend: megamoe
-        dsv4-attn-backend: flashmla_mega
-        cuda-graph-backend-prefill: disabled
-        engram-config: '{"placement":"cpu"}'
-        mem-fraction-static: 0.8
-        enable-encoder-swa-bounded-replay: true
+        <<: *dep4_args
         chunked-prefill-size: 65536
         max-running-requests: 768
         cuda-graph-max-bs-decode: 96
-      env:
-        NCCL_CUMEM_ENABLE: '1'
-        SGLANG_OPT_DEEPGEMM_MEGA_GATE: '1'
-        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '16384'
-        SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: '1'
+      env: *dep4_env
   benchmark:
     env:
+      <<: *dep4_bench_env
       CONC: '384'
-      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
-      AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
+
 override_dep4_c512:
   frontend:
     type: sgl-router
-    enable_multiple_frontends: false
-    args:
-      policy: session_aware
-      session-id-header: x-correlation-id
-      dp-aware: true
-      no-tokenizer: true
-      request-timeout-secs: 14400
-      stream-idle-timeout-secs: 14400
-      stale-request-timeout-secs: 14400
-      session-idle-secs: 14400
+    args: *dep4_session_frontend_args
   roles:
     agg:
       args:
-        tensor-parallel-size: 4
-        attn-dp-size: 4
-        expert-parallel-size: 4
-        enable-dp-lm-head: true
-        enable-dp-attention-local-control-broadcast: true
-        moe-a2a-backend: megamoe
-        dsv4-attn-backend: flashmla_mega
-        cuda-graph-backend-prefill: disabled
-        engram-config: '{"placement":"cpu"}'
-        mem-fraction-static: 0.8
-        enable-encoder-swa-bounded-replay: true
+        <<: *dep4_args
         chunked-prefill-size: 131072
         max-running-requests: 1024
         cuda-graph-max-bs-decode: 128
       env:
-        NCCL_CUMEM_ENABLE: '1'
-        SGLANG_OPT_DEEPGEMM_MEGA_GATE: '1'
+        <<: *dep4_env
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '32768'
-        SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: '1'
   benchmark:
     env:
+      <<: *dep4_bench_env
       CONC: '512'
-      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
-      AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
+
 override_dep4_c768:
   frontend:
     type: sgl-router
-    enable_multiple_frontends: false
     args:
       chat-routing: legacy
       policy: sticky
@@ -336,28 +250,16 @@ override_dep4_c768:
   roles:
     agg:
       args:
-        tensor-parallel-size: 4
-        attn-dp-size: 4
-        expert-parallel-size: 4
-        enable-dp-lm-head: true
-        enable-dp-attention-local-control-broadcast: true
-        moe-a2a-backend: megamoe
-        dsv4-attn-backend: flashmla_mega
-        cuda-graph-backend-prefill: disabled
-        engram-config: '{"placement":"cpu"}'
+        <<: *dep4_args
         mem-fraction-static: 0.82
-        enable-encoder-swa-bounded-replay: true
         chunked-prefill-size: 131072
         max-running-requests: 1536
         cuda-graph-max-bs-decode: 192
         schedule-policy: shortest-prefill-first
       env:
-        NCCL_CUMEM_ENABLE: '1'
-        SGLANG_OPT_DEEPGEMM_MEGA_GATE: '1'
+        <<: *dep4_env
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '32768'
-        SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: '1'
   benchmark:
     env:
+      <<: *dep4_bench_env
       CONC: '768'
-      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
-      AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
