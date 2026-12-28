@@ -1,0 +1,68 @@
+base:
+  schema: 2
+  name: dsv41flash-fp4-h100-vllm-agentic-ab-warm
+  resources:
+    gpu_type: h100
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine:
+    type: vllm
+    connector: null
+  # The engine may take the full VLLM_ENGINE_READY_TIMEOUT_S to become ready.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 360
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+        language-model-only: true
+        tokenizer-mode: deepseek_v41
+        tool-call-parser: deepseek_v41
+        enable-auto-tool-choice: true
+        reasoning-parser: deepseek_v41
+        engram-config: '{"cpu_offload":true}'
+        # Five-token DSpark with probabilistic drafting. Throughput runs replace
+        # block rejection with the golden acceptance length.
+        speculative-config: '{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":false}'
+        max-model-len: 1048576
+        # The indexer buffer scales linearly with batched tokens: 4096 puts it at
+        # 8 GiB, and anything larger did not fit next to the weights on this SKU.
+        max-num-batched-tokens: 4096
+        # gpu-memory-utilization stays unset: the extensible KV cache sizes itself
+        # from memory measured after warmup, and an explicit 0.92 caps it 2.55 GiB lower.
+        disable-uvicorn-access-log: true
+      env:
+        # Compile-cache A/B, warm arm: shared directory for this GPU type and image.
+        TRITON_CACHE_DIR: /infx_compile_cache/h100-b5f0b5f824aa24fd/triton
+        TORCHINDUCTOR_CACHE_DIR: /infx_compile_cache/h100-b5f0b5f824aa24fd/inductor
+        VLLM_CACHE_ROOT: /infx_compile_cache/h100-b5f0b5f824aa24fd/vllm
+        DG_JIT_CACHE_DIR: /infx_compile_cache/h100-b5f0b5f824aa24fd/deepgemm
+        FLASHINFER_WORKSPACE_BASE: /infx_compile_cache/h100-b5f0b5f824aa24fd/flashinfer
+        CUDA_CACHE_PATH: /infx_compile_cache/h100-b5f0b5f824aa24fd/cuda
+        VLLM_USE_RUST_FRONTEND: '1'
+        VLLM_USE_V2_MODEL_RUNNER: '1'
+        # The indexer buffer is large enough that allocator fragmentation costs a KV block.
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        PYTHONUNBUFFERED: '1'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+
+override_tp8_c16:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 8
+        max-num-seqs: 32
+        max-cudagraph-capture-size: 256
+  benchmark:
+    env:
+      CONC: '16'

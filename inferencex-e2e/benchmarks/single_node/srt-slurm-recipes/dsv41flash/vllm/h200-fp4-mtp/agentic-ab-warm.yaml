@@ -1,0 +1,70 @@
+base:
+  schema: 2
+  name: dsv41flash-fp4-h200-vllm-agentic-ab-warm
+  resources:
+    gpu_type: h200
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine:
+    type: vllm
+    connector: null
+  # The engine may take the full VLLM_ENGINE_READY_TIMEOUT_S to become ready.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+        language-model-only: true
+        tokenizer-mode: deepseek_v41
+        tool-call-parser: deepseek_v41
+        enable-auto-tool-choice: true
+        reasoning-parser: deepseek_v41
+        engram-config: '{"cpu_offload":true}'
+        # Five-token DSpark with probabilistic drafting. Throughput runs replace
+        # block rejection with the golden acceptance length.
+        speculative-config: '{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":false}'
+        max-model-len: 1048576
+        # The HF cache here is a VIRTIOFS mount, which vLLM does not treat as a
+        # network FS, so it memory-maps the 475 GiB checkpoint lazily: 19/48 shards
+        # loaded in the 3600 s readiness window (run 35012494184). Stream the shards
+        # into page cache with parallel readers first.
+        safetensors-load-strategy: prefetch
+        disable-uvicorn-access-log: true
+      env:
+        # Compile-cache A/B, warm arm: shared directory for this GPU type and image.
+        TRITON_CACHE_DIR: /infx_compile_cache/h200-32c2fc3adf922f08/triton
+        TORCHINDUCTOR_CACHE_DIR: /infx_compile_cache/h200-32c2fc3adf922f08/inductor
+        VLLM_CACHE_ROOT: /infx_compile_cache/h200-32c2fc3adf922f08/vllm
+        DG_JIT_CACHE_DIR: /infx_compile_cache/h200-32c2fc3adf922f08/deepgemm
+        FLASHINFER_WORKSPACE_BASE: /infx_compile_cache/h200-32c2fc3adf922f08/flashinfer
+        CUDA_CACHE_PATH: /infx_compile_cache/h200-32c2fc3adf922f08/cuda
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        VLLM_USE_RUST_FRONTEND: '1'
+        # AgentX reuses pooled connections that idle past the 5 s default while
+        # warmup ramps, and the frontend closes them under the next request.
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '900'
+        PYTHONUNBUFFERED: '1'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+
+override_tp4_c16:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        max-cudagraph-capture-size: 128
+        max-num-batched-tokens: 4096
+        max-num-seqs: 32
+  benchmark:
+    env:
+      CONC: '16'

@@ -414,6 +414,7 @@ clusters:
       gres: "gpu:a100:{gpus}"
       cpus-per-gpu: 16
       volumes:
+        compile-cache: {path: /mnt/data/infx-ab-compile-cache}
         hf-hub-cache: {path: /mnt/data/hf-hub-cache}
         aiperf-cache: {path: /mnt/data/aiperf-cache}
       squash:
@@ -424,6 +425,7 @@ clusters:
         import-step-args: [--exclusive, --mem=0]
         single-node-import: true
       srt-slurm:
+        compile-cache: compile-cache
         extra:
           default_gpu_exporter: &nvidia-exporter
             container_image: nvcr.io#nvidia/k8s/dcgm-exporter:4.6.0-4.8.3-distroless
@@ -471,6 +473,7 @@ clusters:
       exclusive: false
       gres: "gpu:{gpus}"
       volumes:
+        compile-cache: {path: /data/home/sa-gha-runner/gharunners/infx-ab-compile-cache}
         hf-hub-cache: {path: /data/home/sa-gha-runner/gharunners/hf-hub-cache}
         aiperf-cache: {path: /data/home/sa-gha-runner/gharunners/ai-perf-cache}
         data-models: {path: /data/models}
@@ -481,6 +484,7 @@ clusters:
         import: compute
         lock-timeout-s: 600
       srt-slurm:
+        compile-cache: compile-cache
         extra:
           default_gpu_exporter: *nvidia-exporter
         network-interface: ""
@@ -505,6 +509,7 @@ clusters:
       exclusive: false
       gres: "gpu:{gpus}"
       volumes:
+        compile-cache: {path: /home/sa-shared/gharunners/infx-ab-compile-cache}
         hf-hub-cache: {path: /models/gharunners/hf-hub-cache}
         aiperf-cache: {path: /home/sa-shared/gharunners/ai-perf-cache}
         models: {path: /models}
@@ -526,6 +531,7 @@ clusters:
           nginx: {key-style: plus, import: unchecked}
           dcgm-exporter: {dir: /data/gharunners/containers}
       srt-slurm:
+        compile-cache: compile-cache
         extra:
           default_gpu_exporter: *nvidia-exporter
         network-interface: ""
@@ -637,6 +643,7 @@ clusters:
       cpus-per-gpu: 24
       salloc-args: [--mem=0]
       volumes:
+        compile-cache: {path: /data/home/sa-gha-runner/infx-ab-compile-cache}
         hf-home: {path: ~/.cache/huggingface}
         hf-hub-cache: {path: ~/.cache/huggingface/hub}
         scratch: {path: /scratch/models, visibility: node-local}
@@ -650,6 +657,7 @@ clusters:
         lock-timeout-s: 3600
         single-node-import: true
       srt-slurm:
+        compile-cache: compile-cache
         extra:
           default_gpu_exporter: *nvidia-exporter
         network-interface: ""
@@ -689,6 +697,7 @@ clusters:
       account: benchmark
       exclusive: false
       volumes:
+        compile-cache: {path: /mnt/lustre01/users-public/sa-shared/infx-ab-compile-cache}
         hf-hub-cache: {path: /mnt/lustre01/users-public/sa-shared/hf-hub-cache}
         aiperf-cache: {path: /mnt/lustre01/users-public/sa-shared/ai-perf-cache}
         dynamo-wheels: {path: /mnt/lustre01/users-public/sa-shared/gha-runs/dynamo-wheels}
@@ -702,6 +711,7 @@ clusters:
         lock-timeout-s: 1800
         single-node-import: true
       srt-slurm:
+        compile-cache: compile-cache
         extra:
           default_gpu_exporter: *nvidia-exporter
         network-interface: ""
@@ -801,6 +811,7 @@ clusters:
       account: benchmark
       exclusive: false
       volumes:
+        compile-cache: {path: /data/home/sa-shared/gharunners/infx-ab-compile-cache}
         hf-hub-cache: {path: /data/home/sa-shared/gharunners/hf-hub-cache}
         aiperf-cache: {path: /data/home/sa-shared/gharunners/ai-perf-cache}
         dynamo-wheels: {path: /data/home/sa-shared/gharunners/dynamo-wheels}
@@ -816,6 +827,7 @@ clusters:
         import-step-args: [--exclusive]
         single-node-import: true
       srt-slurm:
+        compile-cache: compile-cache
         extra:
           default_gpu_exporter:
             <<: *nvidia-exporter
@@ -956,6 +968,7 @@ clusters:
       cpus-per-task: 384
       srun-args: [--container-remap-root, --container-writable]
       volumes:
+        compile-cache: {path: /home/ext-cjquilici/inferencex-mi325x-amd/infx-ab-compile-cache}
         hf-hub-cache: {path: /home/ext-cjquilici/inferencex-mi325x-amd/hf-hub-cache}
         aiperf-cache: {path: /home/ext-cjquilici/inferencex-mi325x-amd/aiperf-cache}
       squash:
@@ -964,6 +977,7 @@ clusters:
         import: compute
         lock-timeout-s: 600
       srt-slurm:
+        compile-cache: compile-cache
         workspace-mounts: *amd-exporter-config
         network-interface: ""
         single-node-time-limit: 480
