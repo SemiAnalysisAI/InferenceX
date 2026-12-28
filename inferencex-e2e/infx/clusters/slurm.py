@@ -217,6 +217,9 @@ class SrtSlurmSettings(Record):
         default_factory=dict, alias="agentic-volume-mounts"
     )
     mounts: dict[str, str] = Field(default_factory=dict)
+    # A shared volume where engine JIT and compile caches persist across jobs, one directory
+    # per serving image. Unset keeps each job's caches inside its own container.
+    compile_cache: str | None = Field(default=None, alias="compile-cache")
     workspace_mounts: dict[str, str] = Field(default_factory=dict, alias="workspace-mounts")
     power_exporter_port: int | None = Field(default=None, alias="power-exporter-port", gt=0)
     cpu_power_exporter: CpuPowerExporter | None = Field(default=None, alias="cpu-power-exporter")

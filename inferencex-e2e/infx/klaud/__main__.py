@@ -43,7 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--review-batch-size",
         type=int,
         required=True,
-        help="Most shuffled candidates sent to one overlap review, which takes "
+        help="Most candidates sent to one overlap review, which takes "
         f"{REVIEW_PER_SLOT} per free slot plus {REVIEW_MARGIN} (1-256)",
     )
     prepare.add_argument(

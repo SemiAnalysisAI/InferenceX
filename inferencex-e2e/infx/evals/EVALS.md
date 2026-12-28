@@ -463,7 +463,8 @@ engine-specific. Current common mappings are Kimi K3 (`kimi_k3`), MiniMax M3
 `qwen3_coder` in vLLM/SGLang, with `qwen3_xml` for vLLM's XML variant and
 `qwen3` for the corresponding TensorRT-LLM parser. The model recipe and
 installed engine version are authoritative; BFCL does not replace a missing or
-mismatched parser/chat template.
+mismatched parser/chat template. Keep these parsers in the recipe: AgentX
+throughput launches turn them off at bind time, and eval launches keep them.
 
 `bfcl_report.json` is the native report. `results_bfcl.json` is the
 `inferencex-eval-v1` compatibility result consumed by the eval command's artifact
