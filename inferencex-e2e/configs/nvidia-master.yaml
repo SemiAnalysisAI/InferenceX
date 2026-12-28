@@ -7305,8 +7305,8 @@ dsv41flash-fp4-b300-sglang-agentic-dspark:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: none, spec-decoding: mtp, conc-list: [8, 16, 20, 48], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 2, tp: 2, ep: 1, kv-offloading: none, spec-decoding: mtp, conc-list: [16, 32, 48], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: none, spec-decoding: mtp, conc-list: [8, 16, 20, 24, 32, 48], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 2, tp: 2, ep: 1, kv-offloading: none, spec-decoding: mtp, conc-list: [48], srt-recipe: agentic.yaml }
       - { gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [256, 384, 512, 768], router: { name: sglang-router, version: "0.3.2" }, srt-recipe: agentic.yaml }
 
 # Official 2026-11-07 CUDA 13 nightly, multiarch manifest pinned for B300.
