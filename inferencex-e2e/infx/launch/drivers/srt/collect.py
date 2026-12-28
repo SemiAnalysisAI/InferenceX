@@ -272,8 +272,9 @@ def finalize_video_results(run: SrtRun, logs: Path, producer_sha: str) -> int:
     )  # fmt: skip
     if rc:
         event.fail("VideoValidationFailed", "Video result validation failed", report=False)
+    # The evaluator reads the workload YAML; the bare results Python has no PyYAML.
     bundle_rc = build_video_bundle(
-        request.inferencex_results_python, run.workspace, logs,
+        sys.executable, run.workspace, logs,
         package=video_package(run.workspace),
         output=run.workspace / VIDEO_BUNDLE, result_filename=request.result_filename,
         concurrencies=request.conc_list, precision=request.precision,

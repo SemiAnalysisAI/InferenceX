@@ -260,8 +260,13 @@ def video_env(harness, cluster_id: str, **overrides: str) -> dict[str, str]:
 def test_video_point_stages_every_concurrency_and_fails_without_valid_power(harness):
     workspace = harness.workspace
     allocation = "cpu=16,gres/gpu=8,mem=128G,node=1"
+    results_python = harness.tmp / "results-python"
+    results_python.write_text(
+        f"#!/bin/bash\nprintf '%s\\n' \"$*\" >> \"$FAKE_LOG_DIR/adapter.log\"\nexec {sys.executable} \"$@\"\n"
+    )
+    results_python.chmod(0o755)
     env = video_env(
-        harness, "b200-nscale", SALLOC_TIME_LIMIT="75",
+        harness, "b200-nscale", SALLOC_TIME_LIMIT="75", INFERENCEX_RESULTS_PYTHON=str(results_python),
         FAKE_STATE=f"COMPLETED|0:0|gpu03|1791547200|1791548100|1791551700|{allocation}",
     )
     assert launch(env, harness.config, workspace).returncode == 1
@@ -292,6 +297,9 @@ def test_video_point_stages_every_concurrency_and_fails_without_valid_power(harn
         assert "manifest_missing" in sidecar["reasons"]
     summary = json.loads((workspace / "point-identity.json").read_text())
     assert summary["scenario_type"] == "video-generation" and summary["status"] == "failed"
+    # The results Python has no PyYAML, which the bundle builder needs.
+    calls = lines(harness.logs, "adapter")
+    assert calls and not any("srt-finalize" in call for call in calls)
     bundle = workspace / "h3-results"
     matrix = json.loads((bundle / "serving-smoke.json").read_text())
     assert [cell["concurrency"] for cell in matrix["cells"]] == [1, 2]
