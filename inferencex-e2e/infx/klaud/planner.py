@@ -1,10 +1,9 @@
-"""Plan a wave: order unclaimed feed candidates that fit cluster headroom for overlap review."""
+"""Plan a wave: order unclaimed feed candidates, oldest benchmark first, for overlap review."""
 
 from __future__ import annotations
 
 import json
 import os
-import random
 import re
 import subprocess
 from collections import Counter
@@ -12,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import github
-from .api import PUBLIC, Capacity, ReadError, display_models, fetch_capacity, fetch_catalog
+from .api import PUBLIC, ReadError, display_models, fetch_capacity, fetch_catalog
 from .discovery import (
     Family,
     config_group,
@@ -34,7 +33,6 @@ from .models import Ownership, Policy, PRReview, identity, key_families
 PRODUCERS = "producers.json"
 CLUSTER_STATE = "cluster-state.json"
 PRODUCER_MARGIN = 5
-PRODUCER_ALTERNATES = 3
 REVIEW_PER_SLOT = 3
 REVIEW_MARGIN = 4
 FINISHED_BACKLOG_CAP = 8
@@ -43,26 +41,21 @@ KLAUD_BRANCH = re.compile(r"^klaud[e]?/auto-")
 
 
 def choose(
-    items: list[dict],
-    headroom: dict[str, int],
-    occupied: set[str],
-    families: dict[tuple, dict[str, Family]],
+    items: list[dict], occupied: set[str], families: dict[tuple, dict[str, Family]]
 ) -> list[dict]:
-    """Order one candidate per unclaimed family that fits the headroom of every target cluster.
+    """Order one candidate per unclaimed family, the oldest benchmark first.
 
     A branch or claim of the family, or of a single-key family of one of its keys, occupies it.
     A family whose newest benchmark is younger than BUMP_INTERVAL_DAYS carries
     ``interval-gate``: it may only move to a newer stable major, minor or patch release, so
     nightly and other prerelease bumps happen at most once per interval.
-    The order is a weighted shuffle: a family's weight is its benchmark age in days plus one, so
-    older images tend to lead without starving recent ones. Headroom is checked but not consumed
-    here, so the overlap review keeps alternatives. A family whose keys use different images
-    maps each key to the curve's newest observation of that key's image as ``sources``, and
-    each key whose image has none to that image as ``unbaselined-keys``.
+    Families order by the age of their newest benchmark, oldest first, then by source ID and
+    family, so every plan of one feed agrees. A family whose keys use different images maps
+    each key to the curve's newest observation of that key's image as ``sources``, and each
+    key whose image has none to that image as ``unbaselined-keys``.
     """
     occupied = {KLAUD_BRANCH.sub("klaud/auto-", branch) for branch in occupied}
-    selected = []
-    keys: list[float] = []
+    selected: list[tuple[tuple[int, str, str], dict]] = []
     seen = set()
     valid = sorted(
         (item for item in items if item["source-status"] == "baseline"),
@@ -81,11 +74,7 @@ def choose(
         row = item["source"]
         image = observation_key(row)[-1]
         for family, record in sorted(families.get(observation_key(row), {}).items()):
-            if (
-                family in seen
-                or occupying_branches(row, family) & occupied
-                or any(headroom.get(cluster, 0) < record.node_demand for cluster in record.clusters)
-            ):
+            if family in seen or occupying_branches(row, family) & occupied:
                 continue
             sources = {
                 key: row if key_image == image else newest.get((family, key_image))
@@ -97,11 +86,9 @@ def choose(
                     "benchmark-age-days": age[family],
                     "interval-days": BUMP_INTERVAL_DAYS,
                 }
-            selected.append(candidate)
-            keys.append(random.expovariate(item["benchmark-age-days"] + 1))
+            selected.append(((-age[family], item["source-id"], family), candidate))
             seen.add(family)
-    ordered = sorted(zip(keys, selected, strict=True), key=lambda pair: pair[0])
-    return [candidate for _, candidate in ordered]
+    return [candidate for _, candidate in sorted(selected, key=lambda pair: pair[0])]
 
 
 def occupying_branches(row: dict, family: str) -> set[str]:
@@ -148,55 +135,30 @@ def family_candidate(row: dict, family: str, record: Family, sources: dict[str, 
     }
 
 
-def committed_demand(
-    claimed: set[str], families: dict[tuple, dict[str, Family]], size: dict[str, int]
-) -> dict[str, int]:
-    """Return the nodes of each cluster that the full sweeps of ``claimed`` families will need.
+def startable(candidate: dict, size: dict[str, int]) -> bool:
+    """Whether every target cluster has the schedulable nodes ``candidate``'s largest job needs.
 
-    One sweep never holds more than its whole cluster, so each family's demand is capped at the
-    cluster's ``size``.
+    Klaud jobs queue behind all other work, so busy nodes and waiting jobs do not keep a
+    candidate out: its jobs wait, and recovery reruns those cancelled in the queue.
     """
-    records = {
-        family: record for options in families.values() for family, record in options.items()
-    }
-    committed: Counter[str] = Counter()
-    for family in claimed & records.keys():
-        for cluster in records[family].clusters:
-            committed[cluster] += min(records[family].sweep_node_demand, size.get(cluster, 0))
-    return dict(committed)
-
-
-def idle_first(
-    candidates: list[dict], headroom: dict[str, int], size: dict[str, int]
-) -> list[dict]:
-    """Stably order ``candidates`` by the free fraction of their tightest target cluster."""
-    return sorted(
-        candidates,
-        key=lambda candidate: (
-            -min(headroom[cluster] / size[cluster] for cluster in candidate["clusters"])
-        ),
+    return all(
+        size.get(cluster, 0) >= candidate["node-demand"] for cluster in candidate["clusters"]
     )
 
 
 class WaveCapacity:
-    """Headroom one wave uses up as it takes candidates, one per infra-backoff cluster.
+    """Backoff and backlog places one wave uses up as it takes candidates.
 
     ``select`` and ``regenerate-producers`` walk candidates the same way, so producers are
-    prepared for the candidates a wave can actually take, not those capacity will skip.
+    prepared for the candidates a wave can actually take, not those it will skip.
     """
 
-    def __init__(
-        self,
-        headroom: dict[str, int],
-        size: dict[str, int],
-        backoff: set[str],
-        backlog: dict[str, int],
-    ) -> None:
-        """Start from ``headroom`` of clusters of ``size`` nodes, with ``backoff`` clusters.
+    def __init__(self, size: dict[str, int], backoff: set[str], backlog: dict[str, int]) -> None:
+        """Start from clusters of ``size`` schedulable nodes, with ``backoff`` clusters.
 
         ``backlog`` counts the finished and running Klaud candidates of each master config.
         """
-        self.headroom, self.size, self.backoff = dict(headroom), size, backoff
+        self.size, self.backoff = size, backoff
         self.backlog = Counter(backlog)
         self.backed_off: set[str] = set()
 
@@ -209,21 +171,20 @@ class WaveCapacity:
         """Return why the wave cannot take ``candidate`` now, or None.
 
         That is "backlog" while its master config has FINISHED_BACKLOG_CAP Klaud candidates
-        running or awaiting review, then "backoff" or "capacity".
+        running or awaiting review, then "backoff", or "capacity" when a target cluster
+        cannot start its largest job.
         """
         clusters = candidate["clusters"]
         if config_group(candidate["family"]) in self.backlogged:
             return "backlog"
         if self.backed_off.intersection(clusters):
             return "backoff"
-        if any(self.headroom.get(cluster, 0) < candidate["node-demand"] for cluster in clusters):
+        if not startable(candidate, self.size):
             return "capacity"
         return None
 
     def take(self, candidate: dict) -> None:
-        """Reserve ``candidate``'s full sweep and a backlog place for the rest of the wave."""
-        for cluster in candidate["clusters"]:
-            self.headroom[cluster] -= min(candidate["sweep-node-demand"], self.size[cluster])
+        """Take ``candidate``'s backoff and backlog places for the rest of the wave."""
         self.backed_off.update(self.backoff.intersection(candidate["clusters"]))
         self.backlog[config_group(candidate["family"])] += 1
 
@@ -238,18 +199,19 @@ def plan(
 ) -> None:
     """Write ``candidates.json``, ``open-prs.json`` and CLUSTER_STATE under ``directory``.
 
-    Unclaimed feed candidates at ``root``'s HEAD that fit the headroom left by claimed families
-    are ordered toward idle clusters, cooled down by ``cooldown_hours`` and the recent-outcome
-    holds, held while a maintainer recently closed their family's PR unless it was requeued,
-    and capped at REVIEW_PER_SLOT per free slot plus REVIEW_MARGIN, at most
-    ``review_batch_size``. Candidates of master configs with FINISHED_BACKLOG_CAP Klaud
-    candidates running or awaiting review go last. Only open Klaud PRs are indexed.
-    CLUSTER_STATE gives ``select`` the claimed families' committed demand, the clusters under
+    Unclaimed feed candidates at ``root``'s HEAD whose target clusters can start their largest
+    job are ordered oldest benchmark first, cooled down by ``cooldown_hours`` and the
+    recent-outcome holds, held while a maintainer recently closed their family's PR unless it
+    was requeued, and capped at REVIEW_PER_SLOT per free slot plus REVIEW_MARGIN, at most
+    ``review_batch_size``. Candidates not tried recently lead those retried now, then
+    interval-gated candidates and those of master configs with FINISHED_BACKLOG_CAP Klaud
+    candidates running or awaiting review go last; each group keeps the oldest-first order.
+    Only open Klaud PRs are indexed. CLUSTER_STATE gives ``select`` the clusters under
     infrastructure backoff and the finished and claimed candidates of each master config, and
-    gives ``regenerate-producers`` this plan's headroom and cluster sizes. Stale finished PRs
-    that main superseded are first closed for requeue and left out of the index. Each candidate carries its ``baseline-model``, the display
-    model the public benchmarks API shows its source under, and a candidate the API shows under
-    no display model is left out.
+    gives ``regenerate-producers`` this plan's cluster sizes. Stale finished PRs that main
+    superseded are first closed for requeue and left out of the index. Each candidate carries
+    its ``baseline-model``, the display model the public benchmarks API shows its source under,
+    and a candidate the API shows under no display model is left out.
     """
     from . import claims
     from .finished import finished, requeue_superseded
@@ -273,10 +235,10 @@ def plan(
     families = live_families(root)
     now = datetime.now(UTC)
     superseded = set(requeue_superseded(repository, pulls, master_images(root), owners, now))
-    capacity = fetch_capacity(policy) or Capacity(idle={}, queued={}, size={})
-    committed = committed_demand(blocked, families, capacity.size)
-    headroom = capacity.headroom(committed)
-    candidates = idle_first(choose(items, headroom, occupied, families), headroom, capacity.size)
+    size = fetch_capacity(policy) or {}
+    candidates = [
+        candidate for candidate in choose(items, occupied, families) if startable(candidate, size)
+    ]
     recovery_file = Path(os.environ.get("RUNNER_TEMP", directory.parent)) / "klaud-recovery.json"
     if recovery_file.exists():
         blocked.update(json.loads(recovery_file.read_text()))
@@ -293,7 +255,7 @@ def plan(
         for pr in open_prs:
             pr.update(changed_files(repository, pr["number"]))
     backlog = finished_backlog(open_prs, owners)
-    wave = WaveCapacity({}, {}, set(), backlog)
+    wave = WaveCapacity({}, set(), backlog)
     candidates = sorted(
         candidates,
         key=lambda candidate: (
@@ -322,10 +284,8 @@ def plan(
     )
     (directory / "open-prs.json").write_text(json.dumps(open_prs, indent=2) + "\n")
     state = {
-        "committed-demand": committed,
         "infra-backoff": sorted(history.infra_clusters),
-        "headroom": headroom,
-        "size": capacity.size,
+        "size": size,
         "finished-backlog": dict(backlog),
     }
     (directory / CLUSTER_STATE).write_text(json.dumps(state, indent=2) + "\n")

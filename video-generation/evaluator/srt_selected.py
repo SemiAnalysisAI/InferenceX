@@ -4,13 +4,14 @@ import ctypes
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from infx.bench.video import cell_dir, read_object, window_file, write_json
+from infx.bench.video import cell_dir, deployment, read_object, window_file, write_json
 from specs import video_spec
 
 from .runner import (
@@ -31,22 +32,19 @@ RECORDED_ENGINE_ENV = (
     "VLLM_OMNI_SERVER_STORAGE__PATH",
     "VGBENCH_GPU_UUIDS",
 )
-_BOOLEAN = {"true": True, "false": False}
 KFD = Path("/dev/kfd")
 PCI_DEVICES = Path("/sys/bus/pci/devices")
-# Deployment keys only: the dashboard treats any other spec.json server key as workload identity.
-SERVER_FLAGS = {
-    "sglang": {
-        "--tp-size": ("tp_size", int),
-        "--ulysses-degree": ("ulysses_degree", int),
-        "--encoder-parallel": ("encoder_parallel", str),
-        "--dit-cpu-offload": ("dit_cpu_offload", lambda value: _BOOLEAN[value.lower()]),
-        "--attention-backend": ("attention_backend", str),
-    },
-    "vllm-omni": {
-        "--tensor-parallel-size": ("tp_size", int),
-        "--usp": ("ulysses_degree", int),
-    },
+# The deployment facts spec.json server holds per engine: the dashboard treats any other key
+# there as workload identity.
+SERVER_KEYS = {
+    "sglang": (
+        "tp_size",
+        "ulysses_degree",
+        "encoder_parallel",
+        "dit_cpu_offload",
+        "attention_backend",
+    ),
+    "vllm-omni": ("tp_size", "ulysses_degree"),
 }
 
 
@@ -92,6 +90,29 @@ def rocm_devices() -> list[str]:
 def gpu_devices() -> list[str]:
     """The visible GPUs in engine order, named as the cluster's power exporter labels them."""
     return rocm_devices() if KFD.exists() else cuda_devices()
+
+
+def gpu_hardware(uuids: list[str]) -> dict:
+    """Each assigned GPU's model, memory and driver as nvidia-smi reports them, or why not."""
+    query = [
+        "nvidia-smi",
+        "--query-gpu=uuid,name,memory.total,driver_version",
+        "--format=csv,noheader,nounits",
+    ]
+    try:
+        listed = subprocess.run(query, check=True, capture_output=True, text=True, timeout=60)
+        rows = {
+            key: rest for key, *rest in (line.split(", ") for line in listed.stdout.splitlines())
+        }
+        gpus = [
+            {"uuid": key, "name": name, "memory_total_mib": int(memory), "driver_version": driver}
+            for key in uuids
+            for name, memory, driver in [rows[key]]
+        ]
+    # A host without the NVIDIA query (ROCm) still serves; the record says why it is empty.
+    except (OSError, subprocess.SubprocessError, LookupError, ValueError) as error:
+        return {"source": query[0], "gpus": None, "unavailable_reason": repr(error)}
+    return {"source": query[0], "gpus": gpus, "unavailable_reason": None}
 
 
 def _recipe_environment(env: dict[str, str]) -> dict[str, str]:
@@ -193,16 +214,6 @@ def vllm_model_view(snapshot: Path, output: Path) -> Path:
     return output
 
 
-def server_parallelism(runtime: str, argv: list[str]) -> dict:
-    """The explicit engine parallelism flags, under the keys the dashboard reads."""
-    flags = SERVER_FLAGS[runtime]
-    return {
-        flags[flag][0]: flags[flag][1](value)
-        for flag, value in zip(argv, argv[1:])
-        if flag in flags
-    }
-
-
 def sglang_wan22_server_controls(model_path: Path, command: list[str]) -> dict:
     """The Wan2.2 controls an SGLang launch would serve, read where SGLang reads them."""
     return {
@@ -243,6 +254,7 @@ def serve(
     uuids = gpu_devices()
     if len(uuids) != gpus:
         raise RuntimeError("visible GPU count differs from the native recipe")
+    layout = deployment(runtime, command, gpus)
     env = os.environ.copy()
     env["VGBENCH_GPU_UUIDS"] = ",".join(uuids)
     recorded_env = _recipe_environment(env)
@@ -254,7 +266,7 @@ def serve(
         served_path = vllm_model_view(model_path, output / "model-view")
         Path(storage).mkdir(parents=True, exist_ok=True)
     argv = [str(served_path) if part == snapshot else part for part in command]
-    server = server_parallelism(runtime, argv)
+    facts = {**layout["gpu_factors"], **layout}
     recorded_env.update({name: env[name] for name in RECORDED_ENGINE_ENV if name in env})
     write_json(
         output / "spec.json",
@@ -270,7 +282,9 @@ def serve(
                 "argv": argv,
             },
             "serving": {"mode": "closed_loop"},
-            "server": server,
+            "server": {key: facts[key] for key in SERVER_KEYS[runtime] if facts[key] is not None},
+            "deployment": layout,
+            "gpu_hardware": gpu_hardware(uuids),
         },
     )
     launch = {
@@ -284,6 +298,8 @@ def serve(
         "environment": recorded_env,
         "image_digest": env["VIDEO_CONTAINER_IMAGE"].rpartition("@sha256:")[2],
         "slurm_job_id": env.get("SLURM_JOB_ID"),
+        # This entry point's start, before any model prefetch and the engine's own startup.
+        "started_at_unix": time.time(),
     }
     write_json(output / "launch.json", launch)
     if env.get(PREFETCH_ENV) == "1":

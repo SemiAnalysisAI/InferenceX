@@ -325,6 +325,13 @@ def validate_cpu_leg(
                 else:
                     audit.invalidate("cpu_sample_gap_exceeded")
                 continue
+            # A RAPL 0 W is a real counter average, so it stays; 0 W past the gap limit is a dead meter.
+            if family == kind:
+                powered = [timestamp for timestamp, watts in samples if watts > 0]
+                powered_gap = max_sample_gap(powered, start, end)
+                if powered_gap is None or powered_gap > MAX_SAMPLE_GAP_SECONDS:
+                    audit.invalidate("cpu_zero_power_reading")
+                    continue
             joules = _integrate_device(samples, start_unix=start, end_unix=end)
             audit.per_series_energy_j[label] = joules
             energy[family] = energy.get(family, 0.0) + joules
