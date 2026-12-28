@@ -50,50 +50,62 @@ override_tp4_c8:
   roles:
     agg:
       args:
-        cuda-graph-backend-prefill: disabled
-        dsv4-attn-backend: trtllm
-        expert-parallel-size: 1
-        max-running-requests: 16
-        mem-fraction-static: 0.7
-        prefill-decode-interval: 192
-        swa-prefix-tails: 512
         tensor-parallel-size: 4
+        mem-fraction-static: 0.84
+        dsv4-attn-backend: flashmla
+        enable-megakernel: true
+        chunked-prefill-size: 16384
+        max-running-requests: 16
+        cuda-graph-max-bs-decode: 64
+        cuda-graph-backend-prefill: breakable
+        swa-prefix-tails: 8192
+        engram-config: '{"placement":"cpu"}'
+      env:
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
   benchmark:
     env:
       CONC: '8'
-      AGENTIC_WARMUP_GRACE_PERIOD: '1800'
+      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
 override_tp4_c16:
   roles:
     agg:
       args:
-        cuda-graph-backend-prefill: breakable
-        enable-decoder-swa-bounded-replay: true
-        expert-parallel-size: 1
-        max-running-requests: 32
-        mem-fraction-static: 0.7
-        prefill-decode-interval: 128
-        swa-prefix-tails: 512
         tensor-parallel-size: 4
+        mem-fraction-static: 0.84
+        dsv4-attn-backend: flashmla
+        enable-megakernel: true
+        chunked-prefill-size: 16384
+        max-running-requests: 32
+        cuda-graph-max-bs-decode: 64
+        cuda-graph-backend-prefill: breakable
+        swa-prefix-tails: 8192
+        engram-config: '{"placement":"cpu"}'
+      env:
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
   benchmark:
     env:
       CONC: '16'
-      AGENTIC_WARMUP_GRACE_PERIOD: '1800'
+      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
 override_tp4_c20:
   roles:
     agg:
       args:
-        cuda-graph-backend-prefill: disabled
-        dsv4-attn-backend: trtllm
-        expert-parallel-size: 1
-        max-running-requests: 40
-        mem-fraction-static: 0.7
-        prefill-decode-interval: 96
-        swa-prefix-tails: 512
         tensor-parallel-size: 4
+        mem-fraction-static: 0.8
+        dsv4-attn-backend: flashmla
+        enable-megakernel: true
+        chunked-prefill-size: 16384
+        max-running-requests: 40
+        cuda-graph-max-bs-decode: 64
+        cuda-graph-backend-prefill: breakable
+        swa-prefix-tails: 8192
+        engram-config: '{"placement":"cpu"}'
+      env:
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
   benchmark:
     env:
       CONC: '20'
-      AGENTIC_WARMUP_GRACE_PERIOD: '1800'
+      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
 override_tp4_c24:
   roles:
     agg:
