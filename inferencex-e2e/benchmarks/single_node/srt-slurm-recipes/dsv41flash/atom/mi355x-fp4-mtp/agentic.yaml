@@ -208,6 +208,7 @@ override_dep8_c128:
     env:
       CONC: '128'
       KV_OFFLOADING: 'dram'
+      KV_OFFLOAD_DRAM_SIZE: '512GiB'
 
 override_dep8_c256:
   setup_script: raise-memlock-soft-limit.sh
@@ -221,6 +222,7 @@ override_dep8_c256:
     env:
       CONC: '256'
       KV_OFFLOADING: 'dram'
+      KV_OFFLOAD_DRAM_SIZE: '512GiB'
 
 override_dep8_c384:
   setup_script: raise-memlock-soft-limit.sh
@@ -234,6 +236,7 @@ override_dep8_c384:
     env:
       CONC: '384'
       KV_OFFLOADING: 'dram'
+      KV_OFFLOAD_DRAM_SIZE: '512GiB'
 
 override_dep8_c512:
   setup_script: raise-memlock-soft-limit.sh
@@ -247,3 +250,4 @@ override_dep8_c512:
     env:
       CONC: '512'
       KV_OFFLOADING: 'dram'
+      KV_OFFLOAD_DRAM_SIZE: '512GiB'
