@@ -15258,4 +15258,4 @@
   description:
     - "Update the image of the MI355X vLLM DeepSeek-V4.1-Flash single-node and PD-disaggregated AgentX keys from vllm/vllm-openai-rocm:nightly-124544149d2b97548cbac09ded95dbe51da9255f to vllm/vllm-openai-rocm:nightly-5a75d5f1ae90e6fdc92997f247f6a850f01e6d12@sha256:20b0f0860d2af4b8ba5192aaa28dac091efbc2516da1960066afa3fca10a85fd. The new nightly carries the EPLB expert placement optimizations vllm-project/vllm#75188 (placement kernel vectorized over top-k) and #75197 (EPLB routes fused into the amd-kernels router), with amd-kernels v20261222.00+e6a4e44 (vllm-project/vllm#76654)."
     - "Image change only: configs, recipes and search spaces are unchanged from #5603."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6044
