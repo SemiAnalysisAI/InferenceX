@@ -15563,3 +15563,11 @@
     - "TP8 with KV in GPU memory at concurrency 1 to 6, where the pool of about 1.3M tokens holds the sessions."
     - "TP8 with HiCache at concurrency 8, 10, 12, 14, 16, 18, 20 and 24: write-back and direct I/O with 180 GB of host KV per rank, about 764 GB pinned per tray including the DSA indexer."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6015
+
+- config-keys:
+    - dsv41flash-fp4-b300-sglang-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Refresh the B300 DeepSeek-V4.1-Flash FP4 SGLang aggregated Pareto recipe: TP4 concurrency 8, 16, 20, 24, 32, and 48 with flashmla, megakernel (sm148 slots and SGLANG_SPEC_TP_SYNC=rng,-dspark-accept-sample), breakable prefill graphs, CPU Engram, and measured decode graph and SWA prefix-tail caps; TP2 concurrency 48 with trtllm attention and CUDA MXFP4 decode MoE; and DEP4 concurrency 256, 384, 512, and 768 with attn-dp-size 4, flashmla_mega, megamoe, encoder SWA bounded replay, CPU Engram, KV offload off, and in-tree sgl-router (14400 s timeouts)."
+    - "Enable speculative-use-block-verification across the curve (matching vLLM), tighten DEP4 c256 and c384 MegaMoE per-rank cap to 16384, and use shortest-prefill-first with sticky load_based routing on DEP4 c768."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6049

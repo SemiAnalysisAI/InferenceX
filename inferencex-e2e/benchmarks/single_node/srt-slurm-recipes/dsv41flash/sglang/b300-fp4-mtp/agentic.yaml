@@ -55,12 +55,14 @@ override_tp4_c8:
         enable-megakernel: true
         chunked-prefill-size: 16384
         max-running-requests: 16
-        cuda-graph-max-bs-decode: 64
+        cuda-graph-max-bs-decode: 16
         cuda-graph-backend-prefill: breakable
-        swa-prefix-tails: 8192
+        swa-prefix-tails: 512
         engram-config: '{"placement":"cpu"}'
       env:
         SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
+        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_hop,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,gate_route,gate_route_quant,gemm2_pipe,hop_mbar,attn_indexer_narrow,attn_indexer_fused,shared_fold,shared_fold_quant,shared_down_ll,prologue_fork,hc_coeff_fused,markov_lowlat,attn_q_norm_gemm,attn_compressor_priority,gate_route_early,markov_tail,draft_stage0_table,engram_publish,engram_wkv_ll,attn_indexer_logits_q6,gemm2_k128_3cta,gemm2_reg_pool,hop_b_quad_trigger,markov_shard_logits,target_lm_head_xload,swapab_h8,wo_a_g1,target_lm_head,target_lm_head_mxfp8,draft_shared_ll,hop_final_collapse,attn_compressor_fast,engram_gate_fuse,draft_lm_head_bf16,sm148
   benchmark:
     env:
       CONC: '8'
@@ -75,12 +77,14 @@ override_tp4_c16:
         enable-megakernel: true
         chunked-prefill-size: 16384
         max-running-requests: 32
-        cuda-graph-max-bs-decode: 64
+        cuda-graph-max-bs-decode: 32
         cuda-graph-backend-prefill: breakable
-        swa-prefix-tails: 8192
+        swa-prefix-tails: 4096
         engram-config: '{"placement":"cpu"}'
       env:
         SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
+        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_hop,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,gate_route,gate_route_quant,gemm2_pipe,hop_mbar,attn_indexer_narrow,attn_indexer_fused,shared_fold,shared_fold_quant,shared_down_ll,prologue_fork,hc_coeff_fused,markov_lowlat,attn_q_norm_gemm,attn_compressor_priority,gate_route_early,markov_tail,draft_stage0_table,engram_publish,engram_wkv_ll,attn_indexer_logits_q6,gemm2_k128_3cta,gemm2_reg_pool,hop_b_quad_trigger,markov_shard_logits,target_lm_head_xload,swapab_h8,wo_a_g1,target_lm_head,target_lm_head_mxfp8,draft_shared_ll,hop_final_collapse,attn_compressor_fast,engram_gate_fuse,draft_lm_head_bf16,sm148
   benchmark:
     env:
       CONC: '16'
@@ -95,12 +99,14 @@ override_tp4_c20:
         enable-megakernel: true
         chunked-prefill-size: 16384
         max-running-requests: 40
-        cuda-graph-max-bs-decode: 64
+        cuda-graph-max-bs-decode: 40
         cuda-graph-backend-prefill: breakable
-        swa-prefix-tails: 8192
+        swa-prefix-tails: 4096
         engram-config: '{"placement":"cpu"}'
       env:
         SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
+        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_hop,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,gate_route,gate_route_quant,gemm2_pipe,hop_mbar,attn_indexer_narrow,attn_indexer_fused,shared_fold,shared_fold_quant,shared_down_ll,prologue_fork,hc_coeff_fused,markov_lowlat,attn_q_norm_gemm,attn_compressor_priority,gate_route_early,markov_tail,draft_stage0_table,engram_publish,engram_wkv_ll,attn_indexer_logits_q6,gemm2_k128_3cta,gemm2_reg_pool,hop_b_quad_trigger,markov_shard_logits,target_lm_head_xload,swapab_h8,wo_a_g1,target_lm_head,target_lm_head_mxfp8,draft_shared_ll,hop_final_collapse,attn_compressor_fast,engram_gate_fuse,draft_lm_head_bf16,sm148
   benchmark:
     env:
       CONC: '20'
@@ -115,12 +121,14 @@ override_tp4_c24:
         enable-megakernel: true
         chunked-prefill-size: 16384
         max-running-requests: 48
-        cuda-graph-max-bs-decode: 64
+        cuda-graph-max-bs-decode: 48
         cuda-graph-backend-prefill: breakable
-        swa-prefix-tails: 8192
+        swa-prefix-tails: 6144
         engram-config: '{"placement":"cpu"}'
       env:
         SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
+        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_hop,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,gate_route,gate_route_quant,gemm2_pipe,hop_mbar,attn_indexer_narrow,attn_indexer_fused,shared_fold,shared_fold_quant,shared_down_ll,prologue_fork,hc_coeff_fused,markov_lowlat,attn_q_norm_gemm,attn_compressor_priority,gate_route_early,markov_tail,draft_stage0_table,engram_publish,engram_wkv_ll,attn_indexer_logits_q6,gemm2_k128_3cta,gemm2_reg_pool,hop_b_quad_trigger,markov_shard_logits,target_lm_head_xload,swapab_h8,wo_a_g1,target_lm_head,target_lm_head_mxfp8,draft_shared_ll,hop_final_collapse,attn_compressor_fast,engram_gate_fuse,draft_lm_head_bf16,sm148
   benchmark:
     env:
       CONC: '24'
@@ -141,6 +149,8 @@ override_tp4_c32:
         engram-config: '{"placement":"cpu"}'
       env:
         SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
+        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_hop,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,gate_route,gate_route_quant,gemm2_pipe,hop_mbar,attn_indexer_narrow,attn_indexer_fused,shared_fold,shared_fold_quant,shared_down_ll,prologue_fork,hc_coeff_fused,markov_lowlat,attn_q_norm_gemm,attn_compressor_priority,gate_route_early,markov_tail,draft_stage0_table,engram_publish,engram_wkv_ll,attn_indexer_logits_q6,gemm2_k128_3cta,gemm2_reg_pool,hop_b_quad_trigger,markov_shard_logits,target_lm_head_xload,swapab_h8,wo_a_g1,target_lm_head,target_lm_head_mxfp8,draft_shared_ll,hop_final_collapse,attn_compressor_fast,engram_gate_fuse,draft_lm_head_bf16,sm148
   benchmark:
     env:
       CONC: '32'
@@ -163,6 +173,8 @@ override_tp4_c48:
         SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
         SGLANG_USE_CUDA_MXFP4_DECODE_MOE: '1'
         SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: '1'
+        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
+        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_hop,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,gate_route,gate_route_quant,gemm2_pipe,hop_mbar,attn_indexer_narrow,attn_indexer_fused,shared_fold,shared_fold_quant,shared_down_ll,prologue_fork,hc_coeff_fused,markov_lowlat,attn_q_norm_gemm,attn_compressor_priority,gate_route_early,markov_tail,draft_stage0_table,engram_publish,engram_wkv_ll,attn_indexer_logits_q6,gemm2_k128_3cta,gemm2_reg_pool,hop_b_quad_trigger,markov_shard_logits,target_lm_head_xload,swapab_h8,wo_a_g1,target_lm_head,target_lm_head_mxfp8,draft_shared_ll,hop_final_collapse,attn_compressor_fast,engram_gate_fuse,draft_lm_head_bf16,sm148
   benchmark:
     env:
       CONC: '48'
@@ -199,6 +211,7 @@ override_dep4_c256:
       request-timeout-secs: 14400
       stream-idle-timeout-secs: 14400
       stale-request-timeout-secs: 14400
+      session-idle-secs: 14400
   roles:
     agg:
       args:
@@ -219,7 +232,7 @@ override_dep4_c256:
       env:
         NCCL_CUMEM_ENABLE: '1'
         SGLANG_OPT_DEEPGEMM_MEGA_GATE: '1'
-        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '32768'
+        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '16384'
         SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: '1'
   benchmark:
     env:
@@ -238,6 +251,7 @@ override_dep4_c384:
       request-timeout-secs: 14400
       stream-idle-timeout-secs: 14400
       stale-request-timeout-secs: 14400
+      session-idle-secs: 14400
   roles:
     agg:
       args:
@@ -277,6 +291,7 @@ override_dep4_c512:
       request-timeout-secs: 14400
       stream-idle-timeout-secs: 14400
       stale-request-timeout-secs: 14400
+      session-idle-secs: 14400
   roles:
     agg:
       args:
