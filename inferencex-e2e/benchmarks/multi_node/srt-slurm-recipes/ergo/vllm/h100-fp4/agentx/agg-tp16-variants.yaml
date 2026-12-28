@@ -105,3 +105,6 @@ override_tp16_c16:
     agg:
       args:
         max-num-seqs: 32
+        # The default of 4 gives the draft pool so much memory at 32 sequences that the main KV
+        # cache holds only 2.2M tokens, too few for this concurrency.
+        draft-kv-pool-cache-fraction: 0.5
