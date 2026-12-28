@@ -203,9 +203,8 @@ override_dep4_c256:
     agg:
       args:
         tensor-parallel-size: 4
-        data-parallel-size: 4
+        attn-dp-size: 4
         expert-parallel-size: 4
-        enable-dp-attention: true
         enable-dp-lm-head: true
         enable-dp-attention-local-control-broadcast: true
         moe-a2a-backend: megamoe
@@ -243,9 +242,8 @@ override_dep4_c384:
     agg:
       args:
         tensor-parallel-size: 4
-        data-parallel-size: 4
+        attn-dp-size: 4
         expert-parallel-size: 4
-        enable-dp-attention: true
         enable-dp-lm-head: true
         enable-dp-attention-local-control-broadcast: true
         moe-a2a-backend: megamoe
@@ -283,9 +281,8 @@ override_dep4_c512:
     agg:
       args:
         tensor-parallel-size: 4
-        data-parallel-size: 4
+        attn-dp-size: 4
         expert-parallel-size: 4
-        enable-dp-attention: true
         enable-dp-lm-head: true
         enable-dp-attention-local-control-broadcast: true
         moe-a2a-backend: megamoe
@@ -325,9 +322,8 @@ override_dep4_c768:
     agg:
       args:
         tensor-parallel-size: 4
-        data-parallel-size: 4
+        attn-dp-size: 4
         expert-parallel-size: 4
-        enable-dp-attention: true
         enable-dp-lm-head: true
         enable-dp-attention-local-control-broadcast: true
         moe-a2a-backend: megamoe
