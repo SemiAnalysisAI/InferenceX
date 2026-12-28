@@ -286,8 +286,10 @@ def agentx_eval_row(conc, score, suite="minimax_m3_full"):
     return {**row, "eval_suite": suite, "conc": conc, "score": score, "n_eff": 102}
 
 
-def agentx_baseline(output=100.0, dataset="cc-traces-weka-062126", evals=(), dashboard=None):
-    """A frozen baseline of the AGENTX c4 and c8 points, each at ``output`` tok/s/GPU."""
+def agentx_baseline(
+    output=100.0, dataset="cc-traces-weka-062126", evals=(), dashboard=None, concs=(4, 8)
+):
+    """A frozen baseline of the AGENTX points at ``concs``, each at ``output`` tok/s/GPU."""
     points = [
         schemas.Point(
             key=schemas.point_key({**AGENTX, "conc": conc}),
@@ -298,7 +300,7 @@ def agentx_baseline(output=100.0, dataset="cc-traces-weka-062126", evals=(), das
             ),
             result="passed",
         )
-        for conc in (4, 8)
+        for conc in concs
     ]  # fmt: skip
     return schemas.Baseline(
         family=FAMILY, date="2026-09-01", image="fixture:old",
@@ -358,15 +360,19 @@ OTHER_CORPUS = "semianalysisai/cc-traces-weka-062126-256k"
                  id="dashboard-within-thresholds"),
     pytest.param([agentx_row(4, 100.0, latency=p90(ttft=1.15)), agentx_row(8, 100.0)],
                  agentx_baseline(dashboard=FROZEN_AXES),
-                 "dashboard TTFT rose more than 10% at AgentX c4 TP8 EP1",
+                 "dashboard TTFT rose more than 10% at 1 of 1 point(s): AgentX c4 TP8 EP1",
                  id="dashboard-ttft"),
     pytest.param([agentx_row(4, 100.0, latency=p90(full_itl=0.0115)), agentx_row(8, 100.0)],
                  agentx_baseline(dashboard=FROZEN_AXES),
-                 "dashboard interactivity fell more than 10% at AgentX c4 TP8 EP1",
+                 "dashboard interactivity fell more than 10% at 1 of 1 point(s): AgentX c4 TP8 EP1",
                  id="dashboard-interactivity"),
     pytest.param([agentx_row(4, 100.0, latency=p90(ttft=9.0, normalized=1.0)),
                   agentx_row(8, 100.0)], agentx_baseline(), None,
                  id="baseline-without-dashboard-axes"),
+    pytest.param([agentx_row(4, 100.0, latency=p90(ttft=1.15)), agentx_row(8, 100.0)],
+                 agentx_baseline(dashboard=schemas.Dashboard(ttft_ms=1000.0)),
+                 "dashboard TTFT rose more than 10% at 1 of 1 point(s): AgentX c4 TP8 EP1",
+                 id="baseline-with-one-axis"),
 ])  # fmt: skip
 def test_final_validation_blocks_regressions_against_the_frozen_baseline(rows, baseline, blocked):
     evidence = (AGENTX_MATRIX, rows, [agentx_eval_row(8, 0.95)])
@@ -384,9 +390,118 @@ def test_normalized_interactivity_regression_only_warns(capsys):
     regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline(dashboard=FROZEN_AXES))
 
     assert capsys.readouterr().out.startswith(
-        "::warning::Klaud: dashboard E2E normalized interactivity fell more than 10% at AgentX c4"
+        "::warning::Klaud: dashboard E2E normalized interactivity fell more than 10% at 1 of 1 "
+        "point(s): AgentX c4"
     )
 
+
+CURVE = (4, 8, 16, 32)
+
+
+def curve_problems(**axes):
+    """What blocks a final sweep whose P90s are FROZEN_AXES times each axis's per-point factors.
+
+    The curve is the first CURVE points, one per factor, and unnamed axes are unchanged. Labels
+    come back without their fingerprints.
+    """
+    concs = CURVE[: len(next(iter(axes.values())))]
+    flat = (1,) * len(concs)
+    points = zip(*(axes.get(axis, flat) for axis in ("ttft", "e2el", "intvty", "norm")), strict=True)
+    rows = [
+        agentx_row(conc, 100.0, latency=p90(
+            ttft=1.0 * ttft, e2el=10.0 * e2el, full_itl=0.01 / intvty, normalized=50.0 * norm,
+        ))
+        for conc, (ttft, e2el, intvty, norm) in zip(concs, points, strict=True)
+    ]  # fmt: skip
+    matrix = {**AGENTX_MATRIX, "single_node": {"all": [{**AGENTX, "conc": list(concs)}]}}
+    baseline = agentx_baseline(dashboard=FROZEN_AXES, concs=concs)
+    try:
+        regressions.check_regressions(FINAL_RUN, (matrix, rows, [agentx_eval_row(8, 0.95)]), baseline)
+    except github.VerificationError as error:
+        return re.sub(r" [0-9a-f]{6} \(", " (", str(error)).partition("baseline: ")[2].split("; ")
+    return []
+
+
+@pytest.mark.parametrize(("axes", "blocked"), [
+    pytest.param({"ttft": (1.15, 1, 1, 1)}, [], id="one-point-15%"),
+    pytest.param({"ttft": (1, 1, 1.19, 1)}, [], id="one-point-19%"),
+    pytest.param({"ttft": (1, 1, 1.21, 1)},
+                 ["dashboard TTFT rose more than 20% at 1 of 4 point(s): AgentX c16 TP8 EP1 (+21%)"],
+                 id="one-point-21%"),
+    pytest.param({"ttft": (1.11, 1, 1.15, 1)},
+                 ["dashboard TTFT rose more than 10% at 2 of 4 point(s): AgentX c16 TP8 EP1 (+15%), "
+                  "AgentX c4 TP8 EP1 (+11%)"], id="two-points-over-10%"),
+    pytest.param({"ttft": (1.09, 1.15, 1, 1)}, [], id="second-worst-9%"),
+    pytest.param({"ttft": (1.09, 1.09, 1.09, 1.09)}, [], id="every-point-9%"),
+    pytest.param({"ttft": (1.11, 1.11, 1.11, 1.11)},
+                 ["dashboard TTFT rose more than 10% at 4 of 4 point(s): AgentX c4 TP8 EP1 (+11%), "
+                  "AgentX c8 TP8 EP1 (+11%), AgentX c16 TP8 EP1 (+11%), AgentX c32 TP8 EP1 (+11%)"],
+                 id="every-point-11%"),
+    pytest.param({"ttft": (1.12, 1.3, 1, 0.5)},
+                 ["dashboard TTFT rose more than 10% at 2 of 4 point(s): AgentX c8 TP8 EP1 (+30%), "
+                  "AgentX c4 TP8 EP1 (+12%)"], id="past-both-limits"),
+    pytest.param({"e2el": (1, 1.12, 1, 1.12)},
+                 ["dashboard E2E latency rose more than 10% at 2 of 4 point(s): AgentX c8 TP8 EP1 "
+                  "(+12%), AgentX c32 TP8 EP1 (+12%)"], id="e2e-latency"),
+    pytest.param({"e2el": (0.5, 0.5, 0.5, 0.5)}, [], id="latency-halved"),
+    pytest.param({"intvty": (0.85, 1, 1, 1)}, [], id="interactivity-one-point-15%"),
+    pytest.param({"intvty": (1, 0.79, 1, 1)},
+                 ["dashboard interactivity fell more than 20% at 1 of 4 point(s): AgentX c8 TP8 EP1 "
+                  "(-21%)"], id="interactivity-one-point-21%"),
+    pytest.param({"intvty": (0.89, 1, 1, 0.85)},
+                 ["dashboard interactivity fell more than 10% at 2 of 4 point(s): AgentX c32 TP8 EP1 "
+                  "(-15%), AgentX c4 TP8 EP1 (-11%)"], id="interactivity-two-points"),
+    # A 9.5% fall is under the limit though the old value is 1.105 times the new one
+    pytest.param({"intvty": (0.905, 0.905, 0.905, 0.905)}, [], id="interactivity-every-point-9.5%"),
+    pytest.param({"intvty": (2, 2, 2, 2)}, [], id="interactivity-doubled"),
+    pytest.param({"ttft": (1.15, 1, 1, 1), "e2el": (1, 1.15, 1, 1), "intvty": (1, 1, 0.87, 1)}, [],
+                 id="one-point-on-each-axis"),
+    pytest.param({"ttft": (1.11, 1.11, 1, 1), "intvty": (0.7, 1, 1, 1)},
+                 ["dashboard interactivity fell more than 20% at 1 of 4 point(s): AgentX c4 TP8 EP1 "
+                  "(-30%)", "dashboard TTFT rose more than 10% at 2 of 4 point(s): AgentX c4 TP8 EP1 "
+                  "(+11%), AgentX c8 TP8 EP1 (+11%)"], id="two-axes"),
+])  # fmt: skip
+def test_dashboard_gate_lets_one_point_per_axis_pass_10_percent_up_to_20(axes, blocked):
+    assert curve_problems(**axes) == blocked
+
+
+@pytest.mark.parametrize(("axes", "blocked"), [
+    pytest.param({"ttft": (1.15, 1, 1)}, [], id="three-points-one-15%"),
+    pytest.param({"ttft": (1.15, 1)}, [], id="two-points-one-15%"),
+    pytest.param({"intvty": (1, 0.79)},
+                 ["dashboard interactivity fell more than 20% at 1 of 2 point(s): AgentX c8 TP8 EP1 "
+                  "(-21%)"], id="two-points-one-21%"),
+    pytest.param({"e2el": (1.11, 1.12)},
+                 ["dashboard E2E latency rose more than 10% at 2 of 2 point(s): AgentX c8 TP8 EP1 "
+                  "(+12%), AgentX c4 TP8 EP1 (+11%)"], id="two-points-both-over-10%"),
+    pytest.param({"e2el": (1.09,)}, [], id="one-point-9%"),
+    pytest.param({"e2el": (1.11,)},
+                 ["dashboard E2E latency rose more than 10% at 1 of 1 point(s): AgentX c4 TP8 EP1 "
+                  "(+11%)"], id="one-point-11%"),
+    pytest.param({"intvty": (0.7,)},
+                 ["dashboard interactivity fell more than 10% at 1 of 1 point(s): AgentX c4 TP8 EP1 "
+                  "(-30%)"], id="one-point-30%"),
+])  # fmt: skip
+def test_dashboard_gate_on_a_short_curve_holds_only_a_lone_point_to_10_percent(axes, blocked):
+    assert curve_problems(**axes) == blocked
+
+
+@pytest.mark.parametrize(("factors", "warning"), [
+    pytest.param((0.85, 1, 1, 1), "", id="one-point-15%"),
+    pytest.param((0.5, 1, 1, 1),
+                 "::warning::Klaud: dashboard E2E normalized interactivity fell more than 20% at 1 "
+                 "of 4 point(s): AgentX c4 TP8 EP1 ", id="one-point-50%"),
+    pytest.param((1, 0.85, 0.85, 1),
+                 "::warning::Klaud: dashboard E2E normalized interactivity fell more than 10% at 2 "
+                 "of 4 point(s): AgentX c8 TP8 EP1 ", id="two-points"),
+])  # fmt: skip
+def test_normalized_interactivity_warns_by_the_same_rule_without_blocking(
+    capsys, factors, warning
+):
+    assert curve_problems(norm=factors) == []
+
+    printed = capsys.readouterr().out
+    assert printed.startswith(warning) and bool(printed) == bool(warning)
 
 
 @pytest.mark.parametrize(("suite", "score", "frozen", "blocked"), [

@@ -93,11 +93,7 @@ def activations_for_source_ids(source, hidden: int, seed: int, dtype=torch.bfloa
         raise ValueError(f"hidden must be at least {SOURCE_ID_COLUMNS}")
     source = source.to(torch.int64)
     column = torch.arange(hidden, device=source.device, dtype=torch.int64)
-    # Integer lattice, frozen (the oracle regenerates these exact bytes):
-    # 131/17/19 are odd multipliers coprime to the prime modulus 257, so  distinct (source, column, seed)
-    # land on distinct residues and corruption cannot alias into a correct-looking pattern; %257-128 yields k in
-    # [-128, 128] and k/64 is exactly representable in bfloat16, so the oracle's bit-exact payload compare sees 
-    # transport corruption, never representation error.
+    # The oracle regenerates this lattice exactly. k/64 is BF16-exact for |k| <= 128.
     values = (source[:, None] * 131 + column[None, :] * 17 + int(seed) * 19) % 257 - 128
     output = values.to(dtype).mul_(1 / 64)
     if bool((source < 0).any().item()) or bool((source >= (1 << SOURCE_ID_BITS)).any().item()):
@@ -133,11 +129,9 @@ def routing_locality(idx, experts_per_rank: int, ep_size: int, tokens_per_rank: 
     token, dest = destinations.nonzero(as_tuple=True)
     src = (token // max(1, tokens_per_rank)).clamp(max=ep_size - 1)
     sud = scale_up_domain or (gpus_per_node * ep_size)                  # default: all one domain
-    phys = torch.arange(ep_size, dtype=torch.int64)
-    pd, ps = phys[dest], phys[src]
     local = (dest == src)
-    same_node = (pd // gpus_per_node) == (ps // gpus_per_node)
-    same_dom = (pd // sud) == (ps // sud)
+    same_node = (dest // gpus_per_node) == (src // gpus_per_node)
+    same_dom = (dest // sud) == (src // sud)
     n = dest.numel()
     return {
         "placement": "packed",

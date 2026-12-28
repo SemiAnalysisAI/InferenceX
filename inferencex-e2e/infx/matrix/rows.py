@@ -431,3 +431,21 @@ def video_rows(
         )
         for runner in runners
     ]
+
+
+def video_not_run(config_keys: list[str], master_config: dict) -> list[dict]:
+    """The GPU counts the configs' video scenarios declare not run, each with its deployment."""
+    return [
+        {
+            "model": config["model"],
+            "precision": config["precision"],
+            "framework": config["framework"],
+            "cluster": config["runner"].removeprefix(CLUSTER_LABEL_PREFIX),
+            "spec": scenario["spec"],
+            "set": scenario["set"],
+            **declared,
+        }
+        for config in (master_config[key] for key in config_keys)
+        for scenario in config["scenarios"].get("video-generation", [])
+        for declared in scenario.get("not-run", [])
+    ]

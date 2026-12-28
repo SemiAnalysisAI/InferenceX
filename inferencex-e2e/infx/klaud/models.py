@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
@@ -41,6 +42,34 @@ def normalized_image(value: str) -> str:
     if separator and remainder and ("." in registry or ":" in registry):
         return registry + "/" + remainder
     return value
+
+
+STABLE_RELEASE = re.compile(r"^v?(\d+)\.(\d+)(?:\.(\d+))?(?:\.post\d+)?(?:-[A-Za-z0-9._-]+)?$")
+PRERELEASE = re.compile(
+    r"(?<![a-z])(?:nightly|dev|rc|alpha|beta|pre|preview|snapshot|latest)(?![a-z])", re.IGNORECASE
+)
+
+
+def release_version(image: str) -> tuple[int, int, int] | None:
+    """Return the (major, minor, patch) of a stable release image tag, or None.
+
+    Nightly, dev, rc, alpha, beta and other prerelease tags, and tags without a version, have
+    none. A ``.postN`` rebuild and a platform suffix such as ``-cu130`` keep the release.
+    """
+    tag = normalized_image(image).split("@", 1)[0].rsplit("/", 1)[-1].partition(":")[2]
+    match = STABLE_RELEASE.match(tag)
+    if not match or PRERELEASE.search(tag):
+        return None
+    return int(match[1]), int(match[2]), int(match[3] or 0)
+
+
+def new_release(old: str, new: str) -> bool:
+    """Whether image ``new`` is a stable major, minor or patch release newer than ``old``'s.
+
+    An ``old`` image without a release version, such as a nightly, never yields one.
+    """
+    old_version, new_version = release_version(old), release_version(new)
+    return old_version is not None and new_version is not None and new_version > old_version
 
 
 def family_keys(family: str) -> list[str]:

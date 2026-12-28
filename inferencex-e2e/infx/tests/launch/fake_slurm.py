@@ -313,7 +313,8 @@ def runner_for(cluster_id: str) -> str:
 
 
 def make_workspace(workspace: Path) -> Path:
-    """A GITHUB_WORKSPACE with the recipe mirror and one patch beside the patches README."""
+    """A GITHUB_WORKSPACE with the recipe mirror, one patch beside the patches README and the
+    harness versions of the launch tests' model prefixes."""
     recipes = workspace / "benchmarks/multi_node/srt-slurm-recipes"
     (recipes / "configs").mkdir(parents=True)
     (recipes / "configs/setup.sh").write_text("true\n")
@@ -321,6 +322,10 @@ def make_workspace(workspace: Path) -> Path:
     patches.mkdir(parents=True)
     (patches / "README.md").write_text("# srt-slurm patches\n")
     (patches / "001-fixture.patch").write_text("fixture\n")
+    (workspace / "configs").mkdir()
+    (workspace / "configs/agentx-harness-versions.yaml").write_text(
+        'default: "~=1.1.1"\nlegacy: {}\n'
+    )
     return workspace
 
 

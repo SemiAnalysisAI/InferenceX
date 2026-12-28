@@ -36,11 +36,7 @@ def validate_cleanup(args) -> None:
         raise SystemExit(1)
 
 
-# The runtime/common.sh launcher shells out to these subcommands by literal name and
-# positional argv; there are no optional flags. That argv shape is a string contract with
-# common.sh — a subcommand or flag common.sh passes but this parser does not declare fails
-# with "unrecognized arguments" and aborts the leg at repository-stage. Keep the two halves in
-# lockstep.
+# Keep subcommand names and positional arguments synchronized with runtime/common.sh.
 SPECS = {
     "validate-stage-path": ("repo", "base", "child"),
     "create-stage": ("stage",), "copy-repository": ("source", "target"),

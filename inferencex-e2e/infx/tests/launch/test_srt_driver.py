@@ -178,6 +178,7 @@ def test_single_node_point_stages_workflow_artifacts(harness):
         harness, "h100-cw", FAKE_STATE="COMPLETED|0:0|gpu-01|1791547200|1791548100|1791551700",
         GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="o/r", JOB_CHECK_RUN_ID="117051802632",
         GITHUB_EVENT_NAME="workflow_dispatch", TEST_NAME="wide event", BENCHMARK_REF="feat/x",
+        GITHUB_RUN_ATTEMPT="3",
     )  # fmt: skip
     records = yaml.safe_load(harness.config.read_text())
     records["clusters"]["h100-cw"]["slurm"]["srt-slurm"]["fabric"] = {"socket-ifname": ["eth9"]}
@@ -201,7 +202,7 @@ def test_single_node_point_stages_workflow_artifacts(harness):
     assert recipe["roles"]["agg"]["env"] == {"NCCL_SOCKET_IFNAME": "eth9"}
     assert {"--json", "--yes", "--output", "benchmark.stream_output=true", WORKDIR} <= set(argv)
     assert (call["env"]["INFMAX_WORKSPACE"], call["env"]["VIRTUAL_ENV"]) == (str(workspace), None)
-    assert call["env"]["RUNNER_NAME"] == f"inferencex-{env['RUNNER_NAME']}"
+    assert call["env"]["RUNNER_NAME"] == f"inferencex-{env['RUNNER_NAME']}-9001-3"
     assert "/hf" in srtslurm(workspace)["default_mounts"].values()
     applied = [line.split()[-1] for line in lines(harness.logs, "git") if line.split()[2:3] == ["apply"]]
     assert applied == [str(workspace / "runners/srt-slurm/patches/001-fixture.patch")]
@@ -209,7 +210,8 @@ def test_single_node_point_stages_workflow_artifacts(harness):
 
     event = job_event(workspace)
     expected = {
-        "cluster": "h100-cw", "launch_path": "srt-single", "recipe": "recipe.yaml:zip_override_conc[0]",
+        "cluster": "h100-cw", "runner": env["RUNNER_NAME"], "launch_path": "srt-single",
+        "recipe": "recipe.yaml:zip_override_conc[0]",
         "slurm_job_id": "42", "outcome": "success", "error": None,
     }  # fmt: skip
     assert {key: event[key] for key in expected} == expected
@@ -558,7 +560,7 @@ def test_multinode_lane_stages_workflow_artifacts(harness, monkeypatch, cluster_
     assert call["env"]["SERVED_MODEL_NAME"] == lab["served"]
 
     bound = yaml.safe_load(Path(submitted).read_text())
-    assert bound["name"] == call["env"]["RUNNER_NAME"] == f"inferencex-{runner}"
+    assert bound["name"] == call["env"]["RUNNER_NAME"] == f"inferencex-{runner}-9001-1"
     dist = {"dist-timeout": 1800} if lab["dist_timeout"] else {}
     assert bound["roles"]["prefill"]["args"] == {"tensor-parallel-size": 8, "watchdog-timeout": 600, **dist}
     assert bound["model"] == {"path": "hf:org/Model", "container": "test:tag", "precision": "fp8"}
@@ -880,6 +882,7 @@ def test_b300_flash_agentx_reenters_inside_a_batch_allocation(harness):
     assert_ok(launch(env, harness.config, harness.workspace))
 
     [submit] = lines(harness.logs, "sbatch")
+    assert f"--job-name=inferencex-{env['RUNNER_NAME']}-9001-1" in submit.split()
     assert {"--nodes=1", "--ntasks=1", f"--chdir={harness.workspace}", "--time=10"} <= set(submit.split())
     assert (harness.logs / "batch-rc").read_text() == "0"
     aggregate = json.loads((harness.workspace / "point-identity.json").read_text())
@@ -942,6 +945,20 @@ def test_tilert_uses_upstream_submission_and_prepared_weights(harness):
     assert "/models" in config["default_mounts"].values()
     [point] = harness.workspace.glob("point-identity_sweep_*.json")
     assert json.loads(point.read_text()) == {"conc": 4}
+
+
+def test_a_dynamo_tilert_lane_stages_its_prefill_and_decode_images(harness):
+    lane = LANE_FRAGMENT.replace("  decode:\n", '  decode:\n    container: "decode:tag"\n')
+    env = lane_env(
+        harness, "mi355x-amds", lane, MODEL_PREFIX="glm5.3", PRECISION="fp8",
+        FRAMEWORK="dynamo-tilert", MODEL="zai-org/GLM-5.3", SPEC_DECODING="none",
+        PREFILL_IMAGE="prefill:tag",
+    )  # fmt: skip
+    assert_ok(launch(env, harness.config, harness.workspace))
+
+    [call] = srtctl_calls(harness.logs)
+    config = srtslurm(Path(call["cwd"]))
+    assert {"test:tag", "prefill:tag", "decode:tag"} <= set(config["containers"])
 
 
 def test_eval_only_runs_the_eval_recipe_with_real_verification(harness):
@@ -1109,7 +1126,7 @@ def test_bundle_variants_preserve_node_reservations_and_map_master_workers(harne
     argv = call["argv"]
     bound = yaml.safe_load((Path(call["cwd"]) / argv[argv.index("--file") + 1]).read_text())
     args = {"tensor-parallel-size": 8, "watchdog-timeout": 600, "dist-timeout": 1800}
-    assert bound["name"] == call["env"]["RUNNER_NAME"] == "inferencex-lab-a_00"
+    assert bound["name"] == call["env"]["RUNNER_NAME"] == "inferencex-lab-a_00-9001-1"
     assert bound["roles"] == {
         role: {"nodes": nodes, "workers": 1, "gpus": 8, "args": args,
                "srun_options": {"mem": "8000M"}}
