@@ -9,7 +9,6 @@ and MoE tensor-parallel and EP1. Each concurrency selects its own override:
 | TP | Concurrency | `max-num-seqs` | MTP drafts per step | Mixed batches | Decode monokernel |
 | ---: | ---: | ---: | ---: | --- | --- |
 | 4 | 1 | 2 | 5 | no | yes |
-| 4 | 2 | 4 | 5 | no | yes |
 | 4 | 8 | 16 | 5 | yes | yes |
 | 4 | 16 | 32 | 4 | yes | yes |
 | 4 | 24 | 48 | 3 | yes | no |

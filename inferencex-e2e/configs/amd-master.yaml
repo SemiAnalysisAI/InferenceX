@@ -1546,7 +1546,6 @@ glm5.3flash-fp4-mi355x-tokenspeed-agentic-mtp:
     agentic-coding:
     - search-space:
       - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: agg-variants.yaml:override_tp4_c1 }
-      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [2], srt-recipe: agg-variants.yaml:override_tp4_c2 }
       - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: agg-variants.yaml:override_tp4_c8 }
       - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: agg-variants.yaml:override_tp4_c16 }
       - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [24], srt-recipe: agg-variants.yaml:override_tp4_c24 }

@@ -115,21 +115,6 @@ override_tp4_c1:
     env:
       CONC: '1'
 
-override_tp4_c2:
-  roles:
-    agg:
-      args:
-        attn-tp-size: 4
-        max-num-seqs: 4
-        max-cudagraph-capture-size: 4
-        cudagraph-capture-sizes: [1, 2, 4]
-        speculative-num-steps: 5
-        speculative-num-draft-tokens: 6
-        decode-monokernel: true
-  benchmark:
-    env:
-      CONC: '2'
-
 override_tp4_c8:
   roles:
     agg:
