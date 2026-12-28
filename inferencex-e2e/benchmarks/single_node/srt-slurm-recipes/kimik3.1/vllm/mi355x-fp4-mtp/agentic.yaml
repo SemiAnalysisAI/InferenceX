@@ -151,6 +151,9 @@ override_gpu_kv_c4:
         # amd-kernels' specialized KDA decode (K1) and layer tail (K2) mono kernels; both default off.
         VLLM_KIMI_AKR_K1: '1'
         VLLM_KIMI_AKR_K2: '1'
+        # Both default on; decode measured about 5% slower with them at this DCP8 point.
+        VLLM_KIMI_SD_DSA: 'off'
+        VLLM_KIMI_SD_ATTNRES_AR: '0'
   benchmark:
     env:
       CONC: '4'
