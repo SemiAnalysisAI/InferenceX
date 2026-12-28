@@ -46,6 +46,54 @@ base:
     env:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+override_tp4_c8:
+  roles:
+    agg:
+      args:
+        cuda-graph-backend-prefill: disabled
+        dsv4-attn-backend: trtllm
+        expert-parallel-size: 1
+        max-running-requests: 16
+        mem-fraction-static: 0.7
+        prefill-decode-interval: 192
+        swa-prefix-tails: 512
+        tensor-parallel-size: 4
+  benchmark:
+    env:
+      CONC: '8'
+      AGENTIC_WARMUP_GRACE_PERIOD: '1800'
+override_tp4_c16:
+  roles:
+    agg:
+      args:
+        cuda-graph-backend-prefill: breakable
+        enable-decoder-swa-bounded-replay: true
+        expert-parallel-size: 1
+        max-running-requests: 32
+        mem-fraction-static: 0.7
+        prefill-decode-interval: 128
+        swa-prefix-tails: 512
+        tensor-parallel-size: 4
+  benchmark:
+    env:
+      CONC: '16'
+      AGENTIC_WARMUP_GRACE_PERIOD: '1800'
+override_tp4_c20:
+  roles:
+    agg:
+      args:
+        cuda-graph-backend-prefill: disabled
+        dsv4-attn-backend: trtllm
+        expert-parallel-size: 1
+        max-running-requests: 40
+        mem-fraction-static: 0.7
+        prefill-decode-interval: 96
+        swa-prefix-tails: 512
+        tensor-parallel-size: 4
+  benchmark:
+    env:
+      CONC: '20'
+      AGENTIC_WARMUP_GRACE_PERIOD: '1800'
 override_tp4_c48:
   roles:
     agg:
@@ -67,6 +115,40 @@ override_tp4_c48:
   benchmark:
     env:
       CONC: '48'
+      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
+override_tp2_c16:
+  roles:
+    agg:
+      args:
+        expert-parallel-size: 1
+        mem-fraction-static: 0.7
+        tensor-parallel-size: 2
+        max-running-requests: 32
+        prefill-decode-interval: 96
+        swa-prefix-tails: 1024
+        enable-decoder-swa-bounded-replay: true
+        cuda-graph-backend-prefill: breakable
+        schedule-policy: shortest-prefill-first
+  benchmark:
+    env:
+      CONC: '16'
+      AGENTIC_WARMUP_GRACE_PERIOD: '1800'
+override_tp2_c32:
+  roles:
+    agg:
+      args:
+        dsv4-attn-backend: trtllm
+        enable-decoder-swa-bounded-replay: true
+        expert-parallel-size: 1
+        max-running-requests: 64
+        mem-fraction-static: 0.85
+        prefill-decode-interval: 96
+        schedule-policy: shortest-prefill-first
+        swa-prefix-tails: 2048
+        tensor-parallel-size: 2
+  benchmark:
+    env:
+      CONC: '32'
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
 override_tp2_c48:
   roles:
