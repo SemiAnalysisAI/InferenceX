@@ -15564,5 +15564,5 @@
     - "TP4 HiCache at concurrency 4, 8, 10 and 12 moves to EP1 on the monokernel (--enable-amd-monokernel) with MTP 3/1/4 and a prefill hold: --prefill-decode-interval 64 with --prefill-decode-interval-min-bs 2 at concurrency 4, 128 with min-bs 2 at 8 and 10, 128 with min-bs 3 at 12. The host tier (180 GB a rank, write_back) and 2x CONC admission are unchanged."
     - "The dense TP4/EP4 arm keeps concurrency 14, 16 and 20 on MTP 5/1/6 as before, where most verify steps exceed the 12 rows the monokernel launches at TP4."
     - "The TP8/EP1 arm at concurrency 1, 2 and 4 is unchanged; it already runs the monokernel with MTP 3/1/4."
-    - "The P/D arm keeps its recipe and concurrencies and moves to the same image, so the single-node points and the disaggregated high-concurrency segment stay one curve on one image, as #5660 set them up."
+    - "The P/D arm keeps its recipe and moves to the same image, so the single-node points and the disaggregated high-concurrency segment stay one curve on one image, as #5660 set them up. Its 8-GPU decode shape gains concurrency 96, the only new point: 32, 48, 64, 88 and 96, against 64 and 80 on the 4-GPU decode shape. Admission and the decode graph batch are already 256, so the recipe is unchanged."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5381

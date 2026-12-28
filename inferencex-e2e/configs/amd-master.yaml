@@ -1291,7 +1291,7 @@ glm5.3-fp4-mi355x-sglang-agentic-mtp:
 # engine (total_requests on the 8-GPU decode, total_tokens on the 4-GPU decode). Prefill is
 # TP1 x PP4 on four GPUs with write-back HiCache (250 GB per stage); decode is TP + DP
 # attention; EAGLE MTP 5/1/6 on both roles; KV over Mooncake. Two shapes:
-# (1) 1P1D, 8-GPU decode (12 GPUs), conc [32, 48, 64, 88];
+# (1) 1P1D, 8-GPU decode (12 GPUs), conc [32, 48, 64, 88, 96];
 # (2) 1P1D, 4-GPU decode (8 GPUs), conc [64, 80].
 glm5.3-fp4-mi355x-sglang-agentic-disagg-sglrouter:
   image: lmsysorg/sglang-rocm-nightly:v1.0.1-rocm10-mi35x-20261225
@@ -1311,7 +1311,7 @@ glm5.3-fp4-mi355x-sglang-agentic-disagg-sglrouter:
     # of the 4-GPU share.
     - search-space:
       - spec-decoding: mtp
-        conc-list: [32, 48, 64, 88]
+        conc-list: [32, 48, 64, 88, 96]
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
         srt-recipe: disagg-variants.yaml:override_1p1d
