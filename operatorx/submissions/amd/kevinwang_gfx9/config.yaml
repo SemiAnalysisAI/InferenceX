@@ -1,0 +1,7 @@
+image: kevinwanggfx9/kevinwang-gfx9:20261228b@sha256:25e10262d274567b98e9c33973b104d225c03a708013f01def2e27f3b8749a2b
+runners:
+  - mi300x-amd
+testlists:
+  attn_qwen3_5:
+  moe_deepseek_v4:
+  moe_qwen3_5:
