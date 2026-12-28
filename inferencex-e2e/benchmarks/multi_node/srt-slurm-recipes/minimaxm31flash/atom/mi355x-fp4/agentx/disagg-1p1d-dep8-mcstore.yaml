@@ -144,7 +144,8 @@ services:
     start: before_workers
     critical: true
     inherit_discovery_env: false
-    command: [mooncake_master, --rpc_port=26051, --rpc_thread_num=32, --enable_http_metadata_server=true, --http_metadata_server_host=0.0.0.0, --http_metadata_server_port=26080, --metrics_port=26090, --default_kv_lease_ttl=10000, --eviction_high_watermark_ratio=0.89, --eviction_ratio=0.02, --allocation_strategy=random, --memory_allocator=offset, --client_ttl=10]
+    # numa_exec.py <node> binds the process's CPUs and memory to that NUMA node.
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_master, --rpc_port=26051, --rpc_thread_num=32, --enable_http_metadata_server=true, --http_metadata_server_host=0.0.0.0, --http_metadata_server_port=26080, --metrics_port=26090, --default_kv_lease_ttl=10000, --eviction_high_watermark_ratio=0.89, --eviction_ratio=0.02, --allocation_strategy=random, --memory_allocator=offset, --client_ttl=10]
     env: &store_env
       # A Mooncake process that sees a GPU probes every buffer through HIP.
       HIP_VISIBLE_DEVICES: "-1"
@@ -158,27 +159,28 @@ services:
       timeout_seconds: 300
   - <<: *master
     name: mc-master-rdma1
-    command: [mooncake_master, --rpc_port=26151, --rpc_thread_num=32, --enable_http_metadata_server=true, --http_metadata_server_host=0.0.0.0, --http_metadata_server_port=26180, --metrics_port=26190, --default_kv_lease_ttl=10000, --eviction_high_watermark_ratio=0.89, --eviction_ratio=0.02, --allocation_strategy=random, --memory_allocator=offset, --client_ttl=10]
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_master, --rpc_port=26151, --rpc_thread_num=32, --enable_http_metadata_server=true, --http_metadata_server_host=0.0.0.0, --http_metadata_server_port=26180, --metrics_port=26190, --default_kv_lease_ttl=10000, --eviction_high_watermark_ratio=0.89, --eviction_ratio=0.02, --allocation_strategy=random, --memory_allocator=offset, --client_ttl=10]
     readiness:
       port: 26151
       timeout_seconds: 300
   - <<: *master
     name: mc-master-rdma2
-    command: [mooncake_master, --rpc_port=26251, --rpc_thread_num=32, --enable_http_metadata_server=true, --http_metadata_server_host=0.0.0.0, --http_metadata_server_port=26280, --metrics_port=26290, --default_kv_lease_ttl=10000, --eviction_high_watermark_ratio=0.89, --eviction_ratio=0.02, --allocation_strategy=random, --memory_allocator=offset, --client_ttl=10]
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_master, --rpc_port=26251, --rpc_thread_num=32, --enable_http_metadata_server=true, --http_metadata_server_host=0.0.0.0, --http_metadata_server_port=26280, --metrics_port=26290, --default_kv_lease_ttl=10000, --eviction_high_watermark_ratio=0.89, --eviction_ratio=0.02, --allocation_strategy=random, --memory_allocator=offset, --client_ttl=10]
     readiness:
       port: 26251
       timeout_seconds: 300
   - <<: *master
     name: mc-master-rdma3
-    command: [mooncake_master, --rpc_port=26351, --rpc_thread_num=32, --enable_http_metadata_server=true, --http_metadata_server_host=0.0.0.0, --http_metadata_server_port=26380, --metrics_port=26390, --default_kv_lease_ttl=10000, --eviction_high_watermark_ratio=0.89, --eviction_ratio=0.02, --allocation_strategy=random, --memory_allocator=offset, --client_ttl=10]
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_master, --rpc_port=26351, --rpc_thread_num=32, --enable_http_metadata_server=true, --http_metadata_server_host=0.0.0.0, --http_metadata_server_port=26380, --metrics_port=26390, --default_kv_lease_ttl=10000, --eviction_high_watermark_ratio=0.89, --eviction_ratio=0.02, --allocation_strategy=random, --memory_allocator=offset, --client_ttl=10]
     readiness:
       port: 26351
       timeout_seconds: 300
+  # Each pool has one owner per NUMA node, on that node's NIC of the pool: rdma<pool> on NUMA 0 and
+  # rdma<pool+4> on NUMA 1. Prefill node: 162 GiB per owner of pools 0-2 and 210 GiB of pool 3, 1392 GiB.
   - &owner
     <<: *master
-    name: mc-owner-p-0-pool0
-    # The image has no numactl: set_mempolicy(MPOL_INTERLEAVE) over all NUMA nodes, kept across exec.
-    command: [python3, -c, &interleave "import ctypes, os, sys; m = ctypes.c_ulong(sum(1 << int(n[4:]) for n in os.listdir('/sys/devices/system/node') if n[4:].isdigit())); rc = ctypes.CDLL(None).syscall(238, 3, ctypes.byref(m), 64); sys.exit('set_mempolicy failed') if rc else os.execvp(sys.argv[1], sys.argv[1:])", mooncake_client, "--host={node_ip}", --port=26052, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, --device_names=rdma0, --global_segment_size=86973087744, --local_buffer_size=0, --threads=4]
+    name: mc-owner-p-numa0-rdma0
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, --device_names=rdma0, --global_segment_size=173946175488, --local_buffer_size=0, --threads=4]
     env:
       <<: *store_env
       # Huge pages back the segment.
@@ -194,130 +196,67 @@ services:
       timeout_seconds: 1800
       interval_seconds: 5
   - <<: *owner
-    name: mc-owner-p-0-pool1
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26056, --master_server_address=127.0.0.1:26151, --metadata_server=http://127.0.0.1:26180/metadata, --protocol=rdma, --device_names=rdma1, --global_segment_size=86973087744, --local_buffer_size=0, --threads=4]
+    name: mc-owner-p-numa0-rdma1
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26151, --metadata_server=http://127.0.0.1:26180/metadata, --protocol=rdma, --device_names=rdma1, --global_segment_size=173946175488, --local_buffer_size=0, --threads=4]
   - <<: *owner
-    name: mc-owner-p-0-pool2
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26060, --master_server_address=127.0.0.1:26251, --metadata_server=http://127.0.0.1:26280/metadata, --protocol=rdma, --device_names=rdma2, --global_segment_size=86973087744, --local_buffer_size=0, --threads=4]
+    name: mc-owner-p-numa0-rdma2
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26054, --master_server_address=127.0.0.1:26251, --metadata_server=http://127.0.0.1:26280/metadata, --protocol=rdma, --device_names=rdma2, --global_segment_size=173946175488, --local_buffer_size=0, --threads=4]
   - <<: *owner
-    name: mc-owner-p-0-pool3
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26064, --master_server_address=127.0.0.1:26351, --metadata_server=http://127.0.0.1:26380/metadata, --protocol=rdma, --device_names=rdma3, --global_segment_size=112742891520, --local_buffer_size=0, --threads=4]
+    name: mc-owner-p-numa0-rdma3
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26055, --master_server_address=127.0.0.1:26351, --metadata_server=http://127.0.0.1:26380/metadata, --protocol=rdma, --device_names=rdma3, --global_segment_size=225485783040, --local_buffer_size=0, --threads=4]
   - <<: *owner
-    name: mc-owner-p-1-pool0
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, --device_names=rdma4, --global_segment_size=86973087744, --local_buffer_size=0, --threads=4]
+    name: mc-owner-p-numa1-rdma4
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26056, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, --device_names=rdma4, --global_segment_size=173946175488, --local_buffer_size=0, --threads=4]
   - <<: *owner
-    name: mc-owner-p-1-pool1
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26057, --master_server_address=127.0.0.1:26151, --metadata_server=http://127.0.0.1:26180/metadata, --protocol=rdma, --device_names=rdma5, --global_segment_size=86973087744, --local_buffer_size=0, --threads=4]
+    name: mc-owner-p-numa1-rdma5
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26057, --master_server_address=127.0.0.1:26151, --metadata_server=http://127.0.0.1:26180/metadata, --protocol=rdma, --device_names=rdma5, --global_segment_size=173946175488, --local_buffer_size=0, --threads=4]
   - <<: *owner
-    name: mc-owner-p-1-pool2
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26061, --master_server_address=127.0.0.1:26251, --metadata_server=http://127.0.0.1:26280/metadata, --protocol=rdma, --device_names=rdma6, --global_segment_size=86973087744, --local_buffer_size=0, --threads=4]
+    name: mc-owner-p-numa1-rdma6
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26058, --master_server_address=127.0.0.1:26251, --metadata_server=http://127.0.0.1:26280/metadata, --protocol=rdma, --device_names=rdma6, --global_segment_size=173946175488, --local_buffer_size=0, --threads=4]
   - <<: *owner
-    name: mc-owner-p-1-pool3
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26065, --master_server_address=127.0.0.1:26351, --metadata_server=http://127.0.0.1:26380/metadata, --protocol=rdma, --device_names=rdma7, --global_segment_size=112742891520, --local_buffer_size=0, --threads=4]
+    name: mc-owner-p-numa1-rdma7
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26059, --master_server_address=127.0.0.1:26351, --metadata_server=http://127.0.0.1:26380/metadata, --protocol=rdma, --device_names=rdma7, --global_segment_size=225485783040, --local_buffer_size=0, --threads=4]
+  # Decode node: 272 GiB per owner of pools 0-2 and 336 GiB of pool 3, 2304 GiB.
   - <<: *owner
-    name: mc-owner-p-2-pool0
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26054, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, --device_names=rdma0, --global_segment_size=86973087744, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-p-2-pool1
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26058, --master_server_address=127.0.0.1:26151, --metadata_server=http://127.0.0.1:26180/metadata, --protocol=rdma, --device_names=rdma1, --global_segment_size=86973087744, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-p-2-pool2
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26062, --master_server_address=127.0.0.1:26251, --metadata_server=http://127.0.0.1:26280/metadata, --protocol=rdma, --device_names=rdma2, --global_segment_size=86973087744, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-p-2-pool3
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26066, --master_server_address=127.0.0.1:26351, --metadata_server=http://127.0.0.1:26380/metadata, --protocol=rdma, --device_names=rdma3, --global_segment_size=112742891520, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-p-3-pool0
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26055, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, --device_names=rdma4, --global_segment_size=86973087744, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-p-3-pool1
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26059, --master_server_address=127.0.0.1:26151, --metadata_server=http://127.0.0.1:26180/metadata, --protocol=rdma, --device_names=rdma5, --global_segment_size=86973087744, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-p-3-pool2
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26063, --master_server_address=127.0.0.1:26251, --metadata_server=http://127.0.0.1:26280/metadata, --protocol=rdma, --device_names=rdma6, --global_segment_size=86973087744, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-p-3-pool3
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26067, --master_server_address=127.0.0.1:26351, --metadata_server=http://127.0.0.1:26380/metadata, --protocol=rdma, --device_names=rdma7, --global_segment_size=112742891520, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-d-0-pool0
+    name: mc-owner-d-numa0-rdma0
     placement:
       node: decode
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26052, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, --device_names=rdma0, --global_segment_size=146028888064, --local_buffer_size=0, --threads=4]
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, --device_names=rdma0, --global_segment_size=292057776128, --local_buffer_size=0, --threads=4]
   - <<: *owner
-    name: mc-owner-d-0-pool1
+    name: mc-owner-d-numa0-rdma1
     placement:
       node: decode
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26056, "--master_server_address={head_ip}:26151", "--metadata_server=http://{head_ip}:26180/metadata", --protocol=rdma, --device_names=rdma1, --global_segment_size=146028888064, --local_buffer_size=0, --threads=4]
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26053, "--master_server_address={head_ip}:26151", "--metadata_server=http://{head_ip}:26180/metadata", --protocol=rdma, --device_names=rdma1, --global_segment_size=292057776128, --local_buffer_size=0, --threads=4]
   - <<: *owner
-    name: mc-owner-d-0-pool2
+    name: mc-owner-d-numa0-rdma2
     placement:
       node: decode
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26060, "--master_server_address={head_ip}:26251", "--metadata_server=http://{head_ip}:26280/metadata", --protocol=rdma, --device_names=rdma2, --global_segment_size=146028888064, --local_buffer_size=0, --threads=4]
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26054, "--master_server_address={head_ip}:26251", "--metadata_server=http://{head_ip}:26280/metadata", --protocol=rdma, --device_names=rdma2, --global_segment_size=292057776128, --local_buffer_size=0, --threads=4]
   - <<: *owner
-    name: mc-owner-d-0-pool3
+    name: mc-owner-d-numa0-rdma3
     placement:
       node: decode
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26064, "--master_server_address={head_ip}:26351", "--metadata_server=http://{head_ip}:26380/metadata", --protocol=rdma, --device_names=rdma3, --global_segment_size=180388626432, --local_buffer_size=0, --threads=4]
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26055, "--master_server_address={head_ip}:26351", "--metadata_server=http://{head_ip}:26380/metadata", --protocol=rdma, --device_names=rdma3, --global_segment_size=360777252864, --local_buffer_size=0, --threads=4]
   - <<: *owner
-    name: mc-owner-d-1-pool0
+    name: mc-owner-d-numa1-rdma4
     placement:
       node: decode
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26053, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, --device_names=rdma4, --global_segment_size=146028888064, --local_buffer_size=0, --threads=4]
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26056, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, --device_names=rdma4, --global_segment_size=292057776128, --local_buffer_size=0, --threads=4]
   - <<: *owner
-    name: mc-owner-d-1-pool1
+    name: mc-owner-d-numa1-rdma5
     placement:
       node: decode
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26057, "--master_server_address={head_ip}:26151", "--metadata_server=http://{head_ip}:26180/metadata", --protocol=rdma, --device_names=rdma5, --global_segment_size=146028888064, --local_buffer_size=0, --threads=4]
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26057, "--master_server_address={head_ip}:26151", "--metadata_server=http://{head_ip}:26180/metadata", --protocol=rdma, --device_names=rdma5, --global_segment_size=292057776128, --local_buffer_size=0, --threads=4]
   - <<: *owner
-    name: mc-owner-d-1-pool2
+    name: mc-owner-d-numa1-rdma6
     placement:
       node: decode
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26061, "--master_server_address={head_ip}:26251", "--metadata_server=http://{head_ip}:26280/metadata", --protocol=rdma, --device_names=rdma6, --global_segment_size=146028888064, --local_buffer_size=0, --threads=4]
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26058, "--master_server_address={head_ip}:26251", "--metadata_server=http://{head_ip}:26280/metadata", --protocol=rdma, --device_names=rdma6, --global_segment_size=292057776128, --local_buffer_size=0, --threads=4]
   - <<: *owner
-    name: mc-owner-d-1-pool3
+    name: mc-owner-d-numa1-rdma7
     placement:
       node: decode
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26065, "--master_server_address={head_ip}:26351", "--metadata_server=http://{head_ip}:26380/metadata", --protocol=rdma, --device_names=rdma7, --global_segment_size=180388626432, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-d-2-pool0
-    placement:
-      node: decode
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26054, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, --device_names=rdma0, --global_segment_size=146028888064, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-d-2-pool1
-    placement:
-      node: decode
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26058, "--master_server_address={head_ip}:26151", "--metadata_server=http://{head_ip}:26180/metadata", --protocol=rdma, --device_names=rdma1, --global_segment_size=146028888064, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-d-2-pool2
-    placement:
-      node: decode
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26062, "--master_server_address={head_ip}:26251", "--metadata_server=http://{head_ip}:26280/metadata", --protocol=rdma, --device_names=rdma2, --global_segment_size=146028888064, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-d-2-pool3
-    placement:
-      node: decode
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26066, "--master_server_address={head_ip}:26351", "--metadata_server=http://{head_ip}:26380/metadata", --protocol=rdma, --device_names=rdma3, --global_segment_size=180388626432, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-d-3-pool0
-    placement:
-      node: decode
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26055, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, --device_names=rdma4, --global_segment_size=146028888064, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-d-3-pool1
-    placement:
-      node: decode
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26059, "--master_server_address={head_ip}:26151", "--metadata_server=http://{head_ip}:26180/metadata", --protocol=rdma, --device_names=rdma5, --global_segment_size=146028888064, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-d-3-pool2
-    placement:
-      node: decode
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26063, "--master_server_address={head_ip}:26251", "--metadata_server=http://{head_ip}:26280/metadata", --protocol=rdma, --device_names=rdma6, --global_segment_size=146028888064, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-d-3-pool3
-    placement:
-      node: decode
-    command: [python3, -c, *interleave, mooncake_client, "--host={node_ip}", --port=26067, "--master_server_address={head_ip}:26351", "--metadata_server=http://{head_ip}:26380/metadata", --protocol=rdma, --device_names=rdma7, --global_segment_size=180388626432, --local_buffer_size=0, --threads=4]
+    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26059, "--master_server_address={head_ip}:26351", "--metadata_server=http://{head_ip}:26380/metadata", --protocol=rdma, --device_names=rdma7, --global_segment_size=360777252864, --local_buffer_size=0, --threads=4]
 sbatch_directives:
   cpus-per-task: "128"
   mem: "0"
