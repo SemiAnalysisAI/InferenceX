@@ -93,28 +93,27 @@ base:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'tokenspeed:'
       KV_OFFLOADING: none
 
-# Every GPU keeps the whole KV cache. Decode steps of up to four requests run the attention
-# front and the MoE FFN of each layer as fused launches; larger steps use the regular kernels.
 override_tp8:
   roles:
     agg:
       args:
+        # Fuses decode steps of up to four requests; larger steps use the regular kernels.
         decode-monokernel: true
 
-# The same, but while an answer runs, at least one decode round passes between two prefill chunks.
 override_tp8_c4:
   roles:
     agg:
       args:
         decode-monokernel: true
+        # Running answers keep decoding while a long prompt is prefilled.
         prefill-decode-min-interval: 1
 
-# Each GPU stores one eighth of every request's KV pages, so the long shared histories stay in
-# the prefix cache. The fused launches read the whole history on each GPU and stay off.
 override_tp8_dcp8:
   roles:
     agg:
       args:
+        # One eighth of every request's KV pages per GPU keeps long shared histories in the prefix
+        # cache. The decode monokernel reads the whole history on each GPU, so it stays off.
         kv-parallel-size: 8
         decode-context-parallel-size: 8
         cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]
@@ -122,7 +121,6 @@ override_tp8_dcp8:
         prefill-decode-interval: 12
         prefill-decode-min-interval: 8
 
-# The same with 48 running requests and a Host L2 of 128 GB per GPU for evicted KV pages.
 override_tp8_dcp8_c48:
   roles:
     agg:
@@ -138,6 +136,7 @@ override_tp8_dcp8_c48:
         prefill-decode-interval: 24
         prefill-decode-min-interval: 8
         disable-kvstore: null
+        # GB per GPU.
         kvstore-size: 128
         kvstore-write-policy: write_back
         kvstore-io-backend: direct

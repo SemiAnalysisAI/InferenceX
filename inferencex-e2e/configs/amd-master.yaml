@@ -1405,8 +1405,6 @@ glm5.4-fp8-mi355x-vllm-agentic-mtp:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, spec-decoding: mtp, conc-list: [24, 32, 48, 64, 96, 128, 192], router: { name: vllm-router, version: "0.1.18.1" }, srt-recipe: 'agentic-dram.yaml:override_dep8_dram' }
 
-# TP8 with full KV copies up to concurrency 4, KV sharded over the eight GPUs from 16. Host L2
-# at 48: 8 x 128 GB.
 glm5.4-fp8-mi355x-tokenspeed-agentic-mtp:
   image: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950@sha256:25949b7a6306e9fbc0165091cc67d9bded9965ed1d664b55f9966e7df0b05e51
   model: zai-org/GLM-5.4
