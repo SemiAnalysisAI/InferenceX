@@ -1,0 +1,10 @@
+# Format
+# If line starts with a '#' it is considered a comment
+# DCGM FIELD, Prometheus metric type, help message
+
+# Switch power for nvswitch_samples.csv; the GPU field only carries the modelName label
+# that tells NVLink 4 rails from NVLink 5.
+DCGM_FI_DEV_GPU_TEMP,            gauge, GPU temperature (in C).
+DCGM_FI_DEV_NVSWITCH_POWER_VDD,  gauge, NVSwitch VDD rail power (in W).
+DCGM_FI_DEV_NVSWITCH_POWER_DVDD, gauge, NVSwitch DVDD rail power (in W).
+DCGM_FI_DEV_NVSWITCH_POWER_HVDD, gauge, NVSwitch HVDD rail power (in W).

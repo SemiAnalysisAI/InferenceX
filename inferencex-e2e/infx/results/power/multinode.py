@@ -72,6 +72,7 @@ from .common import (
 )
 from .cpu_side import CPU_DIRNAME, CpuPowerAudit, validate_cpu_leg
 from .idle import GpuSeries, IdlePowerAudit, validate_idle_leg
+from .nvswitch_side import NvSwitchPowerAudit, validate_nvswitch_leg
 from .package import (
     MANIFEST_FILENAME,
     SAMPLES_FILENAME,
@@ -135,6 +136,8 @@ class MultinodePowerAudit:
     expected_worker_hosts: tuple[str, ...] = ()
     # None when the package carried no cpu/ sub-package.
     cpu: CpuPowerAudit | None = None
+    # None when the package carried no nvswitch_samples.csv.
+    nvswitch: NvSwitchPowerAudit | None = None
     # None when the client recorded no idle window beside the bound result.
     idle: IdlePowerAudit | None = None
 
@@ -212,6 +215,9 @@ def validate_and_integrate(
         expected_hosts=audit.expected_worker_hosts,
         hardware=hardware,
         expected=expected_cpu,
+    )
+    audit.nvswitch = validate_nvswitch_leg(
+        power_dir, window=window, expected_hosts=audit.expected_worker_hosts
     )
     return audit
 
@@ -774,6 +780,7 @@ def _host_workers(audit: MultinodePowerAudit) -> list[dict]:
 def _patch_agg(agg_path: Path, audit: MultinodePowerAudit) -> None:
     """Write the ``audit`` verdict and power metrics into the aggregate JSON at ``agg_path``."""
     cpu, idle = audit.cpu, audit.idle
+    nvswitch = audit.nvswitch if audit.nvswitch is not None and audit.nvswitch.reported else None
     data = json.loads(agg_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"aggregate is not a JSON object: {agg_path}")
@@ -785,6 +792,8 @@ def _patch_agg(agg_path: Path, audit: MultinodePowerAudit) -> None:
         metrics=audit.metrics,
         cpu_power_valid=None if cpu is None else cpu.valid,
         cpu_metrics={} if cpu is None else cpu.metrics,
+        nvswitch_power_valid=None if nvswitch is None else nvswitch.valid,
+        nvswitch_metrics={} if nvswitch is None else nvswitch.metrics,
         idle_power_valid=None if idle is None else idle.valid,
         idle_metrics={} if idle is None else idle.metrics,
     )
@@ -795,11 +804,11 @@ def _patch_agg(agg_path: Path, audit: MultinodePowerAudit) -> None:
 
 
 def _withhold_metrics(audit: MultinodePowerAudit, shared_reason: str | None = None) -> None:
-    """Drop every publishable number; the CPU and idle legs only when the failure is shared."""
+    """Drop every publishable number; the other legs only when the failure is shared."""
     audit.power_valid = False
     audit.metrics = {}
     if shared_reason is not None:
-        for leg in (audit.cpu, audit.idle):
+        for leg in (audit.cpu, audit.nvswitch, audit.idle):
             if leg is not None:
                 leg.invalidate(shared_reason)
 
@@ -858,6 +867,8 @@ def _sidecar_payload(
         payload["warning_details"] = list(audit.warning_details)
     if audit.cpu is not None:
         payload["cpu"] = audit.cpu.to_payload()
+    if audit.nvswitch is not None:
+        payload["nvswitch"] = audit.nvswitch.to_payload()
     if audit.idle is not None:
         payload["idle"] = audit.idle.to_payload()
     return payload

@@ -232,6 +232,15 @@ def stage_gpu_exporter(run: SrtRun, *, single_node: bool = False) -> tuple[str, 
     return image, staged.reference
 
 
+def stage_nvswitch_exporter(run: SrtRun, *, single_node: bool = False) -> dict[str, str]:
+    """Stage the cluster's NVSwitch exporter image, if any, as a ``containers`` entry."""
+    image = run.srt.nvswitch_exporter_image
+    if image is None:
+        return {}
+    staged = run.backend.stage_image(image, helper="dcgm-exporter", single_node=single_node)
+    return {image: staged.reference}
+
+
 def srun_options(settings: SlurmSettings) -> str | None:
     """Forward non-memory Slurm step settings to the single-node binder."""
     options = {}
@@ -413,6 +422,7 @@ def write_lane_config(
         image, reference = stage_gpu_exporter(run)
         containers["dcgm-exporter"] = reference
         containers[image] = reference
+        containers.update(stage_nvswitch_exporter(run))
     create_volume_mounts(run)
     job = SrtJob(
         srtctl_root=checkout.root,

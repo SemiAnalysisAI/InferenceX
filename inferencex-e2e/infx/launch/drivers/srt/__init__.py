@@ -88,6 +88,7 @@ def run_single_node(launch: Launch) -> int:
         if native_power:
             image, reference = config.stage_gpu_exporter(run, single_node=True)
             containers[image] = reference
+            containers.update(config.stage_nvswitch_exporter(run, single_node=True))
         write_single_node_job(
             run,
             request,
@@ -158,7 +159,7 @@ def run_video(launch: Launch) -> int:
             request,
             checkout,
             time_limit,
-            containers={image: reference},
+            containers={image: reference, **config.stage_nvswitch_exporter(run, single_node=True)},
             model_paths={f"hf:{request.model}": f"hf:{request.model}"},
             mounts=[(str(hf_cache), request.hf_hub_cache), (str(package), PACKAGE_MOUNT)],
         )

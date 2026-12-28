@@ -60,6 +60,14 @@ IDLE_METRIC_KEYS = (
 )
 
 
+# Measured NVSwitch power from power/nvswitch_samples.csv, governed by nvswitch_power_valid.
+NVSWITCH_METRIC_KEYS = (
+    "avg_nvswitch_node_power_w",
+    "avg_total_nvswitch_power_w",
+    "total_nvswitch_energy_j",
+)
+
+
 class RequestTokens(NamedTuple):
     """One completed request's client-counted tokens; ``cached`` is None when no count was reported."""
 
@@ -134,6 +142,8 @@ def with_power_metrics(
     metrics: Mapping[str, float | str],
     cpu_power_valid: bool | None = None,
     cpu_metrics: Mapping[str, float] | None = None,
+    nvswitch_power_valid: bool | None = None,
+    nvswitch_metrics: Mapping[str, float] | None = None,
     idle_power_valid: bool | None = None,
     idle_metrics: Mapping[str, float] | None = None,
 ) -> dict[str, Any]:
@@ -145,14 +155,16 @@ def with_power_metrics(
 
     The CPU-side leg is tri-state: ``cpu_power_valid=None`` means the package
     carried no ``cpu/`` sub-package, so only stale CPU keys are stripped and the
-    output stays byte-identical to a run without the leg. ``idle_power_valid=None`` likewise
-    means the client recorded no idle window.
+    output stays byte-identical to a run without the leg. The NVSwitch leg is tri-state the
+    same way, and ``idle_power_valid=None`` means the client recorded no idle window.
     """
     data = dict(result) if isinstance(result, Mapping) else result
     stale = (
         *metric_keys,
         *CPU_METRIC_KEYS,
         "cpu_power_valid",
+        *NVSWITCH_METRIC_KEYS,
+        "nvswitch_power_valid",
         *IDLE_METRIC_KEYS,
         "idle_power_valid",
     )
@@ -169,6 +181,11 @@ def with_power_metrics(
         data["cpu_power_valid"] = int(cpu_power_valid)
         if cpu_power_valid:
             for key, value in (cpu_metrics or {}).items():
+                data[key] = _rounded_metric(key, value)
+    if nvswitch_power_valid is not None:
+        data["nvswitch_power_valid"] = int(nvswitch_power_valid)
+        if nvswitch_power_valid:
+            for key, value in (nvswitch_metrics or {}).items():
                 data[key] = _rounded_metric(key, value)
     if idle_power_valid is not None:
         data["idle_power_valid"] = int(idle_power_valid)
