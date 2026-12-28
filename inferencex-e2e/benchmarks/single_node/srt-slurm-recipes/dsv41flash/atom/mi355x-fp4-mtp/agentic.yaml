@@ -149,8 +149,8 @@ override_dep8_c128:
     - &mc_owner
       <<: *mc_master
       name: mc-owner-numa0
-      # 2 x 256 GiB of CPU DRAM. Each owner registers on rdma0-7, so every GPU's worker reaches it on its own rail.
-      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=274877906944, --local_buffer_size=0, --threads=4]
+      # 2 x 256 GiB of CPU DRAM. TCP because the image's ionic verbs provider supports only kernel ABI 4 and the hosts report ABI 1.
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=tcp, --global_segment_size=274877906944, --local_buffer_size=0, --threads=4]
       env:
         <<: *mc_env
         GLIBC_TUNABLES: glibc.malloc.hugetlb=1
@@ -164,7 +164,7 @@ override_dep8_c128:
         interval_seconds: 5
     - <<: *mc_owner
       name: mc-owner-numa1
-      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=274877906944, --local_buffer_size=0, --threads=4]
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=tcp, --global_segment_size=274877906944, --local_buffer_size=0, --threads=4]
   roles:
     agg: &dep8_agg
       args: &dep8_args
@@ -193,13 +193,11 @@ override_dep8_c128:
         ATOM_DP_LM_HEAD_MODE: 'off'
         ATOM_PRELOAD: '0'
         ATOM_KV_OFFLOAD: mooncake_store
-        ATOM_KV_OFFLOAD_EXTRA_CONFIG: '{{"mooncake_store.master":"127.0.0.1:26051","mooncake_store.metadata":"http://127.0.0.1:26080/metadata","mooncake_store.protocol":"rdma","mooncake_store.load_pool_mib":1024,"mooncake_store.save_pool_mib":256}}'
+        ATOM_KV_OFFLOAD_EXTRA_CONFIG: '{{"mooncake_store.master":"127.0.0.1:26051","mooncake_store.metadata":"http://127.0.0.1:26080/metadata","mooncake_store.protocol":"tcp","mooncake_store.load_pool_mib":1024,"mooncake_store.save_pool_mib":256}}'
         MOONCAKE_DISABLE_HIP_DMABUF: '0'
         MC_NUM_QP_PER_EP: '1'
         MC_MAX_MR_SIZE: '1073741824'
         MC_GID_INDEX: "@fabric.rdma-gid-index"
-        # The fabric is rail-isolated: each worker reaches the owners through its own GPU's NIC.
-        MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
         OFFLOAD_MIN_LOAD_TOKENS: '512'
         OFFLOAD_MIN_SAVE_TOKENS: '512'
         OFFLOAD_MAX_PENDING_SAVES: '8'
