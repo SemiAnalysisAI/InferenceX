@@ -107,52 +107,6 @@ override_tp2_c48:
       CONC: '48'
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
 
-override_dep2_c64:
-  frontend:
-    type: sglang-router
-    enable_multiple_frontends: false
-    args:
-      policy: session_aware
-      session-id-header: x-correlation-id
-      dp-aware: true
-      no-tokenizer: true
-      request-timeout-secs: 14400
-      stream-idle-timeout-secs: 14400
-      stale-request-timeout-secs: 14400
-      retry-max-attempts: 1
-      disable-circuit-breaker: true
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 2
-        data-parallel-size: 2
-        expert-parallel-size: 2
-        enable-dp-attention: true
-        enable-dp-lm-head: true
-        enable-dp-attention-local-control-broadcast: true
-        load-balance-method: total_requests
-        moe-a2a-backend: megamoe
-        dsv4-attn-backend: flashmla_mega
-        cuda-graph-backend-prefill: disabled
-        engram-config: '{"placement":"cpu"}'
-        mem-fraction-static: 0.82
-        enable-encoder-swa-bounded-replay: true
-        enable-decoder-swa-bounded-replay: true
-        chunked-prefill-size: 32768
-        max-running-requests: 128
-        cuda-graph-max-bs-decode: 64
-      env:
-        NCCL_CUMEM_ENABLE: '1'
-        SGLANG_OPT_DEEPGEMM_MEGA_GATE: '1'
-        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '16384'
-        SGLANG_OPT_DSV41_BF16_INDEX_LOGITS: '1'
-        SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: '1'
-  benchmark:
-    env:
-      CONC: '64'
-      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
-      AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
-
 override_dep4_c256:
   frontend:
     type: sglang-router
