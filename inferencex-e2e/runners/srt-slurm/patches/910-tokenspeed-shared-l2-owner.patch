@@ -1,0 +1,12 @@
+diff --git a/src/srtctl/backends/tokenspeed.py b/src/srtctl/backends/tokenspeed.py
+--- a/src/srtctl/backends/tokenspeed.py
++++ b/src/srtctl/backends/tokenspeed.py
+@@ -282,6 +282,8 @@
+                 cmd.extend(["--metrics-reporters", str(reporter)])
+         # TokenSpeed parses mapping-valued flags (kv-events-config, Mooncake extra config) as JSON.
+         config = {key: json.dumps(value) if isinstance(value, dict) else value for key, value in config.items()}
++        if "shared-l2-config" in config:
++            config["shared-l2-config"] = config["shared-l2-config"].replace("{head_ip}", runtime.head_node_ip)
+         cmd.extend(_config_to_cli_args(config))
+         return cmd
+ 

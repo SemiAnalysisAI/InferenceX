@@ -5,6 +5,8 @@ import json
 
 import pytest
 from aiohttp import web
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from infx.bench_serving import backend_request_func as req
 
@@ -90,3 +92,123 @@ def test_sse_comment_and_event_lines_are_not_parsed_as_data(endpoint):
     assert output.error == ""
     assert output.success is True
     assert output.generated_text == "hi"
+
+
+LINE = st.text(st.characters(blacklist_categories=("Cs", "Cc")), max_size=12)
+EVENT = st.one_of(
+    st.tuples(st.just("token"), LINE),
+    st.tuples(st.just("comment"), LINE),
+    st.tuples(st.just("event"), st.text("abcdefgh", min_size=1, max_size=12)),
+    st.tuples(st.just("usage"), st.integers(1, 10_000)),
+    st.tuples(st.just("error"), st.text("abcdefgh ", min_size=1, max_size=12)),
+)
+
+
+def sse_wire(endpoint: str, event: tuple[str, object]) -> object:
+    """One generated event as the server sends it, raw bytes for non-data lines."""
+    kind, value = event
+    if kind == "comment":
+        return f": {value}\n\n".encode()
+    if kind == "event":
+        return f"event: {value}\n".encode()
+    if kind == "usage":
+        return {"choices": [], "usage": {"completion_tokens": value}}
+    if kind == "error":
+        return {"error": {"message": value, "code": 400}}
+    if endpoint == "completions":
+        return {"choices": [{"text": value}]}
+    return {"choices": [{"delta": {"content": value}}]}
+
+
+@settings(max_examples=40)
+@given(endpoint=st.sampled_from(sorted(REQUEST)), events=st.lists(EVENT, max_size=8))
+def test_a_stream_succeeds_exactly_when_tokens_arrive_before_any_error(endpoint, events):
+    output = stream(endpoint, [*(sse_wire(endpoint, event) for event in events), "[DONE]"])
+
+    kinds = [kind for kind, _ in events]
+    ended = kinds.index("error") if "error" in kinds else len(events)
+    read = events[:ended]
+    tokens = [value for kind, value in read if kind == "token"]
+    assert output.success is (bool(tokens) and ended == len(events))
+    assert output.generated_text == "".join(tokens)
+    usage = [value for kind, value in read if kind == "usage"]
+    assert output.output_tokens == (usage[-1] if usage else 0)
+    if ended < len(events):
+        assert events[ended][1] in output.error
+    elif tokens:
+        assert output.error == ""
+
+
+PRE_TOKENIZERS = ["ByteLevel", "Metaspace", "Whitespace"]
+DECODER_FOR = {"ByteLevel": "ByteLevel", "Metaspace": "Metaspace", "Whitespace": "WordPiece"}
+BOS_EOS_CLASSES = ["LlamaTokenizerFast", "GemmaTokenizer", "CohereTokenizerFast"]
+
+
+def _backend_tokenizer(pre_tokenizer):
+    from tokenizers import Tokenizer, decoders, models, pre_tokenizers
+
+    tokenizer = Tokenizer(models.BPE())
+    tokenizer.pre_tokenizer = getattr(pre_tokenizers, pre_tokenizer)()
+    tokenizer.decoder = getattr(decoders, DECODER_FOR[pre_tokenizer])()
+    return tokenizer
+
+
+class _LoadedTokenizer:
+    """What AutoTokenizer hands back: a backend tokenizer and the BOS/EOS flags it settled on."""
+
+    def __init__(self, backend, add_bos_token, add_eos_token):
+        self._tokenizer = backend
+        self.add_bos_token, self.add_eos_token = add_bos_token, add_eos_token
+        self.post_processor_updates = 0
+
+    def update_post_processor(self):
+        self.post_processor_updates += 1
+
+
+@settings(max_examples=40)
+@given(
+    on_hub=st.booleans(),
+    saved=st.sampled_from(PRE_TOKENIZERS),
+    loaded=st.sampled_from(PRE_TOKENIZERS),
+    tokenizer_class=st.sampled_from([*BOS_EOS_CLASSES, "PreTrainedTokenizerFast", ""]),
+    configured=st.tuples(*[st.sampled_from([True, False, None])] * 2),
+    current=st.tuples(st.booleans(), st.booleans()),
+)
+def test_the_client_tokenizer_takes_the_saved_components_wherever_the_model_lives(
+    on_hub, saved, loaded, tokenizer_class, configured, current,
+):
+    import tempfile
+    from pathlib import Path
+    from unittest import mock
+
+    with tempfile.TemporaryDirectory() as directory:
+        files = Path(directory) / "model"
+        files.mkdir()
+        _backend_tokenizer(saved).save(str(files / "tokenizer.json"))
+        config = {"tokenizer_class": tokenizer_class}
+        config |= {key: value for key, value in zip(("add_bos_token", "add_eos_token"),
+                                                       configured, strict=True) if value is not None}
+        (files / "tokenizer_config.json").write_text(json.dumps(config))
+        model_path = "example-org/example-model" if on_hub else str(files)
+
+        def hub_download(repo_id, filename):
+            assert repo_id == model_path
+            return str(files / filename)
+
+        tokenizer = _LoadedTokenizer(_backend_tokenizer(loaded), *current)
+        with mock.patch("huggingface_hub.hf_hub_download", hub_download):
+            assert req._fix_tokenizer_for_sglang(tokenizer, model_path) is tokenizer
+
+    backend = tokenizer._tokenizer
+    assert type(backend.pre_tokenizer).__name__ == saved
+    assert type(backend.decoder).__name__ == DECODER_FOR[saved]
+    wanted = [True if configured[0] is None else configured[0],
+              False if configured[1] is None else configured[1]]
+    changed = False
+    for attr, want, have in zip(("_add_bos_token", "_add_eos_token"), wanted, current, strict=True):
+        if tokenizer_class in BOS_EOS_CLASSES and want != have:
+            assert getattr(tokenizer, attr) is want
+            changed = True
+        else:
+            assert not hasattr(tokenizer, attr)
+    assert tokenizer.post_processor_updates == int(changed)

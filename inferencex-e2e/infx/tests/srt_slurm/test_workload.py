@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from infx.clusters.slurm import Fabric
+from infx.core.cluster import resolve_fabric
 from infx.srt_slurm.synthetic_acceptance import selected_recipes
 from infx.srt_slurm.workload import (
     bind_multinode,
@@ -18,9 +19,9 @@ from infx.srt_slurm.workload import (
     check_setup_script,
     compose_recipe,
     parse_concurrencies,
-    resolve_fabric,
     selects_dedicated_discovery,
     selects_frontend_image,
+    selects_role_images,
 )
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -182,6 +183,16 @@ def test_the_launcher_reads_the_frontend_image_a_variant_selects(project):
 
     assert selects_frontend_image(f"{path}:override_router", agentic=True, root=project) == "router:1"
     assert selects_frontend_image(f"{path}:override_plain", agentic=True, root=project) is None
+
+
+def test_the_launcher_reads_the_role_images_a_variant_selects(project):
+    path = fragment(project, {
+        "base": {"name": "bundle", "roles": {"prefill": {"container": "prefill:1"}}},
+        "override_decode": {"roles": {"decode": {"container": "decode:1"}}},
+    })
+
+    images = selects_role_images(f"{path}:override_decode", agentic=True, root=project)
+    assert sorted(images) == ["decode:1", "prefill:1"]
 
 
 def test_a_power_point_gets_telemetry_and_its_concurrencies_on_a_bundle_variant(project):

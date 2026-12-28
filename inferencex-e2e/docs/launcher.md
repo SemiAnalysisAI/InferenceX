@@ -40,8 +40,17 @@ sequenceDiagram
     L-->>WF: done
 ```
 
-If the run fails or is cancelled, the launcher still cancels the GPU job and writes
-`job_event.json`.
+CI submits Slurm jobs as `inferencex-<runner>-<run ID>-<attempt>`. The physical
+runner name still selects the cluster and appears in `job_event.json`. On failure
+or cancellation, the launcher uses the returned Slurm job ID for cleanup. If a
+signal interrupts a pending allocation before Slurm returns an ID, the launcher
+uses the account and exact job name.
+
+Before checkout, the workflow looks for interrupted attempts owned by this Unix
+account on this runner. After the run, cleanup targets the current attempt. Both
+also cover the account's bare and `inferencex-` prefixed runner names because the
+measured checkout may use a different launcher revision. Each physical runner name
+must identify one active worker per Unix account.
 
 ## Two ideas
 
@@ -133,6 +142,8 @@ sequenceDiagram
     WF->>W: validate agentic result, or<br/>fixed_sequence writes agg_*.json
     WF->>WF: upload artifacts: bmk_*, job_event_*,<br/>eval_*, server logs, power audit
     WF->>WF: verify eval scores
+    WF->>L: infx.launch check-power
+    L-->>WF: exit 1 if job_event.json names power_missing
     WF->>L: infx.launch cleanup (post-run)
     L-->>WF: exit 0
     Note over WF: collect-results.yml + collect-job-events.yml<br/>download the artifacts across the whole sweep
@@ -151,13 +162,46 @@ The other paths keep phases 1 and 3 and change the middle of phase 2:
 | `srt-batch` | The launcher submits a wrapper that reruns the same command inside the allocation with `INFX_BATCH_REENTRY=1`. The inner run follows the diagram and the outer one merges its `job_event.json`. |
 | `srt-video` | Same shape as `srt-single` with a services-only recipe. The exit cleanup is `finish_video`. |
 
+## AgentX artifacts
+
+Deploy the InferenceX-app ingest reader before enabling the producer contract below.
+The app derives server token counts, cache statistics and KV capacity from the raw
+artifacts. Match all three uploads by `RESULT_FILENAME` within the same run attempt:
+
+| Artifact | Contents |
+|---|---|
+| `bmk_agentic_<RESULT_FILENAME>` | One JSON row per concurrency with client metrics, request accounting, topology, power audit and `server_metrics_metadata`. |
+| `agentic_<RESULT_FILENAME>` | AIPerf exports under `aiperf_artifacts/`, prefixed by `conc_<N>/` on multinode runs. Includes `profile_export.jsonl`, `profile_export_aiperf.json` and any `server_metrics_export.*` files (JSON, CSV or JSONL). |
+| `server_logs_<RESULT_FILENAME>` or `multinode_server_logs_<RESULT_FILENAME>` | Worker logs in `srt-single-node-logs.tar.gz` or `multinode_server_logs.tar.gz`. |
+
+Version 1 rows carry `server_metrics_metadata.version = 1` and a possibly empty
+`server_metrics_metadata.endpoint_roles` map from `host:port` to `prefill`, `decode`
+or `router`. Use it for series without role labels. Before upload redaction, the
+producer gives each non-loopback worker IP or hostname the same opaque alias in
+the role map and all server metric exports for that point. Ports are preserved
+so workers sharing a host or port remain distinct.
+The producer omits `server_metrics`, `kv_cache_pool_tokens`
+and server parser warnings. For client counts use `num_requests_successful`,
+`request_metrics.tokens.input.total` and `request_metrics.tokens.output_actual.total`.
+These counts exclude warmup requests, failed or cancelled requests, and requests
+skipped because of context overflow. An error in either the request metadata or
+the top-level record also excludes the request.
+
+Disaggregated prefill/decode (P/D) runs always weight each request by input plus
+output tokens (`active_token_weight_source = total_tokens`). Decode workers can
+report KV received from prefill as cached, so the power audit ignores their cached
+counts. Aggregated runs use per-request cached counts when available. Without them,
+version 1 rows use `total_tokens` and older aggregates can supply a trusted server
+cache share (`uniform_share`). The weighting affects the median and P90 joules per
+query. Measured GPU energy and request count stay the same.
+
 ## Where things live
 
 Paths are relative to [`infx/launch`](../infx/launch).
 
 | File | What it holds |
 |---|---|
-| `__main__.py` | Entry point: the `run` and `cleanup` commands |
+| `__main__.py` | Entry point: the `run`, `check-power` and `cleanup` commands |
 | `request.py` | `LaunchRequest`, the typed view of the workflow environment; each path adds its own fields |
 | `policy.py` | `launch_path()` and the per-cluster rule tables |
 | `drivers/__init__.py` | `ROUTES`, the path-to-driver map, and the scheduler check |
