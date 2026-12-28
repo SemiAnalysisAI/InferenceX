@@ -50,7 +50,6 @@ base:
     env:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
-
 override_tp4_c48:
   roles:
     agg:
@@ -58,7 +57,6 @@ override_tp4_c48:
         tensor-parallel-size: 4
         expert-parallel-size: 1
         mem-fraction-static: 0.86
-        kv-cache-dtype: fp8_e4m3
         dsv4-attn-backend: flashmla
         moe-a2a-backend: none
         enable-megakernel: true
@@ -79,7 +77,6 @@ override_tp4_c48:
     env:
       CONC: '48'
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
-
 override_tp2_c48:
   roles:
     agg:
@@ -87,7 +84,6 @@ override_tp2_c48:
         tensor-parallel-size: 2
         expert-parallel-size: 1
         mem-fraction-static: 0.86
-        kv-cache-dtype: fp8_e4m3
         dsv4-attn-backend: trtllm
         moe-a2a-backend: none
         enable-decoder-swa-bounded-replay: true
@@ -106,7 +102,6 @@ override_tp2_c48:
     env:
       CONC: '48'
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
-
 override_dep4_c256:
   frontend:
     type: sglang-router
@@ -130,14 +125,12 @@ override_dep4_c256:
         enable-dp-attention: true
         enable-dp-lm-head: true
         enable-dp-attention-local-control-broadcast: true
-        load-balance-method: total_requests
         moe-a2a-backend: megamoe
         dsv4-attn-backend: flashmla_mega
         cuda-graph-backend-prefill: disabled
         engram-config: '{"placement":"cpu"}'
-        mem-fraction-static: 0.80
+        mem-fraction-static: 0.8
         enable-encoder-swa-bounded-replay: true
-        enable-decoder-swa-bounded-replay: true
         chunked-prefill-size: 65536
         max-running-requests: 512
         cuda-graph-max-bs-decode: 64
@@ -145,14 +138,12 @@ override_dep4_c256:
         NCCL_CUMEM_ENABLE: '1'
         SGLANG_OPT_DEEPGEMM_MEGA_GATE: '1'
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '16384'
-        SGLANG_OPT_DSV41_BF16_INDEX_LOGITS: '1'
         SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: '1'
   benchmark:
     env:
       CONC: '256'
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
-
 override_dep4_c384:
   frontend:
     type: sglang-router
@@ -176,14 +167,12 @@ override_dep4_c384:
         enable-dp-attention: true
         enable-dp-lm-head: true
         enable-dp-attention-local-control-broadcast: true
-        load-balance-method: total_requests
         moe-a2a-backend: megamoe
         dsv4-attn-backend: flashmla_mega
         cuda-graph-backend-prefill: disabled
         engram-config: '{"placement":"cpu"}'
-        mem-fraction-static: 0.80
+        mem-fraction-static: 0.8
         enable-encoder-swa-bounded-replay: true
-        enable-decoder-swa-bounded-replay: true
         chunked-prefill-size: 65536
         max-running-requests: 768
         cuda-graph-max-bs-decode: 96
@@ -191,14 +180,12 @@ override_dep4_c384:
         NCCL_CUMEM_ENABLE: '1'
         SGLANG_OPT_DEEPGEMM_MEGA_GATE: '1'
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '16384'
-        SGLANG_OPT_DSV41_BF16_INDEX_LOGITS: '1'
         SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: '1'
   benchmark:
     env:
       CONC: '384'
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
-
 override_dep4_c512:
   frontend:
     type: sglang-router
@@ -222,14 +209,12 @@ override_dep4_c512:
         enable-dp-attention: true
         enable-dp-lm-head: true
         enable-dp-attention-local-control-broadcast: true
-        load-balance-method: total_requests
         moe-a2a-backend: megamoe
         dsv4-attn-backend: flashmla_mega
         cuda-graph-backend-prefill: disabled
         engram-config: '{"placement":"cpu"}'
-        mem-fraction-static: 0.80
+        mem-fraction-static: 0.8
         enable-encoder-swa-bounded-replay: true
-        enable-decoder-swa-bounded-replay: true
         chunked-prefill-size: 131072
         max-running-requests: 1024
         cuda-graph-max-bs-decode: 128
@@ -237,14 +222,12 @@ override_dep4_c512:
         NCCL_CUMEM_ENABLE: '1'
         SGLANG_OPT_DEEPGEMM_MEGA_GATE: '1'
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '32768'
-        SGLANG_OPT_DSV41_BF16_INDEX_LOGITS: '1'
         SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: '1'
   benchmark:
     env:
       CONC: '512'
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
-
 override_dep4_c768:
   frontend:
     type: sglang-router
@@ -268,14 +251,12 @@ override_dep4_c768:
         enable-dp-attention: true
         enable-dp-lm-head: true
         enable-dp-attention-local-control-broadcast: true
-        load-balance-method: total_requests
         moe-a2a-backend: megamoe
         dsv4-attn-backend: flashmla_mega
         cuda-graph-backend-prefill: disabled
         engram-config: '{"placement":"cpu"}'
         mem-fraction-static: 0.82
         enable-encoder-swa-bounded-replay: true
-        enable-decoder-swa-bounded-replay: true
         chunked-prefill-size: 131072
         max-running-requests: 1536
         cuda-graph-max-bs-decode: 192
@@ -283,7 +264,6 @@ override_dep4_c768:
         NCCL_CUMEM_ENABLE: '1'
         SGLANG_OPT_DEEPGEMM_MEGA_GATE: '1'
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '32768'
-        SGLANG_OPT_DSV41_BF16_INDEX_LOGITS: '1'
         SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: '1'
   benchmark:
     env:
