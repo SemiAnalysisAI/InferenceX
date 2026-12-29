@@ -297,7 +297,7 @@ override_3p_dep16_c160: &o_3p_dep16
   roles:
     prefill:
       nodes: 3
-      args: { max-num-inflight-kv-loads: 3 }
+      args: { max-num-inflight-kv-loads: 1 }
     decode:
       nodes: 4
       args: &dep16_args
@@ -313,7 +313,7 @@ override_5p_dep16_c384: &o_5p_dep16
   roles:
     prefill:
       nodes: 5
-      args: { max-num-inflight-kv-loads: 3 }
+      args: { max-num-inflight-kv-loads: 1 }
     decode:
       nodes: 4
       args: *dep16_args
