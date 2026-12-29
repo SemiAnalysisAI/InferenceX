@@ -17,12 +17,17 @@ Requests over `max-num-seqs` wait in the queue. KV cache, loop window, draft
 KV and attention query are BF16. The indexer K cache is FP8 with one FP32
 scale per 128 values. All-reduces are not quantized. The draft is the
 checkpoint's own MTP layer, loaded as it ships, with three drafts per step.
+`--speculative-greedy-drafts` drafts the head's most likely token at each step.
+The target still samples with each request's own parameters, so the output
+distribution does not change.
 
-The recipe installs the `20261227` nightly wheels by release URL and SHA256, all
-built from `lightseekorg/tokenspeed@0b68d9e5a27718310bc6f346e8b159ad6b94ffe0`,
+The recipe installs the `20261229` nightly wheels by release URL and SHA256, all
+built from `lightseekorg/tokenspeed@34850fb0eaafccbea7b048f4a1d6aaf47493cd52`,
 and `tokenspeed-smg` `1.18.0.post20261224`, the gateway that revision pins. The
 runner image, pinned by digest in the master config, provides ROCm torch.
 
 For synthetic throughput the golden-AL connector takes the acceptance length
 from the committed GLM-5.4 MTP curve and selects the greedy sampler. Eval-only
-runs verify for real with the recipe's `triton` sampler.
+runs verify for real with the recipe's `triton` sampler. The connector derives
+`draft_sample_method` from the sampler alone, so eval records say
+`probabilistic` although the drafts are greedy.

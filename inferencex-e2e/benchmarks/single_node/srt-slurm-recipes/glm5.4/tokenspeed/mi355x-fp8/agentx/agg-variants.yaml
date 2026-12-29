@@ -7,11 +7,11 @@ base:
       revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
     container: {}
     frameworks:
-      tokenspeed: 0.1.1.post20261227
-      tokenspeed-kernel: 0.1.5.post20261227
-      tokenspeed-kernel-amd: 0.1.4.post20261227
+      tokenspeed: 0.1.1.post20261229
+      tokenspeed-kernel: 0.1.5.post20261229
+      tokenspeed-kernel-amd: 0.1.4.post20261229
       tokenspeed-scheduler: 0.1.58
-      tokenspeed-engine: 0.1.1.post20261227
+      tokenspeed-engine: 0.1.1.post20261229
   resources:
     gpu_type: mi355x
     gpus_per_node: 8
@@ -43,10 +43,10 @@ base:
   engine: tokenspeed
   setup_script: tokenspeed-nightly-rocm.sh
   environment:
-    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261227/tokenspeed-0.1.1.post20261227-py3-none-any.whl#sha256=2119f81f07f7a55942dceae4b3631dd219afb7864a1fa71bb5bd27a2480e89d9
-    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261227-rocm72/tokenspeed_kernel-0.1.5.post20261227-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=104fea4ff2bf8d212d9af57ce13bd0b39d7c4b9ce6486cef616d7405e74a31cb
-    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261227/tokenspeed_kernel_amd-0.1.4.post20261227-py3-none-any.whl#sha256=8c3880b9652fb34dcedb5078a0c9ba741bfa3515db629e73d414c270f5dc91db
-    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261227/tokenspeed_engine-0.1.1.post20261227-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=0fac6b3881f9aa47aaf4226b215913a7ccf60d006195fd6f549bd6c3f09d7b96
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261229/tokenspeed-0.1.1.post20261229-py3-none-any.whl#sha256=169c96d3c97a3c5c391cff0ebecefaa5eff1bec75d72b3018d9a4f103899bcf7
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261229-rocm72/tokenspeed_kernel-0.1.5.post20261229-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=6de3403a8fdbadf72cf2c376dc6d8d0dbfa0531dd454f796a13d45dc7bec7838
+    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261229/tokenspeed_kernel_amd-0.1.4.post20261229-py3-none-any.whl#sha256=cf2dd5bda0b76eaa2d6d170804c36c114715be152119177414c07ceadc95916b
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261229/tokenspeed_engine-0.1.1.post20261229-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=16c7d61def73c5ee2cbac0caa2e42777323dfc797593c6dbf553c9172f72207c
     TOKENSPEED_SCHEDULER_VERSION: 0.1.58
   roles:
     agg:
@@ -81,6 +81,8 @@ base:
         speculative-eagle-topk: 1
         speculative-num-steps: 3
         speculative-num-draft-tokens: 4
+        # Drafts are the MTP head's most likely tokens; the target still samples.
+        speculative-greedy-drafts: true
         # Real verification on ROCm, which has no FlashInfer sampler. The connector selects
         # greedy sampling and the golden acceptance length for synthetic throughput.
         sampling-backend: triton
