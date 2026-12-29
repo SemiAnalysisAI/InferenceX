@@ -1,4 +1,4 @@
-"""MiniMax-M3 GEMMs on MI300X. The kernels are in the image; the other cases run through PyTorch."""
+"""MiniMax-M3 GEMMs on MI300X. The kernels are in the image."""
 import importlib
 
 import gfx9_gemm
@@ -16,6 +16,8 @@ def versions():
 def build(op, data):
     if op.type != "gemm" or data is None:
         raise UnsupportedOpError("gemm only")
+    if (op.args.get("parallel") or {}).get("tp", 1) > 1:
+        raise UnsupportedOpError("one GPU only")
     for m in _MODULES:
         e = m.pick(op.args)
         if e is not None:
