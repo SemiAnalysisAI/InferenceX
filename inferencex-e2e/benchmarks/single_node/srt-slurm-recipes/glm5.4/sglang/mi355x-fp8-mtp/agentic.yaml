@@ -76,6 +76,12 @@ override_tp8:
         mem-fraction-static: 0.80
         max-running-requests: 8
         cuda-graph-max-bs-decode: 8
+        # Prefill steps of up to 2,048 new tokens replay a breakable CUDA graph (longer chunks stay
+        # eager). This takes precedence over disable-prefill-cuda-graph of the base, which DEP8
+        # keeps: with attention DP a step replays the graph only when every rank has prefill work.
+        # Capture costs about 36 s and 11.6 GB per rank at start-up.
+        cuda-graph-backend-prefill: breakable
+        cuda-graph-max-bs-prefill: 2048
       env:
         SGLANG_OPT_SPEC_PACKED_VERIFY_BCAST: '1'
         # The cookbook's CPU thread limits for TP8 at 8 concurrent requests.
@@ -108,12 +114,22 @@ override_dep8:
         mem-fraction-static: 0.85
         max-running-requests: 384
         cuda-graph-max-bs-decode: 48
+        # While streams are decoding, admit a prefill chunk once every 8 decode rounds instead of
+        # every round. With attention DP all ranks step together (the MoE input is gathered across
+        # ranks), so a 2,048-token chunk on one rank lengthens that round for every stream; at
+        # concurrency 64 almost every round carried one.
+        prefill-decode-interval: 8
         enable-metrics-for-all-schedulers: true
       env:
         # Cap the prefill indexer's logits at about 0.25 GB per call. Uncapped, every chunk of a
         # long prompt allocates a slightly larger matrix that PyTorch's cache cannot reuse, so
         # reserved memory grows until HIP aborts (sgl-project/sglang#52055).
         SGLANG_DSA_MQA_LOGITS_FREE_MEM_FRACTION: '0.006'
+        # DP gather of the MoE input: the image defaults to the ROCm 7.0.0a workaround
+        # (SUM_LEN padding for every decode step); 0 restores the cost-based choice, and
+        # GATHERV gathers exactly the per-rank row counts on prefill steps. Payload stays BF16.
+        SGLANG_USE_ROCM700A: '0'
+        SGLANG_DP_USE_GATHERV: '1'
   benchmark:
     env:
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
