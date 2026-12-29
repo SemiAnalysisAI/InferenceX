@@ -4,6 +4,8 @@ base:
   resources:
     gpu_type: gb300
     gpus_per_node: 4
+  slurm:
+    time_limit: '2:30:00'
   frontend:
     type: vllm
     enable_multiple_frontends: false
