@@ -1042,7 +1042,14 @@ clusters:
           /it-share/hf_home: /it-share/hf_home
         extra:
           visible_devices_env: ROCR_VISIBLE_DEVICES
-          default_gpu_exporter: *amd-exporter
+          default_gpu_exporter:
+            <<: *amd-exporter
+            # nightly-20261226; the hip_id label needs ROCm/device-metrics-exporter#787.
+            container_image: registry-1.docker.io#rocm/device-metrics-exporter@sha256:0659a0d53de6a8069060350443bfc1b468532fa429ba1cc2b8275ebeb0083c5b
+            gpu_labels:
+              # srt-slurm numbers GPUs as ROCR_VISIBLE_DEVICES does (HIP order); gpu_id is PCI order, which differs here.
+              index: hip_id
+              identity: serial_number
           nginx_raise_ulimit: false
   rtx5090-exo:
     gpus-per-node: 2
