@@ -123,8 +123,7 @@ base:
       args:
         <<: *server
         tp-size: 8
-        dp-size: 8
-        enable-dp-attention: true
+        attn-dp-size: 8
         chunked-prefill-size: 32768
         mem-fraction-static: 0.92
         cuda-graph-max-bs-decode: 256
@@ -167,5 +166,5 @@ override_1p1d_d4:
     decode:
       args:
         tp-size: 4
-        dp-size: 4
+        attn-dp-size: 4
         load-balance-method: total_tokens
