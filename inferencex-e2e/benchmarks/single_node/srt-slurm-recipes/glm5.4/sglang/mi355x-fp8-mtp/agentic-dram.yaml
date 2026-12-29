@@ -27,8 +27,9 @@ base:
         trust-remote-code: true
         tensor-parallel-size: 8
         # ROCm runs both cycles' dual-bank sparse attention on the Triton DSA backend, which
-        # reads a raw 576-wide fp8_e4m3 KV row (no block scales) and widens it to BF16, so the
-        # attention query stays BF16. Pinned: on ROCm the auto KV dtype resolves to bfloat16.
+        # reads a raw 576-wide fp8_e4m3 KV row (no block scales). The attention query is FP8 E4M3
+        # in prefill and split-K decode, and BF16 in small-batch dual-bank decode. Pinned: on
+        # ROCm the auto KV dtype resolves to bfloat16.
         kv-cache-dtype: fp8_e4m3
         dsa-prefill-backend: triton
         dsa-decode-backend: triton
