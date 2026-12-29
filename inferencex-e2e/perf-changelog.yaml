@@ -15599,4 +15599,4 @@
   scenario-type: [video-generation]
   description:
     - "Update vLLM-Omni for Wan2.2 on VR200 to prevent striped outputs on one and two GPUs."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6059
