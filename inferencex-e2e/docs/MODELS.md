@@ -46,7 +46,7 @@ For non-grandfathered models, `ROCM_QUICK_REDUCE_QUANTIZATION`, `VLLM_ROCM_QUICK
 |---|---|---|
 | Agentic coding | Long Context, Multi Turn Realistic traffic trace replay with sub agents | Active. This is the trace-replay agentic-coding benchmark (see the srt-slurm recipes under [`benchmarks/single_node/srt-slurm-recipes/`](../benchmarks/single_node/srt-slurm-recipes) and the shared client [`benchmarks/srt_agentic.sh`](../benchmarks/srt_agentic.sh)). Going forward, new models will likely be onboarded with agentic coding only. Speculative decoding may be enabled or disabled to produce the best Pareto points; a separate non-spec-decode A/B baseline is not required (see [Deprecation policy](#deprecation-policy)). |
 | Single-turn 8k1k | 8192 / 1024 | Active. This is the primary fixed-sequence-length scenario. |
-| Video generation | H3: 124 frames at 24 fps, 1344x768, C1 | MiniMax-H3 uses native srt-slurm: SGLang selects 20-clip `h3-v2.yaml` `release-v2` C1 points on 1, 2, 4 and 8 B200, H200 or MI355X GPUs and 2, 4 and 8 H100 or A100 GPUs, and vLLM-Omni the same B200, H200, H100, A100 and MI355X points. Wan2.2-T2V-A14B (`wan22-v2.yaml` `release-v1`: the same prompts and seeds, 81 frames at 16 fps, 1280x720, 20 clips) runs on vLLM-Omni on 1, 2, 4 and 8 B200 or B300 GPUs and 2, 4 and 8 H100 or H200 GPUs, also in FP8 on B200 and B300, and on SGLang on 1, 2, 4 and 8 B200 or B300 GPUs, 2, 4 and 8 H200 GPUs, and 4 and 8 H100 GPUs. The client and server live in [`video-generation`](../../video-generation); energy is reported per valid clip. Config presence does not qualify execution, power, or quality. See [video delivery](video-generation.md). |
+| Video generation | H3: 124 frames at 24 fps, 1344x768, C1 | VR200 configs select MiniMax-H3 and Wan2.2-T2V-A14B on both engines in BF16 with 1, 2 or 4 GPUs. MiniMax-H3 uses native srt-slurm: SGLang selects 20-clip `h3-v2.yaml` `release-v2` C1 points on 1, 2, 4 and 8 B200, H200 or MI355X GPUs and 2, 4 and 8 H100 or A100 GPUs, and vLLM-Omni the same B200, H200, H100, A100 and MI355X points. Wan2.2-T2V-A14B (`wan22-v2.yaml` `release-v1`: the same prompts and seeds, 81 frames at 16 fps, 1280x720, 20 clips) runs on vLLM-Omni on 1, 2, 4 and 8 B200 or B300 GPUs and 2, 4 and 8 H100 or H200 GPUs, also in FP8 on B200 and B300, and on SGLang on 1, 2, 4 and 8 B200 or B300 GPUs, 2, 4 and 8 H200 GPUs, and 4 and 8 H100 GPUs. The client and server live in [`video-generation`](../../video-generation); energy is reported per valid clip. Config presence does not qualify execution, power, or quality. See [video delivery](video-generation.md). |
 | Single-turn 1k1k | 1024 / 1024 | Deprecated since 2026-07-17 ([#2263](https://github.com/SemiAnalysisAI/InferenceX/pull/2263)), to save GPU cluster time for higher-priority real-world agentic-coding benchmarks and new frontier models. Archived configs lived in `configs/deprecated/` until it was deleted (#3463); see git history. The GLM-5.1 B200 TileRT point added later in [#2533](https://github.com/SemiAnalysisAI/InferenceX/pull/2533) was the last 1k1k config; it was retired on 2026-10-01 ([#3638](https://github.com/SemiAnalysisAI/InferenceX/pull/3638)). |
 | Single-turn 1k8k | 1024 / 8192 | **Deprecated for all models** since 2026-03-27 ([#911](https://github.com/SemiAnalysisAI/InferenceX/pull/911)), to save GPU cluster time for higher-priority real-world agentic-coding benchmarks and new frontier models. Configs were removed, not archived. |
 
@@ -141,9 +141,13 @@ The 3 TB limit prevents an unrealistic memory-capacity race in which hardware ve
 
 Other offloading tiers, including NVMe KV cache offloading, are outside the initial scope and may be introduced after the InferenceX v3 release. NVMe KV cache offloading is tentatively targeted as a fast follow-up in InferenceX v3.5 or as part of InferenceX v4.
 
+### Lossless NF12 counts as BF16
+
+Wherever a precision policy on this page says BF16, lossless NF12 with an escape index is also allowed. [NF12](https://github.com/dphnAI/nf12/blob/master/docs/SPEC.md) stores BF16 values in 12 bits. Groups that do not fit are kept as their original BF16 values and found through the escape index, so every value must decode to exactly the same BF16 bits. NF12 without an escape index, or any version that rounds or clips values, does not count as BF16.
+
 ### Kimi K3.1 Pro week-1 precision policy
 
-Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "Native" means the precision of the original released checkpoint.
+Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "Native" means the precision of the original released checkpoint. BF16 includes [lossless NF12](#lossless-nf12-counts-as-bf16).
 
 | Component | Rule |
 |---|---|
@@ -167,7 +171,7 @@ Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "N
 
 ### Amazon Ergo precision policy
 
-Applies to every submitter of official AgentX results on Amazon Ergo (vLLM, SGLang, NVIDIA, AMD, Amazon and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [Amazon-FMR/Ergo](https://huggingface.co/Amazon-FMR/Ergo) (MXFP4 routed experts).
+Applies to every submitter of official AgentX results on Amazon Ergo (vLLM, SGLang, NVIDIA, AMD, Amazon and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [Amazon-FMR/Ergo](https://huggingface.co/Amazon-FMR/Ergo) (MXFP4 routed experts). BF16 includes [lossless NF12](#lossless-nf12-counts-as-bf16).
 
 InferenceX is an accelerator benchmark. Official submissions from both vLLM and SGLang are supported on this model, but vLLM and SGLang results on the same accelerator SKU are not shown side by side on the same dashboard.
 
@@ -202,12 +206,12 @@ InferenceX is an accelerator benchmark. Official submissions from both vLLM and 
 
 ### GLM-5.4 precision policy
 
-Applies to every submitter of official AgentX results on GLM-5.4 (vLLM, SGLang, TokenSpeed, NVIDIA, AMD, Z.ai and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [zai-org/GLM-5.4](https://huggingface.co/zai-org/GLM-5.4/tree/cd20088dd857fdd2f08cf7a040e7d82a1133e32c) (MXFP8: E4M3 weights with one UE8M0 scale per 32 values; embedding, LM head, router, norms, loop gates and vision tower in BF16). The full-precision release is [zai-org/GLM-5.4-BF16](https://huggingface.co/zai-org/GLM-5.4-BF16).
+Applies to every submitter of official AgentX results on GLM-5.4 (vLLM, SGLang, TokenSpeed, NVIDIA, AMD, Z.ai and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [zai-org/GLM-5.4](https://huggingface.co/zai-org/GLM-5.4/tree/cd20088dd857fdd2f08cf7a040e7d82a1133e32c) (MXFP8: E4M3 weights with one UE8M0 scale per 32 values; embedding, LM head, router, norms, loop gates and vision tower in BF16). The full-precision release is [zai-org/GLM-5.4-BF16](https://huggingface.co/zai-org/GLM-5.4-BF16). BF16 includes [lossless NF12](#lossless-nf12-counts-as-bf16).
 
 | Component | Rule |
 |---|---|
 | Linear ops (MLA q_a, q_b, kv_a, kv_b and o projections; dense FFN in layers 0-2) weights | Must match native MXFP8, or BF16 |
-| Linear ops activations | FP8 |
+| Linear ops activations | MXFP8 or BF16. FP8 is allowed but not recommended |
 | Shared expert weights | Must match native MXFP8, or BF16 |
 | Shared expert activations | MXFP8 or BF16 |
 | MoE weights | Must match native MXFP8 (official zai-org/GLM-5.4 checkpoint), or BF16. FP4 (NVFP4, MXFP4) MoE weights are disallowed until DeepSWE accuracy is proven through InferenceX CI |
