@@ -1,0 +1,84 @@
+schema: 2
+# AgentX concurrency 5: one request runs at a time (max-num-seqs 1) with the image's plugin recipe tp8-c5.
+# Needs image sn10 (tag nightly_202612211455-plugin-20261229). nightly_202612211455-plugin stops at start-up.
+name: minimaxm31flash-fp4-mi355x-atom-agentx-agg-tp8-c5-lossless
+slurm:
+  time_limit: "08:00:00"
+resources:
+  gpu_type: mi355x
+  gpus_per_node: 8
+frontend:
+  type: atomesh
+  enable_multiple_frontends: false
+  args:
+    log-level: info
+    disable-health-check: true
+    disable-circuit-breaker: true
+    prometheus-port: 29100
+engine: atom
+roles:
+  agg:
+    nodes: 1
+    env:
+      PYTHONUNBUFFERED: "1"
+      PYTHONHASHSEED: "0"
+      PYTHONNOUSERSITE: "1"
+      # srtctl's pre-download sees only HF_HOME, so the shared hub cache is mounted at $HF_HOME/hub.
+      HF_HOME: /hf_hub_cache
+      HF_HUB_CACHE: /hf_hub_cache/hub
+      ATOM_TOKENIZE_CACHE_MB: "2048"
+      ATOM_EXTENSIONS: plugin_poc
+      PLUGIN_POC_RECIPE: /opt/m31flash/recipes/tp8-c5
+      # Lossless sampling: the server draws its DSpark drafts, accepts a prefix of them by block verification, and draws
+      # the next token from the residual distribution (the golden curve's draft_sample and verify). Requests keep
+      # temperature 1.0 and top_p 0.95 (benchmark.env below).
+      ATOM_SPEC_LOSSLESS_SAMPLING: "1"
+      # The one-launch layer kernels need legacy IPC in a host-network container.
+      HSA_ENABLE_IPC_MODE_LEGACY: "1"
+      NCCL_IB_DISABLE: "1"
+      RCCL_IB_DISABLE: "1"
+      NCCL_NET_PLUGIN: none
+      AITER_LOG_LEVEL: WARNING
+      # The pull all-reduce + norm writes the draft's next MXFP8 input.
+      AITER_FLY_AR_PULL_MXFP8: "1"
+    args:
+      served-model-name: amd/MiniMax-M3.1-Flash-Quark-MXFP4
+      trust-remote-code: true
+      # The checkpoint is QAT-trained for an NVFP4 KV cache; the index cache is NVFP4 too.
+      kv_cache_dtype: nvfp4
+      index-cache-dtype: nvfp4
+      # MSA sparse/index cache and DSpark need 128-token blocks.
+      block-size: 128
+      enable-prefix-caching: true
+      max-model-len: 1048576
+      gpu-memory-utilization: 0.85
+      # One request decodes at a time; the other sessions wait in the queue.
+      max-num-seqs: 1
+      max-num-batched-tokens: 8192
+      method: dspark
+      # ATOM needs the draft as a local directory; MiniMaxAI@2f33a8b9 dspark/ and this checkpoint's dspark/ have identical blob oids.
+      draft-model: /hf_hub_cache/hub/models--MiniMaxAI--MiniMax-M3.1-Flash/snapshots/2f33a8b9ae49ce7b51c994df97166a7fd059bc2e/dspark
+      num-speculative-tokens: 7
+      spec-decode-kv-cache-dtype: fp8
+      cudagraph-capture-sizes: '[1,2,3,4,5,6,7,8,9,10]'
+      timeout-keep-alive: 1800
+sbatch_directives:
+  cpus-per-task: "128"
+  mem: "0"
+srun_options:
+  mem: "0"
+  container-writable: ""
+  container-remap-root: ""
+health_check:
+  max_attempts: 1080
+  interval_seconds: 5
+benchmark:
+  env:
+    # Long AgentX stalls exceed AIPerf's 30 s TCP_USER_TIMEOUT default.
+    AIPERF_HTTP_TCP_USER_TIMEOUT: "900000"
+    AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "atom:"
+    AIPERF_APPLY_CHAT_TEMPLATE: "true"
+    # The checkpoint's generation_config top_p, which ATOM's chat route does not read.
+    AIPERF_EXTRA_INPUTS: '{"top_p":0.95}'
+    TOKENIZERS_PARALLELISM: "false"
+    TRANSFORMERS_VERBOSITY: error

@@ -15565,14 +15565,44 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6015
 
 - config-keys:
+    - h3-bf16-vr200-sglang-video
+    - h3-bf16-vr200-vllm-omni-video
+    - wan22-bf16-vr200-sglang-video
+    - wan22-bf16-vr200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 and Wan2.2-T2V-A14B on 1, 2 and 4 VR200 GPUs with SGLang and vLLM-Omni."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6050
+
+- config-keys:
+    - h3-bf16-vr200-sglang-video
+    - h3-bf16-vr200-vllm-omni-video
+    - wan22-bf16-vr200-sglang-video
+    - wan22-bf16-vr200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 and Wan2.2-T2V-A14B on 1, 2 and 4 VR200 GPUs with SGLang and vLLM-Omni."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6053
+
+- config-keys:
+    - h3-bf16-vr200-sglang-video
+    - h3-bf16-vr200-vllm-omni-video
+    - wan22-bf16-vr200-sglang-video
+    - wan22-bf16-vr200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 and Wan2.2-T2V-A14B on 1, 2 and 4 VR200 GPUs with SGLang and vLLM-Omni."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6054
+
+- config-keys:
     - minimaxm31flash-fp4-mi355x-atom-disagg-agentic-dspark-dep8
+    - minimaxm31flash-fp4-mi355x-atom-agentic-dspark-lossless-agg
   scenario-type: [agentic-coding]
   description:
     - "Add MiniMax-M3.1-Flash (amd/MiniMax-M3.1-Flash-Quark-MXFP4) 1P1D on ATOM at concurrency 256, on 12 MI355X GPUs: a PP4 x TP1 prefill (layers 15/15/15/15, eager, Triton attention) on GPUs 0-3 of one node and a DEP8 decode (DP attention, EP8, MegaMoE) on the eight GPUs of a second node, behind AToMesh with cache_aware prefill and session-sticky decode routing. ATOM image rocm/atom-dev:nightly_202612211455-plugin (ATOM 0b26dffa4, Mooncake 0.3.14)."
     - "Speculative decoding: seven-token DSpark. The decode samples its drafts, verifies them as one block and draws the next token from the residual distribution (ATOM_SPEC_LOSSLESS_SAMPLING=1, ROCm/ATOM#4796), the draft_sample and verify of the golden curve minimax-m3.1-flash__dspark__native__probabilistic-block (4.04 at seven tokens). Requests run at temperature 1.0 and the checkpoint's own top_p 0.95."
     - "The prefill offloads KV to a Mooncake Store (kv-offloading dram) of four pools, 3696 GiB in all: 1392 GiB (1495 GB) on the prefill node and 2304 GiB (2474 GB) on the decode node, within each node's allowance (1.5 TB for 4 of 8 GPUs, 3 TB for 8)."
     - "Draft data types: the DSpark draft weights run as shipped (MXFP8 attention and MLP linears, BF16 fc, Markov and confidence heads). Its KV cache is FP8 (--spec-decode-kv-cache-dtype fp8), below ATOM's BF16 default beside an NVFP4 target; the draft KV-cache rule allows it, and the golden AL identity records draft_kv_cache_dtype fp8."
-    - "Add MiniMax-M3.1-Flash 2P1D on ATOM at concurrency 384, on 16 MI355X GPUs: two PP4 x TP1 prefills on one node and a DEP8 decode (DP attention, EP8, MegaMoE) on the other. Same image, sampling and golden acceptance length as the 1P1D point at concurrency 256."
-    - "The 2P1D Mooncake Store holds 4464 GiB: 2160 GiB (2319 GB) on the prefill node and 2304 GiB (2474 GB) on the decode node, within each node's 3 TB."
-    - "Two prefill workers on one node need a block of side-channel ports each: runners/srt-slurm/patches/930-atom-side-channel-ports.patch."
+    - "Add MiniMax-M3.1-Flash single-node points on ATOM (minimaxm31flash-fp4-mi355x-atom-agentic-dspark-lossless-agg): TP8 on 8 GPUs at concurrency 1, 4 and 5, one running request (max-num-seqs 1), KV in GPU memory only, on rocm/atom-dev:nightly_202612211455-plugin-20261229, which is the same public base (ATOM 0b26dffa4, AITER 408a2ebfd) with newer prebuilt layers."
+    - "The single-node points use the same sampling as the 1P1D point: seven-token DSpark with sampled drafts and block verification (ATOM_SPEC_LOSSLESS_SAMPLING=1); performance runs force the golden acceptance length of that curve, evals keep real acceptance; the draft KV cache is FP8 (--spec-decode-kv-cache-dtype fp8)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6035
