@@ -1,1 +1,1 @@
-"""Klaud auto-sweep. Importing this package performs no I/O."""
+"""Klaud candidate planning and recovery. Importing this package performs no I/O."""
