@@ -326,6 +326,19 @@ def _incompatible_labels(args: argparse.Namespace) -> set[str]:
     return {value.strip() for value in args.reuse_incompatible_label.split(",") if value.strip()}
 
 
+def check_sweep_request(
+    message: str, run: dict[str, Any] | None, *, required: bool = False
+) -> None:
+    """Require the checked selection to agree with the exact PR sync commit."""
+    requests = re.findall(r"(?m)^Sweep-Request: (.*)$", message)
+    if (requests or required) and (
+        run is None or requests != [f"{run['id']}/{run['run_attempt']}"]
+    ):
+        raise RuntimeError(
+            "The reuse gate selection does not match the sync commit's Sweep-Request."
+        )
+
+
 def _pull_request_outputs(args: argparse.Namespace, token: str) -> dict[str, str]:
     """Return the reuse gate outputs for a pull_request event."""
     command = args.pinned_run_command
@@ -347,11 +360,7 @@ def _pull_request_outputs(args: argparse.Namespace, token: str) -> dict[str, str
     # The helper writes its selection on the exact head being checked. A later /use
     # cannot turn a green gate for a different run into approval for this one.
     commit = github.api(args.repo, f"/commits/{args.commit_sha}", token)
-    requests = re.findall(r"(?m)^Sweep-Request: (.*)$", commit["commit"]["message"])
-    if requests and (run is None or requests != [f"{run['id']}/{run['run_attempt']}"]):
-        raise RuntimeError(
-            "The reuse gate selection does not match the sync commit's Sweep-Request."
-        )
+    check_sweep_request(commit["commit"]["message"], run)
     authorized = run is not None
     # The selected run lets video-reuse-check validate it against this head's plan.
     source: dict[str, str] = {}

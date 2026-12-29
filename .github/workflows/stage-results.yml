@@ -73,6 +73,7 @@ jobs:
           RUN_DATE: ${{ steps.request.outputs.run-date }}
           REQUESTED_BY: ${{ steps.request.outputs.requested-by }}
           COMMENT_ID: ${{ steps.acknowledge.outputs.comment-id }}
+          REQUEST_ID: ${{ vars.SWEEP_MERGE_CLIENT_ID != '' && startsWith(github.event.comment.body, '/use ') && github.event.comment.id || '' }}
           APP_REPO: ${{ vars.APP_REPO || 'SemiAnalysisAI/InferenceX-app' }}
         with:
           github-token: ${{ secrets.FRONTEND_PAT }} # zizmor: ignore[secrets-outside-env]
@@ -90,5 +91,6 @@ jobs:
                 'run-date': process.env.RUN_DATE,
                 'requested-by': process.env.REQUESTED_BY,
                 'comment-id': process.env.COMMENT_ID,
+                ...(process.env.REQUEST_ID && { 'request-id': process.env.REQUEST_ID }),
               },
             });

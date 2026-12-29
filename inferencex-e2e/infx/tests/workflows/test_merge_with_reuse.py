@@ -1132,6 +1132,259 @@ def merge_reused_run(comments, later=None, checks=0, last=None, **kwargs):
     return SimpleNamespace(code=code, did=did, waited=clock[0] - 1000)
 
 
+def test_prepare_stops_after_staging_and_prints_the_reviewed_selection(capsys):
+    result = merge_reused_run([staged("succeeded", request_id=81)], prepare_only=True)
+    assert (result.code, result.did) == (0, ["/use", "push"])
+    assert f"pr=7 head={'a' * 40} run={RUN} attempt=1" in capsys.readouterr().out
+
+
+def test_preparation_requires_the_actual_stage_result(capsys):
+    result = merge_reused_run([staged("failed", 1, request_id=81)], staging_timeout=1, prepare_only=True)
+    assert result.code != 0
+    assert "Ready for the pinned merge" not in capsys.readouterr().out
+
+
+def test_direct_merge_uses_the_entire_changelog_delta(monkeypatch):
+    import base64
+
+    from infx.workflows import sweep_merge
+    from infx.workflows.validate_perf_changelog import ChangelogValidationError
+
+    base = b"- config-keys:\n    - old\n  description: [old]\n  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6\n"
+    entry = base.replace(b"old", b"new").replace(b"/6", b"/7")
+    retired = entry.replace(b"new", b"retired") + b"  retired: true\n"
+    def direct(head):
+        def read(repo, path, token, params=None):
+            if path == "/compare/base...head":
+                return {"merge_base_commit": {"sha": "base"}}
+            if path.startswith("/contents/"):
+                return {"type": "file", "sha": "base" if base == head else params["ref"]}
+            ref = path.removeprefix("/git/blobs/")
+            content = {"base": base, "head": head}[ref]
+            return {"sha": ref, "encoding": "base64", "content": base64.b64encode(content)}
+
+        monkeypatch.setattr(github, "api", read)
+        return sweep_merge.direct_merge("SemiAnalysisAI/InferenceX", 7, "base", "head", "read")
+
+    assert direct(base)
+    assert not direct(base + b"\n" + retired + b"\n" + entry)
+    with pytest.raises(ChangelogValidationError):
+        direct(entry)
+    with patch.object(sweep_merge, "checked_plan") as planner:
+        planner.side_effect = ValueError("retired configs still exist in head")
+        with pytest.raises(ValueError, match="still exist"):
+            direct(base + b"\n" + retired)
+        planner.side_effect = None
+        assert direct(base + b"\n" + retired)
+
+
+def test_base_records_only_the_attempt_selected_on_the_pushed_head(github_api, monkeypatch, tmp_path):
+    from infx.workflows import sweep_merge
+
+    head = "a" * 40
+    pull = {"head": {"sha": head, "repo": {"full_name": "example/repo"}}, "base": {"sha": "b" * 40}}
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"action": "synchronize", "number": 7, "pull_request": pull}))
+    output = tmp_path / "out"
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request_target")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "example/repo")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("GH_TOKEN", "read-only")
+    monkeypatch.setattr(sweep_merge, "direct_merge", lambda *_: False)
+    git_commit = {"message": "chore: select a sweep\n\nSweep-Request: 42/1"}
+    github_api[f"/commits/{head}"] = {"commit": git_commit}
+    with pytest.raises(RuntimeError, match="Sweep-Request"):
+        sweep_merge.main()
+    assert not output.exists()
+    git_commit["message"] = "chore: select a sweep\n\nSweep-Request: 42/2"
+    sweep_merge.main()
+    assert output.read_text().splitlines() == [f"receipt=checked-sweep-7-{head}-42-2"]
+
+
+@pytest.mark.parametrize("change", [
+    "none", "head", "rerun", "different request", "wrong staging", "checks",
+    "skip directive", "later rejection", "wrong sweep", "no marker", "unrelated PR",
+    "unrelated workflow", "skipped video", "retirement", "external", "stale external",
+    "other checkout", "stale base", "changed labels", "prior approval", "unverified stage",
+    "changed ack", "declined", "stale merge", "old App attempt", "wrong App branch",
+    "superseded", "withdrawn", "manual dispatch", "other dispatcher", "manual recovery",
+    "loose main", "no required check", "bypass enabled", "unknown bypass",
+    "shared bypass", "admin App", "unbound status", "wrong App", "no approvals",
+    "fork source on recovery", "deleted source",
+    "unchecked sync", "PR issued receipt", "old approval", "retargeted", "last rejection",
+    "rerun during approval",
+])
+def test_protected_squash_uses_reviewed_recovery_head_and_attempt(github_api, monkeypatch, change):
+    from infx.workflows import sweep_merge, sweep_runs
+
+    sha = "a" * 40
+    external = change in ("external", "stale external", "other checkout", "manual dispatch", "other dispatcher")
+    base, tested = "c" * 40, "d" * 40
+    monkeypatch.setenv("GITHUB_SHA", base)
+    monkeypatch.setenv("VERIFIED_MERGE", tested)
+    monkeypatch.setenv("MERGE_APP_ID", "202" if change == "wrong App" else "101")
+    pull = make_mock_pull(head_sha=sha, is_fork=external, base_repo="example/repo")
+    pull.get_issue_comments.return_value = [
+        staged("succeeded", request_id=80 if change == "wrong staging" else 81, run=42, attempt=2)
+    ]
+    receipt = pull.get_issue_comments.return_value[0]
+    receipt.id = 82
+    receipt.body += "\n[Staging workflow](https://github.com/SemiAnalysisAI/InferenceX-app/actions/runs/72)"
+    if change == "prior approval":
+        receipt.body = receipt.body.replace("status=succeeded", "status=rejected")
+        pull.get_issue_comments.return_value.append(staged("succeeded", 1, request_id=80, run=42, attempt=2))
+    if change == "later rejection":
+        pull.get_issue_comments.return_value.append(staged("rejected", 1, request_id=82, run=42, attempt=2))
+    gh = make_mock_gh(pull)
+    monkeypatch.setattr(sweep_merge, "_make_github", lambda token: gh)
+    monkeypatch.setattr(sweep_merge, "direct_merge", lambda *_: change == "retirement")
+    monkeypatch.setattr(sweep_merge, "wait_for_checks", lambda *_: int(change == "checks"))
+    request = github_api["/issues/7/comments"][0]
+    origin = "fork/repo" if change == "fork source on recovery" else "example/repo"
+    github_api["/actions/runs/42"]["head_repository"] = None if change == "deleted source" else {"full_name": origin}
+    request["id"] = 81
+    github_api["/issues/comments/81/reactions"] = [
+        {"user": {"login": "github-actions[bot]"}, "content": "-1" if change == "declined" else "+1"}
+    ]
+    github_api["/actions/runs/72"] = {
+        "path": ".github/workflows/stage-results.yml", "head_branch": "dev" if change == "wrong App branch" else "main",
+        "status": "completed", "conclusion": "success", "head_sha": "8" * 40,
+        "event": "repository_dispatch", "run_attempt": 2, "id": 72,
+    }
+    stage_job = "Staged PR 7 run 42/2 request 81 ack 82"
+    if change == "changed ack":
+        stage_job = stage_job.replace("ack 82", "ack 83")
+    github_api["/actions/runs/72/attempts/2/jobs"] = [
+        {"name": "Report staging result" if change == "unverified stage" else stage_job,
+         "run_id": 72, "run_attempt": 1 if change == "old App attempt" else 2,
+         "status": "completed", "conclusion": "success", "head_sha": "8" * 40}
+    ]
+    github_api["/git/ref/heads/main"] = {"object": {"sha": "b"*40 if change=="stale base" else base}}
+    github_api["/rules/branches/main"] = [
+        {"type": "pull_request", "ruleset_id": 10 if change == "shared bypass" else 8,
+         "parameters": {"required_approving_review_count": 0 if change == "no approvals" else 1}},
+        {"type": "required_status_checks", "ruleset_id": 10, "parameters": {
+            "strict_required_status_checks_policy": False,
+            "required_status_checks": [{"context": "InferenceX / direct merge",
+                                        "integration_id": None if change == "unbound status" else 101}],
+        }},
+        {"type": "required_status_checks", "ruleset_id": 9, "parameters": {
+            "strict_required_status_checks_policy": change != "loose main",
+            "required_status_checks": [] if change == "no required check" else [{"context": "CI"}],
+        }},
+    ]
+    bypass = "pull_requests_only" if change == "bypass enabled" else "never"
+    github_api["/rulesets/9"] = {} if change == "unknown bypass" else {"current_user_can_bypass": bypass}
+    github_api["/rulesets/8"] = {"current_user_can_bypass": "never"}
+    github_api["/rulesets/10"] = {"current_user_can_bypass": "always" if change == "admin App" else "pull_requests_only"}
+    pr = github_api["/pulls/7"]
+    github_api["/pulls/7/reviews"] = [
+        {"state": "APPROVED", "commit_id": "e" * 40 if change == "old approval" else sha,
+         "user": {"login": "reviewer"}}
+    ]
+    github_api["/collaborators/reviewer/permission"] = {"permission": "write", "role_name": "write"}
+    pr.update(state="open", draft=False, head={"sha": sha, "repo": {"full_name": pull.head.repo.full_name}},
+              base={"ref": "main", "sha": "c" * 40})
+    pr.update(mergeable=True, merge_commit_sha="a"*40 if change=="stale merge" else tested)
+    github_api[f"/git/commits/{tested}"] = {"parents": [{"sha": base}, {"sha": sha}]}
+    marker = "Sweep-Request: 42/1" if change == "wrong sweep" else "Sweep-Request: 42/2"
+    github_api[f"/commits/{sha}"] = {"commit": {"message": "" if change == "no marker" else marker}}
+    checked = dict(github_api["/actions/runs/42"], id=100, head_sha=sha, head_repository=pr["head"]["repo"],
+                   pull_requests=[{"number": 8 if change == "unrelated PR" else 7, "head": {"sha": sha}}])
+    if change == "unrelated workflow":
+        checked["path"] = ".github/workflows/unrelated.yml"
+    github_api["/actions/workflows/run-sweep.yml/runs"] = [checked]
+    jobs = [
+        dict(name=name, run_id=100, run_attempt=2, head_sha=sha, status="completed", conclusion="success")
+        for name in ("check-changelog", "reuse-sweep-gate", "video-reuse-check")
+    ]
+    github_api["/actions/runs/100/attempts/2/jobs"] = jobs
+    github_api["/actions/artifacts"] = [] if change == "unchecked sync" else [
+        {"name": f"checked-sweep-7-{sha}-42-2", "expired": False, "workflow_run": {"id": 113}}
+    ]
+    github_api["/actions/runs/113"] = {
+        "event": "pull_request" if change == "PR issued receipt" else "pull_request_target",
+        "path": ".github/workflows/sweep-merge.yml", "status": "completed", "conclusion": "success",
+    }
+    # An unrelated workflow on the same commit can expose identical green check names.
+    gh.get_repo.return_value.get_commit.return_value.get_check_runs.return_value = [
+        make_check_run(name=job["name"]) for job in jobs
+    ]
+    if change == "skipped video" or external:
+        jobs[-1]["conclusion"] = "skipped"
+    if external or change == "manual recovery":
+        github_api["/actions/runs/42"].update(
+            event="workflow_dispatch", path=sweep_runs.TRUSTED_EXTERNAL_PATH, head_branch="main",
+            display_title=f"e2e Test - External PR #7 @ {sha[:12]}",
+        )
+        identity = {"pr_number": 7, "head_sha": "b" * 40 if change == "stale external" else sha,
+                    "merge_sha": "f" * 40 if change == "other checkout" else tested}
+        monkeypatch.setattr(sweep_runs, "source_identity", lambda *_: identity)
+        if external:
+            github_api["/commits/" + sha]["commit"]["message"] = "normal fork commit"
+        approval = {"name": f"approved-sweep-42-7-{sha}-{tested}", "expired": False, "workflow_run": {"id": 115}}
+        github_api["/actions/artifacts"] = [] if change in ("manual dispatch", "manual recovery") else [approval]
+        github_api["/actions/runs/115"] = {
+            "event": "pull_request_target", "path": ".github/workflows/trusted-external-sweep.yml",
+            "status": "completed", "conclusion": "success",
+        }
+        if change == "other dispatcher":
+            github_api["/actions/runs/115"]["path"] = ".github/workflows/other.yml"
+    if change == "head":
+        pr["head"]["sha"] = "b" * 40
+    elif change == "rerun":
+        github_api["/actions/runs/42"]["run_attempt"] = 3
+    elif change == "different request":
+        request["body"] = "/use 43"
+
+    inputs = {"pr": "7", "head": sha, "run": "42", "attempt": "2", "subject": "chore: publish corrected clips (#7)"}
+    if change == "skip directive":
+        inputs["subject"] = "chore: publish [skip ci] (#7)"
+    writes = []
+    read = github.api
+    pulls = []
+    def api(repo, path, token, **kwargs):
+        if path.startswith("/rulesets/"):
+            assert token == "app"
+            if change == "rerun during approval":
+                github_api["/actions/runs/42"] = dict(github_api["/actions/runs/42"], run_attempt=3)
+            if change == "retargeted":
+                pr["base"]["ref"] = "candidate"
+            if change == "last rejection":
+                pull.get_issue_comments.return_value.append(staged("rejected", 1, request_id=85, run=42, attempt=2))
+        if path == "/pulls/7":
+            pulls.append(path)
+            if change == "changed labels" and len(pulls) > 1:
+                return dict(pr, labels=[{"name": "evals-only"}])
+        if path == "/actions/runs/72":
+            assert repo == "SemiAnalysisAI/InferenceX-app"
+            if change == "superseded":
+                github_api["/issues/7/comments"].append(dict(request, id=83, created_at="2026-05-14T00:00:00Z"))
+                github_api["/issues/comments/83/reactions"] = github_api["/issues/comments/81/reactions"]
+            if change == "withdrawn":
+                github_api["/issues/comments/81/reactions"].clear()
+        if kwargs.get("method") == "PUT":
+            assert path == "/pulls/7/merge" and token == "app"
+            writes.append(kwargs["data"])
+            return {"merged": True, "sha": "c" * 40}
+        return read(repo, path, token, **kwargs)
+
+    monkeypatch.setattr(github, "api", api)
+    if change not in ("none", "external"):
+        with pytest.raises(RuntimeError):
+            sweep_merge.merge("example/repo", inputs, "maintainer", "read", "app")
+        assert not writes
+        return
+    sweep_merge.merge("example/repo", inputs, "maintainer", "read", "app")
+    [payload] = writes
+    assert (payload["merge_method"], payload["sha"]) == ("squash", sha)
+    assert payload["commit_title"] == inputs["subject"]
+    assert read_pin(payload["commit_title"] + "\n\n" + payload["commit_message"], sha) == PIN
+
+
 class TestMergePrStagingCheck:
     """Test which staging results of the reused run stop the merge, and when they are read."""
 

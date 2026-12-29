@@ -640,6 +640,7 @@ def merge_pr(
     run_id: int | None = None,
     skip_staging_check: bool = False,
     staging_timeout: int = DEFAULT_STAGING_TIMEOUT,
+    prepare_only: bool = False,
     _gh: Github | None = None,
 ) -> int:
     """Execute the full merge-with-reuse sequence.
@@ -649,8 +650,11 @@ def merge_pr(
     the checkout the merge is prepared in.
     *skip_staging_check* merges even when staging rejected the reused run's data.
     *staging_timeout* bounds the wait for the staging that ``/use`` starts.
+    *prepare_only* stops after checking the selection and prints the reviewed workflow inputs.
     ``_gh`` is a test-injection seam.
     """
+    if prepare_only and skip_staging_check:
+        return die("A protected merge requires successful staging")
     token = _resolve_token()
     gh = _gh or _make_github(token)
 
@@ -684,6 +688,7 @@ def merge_pr(
             gh=gh,
             git_ops=git_ops,
             state=state,
+            prepare_only=prepare_only,
         )
     finally:
         try:
@@ -708,6 +713,7 @@ def _merge_pr_inner(
     gh: Github,
     git_ops: GitOps,
     state: _MergeState,
+    prepare_only: bool,
 ) -> int:
     """Merge PR number pr once its reusable sweep, changelog and checks are in place.
 
@@ -852,10 +858,18 @@ def _merge_pr_inner(
 
     # Read last, so a rejection that arrived during the checks or the recheck stops the merge.
     if not skip_staging_check:
-        staged, comment_url, _ = staging_status(pull, pin, use_comment.id)
+        staged, comment_url, exact = staging_status(pull, pin, use_comment.id)
         rerun = " The PR branch already has the sync commit, so rerun this helper after the fix."
         if report_staging(staged, comment_url, pin.run_id, pr, rerun):
             return 1
+        if prepare_only and (not exact or staged != "succeeded"):
+            return die("The new /use request needs successful staging before dispatch")
+
+    if prepare_only:
+        ok(
+            f"Ready for the pinned merge workflow: pr={pr} head={post_merge} run={pin.run_id} attempt={pin.run_attempt}"
+        )
+        return 0
 
     log(f"Squash-merging PR #{pr} into main, pinning run {pin.run_id} attempt {pin.run_attempt}")
     try:
@@ -915,14 +929,15 @@ def main() -> int:
 
     args = sys.argv[1:]
     skip_staging_check = "--skip-staging-check" in args
-    args = [arg for arg in args if arg != "--skip-staging-check"]
+    prepare_only = "--prepare-only" in args
+    args = [arg for arg in args if arg not in ("--skip-staging-check", "--prepare-only")]
     run_id: int | None = None
     if len(args) == 3 and args[1] == "--run-id" and re.fullmatch(r"\d+", args[2]):
         run_id = int(args[2])
         args = args[:1]
     if len(args) != 1 or not re.fullmatch(r"\d+", args[0]):
         print(
-            f"Usage: {sys.argv[0]} <pr-number> [--run-id <run-sweep-run-id>] [--skip-staging-check]",
+            f"Usage: {sys.argv[0]} <pr-number> [--run-id <run-sweep-run-id>] [--skip-staging-check] [--prepare-only]",
             file=sys.stderr,
         )
         return 2
@@ -936,6 +951,7 @@ def main() -> int:
     return merge_pr(
         pr,
         git_ops=GitOps(gitpython.Repo(".", search_parent_directories=True)),
+        prepare_only=prepare_only,
         repo=repo,
         check_timeout=check_timeout,
         head_lag_retries=head_lag_retries,
