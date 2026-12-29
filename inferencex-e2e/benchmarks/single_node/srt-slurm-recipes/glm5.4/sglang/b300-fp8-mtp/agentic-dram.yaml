@@ -57,6 +57,7 @@ zip_override_tp8:
       CONC: ['8', '12', '16', '24', '32']
 
 zip_override_dep8:
+  setup_script: force_flashinfer.sh
   frontend:
     # Each attention rank owns a separate prefix cache. Keep a session on one rank.
     type: sgl-router
