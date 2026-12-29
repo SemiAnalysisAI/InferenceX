@@ -15593,3 +15593,10 @@
   description:
     - "Add MiniMax-H3 and Wan2.2-T2V-A14B on 1, 2 and 4 VR200 GPUs with SGLang and vLLM-Omni."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6054
+
+- config-keys:
+    - glm5.4-fp8-b300-vllm-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Renew the vllm/vllm-openai:glm54 image to sha256:d8f9034630ce33c80c8891e013ef340401b6ccee274a5357ed6896f82bbd98e0. Recipes are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6041
