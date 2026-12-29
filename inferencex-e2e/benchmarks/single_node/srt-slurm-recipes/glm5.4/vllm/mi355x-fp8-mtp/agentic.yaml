@@ -78,7 +78,7 @@ override_tp8:
 # gfx950 layout. max-num-seqs is per DP rank: 256 sessions over 8 ranks is 32, with headroom
 # for uneven consistent-hash placement; 64 x 4 tokens caps capture at 256.
 override_dep8:
-  frontend:
+  frontend: &dep8_frontend
     type: vllm-router
     args:
       policy: consistent_hash
@@ -89,12 +89,37 @@ override_dep8:
   setup_script: vllm-router.sh
   roles:
     agg:
-      args:
+      args: &dep8_args
         tensor-parallel-size: 1
         data-parallel-size: 8
         enable-expert-parallel: true
         max-num-seqs: 64
         max-cudagraph-capture-size: 256
-      env:
+      env: &dep8_env
         VLLM_RPC_TIMEOUT: '600000'
         VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '1'
+
+# DEP8 at concurrency 256. The KV pool holds about 20 of a rank's 32 sessions, so the rank is
+# KV-bound: stock recomputes most prefixes (prefix-cache hits ~2 %) and, because all DP ranks step
+# together, almost every step carries a ~4 s eager prefill. Prefill runs on one step in 4 and keeps
+# that cadence while prompts wait for KV blocks; waiting requests whose prefix is cached go first,
+# except past one that has waited 30 minutes. The MoE runs on the image's amd_kernels MXFP8 experts
+# with the EP all-gather quantized to MXFP8 first (the two switches only work together).
+# Needs vLLM's prefill-schedule-backlog-interval (vllm-project/vllm#67089) and
+# cache-aware-admission-max-wait-ms (vllm-project/vllm#74705) in the image.
+override_dep8_c256:
+  frontend: *dep8_frontend
+  setup_script: vllm-router.sh
+  roles:
+    agg:
+      args:
+        <<: *dep8_args
+        prefill-schedule-interval: 4
+        prefill-schedule-backlog-interval: 1000000
+        cache-aware-admission-window: 256
+        cache-aware-admission-threshold: 0
+        cache-aware-admission-max-wait-ms: 1800000
+      env:
+        <<: *dep8_env
+        VLLM_MXFP8_MOE_BACKEND: amd_kernels
+        VLLM_ROCM_MXFP8_PRE_AG_QUANT: '1'

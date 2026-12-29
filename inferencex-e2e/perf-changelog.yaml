@@ -15593,3 +15593,11 @@
   description:
     - "Add MiniMax-H3 and Wan2.2-T2V-A14B on 1, 2 and 4 VR200 GPUs with SGLang and vLLM-Omni."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6054
+
+- config-keys:
+    - glm5.4-fp8-mi355x-vllm-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Retune the GLM-5.4 MI355X vLLM AgentX DEP8 point at concurrency 256 (the other points are unchanged). Prefill runs on one engine step in 4 (--prefill-schedule-interval 4) and keeps that cadence while prompts wait for KV blocks (--prefill-schedule-backlog-interval 1000000); waiting requests whose prefix is cached are admitted first (--cache-aware-admission-window 256, threshold 0) except past one that has waited 30 minutes (--cache-aware-admission-max-wait-ms 1800000). MoE on the image's amd_kernels MXFP8 experts with the EP all-gather quantized to MXFP8 (VLLM_MXFP8_MOE_BACKEND=amd_kernels, VLLM_ROCM_MXFP8_PRE_AG_QUANT=1)."
+    - "Native MXFP8 weights, FP8 KV cache and FP8 attention query on ROCM_AITER_MLA_SPARSE, indexer K cache FP8, native MTP with 3 drafts, MXFP8 1x32 activations, BF16 reduce-scatter. The MXFP8 all-gather quantizes with the experts' own input quantizer, so the experts see the same bits."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
