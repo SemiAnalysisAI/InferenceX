@@ -15593,3 +15593,11 @@
   description:
     - "Add MiniMax-H3 and Wan2.2-T2V-A14B on 1, 2 and 4 VR200 GPUs with SGLang and vLLM-Omni."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6054
+
+- config-keys:
+    - glm5.2-fp4-mi355x-sglang-agentic-disagg-sglrouter
+    - glm5.2-fp4-mi355x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang from v0.5.23 (P/D) and v1.0.0 to v1.0.1; P/D decode uses attn-dp-size for the removed DP flags."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6051
