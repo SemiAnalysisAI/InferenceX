@@ -15602,6 +15602,20 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6059
 
 - config-keys:
+    - wan22-bf16-vr200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Update vLLM-Omni for Wan2.2 on VR200 to prevent striped outputs on one and two GPUs."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6067
+
+- config-keys:
+    - wan22-bf16-vr200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Update vLLM-Omni for Wan2.2 on VR200 to prevent striped outputs on one and two GPUs."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6068
+
+- config-keys:
     - glm5.2-fp4-gb200-dynamo-sglang-agentic-agg
     - glm5.2-fp4-gb200-dynamo-sglang-agentic-disagg
   scenario-type: [agentic-coding]
