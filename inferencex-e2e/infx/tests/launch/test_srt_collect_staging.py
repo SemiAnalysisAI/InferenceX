@@ -82,6 +82,22 @@ def test_power_package_is_staged_beside_the_result(tmp_path: Path) -> None:
     assert (workspace / "point.json").is_file()
 
 
+def test_video_exit_keeps_staged_power_with_h3_model_links(tmp_path: Path) -> None:
+    run, submitted, workspace = _point(tmp_path, require_power=True)
+    logs = run.backend.output / "logs"
+    view = logs / "video/server/model-view"
+    view.mkdir(parents=True)
+    (view / "FL2VA").symlink_to("/mnt/hf_hub_cache/FL2VA")
+    assert collect._stage_power_package(run, logs) == 0
+    bundle = workspace / collect.VIDEO_BUNDLE
+    bundle.mkdir()
+    (bundle / "manifest.json").write_text("{}")
+
+    assert collect.finish_video(run, submitted, tmp_path / "fetched") == 0
+    assert (workspace / "LOGS/power/samples.csv").read_text() == "retained native samples\n"
+    assert (workspace / collect.VIDEO_LOGS).is_file()
+
+
 @pytest.mark.parametrize("multinode", [False, True])
 def test_agentx_stages_raw_exports_and_server_logs_for_ingest(tmp_path: Path, multinode: bool) -> None:
     run, submitted, workspace = _point(tmp_path, require_power=True)
