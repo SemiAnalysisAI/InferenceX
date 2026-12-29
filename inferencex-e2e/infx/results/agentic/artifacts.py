@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from functools import partial
 from ipaddress import ip_address
 from pathlib import Path
@@ -19,6 +19,9 @@ _METRIC_HOST = re.compile(
     rb"(?P<host>[\w.-]+|\[[\da-fA-F:.]+\])(?=:\d+\b(?!:))",
     re.IGNORECASE,
 )
+# Every _METRIC_HOST match ends right before one of these; most lines have none.
+_METRIC_PORT = re.compile(rb":\d")
+_BLOCK_BYTES = 1 << 20
 
 
 def _is_loopback(host: bytes) -> bool:
@@ -26,6 +29,25 @@ def _is_loopback(host: bytes) -> bool:
         return ip_address(host.strip(b"[]").decode("ascii")).is_loopback
     except ValueError:
         return host == b"localhost"
+
+
+def _substitute_hosts(
+    source: IO[bytes], alias: Callable[[re.Match[bytes]], bytes]
+) -> Iterator[tuple[bytes, bytes]]:
+    """Yield consecutive (old, new) pieces of ``source``, each a line naming a port or the gap between."""
+    while block := source.read(_BLOCK_BYTES) + source.readline():
+        done = 0
+        while port := _METRIC_PORT.search(block, done):
+            start = block.rfind(b"\n", done, port.start()) + 1 or done
+            end = block.find(b"\n", port.end()) + 1 or len(block)
+            if start > done:
+                gap = block[done:start]
+                yield gap, gap
+            line = block[start:end]
+            yield line, _METRIC_HOST.sub(alias, line)
+            done = end
+        rest = block[done:]
+        yield rest, rest
 
 
 def alias_metric_hosts(artifact_dir: Path, roles: Mapping[str, str]) -> dict[str, str]:
@@ -45,8 +67,8 @@ def alias_metric_hosts(artifact_dir: Path, roles: Mapping[str, str]) -> dict[str
         return match["prefix"] + aliases[host]
 
     def rewrite(source: IO[bytes], sink: IO[bytes]) -> bool:
-        for line in source:
-            sink.write(_METRIC_HOST.sub(alias, line))
+        for _, new in _substitute_hosts(source, alias):
+            sink.write(new)
         return True
 
     hints = {
@@ -57,7 +79,7 @@ def alias_metric_hosts(artifact_dir: Path, roles: Mapping[str, str]) -> dict[str
         if not path.is_file():
             continue
         with path.open("rb") as source:
-            if any(_METRIC_HOST.sub(alias, line) != line for line in source):
+            if any(new != old for old, new in _substitute_hosts(source, alias)):
                 source.seek(0)
                 _replace(path, partial(rewrite, source), frozenset())
     return hints
