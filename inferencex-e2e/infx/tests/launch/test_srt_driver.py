@@ -257,6 +257,14 @@ def video_env(harness, cluster_id: str, **overrides: str) -> dict[str, str]:
     return {**harness.env, **VIDEO_ENV, "RUNNER_NAME": runner, **overrides}
 
 
+def test_video_refuses_a_cluster_label_for_another_runner(harness):
+    env = video_env(harness, "b200-nscale", RUNNER_TYPE="cluster:vr200-nv")
+    result = launch(env, harness.config, harness.workspace)
+    assert result.returncode == 1
+    assert "cluster:vr200-nv does not match b200-nscale" in result.stderr
+    assert not srtctl_calls(harness.logs)
+
+
 def test_video_point_stages_every_concurrency_and_fails_without_valid_power(harness):
     workspace = harness.workspace
     allocation = "cpu=16,gres/gpu=8,mem=128G,node=1"
