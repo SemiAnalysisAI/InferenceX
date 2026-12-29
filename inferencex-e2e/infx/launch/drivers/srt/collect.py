@@ -236,6 +236,7 @@ def finish_video(run: SrtRun, submitted: Submitted, fetched: Path) -> int:
     with run.life.event.stage("collect"):
         logs = output / "logs"
         rc = 0
+        # Finalization stages power before writing the bundle. Recopying H3's model links fails.
         if not (run.workspace / VIDEO_BUNDLE / "manifest.json").is_file():
             if job is not None:
                 write_video_job_status(logs, job.id, run.backend.state(job))
@@ -243,8 +244,6 @@ def finish_video(run: SrtRun, submitted: Submitted, fetched: Path) -> int:
             rc = finalize_video_results(
                 run, logs, producer.read_text().strip() if producer.is_file() else ""
             )
-        elif logs.is_dir():
-            rc = _stage_power_package(run, logs)
         if output.is_dir():
             bundle_server_logs(output, run.workspace / VIDEO_LOGS)
     return rc

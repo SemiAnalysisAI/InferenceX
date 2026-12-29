@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import hashlib
 import importlib.util
 import json
 import os
@@ -55,6 +56,8 @@ VIDEO_ENV = (
     "VIDEO_RUNTIME_REVISION",
 )
 _SERVER = "video-server"
+_VR200_COMPILER = "benchmarks/single_node/vr200-omni.sh"
+_VR200_PREAMBLE = f"source /infmax-workspace/{_VR200_COMPILER}"
 # Every key a recipe may set. The config row, VIDEO_BLOCK and the binder supply the rest: the
 # image, the node pool, the client and every srun option.
 _RECIPE_KEYS = frozenset(
@@ -530,6 +533,8 @@ def _check_engine_settings(
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("video service requires a pinned VIDEO_RUNTIME_REVISION")
     reviewed = _REVIEWED[runtime]
+    if runtime == "vllm-omni" and bound["resources"].get("gpu_type") == "vr200":
+        reviewed = replace(reviewed, preambles=frozenset({_VR200_PREAMBLE}))
     additions = _REVIEWED_MODELS.get(model, _NO_ADDITIONS)
     precision = bound["model"]["precision"]
     precision_flags = _PRECISION_FLAGS[runtime].get(precision)
@@ -593,6 +598,15 @@ def bind_video(
         gpus=gpus,
     )
     revision = _check_engine_settings(runtime, model, bound, service, arguments)
+    if service.get("preamble") == _VR200_PREAMBLE:
+        if environment.get("RUNNER_TYPE") != "cluster:vr200-nv":
+            raise ValueError("The VR200 compiler requires cluster:vr200-nv")
+        # Include the compiler pin in the recipe fingerprint and check it on the compute node.
+        digest = hashlib.sha256((root / _VR200_COMPILER).read_bytes()).hexdigest()
+        service["preamble"] = (
+            f"echo '{digest}  /infmax-workspace/{_VR200_COMPILER}' | sha256sum -c - || exit 1\n"
+            f"{_VR200_PREAMBLE}"
+        )
     # The server records this layout in spec.json; refuse one it could not before a GPU runs it.
     deployment(runtime, arguments, gpus)
     values = {
