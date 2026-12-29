@@ -57,11 +57,12 @@ zip_override_tp8:
       CONC: ['8', '12', '16', '24', '32']
 
 zip_override_dep8:
+  setup_script: force_flashinfer_place.sh
   frontend:
-    # Each attention rank owns a separate prefix cache. Keep a session on one rank.
+    # The engine's DP controller places and pins sessions (setup script), so no dp-aware here.
     type: sgl-router
     args:
-      dp-aware: true
+      dp-aware: false
       policy: session_aware
       session-id-header: x-smg-routing-key
       request-timeout-secs: 14400
@@ -77,6 +78,7 @@ zip_override_dep8:
         max-running-requests: 768
         detokenizer-worker-num: 4
         enable-metrics-for-all-schedulers: true
+        load-balance-method: total_tokens
   benchmark:
     env:
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
