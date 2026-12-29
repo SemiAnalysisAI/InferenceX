@@ -217,6 +217,8 @@ def write_single_node_job(
         mem_mib=job_mib,
         **fields,
     )
+    if isinstance(request, VideoRequest) and run.cluster.id == "rtx6000pro-cw":
+        run.backend.check_container_start(job_config.container)
     config.create_volume_mounts(run)
     config.write(checkout.root / "srtslurm.yaml", config.render(run.cluster, job_config))
 
