@@ -15535,5 +15535,5 @@
   description:
     - "Add host DRAM KV offload points to the GLM-5.4 MI355X SGLang AgentX curve: SGLang HiCache with write_back. TP8 at concurrency 8 and 16 with 220 GB of host KV per rank (1,843 GB per node); DEP8 (attention DP8 + EP8, sgl-router) at concurrency 24-96 with 120 GB per DP rank (1,020 GB per node). Same image, precision and MTP settings as the existing points, which are unchanged."
     - "Native MXFP8 weights, FP8 E4M3 KV cache with BF16 attention query on the Triton DSA backend, indexer K cache FP8, MXFP8 1x32 activations, native MTP."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6056
   append-only: true
