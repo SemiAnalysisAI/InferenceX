@@ -6541,7 +6541,7 @@ musespark-fp4-rtx6000pro-sglang-agentic-dflash:
       - { gpus-per-worker: 8, tp: 8, ep: 8, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: draft_model, conc-list: [1, 2, 4, 8, 16], srt-recipe: agentic.yaml }
 
 glm5.4-fp8-b300-vllm-agentic-mtp:
-  image: vllm/vllm-openai:glm54@sha256:bde579c2994540ae6b205f1fa139b0323893f207f5499236687dd7e4652e4238
+  image: vllm/vllm-openai:glm54@sha256:d8f9034630ce33c80c8891e013ef340401b6ccee274a5357ed6896f82bbd98e0
   model: zai-org/GLM-5.4
   model-prefix: glm5.4
   runner: cluster:b300-dsxe
@@ -6551,9 +6551,6 @@ glm5.4-fp8-b300-vllm-agentic-mtp:
   srt-recipe-dir: glm5.4/vllm/b300-fp8-mtp
   scenarios:
     agentic-coding:
-    - search-space:
-      - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [16, 32, 64, 128, 192, 256], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
     # vLLM Simple CPU offload, 2400 GB of host DRAM over the 8 ranks.
     - search-space:
       - { gpus-per-worker: 8, tp: 8, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, spec-decoding: mtp, conc-list: [8, 12, 16, 24, 32], srt-recipe: agentic-dram.yaml }
