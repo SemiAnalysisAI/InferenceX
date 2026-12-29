@@ -15593,3 +15593,10 @@
   description:
     - "Add MiniMax-H3 and Wan2.2-T2V-A14B on 1, 2 and 4 VR200 GPUs with SGLang and vLLM-Omni."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6054
+
+- config-keys:
+    - wan22-bf16-vr200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Update vLLM-Omni for Wan2.2 on VR200 to prevent striped outputs on one and two GPUs."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6059
