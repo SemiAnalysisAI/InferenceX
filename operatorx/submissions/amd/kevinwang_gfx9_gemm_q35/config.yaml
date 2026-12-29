@@ -1,0 +1,7 @@
+image: kevinwanggfx9/kevinwang-gfx9:20261230-gemm-q35@sha256:9366f50002ab529433ed06dadb43ca35451f12f25d925a5448cd716e86d3be4a
+runners:
+  - mi300x-amd
+testlists:
+  gemm_deepseek_v4:
+  gemm_glm5:
+  gemm_qwen3_5:
