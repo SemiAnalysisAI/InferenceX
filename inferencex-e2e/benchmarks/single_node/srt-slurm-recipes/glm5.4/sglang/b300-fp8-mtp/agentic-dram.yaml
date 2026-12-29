@@ -1,0 +1,83 @@
+base:
+  schema: 2
+  name: glm5.4-fp8-b300-sglang-agentic-mtp-dram
+  identity:
+    model:
+      revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+  resources: { gpu_type: b300, gpus_per_node: 8 }
+  frontend: { type: sglang, enable_multiple_frontends: false }
+  engine: sglang
+  observability: { enabled: false, tachometer: { enabled: false } }
+  health_check: { interval_seconds: 10, max_attempts: 720 }
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: zai-org/GLM-5.4
+        revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+        trust-remote-code: true
+        tensor-parallel-size: 8
+        kv-cache-dtype: fp8_e4m3
+        mem-fraction-static: 0.88
+        enable-hierarchical-cache: true
+        hicache-size: 282
+        hicache-write-policy: write_back
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+        speculative-algorithm: EAGLE
+        speculative-num-steps: 3
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 4
+        weight-loader-prefetch-checkpoints: true
+        watchdog-timeout: 1800
+        enable-cache-report: true
+        enable-metrics: true
+      env:
+        PYTHONNOUSERSITE: '1'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+  benchmark:
+    env:
+      KV_OFFLOADING: dram
+      # Per rank: 282 GB split across full and window KV (0.1 window ratio).
+      # Full KV includes NextN: 79 x 576 B/token. The DSA indexer adds
+      # 22 x 132 B per full token, about 17.41 GB/rank. Round after summing.
+      KV_OFFLOAD_DRAM_SIZE: '2395GB'
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+
+zip_override_tp8:
+  roles:
+    agg:
+      args:
+        expert-parallel-size: 1
+        chunked-prefill-size: 32768
+        max-running-requests: 128
+  benchmark:
+    env:
+      CONC: ['8', '12', '16', '24', '32']
+
+zip_override_dep8:
+  frontend:
+    # Each attention rank owns a separate prefix cache. Keep a session on one rank.
+    type: sgl-router
+    args:
+      dp-aware: true
+      policy: session_aware
+      session-id-header: x-smg-routing-key
+      request-timeout-secs: 14400
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
+  roles:
+    agg:
+      args:
+        attn-dp-size: 8
+        expert-parallel-size: 8
+        moe-a2a-backend: megamoe
+        chunked-prefill-size: 65536
+        max-running-requests: 768
+        detokenizer-worker-num: 4
+        enable-metrics-for-all-schedulers: true
+  benchmark:
+    env:
+      AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
+      CONC: ['24', '32', '48', '64', '96', '128', '192']
