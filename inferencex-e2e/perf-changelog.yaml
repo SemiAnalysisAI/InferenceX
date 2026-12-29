@@ -15565,6 +15565,16 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6015
 
 - config-keys:
+    - h3-bf16-vr200-sglang-video
+    - h3-bf16-vr200-vllm-omni-video
+    - wan22-bf16-vr200-sglang-video
+    - wan22-bf16-vr200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 and Wan2.2-T2V-A14B on 1, 2 and 4 VR200 GPUs with SGLang and vLLM-Omni."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6050
+
+- config-keys:
     - dsv41flash-fp4-b300-sglang-agentic-dspark
   scenario-type: [agentic-coding]
   description:
