@@ -361,7 +361,7 @@ def _raw_verifier(role: Mapping[str, Any], engine: str) -> Fact:
         method = str(args.get("method", "")).lower()
         if _atom_lossless_armed(args, env, method):
             tag = _atom_model_tag(args)
-            if "kimi" in tag:
+            if "kimi" in tag or "muse" in tag or "dflash2" in tag:
                 return Fact("standard", "documented")
             if "dsv41" in tag or "deepseek-v4.1" in tag or "deepseek_v41" in tag:
                 return Fact("block", "documented")

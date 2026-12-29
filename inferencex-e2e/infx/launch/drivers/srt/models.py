@@ -93,6 +93,10 @@ OVERRIDES: dict[str, tuple[Override, ...]] = {
     ),
     "mi355x-amds": (
         Override(Match(any_of("dsr1"), any_of("fp8"), any_of("sglang-disagg")), hub=True),
+        Override(
+            Match(any_of("musespark"), any_of("fp4"), any_of("atom"), agentic=True),
+            single_node_staged=True,
+        ),
     ),
 }
 

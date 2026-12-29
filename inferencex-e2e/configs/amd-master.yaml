@@ -1573,6 +1573,25 @@ dsv41flash-fp4-mi355x-sglang-agentic-dspark:
       - { gpus-per-worker: 2, tp: 2, ep: 1, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [32, 64], srt-recipe: agentic.yaml }
       - { gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: mtp, conc-list: [128, 256], srt-recipe: agentic.yaml }
 
+musespark-fp4-mi355x-atom-agentic-dflash:
+  image: rocm/atom-dev:nightly_202612291136@sha256:28aec68966ec9be825015aef1d5f24085d72916e5deef915d7bb55ee453bf392
+  model: amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4
+  model-prefix: musespark
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: atom
+  multinode: false
+  srt-recipe-dir: musespark/atom/mi355x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    # A TP4 server's worker memory limit is its 4/8 share of the node's
+    # 3,079,397 MiB: 1,539,698 MiB. The recipe's Mooncake Store holds 2 x 640 GB
+    # (1,280 GB = 1,220,703 MiB) across both sockets, leaving headroom for the
+    # server processes and host transfer pools. TP8 points have no store.
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, spec-decoding: draft_model, conc-list: [1, 8], srt-recipe: 'agentic.yaml:override_tp8_*' }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: mooncake, version: "206d6340a8b578f44519ccef90bdbfe8483d0231" }, spec-decoding: draft_model, conc-list: [28, 36, 40], srt-recipe: 'agentic.yaml:override_tp4_*' }
+
 musespark-fp4-mi355x-sglang-agentic-dflash:
   image: lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261205@sha256:84cb806da54e742298045c262374d9f55c2d09f2c3d27dde13f9cba18a90b5fb
   model: amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4

@@ -15593,3 +15593,11 @@
   description:
     - "Add MiniMax-H3 and Wan2.2-T2V-A14B on 1, 2 and 4 VR200 GPUs with SGLang and vLLM-Omni."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6054
+
+- config-keys:
+    - musespark-fp4-mi355x-atom-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Muse Spark Open FP4 on MI355X with ATOM and DFlash2 speculative decoding (K=7) on rocm/atom-dev:nightly_202612291136."
+    - "TP8/EP1 GPU-resident points at concurrency 1 and 8; TP4/EP4 points with Mooncake Store TCP DRAM offload (2 x 640 GB across both NUMA sockets) at concurrency 28, 36, and 40."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6052
