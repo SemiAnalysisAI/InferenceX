@@ -6,7 +6,7 @@ base:
     gpus_per_node: 8
   frontend:
     type: atomesh
-    container_image: rocm/atom-dev:nightly_202612050750@sha256:926389878ea2f309ad10158597e9ae7d3a394a426f80724247a4e4b1d687d8b0
+    container_image: rocm/atom-dev:nightly_202612281448@sha256:aa02cf26f779e090113207a25da87dfa6c1092503b110fec32414f585533a1be
     enable_multiple_frontends: false
   observability:
     enabled: false
@@ -43,6 +43,9 @@ base:
         ATOM_NUMA_BIND: '0'
         ATOM_DISABLE_MMAP: 'true'
         AITER_LOG_LEVEL: WARNING
+        # Lossless (probabilistic) DSpark sampling: draws drafts, verifies by block rejection,
+        # and samples the next token from the residual distribution.
+        ATOM_SPEC_LOSSLESS_SAMPLING: '1'
   benchmark:
     env:
       # Long AgentX stalls exceed AIPerf's 30 s TCP_USER_TIMEOUT default.
@@ -123,6 +126,11 @@ override_tp8_c4:
       CONC: '4'
 
 override_dep8_c128:
+  # The image's ionic verbs provider supports only kernel ABI 4; mount the host's provider and driver entry
+  # so libibverbs finds the RDMA devices on ABI-1 hosts.
+  extra_mount: &ionic_mount
+    - /usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:/usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:ro
+    - /etc/libibverbs.d/ionic.driver:/etc/libibverbs.d/ionic.driver:ro
   # The ionic driver charges each KV registration against the soft RLIMIT_MEMLOCK.
   setup_script: raise-memlock-soft-limit.sh
   health_check:
@@ -190,7 +198,6 @@ override_dep8_c128:
         ATOM_ENABLE_PREFILL_DELAYER: '1'
         ATOM_PREFILL_DECODE_INTERVAL: '0'
         ATOM_FRONTEND_PREFIX_HASH: '1'
-        ATOM_DP_LM_HEAD_MODE: 'off'
         ATOM_PRELOAD: '0'
         ATOM_KV_OFFLOAD: mooncake_store
         ATOM_KV_OFFLOAD_EXTRA_CONFIG: '{{"mooncake_store.master":"127.0.0.1:26051","mooncake_store.metadata":"http://127.0.0.1:26080/metadata","mooncake_store.protocol":"rdma","mooncake_store.load_pool_mib":1024,"mooncake_store.save_pool_mib":256}}'
@@ -203,15 +210,15 @@ override_dep8_c128:
         OFFLOAD_MIN_LOAD_TOKENS: '512'
         OFFLOAD_MIN_SAVE_TOKENS: '512'
         OFFLOAD_MAX_PENDING_SAVES: '8'
-        # 1 feeds the target layers' shared-expert input to MegaMoE; the DSpark draft layers are never merged.
-        AITER_MEGA_SHARED_IN: '1'
         ATOM_GRAPH_SIDE_STREAMS: '0'
   benchmark:
     env:
       CONC: '128'
       KV_OFFLOADING: 'dram'
+      KV_OFFLOAD_DRAM_SIZE: '512GiB'
 
 override_dep8_c256:
+  extra_mount: *ionic_mount
   setup_script: raise-memlock-soft-limit.sh
   health_check:
     max_attempts: 720
@@ -223,8 +230,10 @@ override_dep8_c256:
     env:
       CONC: '256'
       KV_OFFLOADING: 'dram'
+      KV_OFFLOAD_DRAM_SIZE: '512GiB'
 
 override_dep8_c384:
+  extra_mount: *ionic_mount
   setup_script: raise-memlock-soft-limit.sh
   health_check:
     max_attempts: 720
@@ -236,8 +245,10 @@ override_dep8_c384:
     env:
       CONC: '384'
       KV_OFFLOADING: 'dram'
+      KV_OFFLOAD_DRAM_SIZE: '512GiB'
 
 override_dep8_c512:
+  extra_mount: *ionic_mount
   setup_script: raise-memlock-soft-limit.sh
   health_check:
     max_attempts: 720
@@ -249,3 +260,67 @@ override_dep8_c512:
     env:
       CONC: '512'
       KV_OFFLOADING: 'dram'
+      KV_OFFLOAD_DRAM_SIZE: '512GiB'
+
+override_dep8_hi_c1024:
+  frontend:
+    args:
+      request-timeout-secs: 14400
+  health_check:
+    max_attempts: 720
+    interval_seconds: 5
+  roles:
+    agg:
+      args: &dep8_hi_args
+        enable-dp-attention: true
+        enable-expert-parallel: true
+        # MegaMoE: 48 routed experts per rank, top-6; the shared expert stays a separate FP8 GEMM.
+        moe-backend: mega
+        prefill-admit-policy: interval
+        api-server-count: 4
+        dp-load-balance: least_requests
+        # Online EPLB learned once on decode load with no redundant experts and no placement file.
+        enable-eplb: true
+        eplb-config: '{"num_redundant_experts":0,"load_window_size":200,"rebalance_interval":800,"rebalance_layers_per_chunk":4}'
+        cudagraph-capture-sizes: '[1,2,4,8,12,16,20,24,28,32,36,40,44,48,56,64,72,80,88,96,104,112,120,128,144,160,176,192,224,256]'
+      env: &dep8_hi_env
+        GPU_MAX_HW_QUEUES: '5'
+        MORI_SHMEM_HEAP_SIZE: 16G
+        ATOM_DP_SESSION_AFFINITY: '1'
+        ATOM_DP_LB_REQ_EQUIV: '512'
+        ATOM_DP_SESSION_PREFIX_OWNER_TOKENS: '2048'
+        ATOM_ENABLE_PREFILL_DELAYER: '1'
+        ATOM_PREFILL_DECODE_INTERVAL: '14'
+        ATOM_PREFILL_INITIAL_RAMP: '1'
+        ATOM_SCHED_RETAIN_WAITING_PREFIX: '1'
+        ATOM_EPLB_DECODE_STATS: '1'
+        ATOM_EPLB_MAX_REBALANCES: '1'
+        ATOM_FRONTEND_PREFIX_HASH: '1'
+        ATOM_PRELOAD: '0'
+        ATOM_GRAPH_SIDE_STREAMS: '0'
+  benchmark:
+    env:
+      CONC: '1024'
+      KV_OFFLOADING: 'none'
+
+override_dep8_hi_c1280:
+  frontend:
+    args:
+      request-timeout-secs: 14400
+  health_check:
+    max_attempts: 720
+    interval_seconds: 5
+  roles:
+    agg:
+      args:
+        <<: *dep8_hi_args
+        max-num-batched-tokens: 32768
+        attn-prefill-chunk-size: 16384
+      env:
+        <<: *dep8_hi_env
+        MORI_SHMEM_HEAP_SIZE: 32G
+        ATOM_PREFILL_DECODE_INTERVAL: '20'
+  benchmark:
+    env:
+      CONC: '1280'
+      KV_OFFLOADING: 'none'
