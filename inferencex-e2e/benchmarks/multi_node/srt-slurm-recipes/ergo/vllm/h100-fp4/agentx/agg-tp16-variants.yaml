@@ -104,7 +104,8 @@ override_tp16_c16:
   roles:
     agg:
       args:
-        max-num-seqs: 32
-        # The default of 4 gives the draft pool so much memory at 32 sequences that the main KV
-        # cache holds only 2.2M tokens, too few for this concurrency.
-        draft-kv-pool-cache-fraction: 0.5
+        # At most 18 requests run at once here. A smaller limit shrinks the CUDA graphs and the
+        # draft pool, which leaves more memory for the main KV cache.
+        max-num-seqs: 20
+        # The default of 4 gives the draft pool memory that the main KV cache needs.
+        draft-kv-pool-cache-fraction: 1
