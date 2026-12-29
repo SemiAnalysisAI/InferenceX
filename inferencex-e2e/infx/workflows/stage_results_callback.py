@@ -134,6 +134,13 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str, stagin
             [
                 f"@{requester} staged [run {run_id}]({source_url}).",
                 "",
+                (
+                    "Staging does not publish results. For an approved `/use` request, "
+                    f"[pin the reviewed run, attempt and PR #{pr_number} head in the squash message]"
+                    f"({server_url}/{repo}/blob/main/.github/workflows/README.md#reusing-an-approved-pr-full-sweep). "
+                    "GitHub's default squash omits the `Reuse-*` trailers."
+                ),
+                "",
                 *(links or ["This run has no staged performance curves."]),
                 "",
                 (

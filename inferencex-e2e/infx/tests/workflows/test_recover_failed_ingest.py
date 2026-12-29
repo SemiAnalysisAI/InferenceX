@@ -345,6 +345,71 @@ def test_plan_recovery_pr_reads_the_merge_append_from_git(tmp_path, monkeypatch,
     assert plan["entries"] == block("new", PR9).decode()
     assert plan["failed_merge_ingest_runs"] == [{"id": 5, "conclusion": "failure"}]
     assert (plan["source_run_attempt"], plan["branch"]) == (2, "chore/recover-9-ingest")
+    del source["run_attempt"]
+    with pytest.raises(RecoveryError, match="attempt"):
+        recovery.plan_recovery_pr("example/project", 9, 77, "token", checkout)
+
+
+@pytest.mark.parametrize("post_use", [True, False])
+def test_recovery_opens_a_draft_and_requests_reuse_before_the_checked_push(
+    tmp_path, monkeypatch, post_use
+):
+    from infx.workflows import recover_failed_ingest as recovery
+    from infx.workflows.reuse import ReusePin, read_pin
+
+    plan = {
+        "original_pr": 9, "repo": "example/project", "branch": "chore/recover-9-ingest",
+        "changelog_path": "perf-changelog.yaml", "entries": block("new", PR9).decode(),
+        "source_run_id": 77, "source_run_attempt": 2,
+        "title": "Recover results", "original_title": "Add new", "merge_sha": "merged",
+        "failed_merge_ingest_runs": [], "source_run_url": "https://example.com/runs/77",
+        "source_workflow": "run-sweep.yml", "source_conclusion": "success",
+        "source_head_sha": "a" * 40,
+    }
+    events = []
+    descriptions = []
+
+    def run(args, **kwargs):
+        output = ""
+        if args[:3] == ["git", "worktree", "add"]:
+            Path(args[-2]).mkdir()
+        elif args[:3] == ["gh", "pr", "create"]:
+            events.append("draft" if "--draft" in args else "ready")
+            descriptions.append(Path(args[args.index("--body-file") + 1]).read_text())
+            output = PR50
+        elif args[:2] == ["git", "show"]:
+            output = block("new", PR9)
+        elif args[:2] == ["git", "commit"]:
+            events.extend(arg for arg in args if arg.startswith("Sweep-Request:"))
+        elif args[:2] == ["git", "rev-parse"]:
+            output = "b" * 40
+        elif args[2:3] == ["infx.matrix.plan"]:
+            output = json.dumps({"changelog_metadata": {"entries": [{"pr-link": PR50}]}})
+        elif args[:3] == ["git", "diff", "--name-only"]:
+            output = "perf-changelog.yaml"
+        elif args[:3] == ["git", "diff", "--check"]:
+            events.append("checked")
+        elif args[:3] == ["gh", "pr", "comment"]:
+            events.append((args[3], args[-1]))
+        elif args[:2] == ["git", "push"]:
+            events.append("bootstrap" if "--set-upstream" in args else "push")
+        return subprocess.CompletedProcess(args, 0, output, "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    result = recovery.execute_recovery_pr(plan, tmp_path, "fixture", post_use)
+    assert events[:2] == ["bootstrap", "draft"]
+    [body] = descriptions
+    assert "Reuse-Run-Id: 77" in body and "Reuse-Run-Attempt: 2" in body
+    assert "Reuse-Head-Sha" in body and f"Reuse-Head-Sha: {plan['source_head_sha']}" not in body
+    assert events[2:] == (
+        ["Sweep-Request: 77/2", "checked", ("50", "/use 77"), "push"]
+        if post_use else ["checked", "push"]
+    )
+    assert result["recovery_commit"] == "b" * 40
+    if post_use:
+        assert read_pin(f"chore: recover results (#50)\n\n{result['squash_body']}", "b" * 40) == ReusePin(77, 2)
+    else:
+        assert "squash_body" not in result
 
 
 @pytest.mark.parametrize("flags,message", [

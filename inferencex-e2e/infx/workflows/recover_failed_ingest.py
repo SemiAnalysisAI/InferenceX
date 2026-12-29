@@ -17,7 +17,7 @@ import yaml
 from infx import github
 from infx.config import git_path_at_ref, git_repository_root
 
-from .reuse import resolve_reusable_run
+from .reuse import ReusePin, pin_message, resolve_reusable_run
 from .sweep_runs import pr_commit_shas, trusted_external_pr
 from .validate_perf_changelog import (
     CANONICAL_PR_LINK,
@@ -421,6 +421,9 @@ def plan_recovery_pr(
     except RuntimeError as exc:
         raise RecoveryError(str(exc)) from exc
     check_source_belongs_to_pr(source, pr_number, pr_shas)
+    attempt = source.get("run_attempt")
+    if type(attempt) is not int or attempt < 1:
+        raise RecoveryError("The source run needs a valid attempt number for the recovery squash")
 
     run_command(["git", "fetch", "--quiet", "origin", "main", merge_sha], cwd=checkout)
     run_command(["git", "merge-base", "--is-ancestor", merge_sha, "origin/main"], cwd=checkout)
@@ -453,7 +456,7 @@ def plan_recovery_pr(
         ],
         "source_run_id": source_run_id,
         "source_run_url": source.get("html_url"),
-        "source_run_attempt": source.get("run_attempt"),
+        "source_run_attempt": attempt,
         "source_head_sha": source.get("head_sha"),
         "source_workflow": source.get("path"),
         "source_conclusion": source.get("conclusion"),
@@ -467,16 +470,20 @@ def plan_recovery_pr(
 def recovery_pr_body(plan: dict[str, Any], ai_disclosure: str) -> str:
     """Render the bilingual recovery PR description."""
     pr, source = plan["original_pr"], plan["source_run_id"]
-    runs = ", ".join(str(run["id"]) for run in plan["failed_merge_ingest_runs"]) or "none"
-    return f"""Recover the official ingest for #{pr} ({plan["original_title"]}). \
-Its Merge Ingest publication for merge commit `{plan["merge_sha"]}` never succeeded \
-(runs: {runs}). No GPU work reruns: this PR re-appends the #{pr} changelog entry with \
-this PR as its link and reuses source run [{source}]({plan["source_run_url"]}), \
-to be pinned with `/use {source}`.
+    runs = ", ".join(str(run["id"]) for run in plan["failed_merge_ingest_runs"])
+    return f"""Merge Ingest never published the results for #{pr} ({plan["original_title"]}). \
+This PR re-appends the changelog entry to reuse [run {source}]({plan["source_run_url"]}) \
+without rerunning benchmarks.
+
+`/use {source}` requests reuse and staging. GitHub's default squash omits the `Reuse-*` \
+trailers required for publication. [Use the recovery merge command](https://github.com/{plan["repo"]}/blob/main/.claude/commands/recover-failed-ingest.md#verify-reuse-and-merge) \
+with `Reuse-Run-Id: {source}`, `Reuse-Run-Attempt: {plan["source_run_attempt"]}` and \
+`Reuse-Head-Sha` set to the full SHA of this recovery PR's reviewed head.
 
 <details>
 <summary>Validation details</summary>
 
+- Original merge `{plan["merge_sha"]}` · Merge Ingest runs `{runs or "none"}`
 - Source: `{plan["source_workflow"]}`, attempt {plan["source_run_attempt"]}, \
 conclusion `{plan["source_conclusion"]}`, head `{plan["source_head_sha"]}`.
 - Eligibility, unexpired result artifacts, and reuse labels were checked by \
@@ -494,9 +501,10 @@ conclusion `{plan["source_conclusion"]}`, head `{plan["source_head_sha"]}`.
 <details>
 <summary>中文</summary>
 
-恢复 #{pr} 的正式入库。其合并提交 `{plan["merge_sha"]}` 的 Merge Ingest 发布从未成功，\
-运行为 {runs}。本 PR 不重跑任何 GPU 任务，仅以本 PR 链接重新追加 #{pr} 的 changelog \
-条目，并通过 `/use {source}` 复用源运行 {source}。
+#{pr} 的结果尚未正式入库。本 PR 重新追加 changelog 条目，复用已有结果，无需重跑基准测试。
+
+`/use {source}` 申请复用并触发预发布验证。GitHub 默认的 squash 提交缺少正式入库所需的 \
+`Reuse-*` 字段。请使用恢复合并命令，写入源运行 {source}、第 {plan["source_run_attempt"]} 次尝试和本恢复 PR 已审核提交的完整 SHA。
 
 </details>
 """
@@ -532,7 +540,7 @@ def execute_recovery_pr(
             body.write_text(recovery_pr_body(plan, ai_disclosure))
             created = run_command(
                 [
-                    "gh", "pr", "create", "-R", repo, "--base", "main", "--head", branch,
+                    "gh", "pr", "create", "--draft", "-R", repo, "--base", "main", "--head", branch,
                     "--title", plan["title"], "--body-file", str(body),
                 ],
                 cwd=worktree,
@@ -542,7 +550,7 @@ def execute_recovery_pr(
                 raise RecoveryError(f"could not parse the created PR URL: {created!r}")
             recovery_pr = int(match.group(1))
             try:
-                finish_recovery_pr(plan, worktree, recovery_pr, post_use)
+                commit = finish_recovery_pr(plan, worktree, recovery_pr, post_use)
             except RecoveryError as exc:
                 raise RecoveryError(
                     f"{exc} (recovery PR #{recovery_pr} and branch {branch} left for inspection)"
@@ -554,7 +562,17 @@ def execute_recovery_pr(
                 check=False,
                 capture_output=True,
             )
-    return {"recovery_pr": recovery_pr, "recovery_pr_url": pr_url(recovery_pr), "branch": branch}
+    result = {
+        "recovery_pr": recovery_pr,
+        "recovery_pr_url": pr_url(recovery_pr),
+        "branch": branch,
+        "recovery_commit": commit,
+    }
+    if post_use:
+        # Without /use, a later push must first trigger validation at a new head.
+        pin = ReusePin(plan["source_run_id"], plan["source_run_attempt"])
+        result["squash_body"] = pin_message("", pin, commit)
+    return result
 
 
 def finish_recovery_pr(
@@ -562,8 +580,8 @@ def finish_recovery_pr(
     worktree: Path,
     recovery_pr: int,
     post_use: bool,
-) -> None:
-    """Append, commit, validate, and push the recovery entry on the bootstrap branch."""
+) -> str:
+    """Return the recovery commit after validating and pushing the append."""
     pr, path = plan["original_pr"], plan["changelog_path"]
     main_raw = read_git_file_from(worktree, "origin/main", path)
     repaired = append_entries(
@@ -572,14 +590,12 @@ def finish_recovery_pr(
     validate_reconstruction(main_raw, repaired, recovery_pr)
     (worktree / path).write_bytes(repaired)
     run_command(["git", "add", "--", path], cwd=worktree)
-    run_command(
-        [
-            "git", "commit",
-            "-m", f"Re-append PR {pr} changelog entry for ingest recovery",
-            "-m", f"以恢复 PR 链接重新追加 PR {pr} 的 changelog 条目。",
-        ],
-        cwd=worktree,
-    )  # fmt: skip
+    subject = f"chore: re-append PR {pr} changelog entry for ingest recovery"
+    commit_args = ["git", "commit", "-m", subject]
+    if post_use:
+        request = f"Sweep-Request: {plan['source_run_id']}/{plan['source_run_attempt']}"
+        commit_args.extend(["-m", request])
+    run_command(commit_args, cwd=worktree)
     commit = run_command(["git", "rev-parse", "HEAD"], cwd=worktree).stdout.strip()
     project = worktree / Path(path).parent
     refs = [
@@ -604,7 +620,6 @@ def finish_recovery_pr(
     if changed != [path]:
         raise RecoveryError(f"recovery branch changes unexpected paths: {changed}")
     run_command(["git", "diff", "--check", "origin/main...HEAD"], cwd=worktree)
-    run_command(["git", "push", "origin", plan["branch"]], cwd=worktree)
     if post_use:
         run_command(
             [
@@ -613,6 +628,8 @@ def finish_recovery_pr(
             ],
             cwd=worktree,
         )  # fmt: skip
+    run_command(["git", "push", "origin", plan["branch"]], cwd=worktree)
+    return commit
 
 
 def create_recovery_pr(args: argparse.Namespace) -> None:
@@ -626,15 +643,16 @@ def create_recovery_pr(args: argparse.Namespace) -> None:
         args.repo, args.pr_number, args.source_run_id, resolve_token(), checkout
     )
     print(json.dumps(plan, indent=2, ensure_ascii=False))
-    actions = [
-        f"create {plan['branch']} from origin/main with an empty bootstrap commit and push it",
-        f"open PR {plan['title']!r} against main",
-        f"append the entries above to {plan['changelog_path']}, relinked to the new PR",
-        "commit, run validate_perf_changelog and matrix.plan against origin/main, then push",
-    ]
-    if args.post_use:
-        actions.append(f"comment /use {args.source_run_id} on the recovery PR")
     if not args.execute:
+        actions = [
+            f"create {plan['branch']} from origin/main with an empty bootstrap commit and push it",
+            f"open draft PR {plan['title']!r} against main",
+            f"append the entries above to {plan['changelog_path']}, relinked to the new PR",
+            "commit the append, pinning the source run and attempt only with --post-use",
+            "run validate_perf_changelog, matrix.plan and diff checks against origin/main",
+            f"with --post-use, comment /use {plan['source_run_id']} on the recovery PR",
+            "push the validated commit",
+        ]
         print("Dry run. --execute would:\n- " + "\n- ".join(actions))
         return
     result = execute_recovery_pr(plan, checkout, args.ai_disclosure, args.post_use)

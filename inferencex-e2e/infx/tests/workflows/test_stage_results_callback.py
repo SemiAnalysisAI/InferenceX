@@ -189,10 +189,15 @@ def test_completed_comment_records_the_result_before_an_invalid_payload_raises(
 
 def test_callback_preserves_request_through_start_completion_and_retry(monkeypatch):
     identity = "<!-- stage-request run=123 attempt=2 comment=79 -->"
+    guide = (
+        "https://github.com/example/project/blob/main/.github/workflows/README.md"
+        "#reusing-an-approved-pr-full-sweep"
+    )
     body = f"{identity}\nAcknowledged"
     for fields in (STARTED, SUCCEEDED, STARTED, FAILED):
         bodies = comment_bodies(monkeypatch, body)
         report(**fields)
         [body] = bodies
         assert identity in body.splitlines()[:2]
+        assert (guide in body) == (fields == SUCCEEDED)
     assert body.startswith(marker("failed"))
