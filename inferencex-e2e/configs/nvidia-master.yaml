@@ -9453,7 +9453,7 @@ wan22-bf16-b200-vllm-omni-video:
             conc-list: [1]
 
 wan22-bf16-vr200-vllm-omni-video:
-  image: vllm/vllm-omni:v0.32.0@sha256:6da195b87ca635601559ea11a6dd175758b0fa68cbada3a4529e01f36bc92df1
+  image: vllm/vllm-omni:nightly-6793dedca04686cc093ba21f1c5f362df0ba08c9@sha256:e89629e547eede4331ce2b274d671da9b6a80cd26540e0cc4aabe7b5149ae595
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:vr200-nv
