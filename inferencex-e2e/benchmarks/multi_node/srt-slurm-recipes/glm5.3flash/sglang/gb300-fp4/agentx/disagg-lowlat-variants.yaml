@@ -3,8 +3,10 @@
 # sgl-project/sgl-nvidia-mega (see the master config). KV stays in GPU memory; prefill runs
 # without HiCache; decode runs the NVIDIA megakernel (--enable-nvidia-megakernel) with at most
 # 16 running requests and CUDA graphs up to batch 16. EAGLE MTP 5 steps, top-k 1, 6 draft tokens
-# on prefill and decode. The SGLANG_OPT_* / SGLANG_NVIDIA_MEGA_* env flags select the
-# optimized kernels and host paths on the branch; each is off by default.
+# on prefill and decode. Each decode sets one SGLANG_GLM53_FLASH_PRESET value, which turns on the
+# branch's opt-in SGLANG_OPT_* / SGLANG_NVIDIA_MEGA* kernel and host-path switches for that
+# topology (python/sglang/srt/presets/glm53_flash.py on the branch; the server logs the full
+# switch list at startup). Without the preset every switch is off by default.
 schema: 2
 base:
   identity:
@@ -13,7 +15,7 @@ base:
     container: {}
     frameworks:
       dynamo: 1.9.0.dev20261210
-      sglang: 0.0.0.dev1+gf0f351639
+      sglang: 0.0.0.dev1+g7f6788fa0
   resources:
     gpu_type: gb300
     gpus_per_node: 4
@@ -83,7 +85,7 @@ base:
         OMP_NUM_THREADS: '1'
         OPENBLAS_NUM_THREADS: '1'
         MKL_NUM_THREADS: '1'
-        SGLANG_SERVING_WARMUP: '1'
+        SGLANG_ENABLE_SERVING_WARMUP: '1'
       args:
         served-model-name: nvidia/GLM-5.3-Flash-NVFP4
         trust-remote-code: true
@@ -118,103 +120,43 @@ base:
         decode-log-interval: 1
     decode:
       env:
-        TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
-        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
-        SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE: '100000'
-        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '100000'
-        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '100000'
-        SGLANG_USE_MESSAGE_QUEUE_BROADCASTER: '0'
-        SGLANG_MOONCAKE_CUSTOM_MEM_POOL: NVLINK
-        SGLANG_MOONCAKE_NVLINK_LAYER_BATCHES: '3'
-        SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE: '0'
-        SGLANG_GLM_NEXTN_MOE_PTPC: '0'
-        SGLANG_MB16_A2A_FP8_COMBINE: '0'
-        SGLANG_EAGLE_DRAFT_NOSEED_CUDA_GRAPH: '1'
-        SGLANG_DISAGG_DECODE_NONBLOCKING_ADMIT: '1'
-        SGLANG_OPT_SPEC_CHAIN_TOPP_SAMPLING: '1'
-        SGLANG_OPT_EH_NORM_SM103: '1'
-        SGLANG_OPT_EH_NORM_SM103_HALF_WARPS: '4'
-        MC_FORCE_MNNVL: '1'
-        MC_USE_TENT: '0'
-        MC_USE_TEV1: '0'
-        MC_ENABLE_PARALLEL_REG_MR: '0'
-        MC_TCP_BIND_ADDRESS: '{node}'
-        WITH_NVIDIA_PEERMEM: '0'
+        CUTE_DSL_ARCH: sm_103a
         DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: '10000'
         DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: '10000'
         DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: '10000'
-        NCCL_MNNVL_ENABLE: '1'
-        NCCL_CUMEM_ENABLE: '1'
-        NVSHMEM_REMOTE_TRANSPORT: none
-        NVSHMEM_IB_ENABLE_IBGDA: '0'
-        CUTE_DSL_ARCH: sm_103a
-        SGLANG_FLASHINFER_NUM_MAX_DISPATCH_TOKENS_PER_RANK: '512'
-        SGLANG_CLIP_MAX_NEW_TOKENS_ESTIMATION: '8'
         HF_HUB_OFFLINE: '1'
-        PYTHONUNBUFFERED: '1'
-        PYTHONNOUSERSITE: '1'
+        MC_ENABLE_PARALLEL_REG_MR: '0'
+        MC_FORCE_MNNVL: '1'
+        MC_TCP_BIND_ADDRESS: '{node}'
+        MC_USE_TENT: '0'
+        MC_USE_TEV1: '0'
+        MKL_NUM_THREADS: '1'
+        NCCL_CUMEM_ENABLE: '1'
+        NCCL_MNNVL_ENABLE: '1'
+        NVSHMEM_IB_ENABLE_IBGDA: '0'
+        NVSHMEM_REMOTE_TRANSPORT: none
         OMP_NUM_THREADS: '1'
         OPENBLAS_NUM_THREADS: '1'
-        MKL_NUM_THREADS: '1'
-        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
-        SGLANG_ENABLE_METADATA_GLUE_GRAPH: '0'
-        SGLANG_SPEC_DRAFT_ARGMAX_EXCHANGE: '1'
-        SGLANG_SPEC_DRAFT_TOPK1_SINK: '1'
-        SGLANG_SPEC_DRAFT_INPUT_NO_COPY: '1'
-        SGLANG_NEXTN_MOE_DEFER_FINALIZE: '1'
-        SGLANG_OPT_MULTIMEM_AG_MNNVL: '1'
-        SGLANG_OPT_BF16_TGV_H4096_DISPATCH: '1'
-        SGLANG_NVIDIA_MEGA_MOE_FUSED_ROUTE_MAX_M: '4'
-        SGLANG_NVIDIA_MEGA_GEMM_PLAN_TP4_PROVISIONAL: '1'
-        SGLANG_OPT_INDEXER_HEAD_GATE_FUSED: '1'
-        SGLANG_NVIDIA_MEGA_LM_HEAD_FI: '1'
-        SGLANG_NVIDIA_MEGAKERNEL_SPEC_STEP_GRAPH: '1'
-        SGLANG_NVIDIA_MEGA_ARMHC_CLUSTER: '1'
-        SGLANG_NVIDIA_MEGA_ARMHC_EARLY_PDL: '1'
-        SGLANG_NVIDIA_MEGA_KDA_LMK: '2'
-        SGLANG_OPT_DSA_ABSORB_UNDER_INDEXER: '1'
-        SGLANG_OPT_DSA_QFP8_ON_ALT: '1'
-        SGLANG_OPT_DSA_NOPE_PT_FUSED: '1'
-        SGLANG_OPT_INDEXER_QPATH_FUSED: '1'
-        SGLANG_OPT_INDEXER_HEAD_GATE_SIDE: '1'
-        SGLANG_ENABLE_EMBED_REPLICATION: '1'
-        SGLANG_OPT_DSA_ABSORB_DRAFT: '1'
-        SGLANG_NVIDIA_MEGA_MOE_FQ: '1'
-        SGLANG_NVIDIA_MEGA_MOE_FP: '1'
-        SGLANG_NVIDIA_MEGA_MOE_DEPTH: '3'
-        SGLANG_NVIDIA_MEGA_L2_PREFETCH: '1'
-        SGLANG_NVIDIA_MEGA_L2_PREFETCH_ISSUER: pl2
-        SGLANG_NVIDIA_MEGA_L2_PREFETCH_CTAS: '0'
-        SGLANG_NVIDIA_MEGA_L2_PREFETCH_MODE: strided
-        SGLANG_NVIDIA_MEGA_L2_PREFETCH_MB: '26'
-        SGLANG_NVIDIA_MEGA_L2_PREFETCH_POINTS: attn
-        SGLANG_ENABLE_EAGLE_POST_VERIFY_CUDA_GRAPH: '0'
-        SGLANG_NVIDIA_MEGAKERNEL_SPEC_STEP_GRAPH_CHAIN_VERIFY: '1'
-        SGLANG_SPEC_STEP_GRAPH_FUSED_INPUT_COPY: '1'
-        SGLANG_NVIDIA_MEGA_SPEC_STEP_GRAPH_PD: '1'
-        SGLANG_NVIDIA_MEGA_MOE_FLASH_MAX_M: '32'
-        SGLANG_SERVING_WARMUP: '1'
-        SGLANG_MHC_PREFILL_PREWARM: '0'
-        SGLANG_OPT_H27_SIBLING_COPY: '1'
-        SGLANG_OPT_H27_HOST_INTS: '1'
-        SGLANG_OPT_H27_ARGMAX: '1'
-        SGLANG_NVIDIA_MEGA_ARMHC_FAST_SINKHORN: '0'
-        SGLANG_NVIDIA_MEGA_ARMHC_DEFER_SINKHORN: '1'
-        SGLANG_OPT_H26_TOPK_PAD: '1'
-        SGLANG_OPT_H26_KPOOL_PAR: '1'
-        SGLANG_NVIDIA_MEGA_ARMHC_CLUSTER_RPC_MAX_M: '28'
-        SGLANG_NVIDIA_MEGA_KDA_BATCH_SCHED: '1'
-        SGLANG_OPT_BF16_GLM_TP4_TACTICS: '1'
-        SGLANG_NVIDIA_MEGA_ARMHC_PUSH_TAIL: '1'
+        PYTHONNOUSERSITE: '1'
+        PYTHONUNBUFFERED: '1'
+        SGLANG_CLIP_MAX_NEW_TOKENS_ESTIMATION: '8'
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '100000'
+        SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE: '100000'
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '100000'
+        SGLANG_DISAGG_DECODE_NONBLOCKING_ADMIT: '1'
+        SGLANG_ENABLE_MHC_PREFILL_PREWARM: '0'
+        SGLANG_ENABLE_SERVING_WARMUP: '1'
+        SGLANG_FLASHINFER_NUM_MAX_DISPATCH_TOKENS_PER_RANK: '512'
+        SGLANG_GLM_NEXTN_MOE_PTPC: '0'
+        SGLANG_MB16_A2A_FP8_COMBINE: '0'
+        SGLANG_MOONCAKE_CUSTOM_MEM_POOL: NVLINK
+        SGLANG_MOONCAKE_NVLINK_LAYER_BATCHES: '3'
+        SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE: '0'
         SGLANG_SERVING_WARMUP_MAX_BS: '16'
-        SGLANG_OPT_H26_DSA_SCHED: '1'
-        SGLANG_NVIDIA_MEGA_KDA_PERSIST: '1'
-        SGLANG_NVIDIA_MEGA_MOE_XPRE: '1'
-        SGLANG_NVIDIA_MEGA_ARMHC_XFIRST: '1'
-        SGLANG_OPT_H26_ABSORB_STREAM: '1'
-        SGLANG_OPT_H26_ABSORB_AFTER_WQB: '1'
-        SGLANG_OPT_H26_PRELAUNCH: '2'
-        SGLANG_OPT_H26_HEAD_GATE_UNROLL: '1'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        SGLANG_USE_MESSAGE_QUEUE_BROADCASTER: '0'
+        TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+        WITH_NVIDIA_PEERMEM: '0'
       args:
         served-model-name: nvidia/GLM-5.3-Flash-NVFP4
         trust-remote-code: true
@@ -290,8 +232,7 @@ override_2p3d_tp2_tp4_c48:
     decode:
       nodes: 3
       env:
-        SGLANG_OPT_H53_STAGE_META: '1'
-        SGLANG_OPT_BF16_GLM_TP4_TACTICS_BIGM: '1'
+        SGLANG_GLM53_FLASH_PRESET: gb300-tp4-c48
       args:
         tensor-parallel-size: 4
         flashinfer-allreduce-fusion-backend: trtllm
@@ -303,6 +244,8 @@ override_2p5d_tp2_tp4_c44:
         tensor-parallel-size: 2
     decode:
       nodes: 5
+      env:
+        SGLANG_GLM53_FLASH_PRESET: gb300-tp4-c44
       args:
         tensor-parallel-size: 4
         flashinfer-allreduce-fusion-backend: trtllm
@@ -315,14 +258,15 @@ override_1p1d_tp4_tp4_c1:
     decode:
       nodes: 1
       env:
-        SGLANG_OPT_H53_STAGE_META: '1'
-        SGLANG_OPT_BF16_GLM_TP4_TACTICS_BIGM: '1'
-        SGLANG_NVIDIA_MEGA_MOE_ROUTER_FUSED: '1'
+        SGLANG_GLM53_FLASH_PRESET: gb300-tp4-c1
       args:
         tensor-parallel-size: 4
         flashinfer-allreduce-fusion-backend: trtllm
 override_1p1d_tp4_tp8_c1:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-lowlat-1p1d-tp4-tp8-c1
+  frontend:
+    args:
+      router-session-affinity-mode: soft
   roles:
     prefill:
       args:
@@ -330,31 +274,7 @@ override_1p1d_tp4_tp8_c1:
     decode:
       nodes: 2
       env:
-        SGLANG_OPT_H53_STAGE_META: '1'
-        SGLANG_OPT_BF16_GLM_TP4_TACTICS_BIGM: '1'
-        SGLANG_NVIDIA_MEGA_MOE_ROUTER_FUSED: '1'
-        SGLANG_NVIDIA_MEGA_ARMHC_TP8_CLUSTER: '1'
-        SGLANG_OPT_FUSED_A_FI: '1'
-        SGLANG_NVIDIA_MEGA_EH_TP8: fi
-        SGLANG_NVIDIA_MEGA_LM_HEAD_FI_ANY: '1'
-        SGLANG_OPT_H77_EXTEND_ARGMAX: '1'
-        SGLANG_OPT_H77_SEED_INDEX_SELECT: '1'
-        SGLANG_OPT_H77_DSA_CHAIN_TREE: '1'
-        SGLANG_OPT_H67_SMLA: '1'
-        SGLANG_OPT_H67_MVC: '1'
-        SGLANG_OPT_H44_CONV_MULTI: '1'
-        SGLANG_OPT_H44_PRELUDE: '1'
-        SGLANG_OPT_H44_GRAPH_PUBLISH: '1'
-        SGLANG_OPT_H79_SEQ_ORDERED: '1'
-        SGLANG_OPT_H79_PRELUDE: '1'
-        SGLANG_OPT_H79_DRAFT_COPY: '1'
-        SGLANG_OPT_H79_RING: '1'
-        SGLANG_NVIDIA_MEGA_ARMHC_PPOLL: '1'
-        SGLANG_OPT_H87_NEXTN_LOGITS: '2'
-        SGLANG_NVIDIA_MEGA_KDA_PERSIST_DEFS: S4,PB,GOFF
-        SGLANG_OPT_H86_EMBED_EH_NORM: '1'
-        SGLANG_OPT_H86_DRAFT_AR_FUSION: '1'
-        SGLANG_OPT_H86_LAZY_ZERO: '1'
+        SGLANG_GLM53_FLASH_PRESET: gb300-tp8-c1
       args:
         tensor-parallel-size: 8
 override_1p2d_tp4_tp8_c1:
@@ -369,50 +289,6 @@ override_1p2d_tp4_tp8_c1:
     decode:
       nodes: 4
       env:
-        SGLANG_OPT_H53_STAGE_META: '1'
-        SGLANG_OPT_BF16_GLM_TP4_TACTICS_BIGM: '1'
-        SGLANG_NVIDIA_MEGA_MOE_ROUTER_FUSED: '1'
-        SGLANG_NVIDIA_MEGA_ARMHC_TP8_CLUSTER: '1'
-        SGLANG_OPT_FUSED_A_FI: '1'
-        SGLANG_NVIDIA_MEGA_EH_TP8: fi
-        SGLANG_NVIDIA_MEGA_LM_HEAD_FI_ANY: '1'
-        SGLANG_OPT_H77_EXTEND_ARGMAX: '1'
-        SGLANG_OPT_H77_SEED_INDEX_SELECT: '1'
-        SGLANG_OPT_H77_DSA_CHAIN_TREE: '1'
-        SGLANG_OPT_H67_SMLA: '1'
-        SGLANG_OPT_H67_MVC: '1'
-        SGLANG_OPT_H44_CONV_MULTI: '1'
-        SGLANG_OPT_H44_PRELUDE: '1'
-        SGLANG_OPT_H44_GRAPH_PUBLISH: '1'
-        SGLANG_OPT_H79_SEQ_ORDERED: '1'
-        SGLANG_OPT_H79_PRELUDE: '1'
-        SGLANG_OPT_H79_DRAFT_COPY: '1'
-        SGLANG_OPT_H79_RING: '1'
-        SGLANG_NVIDIA_MEGA_ARMHC_PPOLL: '1'
-        SGLANG_OPT_H87_NEXTN_LOGITS: '2'
-        SGLANG_NVIDIA_MEGA_KDA_PERSIST_DEFS: S4,PB,GOFF,EXITF2
-        SGLANG_OPT_H86_EMBED_EH_NORM: '1'
-        SGLANG_OPT_H86_DRAFT_AR_FUSION: '1'
-        SGLANG_OPT_H86_LAZY_ZERO: '1'
-        SGLANG_OPT_H89_KVN_DEFER: '1'
-        SGLANG_OPT_H89_IQ: '1'
-        SGLANG_OPT_H89_BUILD_DIR: /tmp/sglang_h89_iq
-        SGLANG_OPT_H89_IQ_NORM: '1'
-        SGLANG_OPT_H89_KG: '1'
-        SGLANG_OPT_H94_FI_TUNE_STREAM: '1'
-        SGLANG_OPT_H98_HOP: '1'
-        SGLANG_OPT_H98_HOP_EXTEND: '0'
-        SGLANG_NVIDIA_MEGA_ARMHC_H106: '15'
-        SGLANG_OPT_H109_LOGITS: '2'
-        SGLANG_OPT_H117_DRAFT_MOE: '1'
-        SGLANG_OPT_H67_FLAGS: '609'
-        SGLANG_NVIDIA_MEGA_MOE_H127: '40'
-        SGLANG_NVIDIA_MEGA_ARMHC_PPOLL2: '1'
-        SGLANG_OPT_H138_UV: '4'
-        SGLANG_OPT_H131_FP4LL: '8'
-        SGLANG_OPT_H143_DFRONT: '1'
-        SGLANG_OPT_H143_DQSTREAM: '1'
-        SGLANG_OPT_H145_TERM: '1'
-        SGLANG_OPT_H124_EMBED: '1'
+        SGLANG_GLM53_FLASH_PRESET: gb300-tp8-c1
       args:
         tensor-parallel-size: 8
