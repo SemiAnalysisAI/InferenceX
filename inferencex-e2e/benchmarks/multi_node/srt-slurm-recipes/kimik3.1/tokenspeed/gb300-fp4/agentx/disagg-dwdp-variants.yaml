@@ -35,9 +35,9 @@ base:
     NO_COLOR: '1'
     HF_HUB_CACHE: /hf_hub_cache
     PIP_NO_CACHE_DIR: 'true'
-    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261229/tokenspeed-0.1.1.post20261229-py3-none-any.whl?sha256=169c96d3c97a3c5c391cff0ebecefaa5eff1bec75d72b3018d9a4f103899bcf7#sha256=169c96d3c97a3c5c391cff0ebecefaa5eff1bec75d72b3018d9a4f103899bcf7
-    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261229-cu130/tokenspeed_kernel-0.1.5.post20261229-cp312-cp312-manylinux_2_28_aarch64.whl?sha256=c5fc38298bf8000b05f00e3cce0cbb32ad74724f1e1bd4affefde765eec9a08c#sha256=c5fc38298bf8000b05f00e3cce0cbb32ad74724f1e1bd4affefde765eec9a08c
-    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261229/tokenspeed_engine-0.1.1.post20261229-cp312-abi3-manylinux_2_28_aarch64.whl?sha256=3a37b5483e43c7157fcaf9cbfdff9053e5f604b7e76816c8270cccedf0489c42#sha256=3a37b5483e43c7157fcaf9cbfdff9053e5f604b7e76816c8270cccedf0489c42
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261229/tokenspeed-0.1.1.post20261229-py3-none-any.whl?sha256=3e061b15d401b8fb0e605809c02db126403420adce7b154bce9e9e4e60e42062#sha256=3e061b15d401b8fb0e605809c02db126403420adce7b154bce9e9e4e60e42062
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261229-cu130/tokenspeed_kernel-0.1.5.post20261229-cp312-cp312-manylinux_2_28_aarch64.whl?sha256=14a9076766be175e236cc02850614ebefae7c52b1c204b57dbb4467a890ef8b8#sha256=14a9076766be175e236cc02850614ebefae7c52b1c204b57dbb4467a890ef8b8
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261229/tokenspeed_engine-0.1.1.post20261229-cp312-abi3-manylinux_2_28_aarch64.whl?sha256=2d4489b80617fc3971b735b4e140215d18477fe6a3f9938b4e320afe5f12d23f#sha256=2d4489b80617fc3971b735b4e140215d18477fe6a3f9938b4e320afe5f12d23f
     TOKENSPEED_SCHEDULER_VERSION: 0.1.58
     TOKENSPEED_FLASHINFER_VERSION: 0.7.8
     TOKENSPEED_CUDA_VERSION: '13.0'

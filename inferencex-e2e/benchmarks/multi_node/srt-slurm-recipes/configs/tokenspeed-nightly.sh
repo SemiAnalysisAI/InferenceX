@@ -19,13 +19,6 @@ python3 -m pip check
 
 if [[ -n "${FUTURETENSOR_VERSION:-}" ]]; then
     "${pip_install[@]}" "futuretensor==$FUTURETENSOR_VERSION"
-    # The pinned nightly predates the loader, so both arms run the same patched package.
-    site_packages="$(python3 -c 'import importlib.util, pathlib; print(pathlib.Path(importlib.util.find_spec("tokenspeed").origin).parent.parent)')"
-    if command -v patch >/dev/null; then
-        patch -d "$site_packages" -p2 --forward < /configs/tokenspeed-futuretensor-loader.patch
-    else
-        (cd "$site_packages" && git apply -p2 --verbose /configs/tokenspeed-futuretensor-loader.patch)
-    fi
     python3 -c 'import futuretensor, torch; from tokenspeed.runtime.configs.load_config import LoadFormat; print(LoadFormat("futuretensor"), "nccl", torch.cuda.nccl.version())'
     python3 -m pip check
 fi
