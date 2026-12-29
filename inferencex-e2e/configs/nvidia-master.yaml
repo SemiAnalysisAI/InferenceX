@@ -11223,13 +11223,13 @@ kimik3.1-fp4-gb300-tokenspeed-agentic-dspark-disagg:
     agentic-coding:
     - search-space:
       - spec-decoding: mtp
-        router: { name: smg, version: 1.16.0.post20261204 }
+        router: { name: smg, version: 1.18.0.post20261224 }
         kv-offloading: dram
         kv-offload-backend:
           name: native
         conc-list: [256, 384, 512]
-        srt-recipe: disagg-dwdp16-dep16-variants.yaml:override_dwdp16_dep16
-        eval-srt-recipe: disagg-dwdp16-dep16-variants.yaml:override_dwdp16_dep16_eval
+        srt-recipe: disagg-dwdp-variants.yaml:override_dwdp16_dep16
+        eval-srt-recipe: disagg-dwdp-variants.yaml:override_dwdp16_dep16_eval
         prefill:
           num-worker: 1
           gpus-per-worker: 16

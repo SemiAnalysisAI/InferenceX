@@ -1,0 +1,909 @@
+diff --git a/python/tokenspeed/runtime/cache/l3/identity.py b/python/tokenspeed/runtime/cache/l3/identity.py
+index cce6c27f998..0658c935966 100644
+--- a/python/tokenspeed/runtime/cache/l3/identity.py
++++ b/python/tokenspeed/runtime/cache/l3/identity.py
+@@ -277,7 +277,7 @@ def checkpoint_id(
+         fmt = "safetensors"
+     else:
+         extra_for_id = model_loader_extra_config
+-        fmt = raw_fmt
++        fmt = "safetensors" if raw_fmt in ("futuretensor", "mooncake") else raw_fmt
+     extra_json = json.dumps(extra_for_id, sort_keys=True, separators=(",", ":"))
+     ext_digest = _extensible_fingerprint(ext_yaml, load_format=fmt)
+     # A live reload can replace files under the same path. Its caller retains
+diff --git a/python/tokenspeed/runtime/configs/load_config.py b/python/tokenspeed/runtime/configs/load_config.py
+index 9c3dd68083a..01506872b79 100755
+--- a/python/tokenspeed/runtime/configs/load_config.py
++++ b/python/tokenspeed/runtime/configs/load_config.py
+@@ -33,6 +33,8 @@ class LoadFormat(str, enum.Enum):
+     AUTO = "auto"
+     PT = "pt"
+     SAFETENSORS = "safetensors"
++    FUTURETENSOR = "futuretensor"
++    MOONCAKE = "mooncake"
+     RUNAI_STREAMER = "runai_streamer"
+     NPCACHE = "npcache"
+     DUMMY = "dummy"
+@@ -58,6 +60,8 @@ class LoadConfig:
+             not available.
+         "pt" will load the weights in the pytorch bin format.
+         "safetensors" will load the weights in the safetensors format.
++        "futuretensor" will load safetensors directly to CUDA via FutureTensor.
++        "mooncake" will load prewarmed safetensors via FutureTensor.
+         "runai_streamer" will stream safetensors weights from local storage or
+             cloud object stores (``gs://``, ``s3://``) using Run:ai Model
+             Streamer.
+diff --git a/python/tokenspeed/runtime/execution/model_runner.py b/python/tokenspeed/runtime/execution/model_runner.py
+index e38bb880ea1..a130db9cb35 100644
+--- a/python/tokenspeed/runtime/execution/model_runner.py
++++ b/python/tokenspeed/runtime/execution/model_runner.py
+@@ -700,11 +700,12 @@ def update_weights_from_disk(self, obj) -> tuple[bool, str]:
+         the model holds would fail partway through the load. A failure after
+         tensors have reached the model says the weights may be partial.
+         """
+-        from tokenspeed.runtime.configs.load_config import LoadConfig
++        from tokenspeed.runtime.configs.load_config import LoadConfig, LoadFormat
+         from tokenspeed.runtime.model_loader.loader import (
+             DefaultModelLoader,
+             RunaiModelStreamerLoader,
+             get_model_loader,
++            validate_futuretensor_environment,
+         )
+         from tokenspeed.runtime.model_loader.object_store import is_object_store_uri
+ 
+@@ -769,6 +770,19 @@ def _prepare_disk_load() -> None:
+                     and self.mapping.world_size > 1
+                 ):
+                     loader.rank_local_reload = True
++                elif loader.load_config.load_format in (
++                    LoadFormat.FUTURETENSOR,
++                    LoadFormat.MOONCAKE,
++                ):
++                    validate_futuretensor_environment(
++                        loader.load_config.load_format,
++                        device=torch.device(self.device),
++                        collective=False,
++                    )
++                    # Keep live FutureTensor/Mooncake disk reloads rank-local so
++                    # independent DP replicas never deadlock and a read failure
++                    # cannot abort the shared serving NCCL communicator.
++                    loader.rank_local_reload = True
+                 folder, shapes, problem = self._check_disk_reload(
+                     loader, model_path, ignored_disk_names
+                 )
+@@ -812,6 +826,9 @@ def _counted():
+                             "Device synchronization after a failed disk load"
+                         )
+                     raise
++                finally:
++                    if weights is not None:
++                        weights.close()
+                 # Observe asynchronous copy errors before post-load hooks.
+                 device_module.synchronize(self.gpu_id)
+                 if remappable_peer:
+diff --git a/python/tokenspeed/runtime/model_loader/loader.py b/python/tokenspeed/runtime/model_loader/loader.py
+index 0c317dae5d4..7144c9d052b 100755
+--- a/python/tokenspeed/runtime/model_loader/loader.py
++++ b/python/tokenspeed/runtime/model_loader/loader.py
+@@ -29,11 +29,14 @@
+ import glob
+ import json
+ import os
++import struct
+ from abc import ABC, abstractmethod
+ from collections.abc import Callable, Generator, Iterable
+-from contextlib import contextmanager
++from contextlib import contextmanager, nullcontext
++from pathlib import Path
+ from typing import Any, Protocol, cast, runtime_checkable
+ 
++import psutil
+ import torch
+ import yaml
+ from tokenspeed_kernel.platform import current_platform
+@@ -44,6 +47,7 @@
+ from tokenspeed.runtime.configs.load_config import LoadConfig, LoadFormat
+ from tokenspeed.runtime.configs.model_config import ModelConfig
+ from tokenspeed.runtime.distributed.mapping import Mapping
++from tokenspeed.runtime.distributed.process_group_manager import process_group_manager
+ from tokenspeed.runtime.layers.quantization.base_config import (
+     QuantizationConfig,
+     QuantizeMethodBase,
+@@ -317,15 +321,271 @@ class _PreparedWeights:
+     weights: Generator[tuple[str, torch.Tensor], None, None]
+     safetensors_files: tuple[str, ...]
+     prefix: str
++    shapes_reader: Callable[[], dict[str, tuple[int, ...]]] | None = None
+ 
+     def read_shapes(self) -> dict[str, tuple[int, ...]]:
+         """Read canonical shapes only when the caller needs a snapshot."""
+-        return {
+-            self.prefix + name: shape
+-            for name, shape in safetensors_tensor_shapes(
+-                list(self.safetensors_files)
+-            ).items()
+-        }
++        shapes = (
++            self.shapes_reader()
++            if self.shapes_reader is not None
++            else safetensors_tensor_shapes(list(self.safetensors_files))
++        )
++        return {self.prefix + name: shape for name, shape in shapes.items()}
++
++
++_FUTURETENSOR_FORMATS = (LoadFormat.FUTURETENSOR, LoadFormat.MOONCAKE)
++_MIN_FUTURETENSOR_NCCL_VERSION = (2, 29, 0)
++_FUTURETENSOR_MAX_HOST_STAGING_BYTES = 40 << 30
++_MAX_SAFETENSORS_HEADER_BYTES = 128 * 1024 * 1024
++
++
++def validate_futuretensor_environment(
++    load_format: LoadFormat,
++    *,
++    device: torch.device | None,
++    collective: bool,
++) -> None:
++    """Fail fast on unsupported device, missing FutureTensor, or old NCCL/RCCL."""
++    if device is not None and device.type != "cuda":
++        raise ValueError(
++            f"--load-format {load_format.value} requires CUDA (or ROCm/HIP), "
++            f"got device {str(device)!r}"
++        )
++    try:
++        import futuretensor  # noqa: F401
++
++        if load_format == LoadFormat.MOONCAKE:
++            from futuretensor import MooncakeBackend  # noqa: F401
++    except ImportError as exc:
++        raise ImportError(
++            f"--load-format {load_format.value} requires the futuretensor>=1.0.1 "
++            "package (install with `pip install 'futuretensor>=1.0.1'`)."
++        ) from exc
++    if (
++        collective
++        and torch.cuda.is_available()
++        and torch.distributed.is_nccl_available()
++    ):
++        nccl_version = tuple(torch.cuda.nccl.version())
++        if nccl_version < _MIN_FUTURETENSOR_NCCL_VERSION:
++            found = ".".join(map(str, nccl_version))
++            raise ValueError(
++                f"--load-format {load_format.value} multi-rank loading requires "
++                f"NCCL or RCCL 2.29 or newer (host RMA API), found {found}"
++            )
++
++
++def _cgroup_v2_available_memory() -> int | None:
++    """Return remaining cgroup v2 memory headroom in bytes, or None if unlimited."""
++    try:
++        cgroup_path = None
++        for line in Path("/proc/self/cgroup").read_text(encoding="ascii").splitlines():
++            if line.startswith("0::"):
++                cgroup_path = line[3:].lstrip("/")
++                break
++        if cgroup_path is None:
++            return None
++        root = Path("/sys/fs/cgroup")
++        current = root / cgroup_path if cgroup_path else root
++        available: int | None = None
++        while True:
++            max_file = current / "memory.max"
++            cur_file = current / "memory.current"
++            if max_file.is_file() and cur_file.is_file():
++                raw_max = max_file.read_text(encoding="ascii").strip()
++                if raw_max != "max":
++                    limit = int(raw_max)
++                    usage = int(cur_file.read_text(encoding="ascii").strip())
++                    headroom = max(limit - usage, 0)
++                    available = (
++                        headroom if available is None else min(available, headroom)
++                    )
++            if current == root:
++                break
++            current = current.parent
++        return available
++    except (OSError, ValueError):
++        return None
++
++
++def _futuretensor_local_limits(
++    files: list[str],
++    *,
++    load_format: LoadFormat,
++    selected_names: set[str] | None,
++    local_ranks: int,
++) -> tuple[Any, int, int]:
++    """Choose backend, host staging, and I/O depth when local ranks load without a group."""
++    page_size = os.sysconf("SC_PAGE_SIZE")
++    largest_span = page_size
++    total_staging = 0
++    for path in files:
++        try:
++            with open(path, "rb") as handle:
++                (header_len,) = struct.unpack("<Q", handle.read(8))
++                if header_len > _MAX_SAFETENSORS_HEADER_BYTES:
++                    raise ValueError(f"header claims {header_len} bytes")
++                header = json.loads(handle.read(header_len))
++            if not isinstance(header, dict):
++                raise ValueError("header is not a JSON object")
++            data_start = 8 + header_len
++            for name, meta in header.items():
++                if name == "__metadata__":
++                    continue
++                if selected_names is not None and name not in selected_names:
++                    continue
++                begin, end = int(meta["data_offsets"][0]), int(meta["data_offsets"][1])
++                size = end - begin
++                if size <= 0:
++                    continue
++                span = (data_start + begin) % page_size + size
++                largest_span = max(largest_span, span)
++                total_staging += -(-span // page_size) * page_size
++        except (OSError, ValueError, LookupError, TypeError, struct.error):
++            safetensors_tensor_shapes(files)
++            raise
++
++    smallest_staging = -(-largest_span // page_size) * page_size
++    avail_host = int(psutil.virtual_memory().available)
++    cgroup_avail = _cgroup_v2_available_memory()
++    if cgroup_avail is not None:
++        avail_host = min(avail_host, cgroup_avail)
++    per_rank_cap = (
++        min(_FUTURETENSOR_MAX_HOST_STAGING_BYTES, avail_host // 2)
++        // local_ranks
++        // page_size
++        * page_size
++    )
++    desired_staging = min(per_rank_cap, max(total_staging, page_size))
++    staging_buffer_size = max(smallest_staging, desired_staging)
++
++    selected_backend: Any = None
++    uses_mmap = False
++    cached_or_in_memory = False
++    if load_format == LoadFormat.FUTURETENSOR:
++        import futuretensor._C as ft_c
++        from futuretensor import Backend
++
++        in_memory = all(ft_c.is_file_in_memory(path) for path in files)
++        cached_bytes, total_bytes, on_block = ft_c.page_cache_bytes(files)
++        in_page_cache = (
++            total_bytes > 0 and cached_bytes >= (0.5 if on_block else 1.0) * total_bytes
++        )
++        cached_or_in_memory = in_memory or in_page_cache
++        uses_mmap = cached_or_in_memory or bool(ft_c.uring_unavailable_reason())
++        selected_backend = Backend.MMAP if uses_mmap else Backend.URING
++
++    if uses_mmap:
++        affinity_cpus = len(os.sched_getaffinity(0))
++        if os.environ.get("TOKENSPEED_WORKER_DEDICATED_CPUS") == "1":
++            allow_cpus = max(affinity_cpus, 1)
++        else:
++            allow_cpus = max(affinity_cpus // local_ranks, 1)
++        reader_cpus = allow_cpus * 2 // 3 if cached_or_in_memory else allow_cpus
++        io_depth = max(min(32, allow_cpus - 4, reader_cpus), 1)
++    else:
++        io_depth = max(512 // local_ranks, 3)
++    return selected_backend, staging_buffer_size, io_depth
++
++
++def _prepend_weight_prefix(
++    prefix: str,
++    weights_iterator: Generator[tuple[str, torch.Tensor], None, None],
++) -> Generator[tuple[str, torch.Tensor], None, None]:
++    """Yield ``(prefix + name, tensor)`` and close the underlying stream on exit."""
++    try:
++        for name, tensor in weights_iterator:
++            yield prefix + name, tensor
++    finally:
++        close = getattr(weights_iterator, "close", None)
++        if callable(close):
++            close()
++
++
++def futuretensor_weights_iterator(
++    directory: str,
++    files: list[str],
++    *,
++    load_format: LoadFormat,
++    weight_name_filter: Callable[[str], bool] | None,
++    process_group: torch.distributed.ProcessGroup | None,
++    local_world_size: int,
++    on_shapes: Callable[[dict[str, tuple[int, ...]]], None] | None,
++) -> Generator[tuple[str, torch.Tensor], None, None]:
++    if not files:
++        if on_shapes is not None:
++            on_shapes({})
++        return
++
++    validate_futuretensor_environment(
++        load_format,
++        device=None,
++        collective=process_group is not None,
++    )
++    from futuretensor import safe_open
++
++    tensor_filter: list[str] | None = None
++    selected_names: set[str] | None = None
++    if weight_name_filter is not None:
++        all_shapes: dict[str, tuple[int, ...]] = {}
++        matched_files: list[str] = []
++        tensor_filter = []
++        selected_names = set()
++        # FutureTensor treats each filter as a glob, even for exact names.
++        for path in files:
++            file_shapes = safetensors_tensor_shapes([path])
++            all_shapes.update(file_shapes)
++            matched = [name for name in file_shapes if weight_name_filter(name)]
++            if matched:
++                matched_files.append(path)
++                selected_names.update(matched)
++                tensor_filter.extend(glob.escape(name) for name in matched)
++        if on_shapes is not None:
++            on_shapes(all_shapes)
++        if not matched_files:
++            return
++        files = matched_files
++
++    selected_backend: Any = None
++    staging_buffer_size: int | None = None
++    io_depth: int | None = None
++    if process_group is None and local_world_size > 1:
++        selected_backend, staging_buffer_size, io_depth = _futuretensor_local_limits(
++            files,
++            load_format=load_format,
++            selected_names=selected_names,
++            local_ranks=local_world_size,
++        )
++
++    backend = nullcontext()
++    if load_format == LoadFormat.MOONCAKE:
++        from futuretensor import MooncakeBackend
++
++        backend = MooncakeBackend.for_checkpoint(directory)
++
++    try:
++        with backend as reader:
++            try:
++                stream = safe_open(
++                    files,
++                    device=torch.cuda.current_device(),
++                    process_group=process_group,
++                    backend=selected_backend if reader is None else reader,
++                    tensor_filter=tensor_filter,
++                    staging_buffer_size=staging_buffer_size,
++                    io_depth=io_depth,
++                )
++            except (ValueError, OSError, RuntimeError):
++                # Preserve the loader's diagnostic for malformed or truncated shards.
++                safetensors_tensor_shapes(files)
++                raise
++            with stream as weights:
++                if on_shapes is not None and weight_name_filter is None:
++                    on_shapes(weights.checkpoint_shapes())
++                yield from weights.tensors()
++    finally:
++        if torch.cuda.is_available():
++            torch.cuda.empty_cache()
+ 
+ 
+ class DefaultModelLoader(BaseModelLoader):
+@@ -350,9 +610,13 @@ class Source:
+         fall_back_to_pt: bool = True
+         """Whether .pt weights can be used."""
+ 
++        primary: bool = False
++        """Whether this source is the model's primary checkpoint."""
++
+     def __init__(self, load_config: LoadConfig) -> None:
+         super().__init__(load_config)
+         self.checkpoint_shapes: dict[str, tuple[int, ...]] = {}
++        self.rank_local_reload: bool = False
+         if load_config.model_loader_extra_config:
+             raise ValueError(
+                 f"Model loader extra config is not supported for "
+@@ -417,6 +681,7 @@ def _prepare_weights(
+             if load_format not in (
+                 LoadFormat.AUTO,
+                 LoadFormat.SAFETENSORS,
++                *_FUTURETENSOR_FORMATS,
+                 LoadFormat.RUNAI_STREAMER,
+             ):
+                 raise ValueError(
+@@ -449,6 +714,7 @@ def _prepare_weights(
+             allow_patterns = ["*.safetensors", "*.bin"]
+         elif load_format in (
+             LoadFormat.SAFETENSORS,
++            *_FUTURETENSOR_FORMATS,
+             LoadFormat.RUNAI_STREAMER,
+         ):
+             use_safetensors = True
+@@ -464,7 +730,7 @@ def _prepare_weights(
+         else:
+             raise ValueError(f"Unknown load_format: {load_format}")
+ 
+-        if fall_back_to_pt:
++        if fall_back_to_pt and load_format not in _FUTURETENSOR_FORMATS:
+             allow_patterns += ["*.pt"]
+ 
+         if not is_local:
+@@ -520,6 +786,7 @@ def _get_weights_iterator(
+         mapping: Mapping,
+         *,
+         prefetch_run_dir: str | None = None,
++        capture_shapes: bool = False,
+     ) -> _PreparedWeights:
+         """Prepare the weight stream and its selected metadata files based on the load format.
+ 
+@@ -540,16 +807,16 @@ def _get_weights_iterator(
+         hf_weights_files.sort()
+         # Filtered models can consume different shard lists on different ranks.
+         # Keep their independent prefetch rather than assign reads to absent peers.
++        node_start = mapping.node_rank * mapping.nprocs_per_node
++        node_local_ranks = tuple(
++            rank
++            for rank in range(node_start, node_start + mapping.nprocs_per_node)
++            if checkpoint_load_group is None or rank in checkpoint_load_group
++        )
+         local_rank, local_world_size = 0, 1
+         if use_safetensors and weight_name_filter is None:
+-            node_start = mapping.node_rank * mapping.nprocs_per_node
+-            local_ranks = tuple(
+-                rank
+-                for rank in range(node_start, node_start + mapping.nprocs_per_node)
+-                if checkpoint_load_group is None or rank in checkpoint_load_group
+-            )
+-            local_rank = local_ranks.index(mapping.rank)
+-            local_world_size = len(local_ranks)
++            local_rank = node_local_ranks.index(mapping.rank)
++            local_world_size = len(node_local_ranks)
+         if use_safetensors and weight_name_filter is not None:
+             index_file = (
+                 "consolidated.safetensors.index.json"
+@@ -562,7 +829,53 @@ def _get_weights_iterator(
+                 index_file,
+                 lambda name: weight_name_filter(source.prefix + name),
+             )
+-        if self.load_config.load_format == LoadFormat.NPCACHE:
++        shapes_reader: Callable[[], dict[str, tuple[int, ...]]] | None = None
++        if self.load_config.load_format in _FUTURETENSOR_FORMATS:
++            # Only a shared checkpoint at startup may enter a collective read plan.
++            group = None
++            if (
++                source.primary
++                and not self.rank_local_reload
++                and mapping.world_size > 1
++                and weight_name_filter is None
++                and source.weight_files is None
++                and checkpoint_load_group in (None, mapping.world_group)
++            ):
++                group = process_group_manager.get_device_process_group(
++                    mapping.world_group
++                )
++            captured_shapes: dict[str, tuple[int, ...]] | None = None
++            on_shapes: Callable[[dict[str, tuple[int, ...]]], None] | None = None
++            if capture_shapes:
++
++                def record_shapes(shapes: dict[str, tuple[int, ...]]) -> None:
++                    nonlocal captured_shapes
++                    captured_shapes = shapes
++
++                def read_futuretensor_shapes() -> dict[str, tuple[int, ...]]:
++                    if captured_shapes is None:
++                        raise RuntimeError(
++                            "FutureTensor checkpoint shapes are only available "
++                            "after the weight stream opens"
++                        )
++                    return captured_shapes
++
++                on_shapes = record_shapes
++                shapes_reader = read_futuretensor_shapes
++            weights_iterator = futuretensor_weights_iterator(
++                hf_folder,
++                hf_weights_files,
++                load_format=self.load_config.load_format,
++                weight_name_filter=(
++                    (lambda name: weight_name_filter(source.prefix + name))
++                    if weight_name_filter is not None
++                    else None
++                ),
++                process_group=group,
++                local_world_size=max(len(node_local_ranks), 1),
++                on_shapes=on_shapes,
++            )
++        elif self.load_config.load_format == LoadFormat.NPCACHE:
+             # Currently np_cache only support *.bin checkpoints
+             if use_safetensors:
+                 raise ValueError("np_cache only supports PyTorch checkpoint shards.")
+@@ -595,11 +908,10 @@ def _get_weights_iterator(
+             weights_iterator = pt_weights_iterator(hf_weights_files)
+ 
+         return _PreparedWeights(
+-            weights=(
+-                (source.prefix + name, tensor) for name, tensor in weights_iterator
+-            ),
++            weights=_prepend_weight_prefix(source.prefix, weights_iterator),
+             safetensors_files=tuple(hf_weights_files) if use_safetensors else (),
+             prefix=source.prefix,
++            shapes_reader=shapes_reader,
+         )
+ 
+     def get_checkpoint_weights(
+@@ -617,9 +929,12 @@ def get_checkpoint_weights(
+         always prefetch without consulting the startup claim directory.
+         """
+         for prepared in self._get_checkpoint_sources(
+-            model_path, revision, model, mapping
++            model_path, revision, model, mapping, capture_shapes=False
+         ):
+-            yield from prepared.weights
++            try:
++                yield from prepared.weights
++            finally:
++                prepared.weights.close()
+ 
+     def _get_checkpoint_sources(
+         self,
+@@ -629,8 +944,19 @@ def _get_checkpoint_sources(
+         mapping: Mapping,
+         *,
+         prefetch_run_dir: str | None = None,
++        capture_shapes: bool = False,
+     ) -> Generator[_PreparedWeights, None, None]:
+         self.checkpoint_sources.clear()
++        if (
++            self.load_config.load_format in _FUTURETENSOR_FORMATS
++            and isinstance(model, nn.Module)
++            and any(getattr(p, "host_resident", False) for p in model.parameters())
++        ):
++            raise ValueError(
++                f"--load-format {self.load_config.load_format.value} loads weights "
++                "through CUDA device memory and is not supported for models with "
++                "host-resident parameters; use --load-format safetensors instead"
++            )
+         # Draft (NextN/MTP) models embedded in the target checkpoint expose
+         # ``checkpoint_weight_name_filter`` so only the shards holding their
+         # weights are read instead of the whole checkpoint.
+@@ -665,6 +991,7 @@ def _get_checkpoint_sources(
+             model_path,
+             revision,
+             weight_files=weight_files,
++            primary=True,
+             prefix="",
+             fall_back_to_pt=getattr(model, "fall_back_to_pt_during_load", False),
+         )
+@@ -674,8 +1001,8 @@ def _get_checkpoint_sources(
+             checkpoint_load_group,
+             mapping,
+             prefetch_run_dir=prefetch_run_dir,
++            capture_shapes=capture_shapes,
+         )
+-
+         secondary_weights = cast(
+             Iterable[DefaultModelLoader.Source], getattr(model, "secondary_weights", ())
+         )
+@@ -686,6 +1013,7 @@ def _get_checkpoint_sources(
+                 checkpoint_load_group,
+                 mapping,
+                 prefetch_run_dir=prefetch_run_dir,
++                capture_shapes=capture_shapes,
+             )
+ 
+     def download_model(self, model_config: ModelConfig) -> None:
+@@ -704,6 +1032,12 @@ def load_model(
+     ) -> nn.Module:
+         self.checkpoint_shapes.clear()
+         target_device = torch.device(device_config.device)
++        if self.load_config.load_format in _FUTURETENSOR_FORMATS:
++            validate_futuretensor_environment(
++                self.load_config.load_format,
++                device=target_device,
++                collective=False,
++            )
+         with set_default_torch_dtype(model_config.dtype):
+             with startup_phase("weights.allocate"):
+                 with target_device:
+@@ -723,9 +1057,16 @@ def startup_weights():
+                         model,
+                         model_config.mapping,
+                         prefetch_run_dir=self.load_config.weight_loader_prefetch_run_dir,
++                        capture_shapes=True,
+                     ):
+-                        checkpoint_shapes.update(prepared.read_shapes())
+-                        yield from prepared.weights
++                        if prepared.shapes_reader is None:
++                            checkpoint_shapes.update(prepared.read_shapes())
++                        try:
++                            yield from prepared.weights
++                        finally:
++                            prepared.weights.close()
++                        if prepared.shapes_reader is not None:
++                            checkpoint_shapes.update(prepared.read_shapes())
+ 
+                 model.load_weights(
+                     split_kv_cache_scales(startup_weights(), kv_cache_scales)
+@@ -1194,8 +1535,9 @@ def _get_weights_iterator(
+         mapping: Mapping,
+         *,
+         prefetch_run_dir: str | None = None,
++        capture_shapes: bool = False,
+     ) -> _PreparedWeights:
+-        del mapping, prefetch_run_dir
++        del mapping, prefetch_run_dir, capture_shapes
+         hf_folder, hf_weights_files, use_safetensors = self._prepare_weights(
+             source.model_or_path,
+             source.revision,
+@@ -1259,9 +1601,7 @@ def _get_weights_iterator(
+             local_files = tuple(hf_weights_files)
+         self.checkpoint_sources.append(loaded_source)
+         return _PreparedWeights(
+-            weights=(
+-                (source.prefix + name, tensor) for name, tensor in weights_iterator
+-            ),
++            weights=_prepend_weight_prefix(source.prefix, weights_iterator),
+             safetensors_files=local_files,
+             prefix=source.prefix,
+         )
+diff --git a/python/tokenspeed/runtime/models/beam_quant.py b/python/tokenspeed/runtime/models/beam_quant.py
+index cb89509357b..19f17c43bf7 100644
+--- a/python/tokenspeed/runtime/models/beam_quant.py
++++ b/python/tokenspeed/runtime/models/beam_quant.py
+@@ -184,16 +184,26 @@ def dequantize_fp8_channel(weight: torch.Tensor, scale: torch.Tensor) -> torch.T
+     return _round_to_bf16(weight.double() * scale.double().reshape(-1, 1))
+ 
+ 
+-def _check_fp8_channel(module: str, weight: torch.Tensor, scale: torch.Tensor):
+-    rows = weight.shape[0]
++def _check_fp8_channel_weight(module: str, weight: torch.Tensor) -> None:
+     if weight.dtype != torch.float8_e4m3fn or weight.ndim != 2:
+         raise TypeError(
+             f"{module}.weight: expected an FP8 E4M3 matrix, got {weight.dtype} "
+             f"with shape {tuple(weight.shape)}"
+         )
+-    if scale.dtype not in _CT_SCALE_DTYPES or tuple(scale.shape) != (rows, 1):
++
++
++def _check_fp8_channel_scale(
++    module: str, scale: torch.Tensor, rows: int | None
++) -> None:
++    if (
++        scale.dtype not in _CT_SCALE_DTYPES
++        or scale.ndim != 2
++        or scale.shape[1] != 1
++        or (rows is not None and scale.shape[0] != rows)
++    ):
++        expected_rows = rows if rows is not None else "N"
+         raise TypeError(
+-            f"{module}.weight_scale: expected BF16, FP16 or FP32 [{rows}, 1], got "
++            f"{module}.weight_scale: expected BF16, FP16 or FP32 [{expected_rows}, 1], got "
+             f"{scale.dtype} with shape {tuple(scale.shape)}"
+         )
+     values = scale.float()
+@@ -201,6 +211,11 @@ def _check_fp8_channel(module: str, weight: torch.Tensor, scale: torch.Tensor):
+         raise ValueError(f"{module}.weight_scale: scales must be finite and positive")
+ 
+ 
++def _check_fp8_channel(module: str, weight: torch.Tensor, scale: torch.Tensor):
++    _check_fp8_channel_weight(module, weight)
++    _check_fp8_channel_scale(module, scale, weight.shape[0])
++
++
+ def _check_nvfp4_scalar(name: str, tensor: torch.Tensor) -> float:
+     """An NVFP4 weight_scale_2 or input_scale: one FP32 value, finite and
+     positive, or 0 for an input scale. The MoE divides by a layer's largest
+@@ -232,20 +247,32 @@ def _module_role(module: str) -> str:
+     return module.rpartition(".")[2]
+ 
+ 
+-def _check_mxfp4(module: str, weight: torch.Tensor, scale: torch.Tensor) -> None:
++def _check_mxfp4_weight(module: str, weight: torch.Tensor) -> None:
+     if weight.dtype != torch.uint8 or weight.ndim != 2:
+         raise TypeError(f"{module}.weight: expected a packed uint8 MXFP4 matrix")
+-    rows, packed_width = weight.shape
+-    if (
+-        packed_width % 16
+-        or scale.dtype != torch.uint8
+-        or scale.shape != (rows, packed_width // 16)
++    if weight.shape[1] % 16:
++        raise TypeError(f"{module}.weight_scale: expected uint8 group-32 E8M0 scales")
++
++
++def _check_mxfp4_scale(
++    module: str, scale: torch.Tensor, weight_shape: tuple[int, ...] | None
++) -> None:
++    if scale.dtype != torch.uint8 or scale.ndim != 2:
++        raise TypeError(f"{module}.weight_scale: expected uint8 group-32 E8M0 scales")
++    if weight_shape is not None and scale.shape != (
++        weight_shape[0],
++        weight_shape[1] // 16,
+     ):
+         raise TypeError(f"{module}.weight_scale: expected uint8 group-32 E8M0 scales")
+     if bool((scale == 255).any()):
+         raise ValueError(f"{module}.weight_scale: E8M0 scales must be finite")
+ 
+ 
++def _check_mxfp4(module: str, weight: torch.Tensor, scale: torch.Tensor) -> None:
++    _check_mxfp4_weight(module, weight)
++    _check_mxfp4_scale(module, scale, tuple(weight.shape))
++
++
+ @dataclass
+ class BeamQuantPolicy:
+     """How Beam loads one admitted quantized checkpoint (``fmt``: its
+@@ -293,7 +320,9 @@ def adapt(
+         # Each load stands alone: a weight update loads every tensor again.
+         self.counts.clear()
+         self._input_scales.clear()
+-        pending: dict[str, dict[str, torch.Tensor]] = {}
++        # Track only the arrived half's leaf name and shape so large weights
++        # stream directly to their rank-local parameters without buffering.
++        pending: dict[str, tuple[str, tuple[int, ...]]] = {}
+         plain: set[str] = set()
+         done: set[str] = set()
+         for name, tensor in weights:
+@@ -350,25 +379,45 @@ def adapt(
+                         f"{name}: {self.fmt} has no "
+                         f"{leaf} (activations are quantized per token at run time)"
+                     )
+-                entry = pending.setdefault(module, {})
+-                if leaf in entry or module in done:
++                prior = pending.get(module)
++                if (prior is not None and prior[0] == leaf) or module in done:
+                     raise ValueError(f"Duplicate quantized tensor: {name}")
+-                if not entry:
+-                    # The stream owns ``tensor`` only until the next one is
+-                    # requested: the half that waits is kept as a copy.
+-                    entry[leaf] = tensor.clone()
+-                    continue
+-                entry[leaf] = tensor
+-                del pending[module]
+-                done.add(module)
+                 if self.fmt == "mxfp4":
+-                    _check_mxfp4(module, entry["weight"], entry["weight_scale"])
+-                    self.counts["experts kept MXFP4"] += 1
++                    if leaf == "weight":
++                        _check_mxfp4_weight(module, tensor)
++                        if prior is not None and prior[1] != (
++                            tensor.shape[0],
++                            tensor.shape[1] // 16,
++                        ):
++                            raise TypeError(
++                                f"{module}.weight_scale: expected uint8 group-32 E8M0 scales"
++                            )
++                    else:
++                        _check_mxfp4_scale(
++                            module, tensor, prior[1] if prior is not None else None
++                        )
++                else:
++                    if leaf == "weight":
++                        _check_fp8_channel_weight(module, tensor)
++                        if prior is not None and prior[1] != (tensor.shape[0], 1):
++                            raise TypeError(
++                                f"{module}.weight_scale: expected BF16, FP16 or FP32 "
++                                f"[{tensor.shape[0]}, 1], got scale with shape {prior[1]}"
++                            )
++                    else:
++                        _check_fp8_channel_scale(
++                            module, tensor, prior[1][0] if prior is not None else None
++                        )
++                if prior is None:
++                    pending[module] = (leaf, tuple(tensor.shape))
+                 else:
+-                    _check_fp8_channel(module, entry["weight"], entry["weight_scale"])
+-                    self.counts[f"{role} kept FP8"] += 1
+-                yield f"{module}.weight", entry["weight"]
+-                yield f"{module}.weight_scale", entry["weight_scale"]
++                    del pending[module]
++                    done.add(module)
++                    if self.fmt == "mxfp4":
++                        self.counts["experts kept MXFP4"] += 1
++                    else:
++                        self.counts[f"{role} kept FP8"] += 1
++                yield name, tensor
+                 continue
+             yield name, tensor
+         if pending:
+diff --git a/python/tokenspeed/runtime/models/gpt_oss.py b/python/tokenspeed/runtime/models/gpt_oss.py
+index f566d6c491a..dd2234446de 100644
+--- a/python/tokenspeed/runtime/models/gpt_oss.py
++++ b/python/tokenspeed/runtime/models/gpt_oss.py
+@@ -558,7 +558,6 @@ def _load_normal_weights(
+ 
+         attn_tp_rank = self.mapping.attn.tp_rank
+         rank = self.mapping.rank
+-        weights = sorted(weights, key=lambda x: x[0])
+ 
+         if weight_name_mapping is None:
+             weight_name_mapping = self._get_default_weight_mapping()
+diff --git a/python/tokenspeed/runtime/utils/launcher.py b/python/tokenspeed/runtime/utils/launcher.py
+index ad3f3b9d293..0f9b86b2984 100644
+--- a/python/tokenspeed/runtime/utils/launcher.py
++++ b/python/tokenspeed/runtime/utils/launcher.py
+@@ -659,15 +659,29 @@ def prepare_worker_start_context(
+     if bind_cpu is None:
+         return lambda _: configure_subprocess()
+ 
++    import torch
++
++    dedicated_cpu_slice = device == "cuda" and bool(torch.version.hip)
++
+     @contextlib.contextmanager
+     def start_context(rank_mapping: Mapping):
+         # The native host and its new threads inherit the spawning thread's mask
+         # and memory policy.
+-        with (
+-            bind_cpu(rank_mapping.gpu_id) as numa_node,
+-            numa_bound_worker_start(rank_mapping.gpu_id, numa_node),
+-            configure_subprocess(),
+-        ):
+-            yield
++        prev_dedicated = os.environ.get("TOKENSPEED_WORKER_DEDICATED_CPUS")
++        if dedicated_cpu_slice:
++            os.environ["TOKENSPEED_WORKER_DEDICATED_CPUS"] = "1"
++        try:
++            with (
++                bind_cpu(rank_mapping.gpu_id) as numa_node,
++                numa_bound_worker_start(rank_mapping.gpu_id, numa_node),
++                configure_subprocess(),
++            ):
++                yield
++        finally:
++            if dedicated_cpu_slice:
++                if prev_dedicated is None:
++                    os.environ.pop("TOKENSPEED_WORKER_DEDICATED_CPUS", None)
++                else:
++                    os.environ["TOKENSPEED_WORKER_DEDICATED_CPUS"] = prev_dedicated
+ 
+     return start_context
+diff --git a/python/tokenspeed/runtime/utils/server_args.py b/python/tokenspeed/runtime/utils/server_args.py
+index 3b5ebf4df76..5b698f7c995 100755
+--- a/python/tokenspeed/runtime/utils/server_args.py
++++ b/python/tokenspeed/runtime/utils/server_args.py
+@@ -3863,6 +3863,22 @@ def _validate_object_store_options(self) -> None:
+                         "checkpoints always stream live bucket state"
+                     )
+ 
++    def _validate_futuretensor_options(self) -> None:
++        if self.load_format not in ("futuretensor", "mooncake"):
++            return
++        import torch
++
++        from tokenspeed.runtime.configs.load_config import LoadFormat
++        from tokenspeed.runtime.model_loader.loader import (
++            validate_futuretensor_environment,
++        )
++
++        validate_futuretensor_environment(
++            LoadFormat(self.load_format),
++            device=torch.device(self.device),
++            collective=False,
++        )
++
+     def _parse_model_loader_extra_config(self) -> None:
+         raw = self.model_loader_extra_config
+         if raw is None or raw == "":
+@@ -4411,6 +4427,7 @@ def validate(self):
+ 
+         self.validate_model_update_options()
+         self._validate_object_store_options()
++        self._validate_futuretensor_options()
+         self._parse_model_loader_extra_config()
+ 
+         if (
+@@ -4603,6 +4620,8 @@ def add_cli_args(parser: argparse.ArgumentParser):
+                 "auto",
+                 "pt",
+                 "safetensors",
++                "futuretensor",
++                "mooncake",
+                 "runai_streamer",
+                 "npcache",
+                 "dummy",
+@@ -4614,6 +4633,8 @@ def add_cli_args(parser: argparse.ArgumentParser):
+             "is not available. "
+             '"pt" will load the weights in the pytorch bin format. '
+             '"safetensors" will load the weights in the safetensors format. '
++            '"futuretensor" loads safetensors directly to CUDA. '
++            '"mooncake" reads prewarmed safetensors through FutureTensor. '
+             '"runai_streamer" streams safetensors weights from local storage '
+             "or cloud object stores (gs://, s3://) via Run:ai Model Streamer. "
+             '"npcache" will load the weights in pytorch format and store '
