@@ -120,11 +120,14 @@ class Finding:
 def normalize_method(model_prefix: str, method: str) -> str:
     """The identity vocabulary's method for an engine's method name.
 
-    SGLang names a model-native MTP head EAGLE or NEXTN; MiniMax-M3's EAGLE head is EAGLE3.
+    SGLang names a model-native MTP head EAGLE or NEXTN; MiniMax-M3's EAGLE head is EAGLE3;
+    ATOM runs Muse Spark's DFlash2 draft under its ``dspark`` block-drafter method.
     """
     method = method.lower()
     if method in ("eagle", "nextn"):
         return "eagle3" if model_prefix == "minimaxm3" else "mtp"
+    if method == "dspark" and model_prefix == "musespark":
+        return "dflash"
     return method
 
 

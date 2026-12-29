@@ -113,6 +113,26 @@ def test_single_node_staging_can_be_selected_for_one_workload(tmp_path, monkeypa
     assert single_node_model_path(c, request(MODEL="org/S")) == "hf:org/S"
 
 
+@pytest.mark.repo_data
+def test_mi355x_amds_stages_musespark_snapshot_for_atom_only():
+    from infx.clusters import load_clusters
+
+    c = load_clusters()["mi355x-amds"]
+    model = "amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4"
+    expected = (
+        "/it-share/hf-hub-cache/models--amd--Muse-Spark-Open-816B-A42B-Quark-MXFP4/"
+        "snapshots/c7bc74fd64371315a091bc15f9723882eead0dc1"
+    )
+    atom_req = request(
+        MODEL=model, MODEL_PREFIX="musespark", PRECISION="fp4", FRAMEWORK="atom", IS_AGENTIC="1"
+    )
+    sglang_req = request(
+        MODEL=model, MODEL_PREFIX="musespark", PRECISION="fp4", FRAMEWORK="sglang", IS_AGENTIC="1"
+    )
+    assert single_node_model_path(c, atom_req) == expected
+    assert single_node_model_path(c, sglang_req) == f"hf:{model}"
+
+
 def test_a_checkpoint_that_must_be_readable_fails_before_submission(tmp_path, monkeypatch):
     monkeypatch.setitem(models.OVERRIDES, "c", OVERRIDES)
     with pytest.raises(LaunchError, match="no readable .*/s/config.json"):

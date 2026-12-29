@@ -177,7 +177,7 @@ def _trtllm(
 def _atom(role: Mapping[str, Any], spec: Mapping[str, Any], method: str) -> dict[str, Fact]:
     env = role.get("env") or {}
     if (
-        method == "dspark"
+        method in ("dspark", "dflash")
         and spec.get("draft_sample_method") == "probabilistic"
         and atom_flag_env(env, "ATOM_SPEC_LOSSLESS_SAMPLING")
     ):

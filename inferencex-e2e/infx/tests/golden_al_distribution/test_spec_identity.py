@@ -10,7 +10,13 @@ from infx.golden_al_distribution.identity import (
     load_identities,
     parse_identity,
 )
-from infx.srt_slurm.spec_identity import audit, run_collection, spec_arguments, spec_env
+from infx.srt_slurm.spec_identity import (
+    audit,
+    require_matching_curve,
+    run_collection,
+    spec_arguments,
+    spec_env,
+)
 from infx.srt_slurm.synthetic_acceptance import TOKENSPEED_VERSION, spec_parameters
 
 DEFAULT = {"value": None, "source": "default"}
@@ -726,3 +732,52 @@ def test_standard_and_greedy_committed_curves_match_matching_runs() -> None:
     )
     assert dsv41_prob_std["curve"] == "deepseek-v4.1-flash__dspark__native__probabilistic-default"
     assert not [f for f in dsv41_prob_std["findings"] if f[1] in ("draft_sample", "verify")]
+
+    musespark_atom = audit(
+        "musespark",
+        _role(
+            method="dspark",
+            **{
+                "num-speculative-tokens": 7,
+                "draft-model": (
+                    "/mnt/hf_hub_cache/models--RadixArk--Muse-Spark-Open-DFlash2/"
+                    "snapshots/46c90f412549c472941a68382d91a99e5e6372a0"
+                ),
+                "kv_cache_dtype": "fp8",
+            },
+        ),
+        "atom",
+    )
+    assert (
+        musespark_atom["curve"]
+        == "muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-default"
+    )
+
+    musespark_atom_lossless_role = {
+        **_role(
+            method="dspark",
+            **{
+                "num-speculative-tokens": 7,
+                "draft-model": (
+                    "/mnt/hf_hub_cache/models--RadixArk--Muse-Spark-Open-DFlash2/"
+                    "snapshots/46c90f412549c472941a68382d91a99e5e6372a0"
+                ),
+                "kv_cache_dtype": "fp8",
+            },
+        ),
+        "env": {"ATOM_SPEC_LOSSLESS_SAMPLING": "1"},
+    }
+    musespark_atom_lossless = audit("musespark", musespark_atom_lossless_role, "atom")
+    assert (
+        musespark_atom_lossless["curve"]
+        == "muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-default"
+    )
+    assert not [
+        f for f in musespark_atom_lossless["findings"] if f[1] in ("draft_sample", "verify")
+    ]
+    assert require_matching_curve(
+        "musespark", musespark_atom_lossless_role, "atom", "thinking_on"
+    ) == (
+        "muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-default",
+        4.05,
+    )

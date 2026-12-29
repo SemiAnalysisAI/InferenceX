@@ -993,6 +993,7 @@ clusters:
         DeepSeek-R1-0528-MXFP4-v2: {root: it-share-data, dir: DeepSeek-R1-0528-MXFP4-v2}
         GLM-5.3: {root: it-share-data, dir: GLM-5.3}
         GLM-5.4: {root: hf-hub-cache, dir: models--zai-org--GLM-5.4/snapshots/cd20088dd857fdd2f08cf7a040e7d82a1133e32c}
+        Muse-Spark-Open-816B-A42B-Quark-MXFP4: {root: shared-hf-hub-cache, dir: models--amd--Muse-Spark-Open-816B-A42B-Quark-MXFP4/snapshots/c7bc74fd64371315a091bc15f9723882eead0dc1}
     scheduler: slurm
     slurm:
       partition: compute
