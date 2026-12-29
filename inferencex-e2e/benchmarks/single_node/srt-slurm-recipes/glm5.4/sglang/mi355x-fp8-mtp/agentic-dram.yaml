@@ -1,0 +1,132 @@
+# GLM-5.4 on eight MI355X with a host DRAM KV tier (SGLang HiCache, write_back).
+# Same serving settings as agentic.yaml; only the host tier and the limits it allows are added.
+base:
+  schema: 2
+  name: glm5.4-fp8-mi355x-sglang-agentic-dram
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  frontend:
+    type: sglang
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine: sglang
+  # Loading 727 GiB of MXFP8 shards and compiling the Triton DSA kernels can take well
+  # past the default health-check window.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: zai-org/GLM-5.4
+        trust-remote-code: true
+        tensor-parallel-size: 8
+        # ROCm runs both cycles' dual-bank sparse attention on the Triton DSA backend, which
+        # reads a raw 576-wide fp8_e4m3 KV row (no block scales) and widens it to BF16, so the
+        # attention query stays BF16. Pinned: on ROCm the auto KV dtype resolves to bfloat16.
+        kv-cache-dtype: fp8_e4m3
+        dsa-prefill-backend: triton
+        dsa-decode-backend: triton
+        # Stripped at launch for AgentX perf runs (#5878); eval runs keep them.
+        tool-call-parser: glm47
+        reasoning-parser: glm45
+        chunked-prefill-size: 16384
+        # Host DRAM KV tier (SGLang HiCache). write_back: a prefix goes to host memory when it is
+        # evicted from the device pool, so the cacheable capacity is device pool + host pool
+        # (write_through would only mirror the device pool). hicache-size is GB per rank.
+        enable-hierarchical-cache: true
+        hicache-write-policy: write_back
+        disable-prefill-cuda-graph: true
+        # Native MTP: EAGLE over the checkpoint's NextN layer (the draft path defaults to the
+        # target checkpoint), 3 steps, top-k 1, 4 draft tokens.
+        speculative-algorithm: EAGLE
+        speculative-num-steps: 3
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 4
+        # No context-length: the 1,048,576 tokens of config.json apply.
+        watchdog-timeout: 1800
+        random-seed: 42
+        enable-cache-report: true
+        enable-metrics: true
+      env:
+        PYTHONNOUSERSITE: '1'
+        PYTHONUNBUFFERED: '1'
+        # Outlast AIPerf's pooled connections past Uvicorn's keep-alive.
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        SGLANG_USE_AITER: '1'
+        # The image sets 1; the cookbook's MI35x recipes leave CPU placement to the scheduler.
+        SGLANG_SET_CPU_AFFINITY: '0'
+        # Keep all-reduce in BF16: quick reduce must not quantize.
+        ROCM_QUICK_REDUCE_QUANTIZATION: NONE
+  benchmark:
+    env:
+      # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      KV_OFFLOADING: dram
+
+# TP8 with the host tier for concurrency 8-16. The device pool alone (~2.1M full-length tokens) holds
+# the KV of about 8 AgentX sessions; 220 GB of host KV per rank adds 3.57M tokens (5.74M in all),
+# enough for the live set of 16 sessions. Every TP rank stores its own copy, so the node pins
+# 8 x 220 GB plus the indexer pools: 1,843 GB.
+override_tp8_dram:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 8
+        enable-aiter-allreduce-fusion: true
+        disable-hybrid-swa-memory: true
+        mem-fraction-static: 0.80
+        max-running-requests: 16
+        cuda-graph-max-bs-decode: 16
+        cuda-graph-backend-prefill: breakable
+        cuda-graph-max-bs-prefill: 2048
+        hicache-size: 220
+      env:
+        SGLANG_OPT_SPEC_PACKED_VERIFY_BCAST: '1'
+        OMP_NUM_THREADS: '4'
+        OPENBLAS_NUM_THREADS: '1'
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1843GB'
+
+# DEP8 (attention DP8 + EP8) behind sgl-router with the host tier for concurrency 24-96. A session
+# stays on one rank, so one rank's pool overflows first (without the tier that rank recomputes
+# prefixes for the rest of the run). 120 GB of host KV per rank adds 2.55M tokens per rank
+# (5.31M per rank, 42.5M on the node) and pins 1,020 GB.
+override_dep8_dram:
+  frontend:
+    type: sgl-router
+    args:
+      dp-aware: true
+      policy: session_aware
+      session-id-header: x-smg-routing-key
+      request-timeout-secs: 14400
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 8
+        attn-dp-size: 8
+        ep-size: 8
+        moe-a2a-backend: none
+        mem-fraction-static: 0.85
+        max-running-requests: 384
+        cuda-graph-max-bs-decode: 48
+        prefill-decode-interval: 8
+        enable-metrics-for-all-schedulers: true
+        hicache-size: 120
+      env:
+        SGLANG_DSA_MQA_LOGITS_FREE_MEM_FRACTION: '0.006'
+        SGLANG_USE_ROCM700A: '0'
+        SGLANG_DP_USE_GATHERV: '1'
+  benchmark:
+    env:
+      AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
+      KV_OFFLOAD_DRAM_SIZE: '1020GB'

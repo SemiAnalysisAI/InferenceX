@@ -1454,6 +1454,12 @@ glm5.4-fp8-mi355x-sglang-agentic-mtp:
       - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8], srt-recipe: 'agentic.yaml:override_tp8' }
     - search-space:
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [16, 24, 32, 48, 64, 96], srt-recipe: 'agentic.yaml:override_dep8' }
+    # Host DRAM KV tier (SGLang HiCache, write_back): TP8 with 220 GB per rank (1,843 GB per node),
+    # DEP8 with 120 GB per DP rank (1,020 GB per node).
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: mtp, conc-list: [8, 16], srt-recipe: 'agentic-dram.yaml:override_tp8_dram' }
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: mtp, conc-list: [24, 32, 48, 64, 96], srt-recipe: 'agentic-dram.yaml:override_dep8_dram' }
 
 dsv41flash-fp4-mi355x-tilert-agentic-dspark:
   image: ghcr.io/tile-ai/tilert-rocm-decode:0.1.6@sha256:48c30d7636a561b4edf781ac3c7712e09fa9a0b2f1292863b72c2d8e4bcb492a
