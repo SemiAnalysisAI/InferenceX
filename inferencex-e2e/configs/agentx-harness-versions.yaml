@@ -7,7 +7,6 @@ legacy:
   glm5.2: "~=1.0.15"
   glm5.3: "~=1.0.15"
   glm5.3flash: "~=1.0.15"
-  kimik3.1: "~=1.0.15"
   minimaxm31flash: "~=1.0.15"
   minimaxm4: "~=1.0.15"
   musespark: "~=1.0.15"

@@ -8,6 +8,7 @@ import importlib.metadata
 import os
 import shlex
 import sys
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -243,7 +244,10 @@ def _power_adapter(plan: Plan, python: str, env: Mapping[str, str], *args: str) 
 
 def _results(python: str, env: Mapping[str, str], module: str, *args: str) -> int:
     """Run ``infx.results.<module>`` with ``args`` under ``python`` and return its status."""
-    return proc.call([python, "-m", f"infx.results.{module}", *args], env)
+    start = time.monotonic()
+    rc = proc.call([python, "-m", f"infx.results.{module}", *args], env)
+    print(f"cleanup_timing step={module} seconds={time.monotonic() - start:.2f}", flush=True)
+    return rc
 
 
 def _check_server_metrics(artifact_dir: Path, prefix: str | None) -> None:

@@ -91,6 +91,13 @@ def bootstrap(runtime: Runtime) -> int:
             "benchmark client dependency bootstrap failed; inspect network/package "
             "resolution before recipe repairs"
         )
+    # Experiment: the treatment arm ships the changed harness files; the control arm has none.
+    overlay = Path(__file__).parents[3] / "experiments" / "harness-overlay"
+    files = sorted(p.relative_to(overlay) for p in overlay.rglob("*.py"))
+    for site in runtime.venv.glob("lib/python*/site-packages"):
+        for file in files:
+            shutil.copyfile(overlay / file, site / file)
+    print(f"Harness overlay files: {len(files)}", flush=True)
     if not (_executable(runtime.agentx) and _executable(runtime.hf)):
         raise BenchError(f"isolated AgentX environment is incomplete at {runtime.venv}")
     return 0
