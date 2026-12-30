@@ -221,6 +221,7 @@ jobs:
       DURATION: ${{ inputs.duration || matrix.config.duration }}
       KV_OFFLOADING: ${{ matrix.config['kv-offloading'] || 'none' }}
       THINKING_MODE: thinking_on
+      AIPERF_EXPERIMENTAL_FAST: '0'
       MODEL: ${{ matrix.config.model }}
       MODEL_PREFIX: ${{ matrix.config.model-prefix }}
       ISL: ${{ matrix.config['scenario-type'] == 'agentic-coding' && '0' || matrix.config.isl }}
