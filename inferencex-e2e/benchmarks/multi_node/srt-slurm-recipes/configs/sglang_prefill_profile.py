@@ -11,6 +11,9 @@ import urllib.request
 
 OUT = os.environ.get("PREFILL_PROFILE_OUT", "/logs/prefill-profile")
 PORT = 18000
+# /start_profile and /stop_profile are admin_force at this commit: without an
+# admin key the server answers 403 even when no api key is set.
+ADMIN_KEY = "prefill-profile-local"
 BASE = f"http://127.0.0.1:{PORT}"
 PREFIX = 100_000
 SIZES = [256, 1024, 2048, 4096, 8192]
@@ -32,7 +35,12 @@ def server_command(parent_pid):
         if token in ("&&", "||", ";", "|"):
             break
         command.append(token)
-    for flag, value in (("--port", PORT), ("--nccl-port", 17900)):
+    rewrites = (
+        ("--port", PORT),
+        ("--nccl-port", 17900),
+        ("--admin-api-key", ADMIN_KEY),
+    )
+    for flag, value in rewrites:
         if flag in command:
             command[command.index(flag) + 1] = str(value)
         else:
@@ -40,11 +48,14 @@ def server_command(parent_pid):
     return command
 
 
-def post(route, body, timeout=1200):
+def post(route, body, timeout=1200, admin=False):
+    headers = {"Content-Type": "application/json"}
+    if admin:
+        headers["Authorization"] = f"Bearer {ADMIN_KEY}"
     request = urllib.request.Request(
         BASE + route,
         data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
+        headers=headers,
     )
     started = time.perf_counter()
     text = urllib.request.urlopen(request, timeout=timeout).read().decode()
@@ -83,12 +94,13 @@ def trace(name, ids, new_tokens=1):
             "with_stack": False,
             "record_shapes": True,
         },
+        admin=True,
     )
     time.sleep(0.5)
     row = generate(ids, new_tokens)
     time.sleep(0.3)
-    post("/stop_profile", {})
-    print("trace", name, json.dumps(row), flush=True)
+    reply = post("/stop_profile", {}, admin=True)[0]
+    print("trace", name, json.dumps(row), reply[:200], flush=True)
 
 
 def wait_ready(server):
@@ -124,13 +136,18 @@ def probe():
         generate(ids)
         for size in SIZES:
             ids += tokens(rng, size)
-            trace(f"n{size}-r{repeat}", ids)
+            try:
+                trace(f"n{size}-r{repeat}", ids)
+            except Exception as error:  # one bad trace must not stop the decode one
+                print("trace failed", size, repeat, repr(error), flush=True)
     # Decode steps at the c36 point's average load: 12 running requests.
     batch = [tokens(rng, DECODE_CONTEXT) for _ in range(DECODE_ROWS)]
     for ids in batch:
         generate(ids)
     print("decode untraced", json.dumps(generate(batch, 256)), flush=True)
     trace("decode", batch, 32)
+    files = sorted(os.listdir(f"{OUT}/traces"))
+    print("trace files", len(files), json.dumps(files[:40]), flush=True)
 
 
 def main():
