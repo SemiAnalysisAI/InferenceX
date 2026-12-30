@@ -9150,15 +9150,6 @@ h3-bf16-rtx4090-sglang-video:
           - gpus: 1
             srt-recipe: video/agg-tp1.yaml
             conc-list: [1]
-          - gpus: 2
-            srt-recipe: video/agg-tp2.yaml
-            conc-list: [1]
-          - gpus: 4
-            srt-recipe: video/agg-tp4.yaml
-            conc-list: [1]
-          - gpus: 8
-            srt-recipe: video/agg-tp2-ulysses4.yaml
-            conc-list: [1]
 
 h3-bf16-rtx4090-vllm-omni-video:
   image: vllm/vllm-omni:nightly-6793dedca04686cc093ba21f1c5f362df0ba08c9@sha256:ce15e94c329e76caccdfae1d7d568b682e5d4fb38490b518d8c6bfcfc7595f07
