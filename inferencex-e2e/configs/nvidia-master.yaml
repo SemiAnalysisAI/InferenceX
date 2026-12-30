@@ -9147,12 +9147,6 @@ h3-bf16-rtx4090-sglang-video:
       - spec: h3-v2.yaml
         set: release-v2
         search-space:
-          - gpus: 2
-            srt-recipe: video/agg-tp2.yaml
-            conc-list: [1]
-          - gpus: 4
-            srt-recipe: video/agg-tp4.yaml
-            conc-list: [1]
           - gpus: 8
             srt-recipe: video/agg-tp2-ulysses4.yaml
             conc-list: [1]
