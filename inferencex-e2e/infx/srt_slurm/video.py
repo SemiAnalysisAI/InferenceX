@@ -58,8 +58,12 @@ VIDEO_ENV = (
 _SERVER = "video-server"
 _VR200_COMPILER = "benchmarks/single_node/vr200-omni.sh"
 _VR200_PREAMBLE = f"source /infmax-workspace/{_VR200_COMPILER}"
+_RAY = "benchmarks/single_node/ray-omni.sh"
 # srt-slurm reads each node's own log; the client waits for /health, which only node 0 serves.
-_NODE_READY = r"Application startup complete|no local HTTP surface"
+_NODE_READY = {
+    "sglang": r"Application startup complete|no local HTTP surface",
+    "vllm-omni": r"Application startup complete|will now block forever until terminated",
+}
 # Every key a recipe may set. The config row, VIDEO_BLOCK and the binder supply the rest: the
 # image, the node pool, the client and every srun option.
 _RECIPE_KEYS = frozenset(
@@ -96,6 +100,7 @@ _RESERVED_ENV = (
         "SRT_MEASUREMENT_WINDOW_DIR",
         "NODE_COUNT",
         "VIDEO_NODE_INDEX",
+        "VIDEO_HEAD_IP",
     }
 ) - {"VIDEO_RUNTIME_REVISION"}
 
@@ -458,13 +463,22 @@ def _node_flags(runtime: str, nodes: int) -> dict[str, str]:
     """The exact flags a row on several nodes must pass; srt-slurm fills them in on each node."""
     if nodes == 1:
         return {}
-    if runtime != "sglang":
-        raise ValueError(f"{runtime} video rows have no reviewed way to span {nodes} nodes")
-    return {
-        "--nnodes": str(nodes),
-        "--node-rank": "{index}",
-        "--dist-init-addr": "{pool_ip}:20000",
-    }
+    if runtime == "sglang":
+        return {
+            "--nnodes": str(nodes),
+            "--node-rank": "{index}",
+            "--dist-init-addr": "{pool_ip}:20000",
+        }
+    return {"--distributed-executor-backend": "ray"}
+
+
+def _pinned_preamble(root: Path, script: str) -> str:
+    """Source ``script`` after checking it on the compute node; its digest is in the fingerprint."""
+    digest = hashlib.sha256((root / script).read_bytes()).hexdigest()
+    return (
+        f"echo '{digest}  /infmax-workspace/{script}' | sha256sum -c - || exit 1\n"
+        f"source /infmax-workspace/{script}"
+    )
 
 
 def _refuse_value(
@@ -631,12 +645,7 @@ def bind_video(
     if service.get("preamble") == _VR200_PREAMBLE:
         if environment.get("RUNNER_TYPE") != "cluster:vr200-nv":
             raise ValueError("The VR200 compiler requires cluster:vr200-nv")
-        # Include the compiler pin in the recipe fingerprint and check it on the compute node.
-        digest = hashlib.sha256((root / _VR200_COMPILER).read_bytes()).hexdigest()
-        service["preamble"] = (
-            f"echo '{digest}  /infmax-workspace/{_VR200_COMPILER}' | sha256sum -c - || exit 1\n"
-            f"{_VR200_PREAMBLE}"
-        )
+        service["preamble"] = _pinned_preamble(root, _VR200_COMPILER)
     # The server records this layout in spec.json; refuse one it could not before a GPU runs it.
     deployment(runtime, arguments, gpus)
     values = {
@@ -668,7 +677,11 @@ def bind_video(
             "VIDEO_NODE_INDEX": "{index}",
         }
         del service["readiness"]["http"]
-        service["readiness"]["log"] = {"pattern": _NODE_READY}
+        service["readiness"]["log"] = {"pattern": _NODE_READY[runtime]}
+        if runtime == "vllm-omni":
+            service["env"]["VIDEO_HEAD_IP"] = "{pool_ip}"
+            preambles = (service.get("preamble"), _pinned_preamble(root, _RAY))
+            service["preamble"] = "\n".join(filter(None, preambles))
     if (bound.get("telemetry") or {}).get("enabled") is True:
         benchmark["concurrencies"] = list(concurrencies)
         required = _required(environment, "REQUIRE_POWER") in POWER_FLAGS

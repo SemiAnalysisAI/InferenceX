@@ -453,24 +453,32 @@ def test_load_spec_follows_edits_to_the_spec_and_its_helper(tmp_path):
 
 
 @pytest.mark.repo_data
-def test_a_two_node_server_splits_its_gpus_and_joins_one_group(native_fragment):
+@pytest.mark.parametrize("runtime", ["sglang", "vllm-omni"])
+def test_a_two_node_server_splits_its_gpus_and_joins_one_group(native_fragment, runtime):
     raw, write = native_fragment
     [server] = raw["services"]
-    point = {**ENV, "FRAMEWORK": "sglang", "GPU_COUNT": "8", "NODE_COUNT": "2"}
-    server["args"] += ["--disable-conditioning-cache", "--ring-degree", "2"]
+    point = {**ENV, "FRAMEWORK": runtime, "GPU_COUNT": "8", "NODE_COUNT": "2"}
+    if runtime == "sglang":
+        server["args"] += ["--disable-conditioning-cache", "--ring-degree", "2"]
+        joining = ["--nnodes", "2", "--node-rank", "{index}", "--dist-init-addr", "{pool_ip}:20000"]
+    else:
+        _as_vllm(raw)
+        server["env"]["OMNI_DIFFUSION_PROMPT_EMBED_CACHE"] = "0"
+        server["args"] += ["--ring", "2"]
+        joining = ["--distributed-executor-backend", "ray"]
     server["args"][server["args"].index("--num-gpus") + 1] = "8"
-    with pytest.raises(ValueError, match="--nnodes"):
+    with pytest.raises(ValueError, match=joining[0]):
         video.prepare(write(raw), point, root=ROOT)
 
-    joining = ["--nnodes", "2", "--node-rank", "{index}", "--dist-init-addr", "{pool_ip}:20000"]
     server["args"] += joining
     bound = video.prepare(write(raw), point, root=ROOT)
     [service] = bound["services"]
     assert (service["nodes"], bound["resources"]["gpus_per_node"]) == (2, 4)
-    assert service["args"][-len(joining) :] == joining
+    assert service["args"][-len(joining):] == joining
     assert "log" in service["readiness"] and "http" not in service["readiness"]
     assert bound["benchmark"]["env"]["NODE_COUNT"] == service["env"]["NODE_COUNT"] == "2"
+    assert ("ray-omni.sh" in service.get("preamble", "")) is (runtime == "vllm-omni")
     assert 'srun_options.gpus-per-node="4"' in video.runtime_arguments(point)
 
-    with pytest.raises(ValueError, match="--nnodes"):
+    with pytest.raises(ValueError, match=joining[0]):
         video.prepare(write(raw), {**point, "NODE_COUNT": "1"}, root=ROOT)

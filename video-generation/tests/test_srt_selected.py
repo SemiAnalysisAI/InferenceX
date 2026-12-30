@@ -404,12 +404,13 @@ def test_server_prefetches_the_snapshot_only_when_the_recipe_asks(tmp_path, monk
     assert order == ([("prefetch", model)] if enabled else []) + [("exec", "python3")]
 
 
-def test_two_nodes_join_one_server_and_only_node_0_records_it(tmp_path, monkeypatch):
+@pytest.mark.parametrize("runtime", ["sglang", "vllm-omni"])
+def test_two_nodes_join_one_server_and_only_node_0_records_it(tmp_path, monkeypatch, runtime):
     plan = video_spec.plan_for(video_spec.load_spec(PACKAGE / "specs/h3.yaml"), "release-v1")
     model = _snapshot(tmp_path / "model")
     output = tmp_path / "server"
     output.mkdir()
-    executed = []
+    ran, executed = [], []
     monkeypatch.setattr(srt_selected, "NODE_JOIN_SECONDS", 10)
     monkeypatch.setattr(srt_selected, "KFD", tmp_path / "no-kfd")
     monkeypatch.setattr(
@@ -417,18 +418,22 @@ def test_two_nodes_join_one_server_and_only_node_0_records_it(tmp_path, monkeypa
         "gpu_hardware",
         lambda uuids: {"source": "x", "gpus": [{"uuid": u} for u in uuids]},
     )
+    monkeypatch.setattr(srt_selected.subprocess, "run", lambda argv, **_: ran.append(argv))
 
     def execute(file, argv, env):
         executed.append((argv, env))
         raise SystemExit
 
     monkeypatch.setattr(srt_selected.os, "execvpe", execute)
-    command = ["engine", str(model), "--ulysses-degree", "2", "--ring-degree", "2"]
+    split = ["--ulysses-degree", "2"] if runtime == "sglang" else ["--usp", "2"]
+    ring = ["--ring-degree", "2"] if runtime == "sglang" else ["--ring", "2"]
+    command = ["engine", str(model), *split, *ring]
 
     def serve(index, uuids):
         monkeypatch.setattr(srt_selected, "cuda_devices", lambda: uuids)
         for name, value in {
             "VIDEO_NODE_INDEX": str(index),
+            "VIDEO_HEAD_IP": "10.0.0.1",
             "SLURMD_NODENAME": f"node-{index}",
             "VIDEO_RECIPE_ENV_KEYS": "[]",
             "VIDEO_CONTAINER_IMAGE": "example/engine:v1@sha256:" + "b" * 64,
@@ -437,7 +442,7 @@ def test_two_nodes_join_one_server_and_only_node_0_records_it(tmp_path, monkeypa
         with pytest.raises(SystemExit):
             srt_selected.serve(
                 plan,
-                runtime="sglang",
+                runtime=runtime,
                 runtime_revision="a" * 40,
                 model_path=model,
                 gpus=4,
@@ -463,7 +468,11 @@ def test_two_nodes_join_one_server_and_only_node_0_records_it(tmp_path, monkeypa
 
     serve(1, ["GPU-3", "GPU-4"])
     assert recorded == {name: (output / name).read_bytes() for name in recorded}
-    assert [argv for argv, _env in executed] == [command, command]
+    if runtime == "sglang":
+        assert ran == [] and executed[1][0] == command
+    else:
+        assert "--head" in ran[0] and executed[0][1]["RAY_ADDRESS"] == "10.0.0.1:6379"
+        assert {"--address=10.0.0.1:6379", "--num-gpus=2", "--block"} < set(executed[1][0])
 
 
 def test_a_node_that_never_joins_fails_the_server(tmp_path, monkeypatch):

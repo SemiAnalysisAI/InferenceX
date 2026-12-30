@@ -34,6 +34,7 @@ RECORDED_ENGINE_ENV = (
 )
 KFD = Path("/dev/kfd")
 NODE_JOIN_SECONDS = 900
+RAY_PORT = 6379
 PCI_DEVICES = Path("/sys/bus/pci/devices")
 # The deployment facts spec.json server holds per engine: the dashboard treats any other key
 # there as workload identity.
@@ -237,6 +238,36 @@ def join_nodes(output: Path, node: dict, *, index: int, nodes: int) -> list[dict
     return [read_object(path) for path in paths]
 
 
+def start_node(
+    runtime: str,
+    command: list[str],
+    model_path: Path,
+    output: Path,
+    node: dict,
+    *,
+    env: dict[str, str],
+    nodes: int,
+) -> list[dict]:
+    """On node 0 return every node's record once all have joined; every other node runs workers."""
+    index = int(env["VIDEO_NODE_INDEX"])
+    worker = command
+    if runtime == "vllm-omni":
+        head = env["VIDEO_HEAD_IP"]
+        address = f"{head}:{RAY_PORT}"
+        ray = ["ray", "start", f"--num-gpus={len(node['gpu_uuids'])}", "--disable-usage-stats"]
+        worker = [*ray, f"--address={address}", "--block"]
+        if index == 0:
+            listen = [f"--node-ip-address={head}", f"--port={RAY_PORT}"]
+            subprocess.run([*ray, "--head", *listen, "--include-dashboard=false"], check=True)
+            env["RAY_ADDRESS"] = address
+    joined = join_nodes(output, node, index=index, nodes=nodes)
+    if index > 0:
+        if env.get(PREFETCH_ENV) == "1":
+            prefetch_snapshot(model_path)
+        os.execvpe(worker[0], worker, env)
+    return joined
+
+
 def serve(
     plan: dict,
     *,
@@ -277,13 +308,7 @@ def serve(
     joined: list[dict] = []
     if nodes > 1:
         node = {"hostname": env["SLURMD_NODENAME"], "gpu_uuids": uuids, "gpu_hardware": hardware}
-        index = int(env["VIDEO_NODE_INDEX"])
-        joined = join_nodes(output, node, index=index, nodes=nodes)
-        # Node 0 serves and records the server; the others only run its workers.
-        if index > 0:
-            if env.get(PREFETCH_ENV) == "1":
-                prefetch_snapshot(model_path)
-            os.execvpe(command[0], command, env)
+        joined = start_node(runtime, command, model_path, output, node, env=env, nodes=nodes)
         uuids = [uuid for node in joined for uuid in node["gpu_uuids"]]
         listed = [node["gpu_hardware"] for node in joined]
         unlisted = [record for record in listed if record["gpus"] is None]
