@@ -96,7 +96,7 @@ override_tp4_c8_hicache:
         speculative-num-steps: 3
         speculative-num-draft-tokens: 4
         moe-runner-backend: auto
-        prefill-decode-interval: 64
+        prefill-decode-interval: 48
         prefill-decode-interval-min-bs: 2
         max-running-requests: 16
         cuda-graph-max-bs-decode: 16
@@ -124,7 +124,7 @@ override_tp4_c10_hicache:
         speculative-num-steps: 3
         speculative-num-draft-tokens: 4
         moe-runner-backend: auto
-        prefill-decode-interval: 64
+        prefill-decode-interval: 32
         prefill-decode-interval-min-bs: 2
         max-running-requests: 20
         cuda-graph-max-bs-decode: 20
