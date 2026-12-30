@@ -47,10 +47,10 @@ def bf16_steps(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
     return (ai - bi).abs()
 
 
-def stats(out: torch.Tensor, ref: torch.Tensor) -> dict:
+def stats(out: torch.Tensor, ref: torch.Tensor, ref64: Optional[torch.Tensor] = None) -> dict:
     d = (out.float() - ref.float()).abs()
     rel = (d.square().mean().sqrt() / ref.float().square().mean().sqrt()).item()
-    return {
+    entry = {
         "n_diff": int((out != ref).sum().item()),
         "n_elem": int(out.numel()),
         "max_abs": float(d.max().item()),
@@ -58,6 +58,16 @@ def stats(out: torch.Tensor, ref: torch.Tensor) -> dict:
         "mean_bias": float((out.float() - ref.float()).mean().item()),
         "rel_rms": rel,
     }
+    if ref64 is not None:
+        # error against the exact fp64 sum, before any rounding
+        e = (out.double() - ref64).abs()
+        entry["vs_fp64_mean_bias"] = float((out.double() - ref64).mean().item())
+        entry["vs_fp64_rel_rms"] = float(
+            (e.square().mean().sqrt() / ref64.square().mean().sqrt()).item()
+        )
+        entry["vs_fp64_max_abs"] = float(e.max().item())
+        entry["vs_fp64_max_bf16_steps"] = int(bf16_steps(out, ref64.to(torch.bfloat16)).max().item())
+    return entry
 
 
 def time_arm(fn, reps: int, warmup: int = 3) -> float:
@@ -148,11 +158,11 @@ def main() -> int:
     residual = torch.zeros_like(x)
     weight = torch.ones(HIDDEN, device=device, dtype=torch.bfloat16)
 
-    # fp64 reference: exact sum of the bf16 inputs, rounded once.
-    ref = x.double()
+    # fp64 references: the exact sum, and that sum rounded once to bf16.
+    ref64 = x.double()
     if world > 1:
-        dist.all_reduce(ref)
-    ref = ref.to(torch.bfloat16)
+        dist.all_reduce(ref64)
+    ref = ref64.to(torch.bfloat16)
 
     payload = x.numel() * x.element_size()
     ring_bytes = payload * 2 * (world - 1) / world
@@ -173,7 +183,7 @@ def main() -> int:
         gbps = bytes_moved / (ms * 1e6)
         out = fn().clone()
         entry = {"ms": ms, "gbps": gbps}
-        entry.update(stats(out, ref))
+        entry.update(stats(out, ref, ref64))
         result["arms"][arm] = entry
 
     if world > 1:
@@ -192,8 +202,21 @@ def main() -> int:
         ms = time_arm(fp32_round_ar, args.reps)
         out = fp32_round()
         entry = {"ms": ms, "gbps": payload * 4 * 2 * (world - 1) / world / (ms * 1e6)}
-        entry.update(stats(out, ref))
+        entry.update(stats(out, ref, ref64))
         result["arms"]["fp32_roundtrip"] = entry
+
+        # our own large-message path: one rounding, reduce-scatter then all-gather
+        for name, block in (("ours_full", 0), ("ours_16mb_blocks", 16 << 20)):
+            try:
+                fn = lambda b=block: ar_ours(x, world, b)  # noqa: B023
+                ms = time_arm(fn, args.reps)
+                out = fn().clone()
+                entry = {"ms": ms, "gbps": ring_bytes / (ms * 1e6)}
+                entry.update(stats(out, ref, ref64))
+                entry["block_bytes"] = block
+                result["arms"][name] = entry
+            except Exception as exc:  # noqa: BLE001
+                result["arms"][name] = {"error": f"{type(exc).__name__}: {exc}"}
 
         slot_seen = [0]
         fused, why = try_fused(world, x, residual, weight, slot_seen)
@@ -234,6 +257,45 @@ def _ar_bf16(x: torch.Tensor) -> torch.Tensor:
     y = x.clone()
     dist.all_reduce(y)
     return y
+
+
+def ar_ours(x: torch.Tensor, world: int, block_bytes: int = 0) -> torch.Tensor:
+    """Large-message all-reduce with one rounding.
+
+    Reduce-scatter: every rank owns 1/world of the message, reads that slice from
+    all world peers, sums in fp32 and rounds to bf16 once. All-gather: the bf16
+    slices are copied back, so no further arithmetic touches the result.
+    block_bytes > 0 splits the message so one block fits a fixed symmetric
+    workspace; 0 sends the whole message in one all_to_all.
+    """
+    xf = x.reshape(-1).contiguous()
+    m = xf.numel()
+    if m % world != 0:
+        raise ValueError(f"{m} elements is not divisible by {world} ranks")
+    out = torch.empty_like(xf)
+    nb = 1
+    if block_bytes:
+        import math
+
+        nbytes = m * xf.element_size()
+        nb = max(1, math.ceil(nbytes / block_bytes))
+        while m % (nb * world) != 0:
+            nb += 1
+    block = m // nb
+    slice_len = block // world
+    recv = torch.empty(world, slice_len, dtype=xf.dtype, device=xf.device)
+    mine = torch.empty(slice_len, dtype=xf.dtype, device=xf.device)
+    splits = [slice_len] * world
+    for i in range(nb):
+        start = i * block
+        src = xf[start : start + block]
+        dst = out[start : start + block]
+        dist.all_to_all_single(
+            recv.view(-1), src, output_split_sizes=splits, input_split_sizes=splits
+        )
+        mine.copy_(recv.float().sum(dim=0).to(xf.dtype))
+        dist.all_gather_into_tensor(dst, mine)
+    return out.view_as(x)
 
 
 if __name__ == "__main__":
