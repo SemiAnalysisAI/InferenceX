@@ -1,4 +1,4 @@
-"""GEMMs on MI300X. The kernels are in the image; the other BF16 cases run through PyTorch."""
+"""GEMMs on MI300X. The kernels are in the image."""
 import importlib
 
 import gfx9_gemm
