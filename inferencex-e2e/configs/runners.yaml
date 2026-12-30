@@ -1076,6 +1076,9 @@ clusters:
         network-interface: docker0
         env:
           ENROOT_ROOTFS_WRITABLE: "1"
+          # The SGLang image asks for a CUDA 13.4 driver and exempts data-center GPUs only. CUDA 13
+          # minor versions share the driver ABI, so the older GeForce driver runs it too.
+          NVIDIA_DISABLE_REQUIRE: "1"
         gpus-per-node-directive: false
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
