@@ -195,7 +195,7 @@ while time.time() < deadline:
             running = max(running, int(float(line.split()[-1])))
         if line.startswith("vllm:num_requests_waiting"):
             waiting = max(waiting, int(float(line.split()[-1])))
-    if done and running + len(done) < want:
+    if requests - len(done) < want:
         sys.exit(f"requests finished before a {want}-request window formed, {len(done)} done, {running} running")
     if running >= want and waiting == 0:
         break
