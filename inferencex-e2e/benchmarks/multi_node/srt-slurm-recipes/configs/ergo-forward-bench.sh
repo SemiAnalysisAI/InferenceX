@@ -78,9 +78,11 @@ def capture_and_time(self):
             return output
 
     result = capture._first_tensor(timed(step)[1]).clone()
-    times = torch.tensor(
-        [timed(step)[0] for _ in range(self.iters * self.samples)], device=self.device
-    )
+    times, output = [], None
+    for _ in range(self.iters * self.samples):
+        us, output = timed(step)
+        times.append(us)
+    times = torch.tensor(times, device=self.device)
     dist.all_reduce(times, op=dist.ReduceOp.MAX, group=group.device_group)
     times = times.cpu().numpy()
     medians = np.median(times.reshape(self.samples, -1), axis=1)
@@ -111,8 +113,9 @@ def capture_and_time(self):
             flush=True,
         )
     else:
-        timed(step)
-    return reference
+        _, output = timed(step)
+    # The runner asserts the forward returns the model's own output object.
+    return output
 
 
 capture.ForwardBench._capture_and_time = capture_and_time
@@ -156,9 +159,8 @@ mixed=(
 # Two rounds from fresh processes, so each eager number has a repeat.
 run eager-r1 eager zipf "${prefill[@]}" "${decode[@]}" "${mixed[@]}"
 run eager-r2 eager zipf "${prefill[@]}" "${decode[@]}" "${mixed[@]}"
-# Graphs last and apart: prefill capture has crashed on this chip.
+# Graphs for decode only: prefill capture fails here on RCCL's custom allreduce (see mi300x.md).
 run graph-decode graph zipf "${decode[@]}"
-run graph-prefill graph zipf --case p2k50=2048@52048 --case p4k50=4096@54096 --case p16k50=16384@66384
 # Equal load per rank, to size the cost of skewed routing.
 run balanced eager balanced --case p2k50=2048@52048 --case p16k50=16384@66384 --case d16=16*9@50000:8
 
