@@ -317,7 +317,81 @@ if stage == "g":
     res["fp4_arms"] = fp4_arms
 
 
-if stage == "g":
+repeat_arms = {}
+if stage == "h":
+    # Helper G asked for the two arms to be repeated in alternating order before the
+    # ratios are quoted, and for the requested row against the row upstream already
+    # proposes. Both live here so the reference shares the process.
+    mine = spec_of(256, 128, 1, 8, 2, 1, 16)
+    upstream = spec_of(128, 128, 1, 4, 0, 2, 32)  # ROCm/aiter #10343 bm128 row
+    reps = 3
+    for kind in ("up", "down"):
+        c = cases[kind]
+        per = ROWS // E_LOCAL
+        xs_k = x[kind].view(E_LOCAL, per, c["k"])
+        w_bf = torch.randn((E_LOCAL, c["n"], c["k"]), dtype=torch.bfloat16, device="cuda")
+        ws_bf = w_bf.transpose(1, 2)
+
+        def bf16_pass():
+            for e in range(E_LOCAL):
+                torch.matmul(xs_k[e], ws_bf[e])
+
+        for r in range(reps):
+            order = ("fused", "bf16") if r % 2 == 0 else ("bf16", "fused")
+            for arm in order:
+                try:
+                    if arm == "fused":
+                        moe_mod.get_kernel_config_triton = patched(mine)
+                        ms = timed(lambda: run(kind))
+                        moe_mod.get_kernel_config_triton = BASE
+                    else:
+                        ms = timed(bf16_pass)
+                    repeat_arms.setdefault(kind, {}).setdefault(arm, []).append(ms)
+                    print(
+                        f"h rep{r + 1} {kind:5s} {arm:6s} {ms:8.3f} ms"
+                        f" {tflops(ROWS, c['k'], c['n'], ms):8.1f} TFLOPS"
+                    )
+                except Exception:  # noqa: BLE001
+                    res["errors"].append({"case": f"h_{kind}_{arm}", "trace": traceback.format_exc()})
+                    print(f"h rep{r + 1} {kind} {arm} FAILED")
+        del w_bf, ws_bf, xs_k
+        torch.cuda.empty_cache()
+    res["repeats"] = repeat_arms
+
+    # Head to head, and bit for bit against the fallback rather than to a tolerance.
+    want = {kind: run(kind).float() for kind in ("up", "down")}
+    for name, spec in (("mine", mine), ("upstream_10343", upstream)):
+        for kind in ("up", "down"):
+            try:
+                moe_mod.get_kernel_config_triton = patched(spec)
+                c = cases[kind]
+                ms = timed(lambda: run(kind))
+                out = run(kind).float()
+                diff = (out - want[kind]).abs()
+                res.setdefault("rows", {}).setdefault(name, {})[kind] = {
+                    "ms": ms,
+                    "tflops": tflops(ROWS, c["k"], c["n"], ms),
+                    "max_abs_diff": diff.max().item(),
+                    "elements_differing": int((diff > 0).sum().item()),
+                    "elements": int(diff.numel()),
+                }
+                print(
+                    f"row {name:14s} {kind:5s} {ms:8.3f} ms"
+                    f" {tflops(ROWS, c['k'], c['n'], ms):8.1f} TFLOPS"
+                    f" diff {diff.max().item():.4g} on {(diff > 0).sum().item()}/{diff.numel()}"
+                )
+            except Exception:  # noqa: BLE001
+                res["errors"].append({"case": f"row_{name}_{kind}", "trace": traceback.format_exc()})
+                print(f"row {name} {kind} FAILED")
+            finally:
+                moe_mod.get_kernel_config_triton = BASE
+    del want
+    torch.cuda.empty_cache()
+
+
+if stage == "h":
+    grid = []
+elif stage == "g":
     grid = []
 elif stage == "f":
     grid = [spec_of(256, 128, 1, 8, 2, 1, 16)]
