@@ -9154,7 +9154,7 @@ h3-bf16-rtx4090-sglang-video:
             srt-recipe: video/agg-tp4.yaml
             conc-list: [1]
           - gpus: 8
-            srt-recipe: video/agg-tp4-ulysses2.yaml
+            srt-recipe: video/agg-tp2-ulysses4.yaml
             conc-list: [1]
         not-run:
           - gpus: 1
