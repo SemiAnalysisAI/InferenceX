@@ -79,6 +79,12 @@ zip_override_dep8:
         detokenizer-worker-num: 4
         enable-metrics-for-all-schedulers: true
         load-balance-method: total_tokens
+        # Hold prefills briefly so ranks run them in the same steps.
+        enable-prefill-delayer: true
+        prefill-delayer-mode: coalesce
+        prefill-decode-interval: 2
+        prefill-delayer-ttft-ticks: 4
+        prefill-delayer-stall-ticks: 2
   benchmark:
     env:
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
