@@ -9,6 +9,15 @@ base:
   sbatch_directives:
     # One Slurm task per node; the default gave eight GPU workers just two CPUs.
     cpus-per-task: "64"
+  # RDMA between the two nodes; without these mounts NCCL falls back to TCP sockets and
+  # the settling test would compare a socket arm against an EFA arm.
+  extra_mount:
+    - /opt/amazon/efa:/opt/amazon/efa:ro
+    - /opt/amazon/ofi-nccl:/opt/amazon/ofi-nccl:ro
+    - /usr/lib/x86_64-linux-gnu:/opt/host-efa/libdir:ro
+    - /usr/lib/x86_64-linux-gnu/libibverbs.so.1:/opt/host-efa/lib/libibverbs.so.1:ro
+    - /usr/lib/x86_64-linux-gnu/libefa.so.1:/opt/host-efa/lib/libefa.so.1:ro
+    - /usr/lib/x86_64-linux-gnu/libmlx5.so.1:/opt/host-efa/lib/libmlx5.so.1:ro
   resources:
     gpu_type: h100
     gpus_per_node: 8
