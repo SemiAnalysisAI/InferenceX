@@ -27,6 +27,7 @@ FLAT_STDDEV = 1.0 / 64.0
 # Moving, low-contrast diagonal bands can fill the frame without being flat or frozen.
 STRIPE_STDDEV = 0.05
 STRIPE_OFFSETS = (3, 8, 16)
+STRIPE_SPAN = 64
 STRIPE_DIRECTION_RATIO = 1.5
 STRIPE_MIN_CHANGE = 0.8
 STRIPE_FRACTION = 0.8
@@ -229,18 +230,28 @@ def _diagonal_stripes(pixels: Any, stddev: float, np: Any) -> bool:
     """Look for the pervasive, faint diagonal pattern seen in corrupt Wan outputs."""
     if not FLAT_STDDEV < stddev <= STRIPE_STDDEV:
         return False
-    # Crossing the bands changes most pixels. Following them changes little.
-    # A step can land on the next stripe. Use two steps with no common factor.
     rgb = pixels.astype(np.int16)
+    reverse = rgb[:, ::-1]
+    span = min(STRIPE_SPAN, min(rgb.shape[:2]) // 2)
+
+    def change(image: Any, step: int) -> float:
+        return float(np.abs(image[:-step, :-step] - image[step:, step:]).mean())
+
+    # A step can land on the next stripe. Compare several distances.
     for d in STRIPE_OFFSETS:
         # Require room for several bands, even on small test clips.
         if 8 * d > min(rgb.shape[:2]):
             continue
-        down = np.abs(rgb[:-d, :-d] - rgb[d:, d:]).mean()
-        up = np.abs(rgb[:-d, d:] - rgb[d:, :-d]).mean()
+        down = change(rgb, d)
+        up = change(reverse, d)
         along, across = sorted((up, down))
         # A single diagonal edge has direction but little frame-wide change.
-        if across >= STRIPE_DIRECTION_RATIO * along and across >= STRIPE_MIN_CHANGE * stddev * 255:
+        if across < max(STRIPE_DIRECTION_RATIO * along, STRIPE_MIN_CHANGE * stddev * 255):
+            continue
+        # Short streaks such as rain also look directional locally. A long step
+        # along a stripe must still change much less than crossing it.
+        direction = rgb if down < up else reverse
+        if across >= STRIPE_DIRECTION_RATIO * change(direction, span):
             return True
     return False
 
@@ -492,6 +503,7 @@ def analyze_media(path: Path, expected: dict | None = None) -> dict:
             "diagonal_stripes": {
                 "max_rgb_stddev": STRIPE_STDDEV,
                 "offsets_pixels": list(STRIPE_OFFSETS),
+                "max_span_pixels": STRIPE_SPAN,
                 "min_direction_ratio": STRIPE_DIRECTION_RATIO,
                 "min_change_in_stddevs": STRIPE_MIN_CHANGE,
                 "reject_fraction": STRIPE_FRACTION,

@@ -47,8 +47,11 @@ of its decoded frames show the low-contrast diagonal pattern seen in failed Wan 
 - Compare mean absolute RGB differences along the two diagonals at offsets of
   3, 8 and 16 pixels on each axis. Skip offsets that fit fewer than eight times
   on either axis.
-- Count the frame if, at any one offset, the larger difference reaches both
-  1.5 times the other and 0.8 times the largest channel standard deviation.
+- The larger difference must reach both 1.5 times the other and 0.8 times the
+  largest channel standard deviation at the same offset.
+- To distinguish long bands from short streaks, check the quieter diagonal again
+  at 64 pixels or half the shorter frame dimension, whichever is smaller. Count
+  the frame only if the larger difference still reaches 1.5 times this value.
 
 The limits target a specific corruption pattern. Intentional faint stripes can
 also trigger them. Inspect `video.diagonal_stripe_fraction` and the sealed original

@@ -420,6 +420,11 @@ def test_moving_diagonal_bands_can_pass_motion_and_flatness_without_a_picture(tm
     # high-contrast detail, must not disqualify the clip.
     dim = encode("dim.mkv", bands(x, 4))
     assert analyze_media(dim, expected)["valid"]
+    # Short, independent streaks (e.g. rain) also have a strong local direction.
+    streaks = np.random.default_rng(417).integers(108, 133, (8, 8, 128), dtype=np.uint8)
+    rain = streaks[:, y // 16, (x - y) % 128]
+    rainy = encode("rain.mkv", list(np.repeat(rain[..., None], 3, axis=-1)))
+    assert analyze_media(rainy, expected)["valid"]
     intro = encode("intro.mkv", wide[:1] + bands(x - y, 32, 90)[1:])
     checked = analyze_media(intro, expected)
     assert checked["valid"]
