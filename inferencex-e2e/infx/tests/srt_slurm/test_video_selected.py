@@ -450,3 +450,27 @@ def test_load_spec_follows_edits_to_the_spec_and_its_helper(tmp_path):
         {"plan": {"set": "a", "frames": 16}, "plan_sha256": "v2-16"},
         {"plan": {"set": "a", "frames": 8}, "plan_sha256": "v2-8"},
     )
+
+
+@pytest.mark.repo_data
+def test_a_two_node_server_splits_its_gpus_and_joins_one_group(native_fragment):
+    raw, write = native_fragment
+    [server] = raw["services"]
+    point = {**ENV, "FRAMEWORK": "sglang", "GPU_COUNT": "8", "NODE_COUNT": "2"}
+    server["args"] += ["--disable-conditioning-cache", "--ring-degree", "2"]
+    server["args"][server["args"].index("--num-gpus") + 1] = "8"
+    with pytest.raises(ValueError, match="--nnodes"):
+        video.prepare(write(raw), point, root=ROOT)
+
+    joining = ["--nnodes", "2", "--node-rank", "{index}", "--dist-init-addr", "{pool_ip}:20000"]
+    server["args"] += joining
+    bound = video.prepare(write(raw), point, root=ROOT)
+    [service] = bound["services"]
+    assert (service["nodes"], bound["resources"]["gpus_per_node"]) == (2, 4)
+    assert service["args"][-len(joining) :] == joining
+    assert "log" in service["readiness"] and "http" not in service["readiness"]
+    assert bound["benchmark"]["env"]["NODE_COUNT"] == service["env"]["NODE_COUNT"] == "2"
+    assert 'srun_options.gpus-per-node="4"' in video.runtime_arguments(point)
+
+    with pytest.raises(ValueError, match="--nnodes"):
+        video.prepare(write(raw), {**point, "NODE_COUNT": "1"}, root=ROOT)

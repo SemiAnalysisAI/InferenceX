@@ -56,9 +56,9 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _server_gpu_uuids(logs_root: Path, gpu_count: int) -> tuple[str, ...]:
+def _server_gpu_uuids(launch: Mapping[str, Any], gpu_count: int) -> tuple[str, ...]:
     """The actual server assignment, sealed in the native video launch record."""
-    uuids = read_object(logs_root / VIDEO_DIR / "server" / "launch.json").get("gpu_uuids")
+    uuids = launch.get("gpu_uuids")
     if (
         not isinstance(uuids, list)
         or len(uuids) != gpu_count
@@ -95,6 +95,7 @@ def build_aggregate(
     *,
     concurrency: int,
     gpu_count: int,
+    nodes: int,
     identity: Mapping[str, str],
     run_path: str,
     run_sha256: str,
@@ -117,7 +118,8 @@ def build_aggregate(
         "runtime": runtime,
         "runtime_revision": (run.get("configuration") or {}).get("runtime_revision"),
         "num_gpus": gpu_count,
-        "is_multinode": False,
+        "is_multinode": nodes > 1,
+        **({"num_nodes": nodes} if nodes > 1 else {}),
         "disagg": False,
         "plan_id": run.get("plan_id"),
         "plan_sha256": run.get("plan_sha256"),
@@ -156,8 +158,11 @@ def run(
 ) -> int:
     """Validate every cell; return 1 when any cell is incomplete or its power is invalid."""
     power_dir = logs_root / POWER_DIR
+    nodes = 1
     try:
-        server_gpu_uuids = _server_gpu_uuids(logs_root, gpu_count)
+        launch = read_object(logs_root / VIDEO_DIR / "server" / "launch.json")
+        nodes = len(launch.get("nodes") or [launch])
+        server_gpu_uuids = _server_gpu_uuids(launch, gpu_count)
     except (OSError, ValueError) as error:
         print(f"[video] unusable server GPU identity: {error}", file=sys.stderr)
         server_gpu_uuids = ()
@@ -177,7 +182,7 @@ def run(
         try:
             cell_run = read_object(run_path)
             aggregate = build_aggregate(
-                cell_run, read_object(bench), concurrency=concurrency, gpu_count=gpu_count,
+                cell_run, read_object(bench), concurrency=concurrency, gpu_count=gpu_count, nodes=nodes,
                 identity=identity, run_path=run_path.relative_to(logs_root).as_posix(),
                 run_sha256=_sha256(run_path), ci=ci,
             )  # fmt: skip

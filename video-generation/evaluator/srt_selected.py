@@ -33,6 +33,7 @@ RECORDED_ENGINE_ENV = (
     "VGBENCH_GPU_UUIDS",
 )
 KFD = Path("/dev/kfd")
+NODE_JOIN_SECONDS = 900
 PCI_DEVICES = Path("/sys/bus/pci/devices")
 # The deployment facts spec.json server holds per engine: the dashboard treats any other key
 # there as workload identity.
@@ -222,6 +223,20 @@ def sglang_wan22_server_controls(model_path: Path, command: list[str]) -> dict:
     }
 
 
+def join_nodes(output: Path, node: dict, *, index: int, nodes: int) -> list[dict]:
+    """Publish this node's GPUs on the shared result directory; return every node's, in order."""
+    draft = output / f"node-{index}.tmp"
+    write_json(draft, node)
+    draft.rename(output / f"node-{index}.json")
+    paths = [output / f"node-{i}.json" for i in range(nodes)]
+    deadline = time.monotonic() + NODE_JOIN_SECONDS
+    while missing := [path.name for path in paths if not path.exists()]:
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"no GPU record from {missing} in {NODE_JOIN_SECONDS} s")
+        time.sleep(1)
+    return [read_object(path) for path in paths]
+
+
 def serve(
     plan: dict,
     *,
@@ -232,6 +247,7 @@ def serve(
     output: Path,
     command: list[str],
     model_view: str,
+    nodes: int = 1,
 ) -> None:
     if not model_path.is_dir():
         raise ValueError("the pinned model snapshot is unavailable")
@@ -252,12 +268,28 @@ def serve(
                 )
 
     uuids = gpu_devices()
-    if len(uuids) != gpus:
+    if len(uuids) != gpus // nodes:
         raise RuntimeError("visible GPU count differs from the native recipe")
     layout = deployment(runtime, command, gpus)
     env = os.environ.copy()
-    env["VGBENCH_GPU_UUIDS"] = ",".join(uuids)
     recorded_env = _recipe_environment(env)
+    hardware = gpu_hardware(uuids)
+    joined: list[dict] = []
+    if nodes > 1:
+        node = {"hostname": env["SLURMD_NODENAME"], "gpu_uuids": uuids, "gpu_hardware": hardware}
+        index = int(env["VIDEO_NODE_INDEX"])
+        joined = join_nodes(output, node, index=index, nodes=nodes)
+        # Node 0 serves and records the server; the others only run its workers.
+        if index > 0:
+            if env.get(PREFETCH_ENV) == "1":
+                prefetch_snapshot(model_path)
+            os.execvpe(command[0], command, env)
+        uuids = [uuid for node in joined for uuid in node["gpu_uuids"]]
+        listed = [node["gpu_hardware"] for node in joined]
+        unlisted = [record for record in listed if record["gpus"] is None]
+        gpu_rows = [gpu for record in listed for gpu in record["gpus"] or ()]
+        hardware = unlisted[0] if unlisted else {**hardware, "gpus": gpu_rows}
+    env["VGBENCH_GPU_UUIDS"] = ",".join(uuids)
     served_path = model_path
     if model_view == "h3-fl2va":
         storage = env.get("VLLM_OMNI_SERVER_STORAGE__PATH")
@@ -284,7 +316,7 @@ def serve(
             "serving": {"mode": "closed_loop"},
             "server": {key: facts[key] for key in SERVER_KEYS[runtime] if facts[key] is not None},
             "deployment": layout,
-            "gpu_hardware": gpu_hardware(uuids),
+            "gpu_hardware": hardware,
         },
     )
     launch = {
@@ -301,6 +333,8 @@ def serve(
         # This entry point's start, before any model prefetch and the engine's own startup.
         "started_at_unix": time.time(),
     }
+    if joined:
+        launch["nodes"] = [{key: node[key] for key in ("hostname", "gpu_uuids")} for node in joined]
     write_json(output / "launch.json", launch)
     if env.get(PREFETCH_ENV) == "1":
         prefetch_snapshot(model_path)

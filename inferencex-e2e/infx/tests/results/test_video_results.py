@@ -101,6 +101,27 @@ def test_service_planned_gpus_validate_with_clip_normalized_energy(tmp_path):
     assert summary["cells"]["4"]["status"] == "complete" and summary["status"] == "complete"
 
 
+def test_a_two_node_server_records_its_nodes_and_measures_every_gpu(tmp_path):
+    pkg = _service_package(tmp_path)
+    _cell(pkg, pkg.logs_root)
+    launch_path = pkg.logs_root / "video/server/launch.json"
+    launch = json.loads(launch_path.read_text())
+    uuids = launch["gpu_uuids"]
+    launch["nodes"] = [
+        {"hostname": "node-a", "gpu_uuids": uuids[:2]}, {"hostname": "node-b", "gpu_uuids": uuids[2:]},
+    ]  # fmt: skip
+    launch_path.write_text(json.dumps(launch))
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    assert video.run(
+        logs_root=pkg.logs_root, workspace=workspace, result_filename="h3_video", concurrencies=[4],
+        gpu_count=4, expected_producer_sha="a" * 40, identity=IDENTITY,
+    ) == 0  # fmt: skip
+    aggregate = json.loads((workspace / "h3_video_conc4.json").read_text())
+    assert (aggregate["is_multinode"], aggregate["num_nodes"], aggregate["num_gpus"]) == (True, 2, 4)
+    assert aggregate["joules_per_successful_query"] == pytest.approx(21000)
+
+
 def test_aggregate_summarises_engine_peak_memory_over_valid_measured_clips():
     def clip(peak, **fields):
         return {"phase": "measurement", "status": "succeeded", "media": {"valid": True},
@@ -109,7 +130,7 @@ def test_aggregate_summarises_engine_peak_memory_over_valid_measured_clips():
     def peak_memory(runtime, records):
         aggregate = video.build_aggregate(
             {**RUN, "configuration": {"runtime": runtime}, "records": records}, BENCH,
-            concurrency=4, gpu_count=4, identity=IDENTITY, run_path="run.json", run_sha256="0" * 64,
+            concurrency=4, gpu_count=4, nodes=1, identity=IDENTITY, run_path="run.json", run_sha256="0" * 64,
             ci={},
         )  # fmt: skip
         return {key: value for key, value in aggregate.items() if key.startswith("engine_peak")}
