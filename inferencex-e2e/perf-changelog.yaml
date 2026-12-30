@@ -15623,3 +15623,10 @@
     - "Concurrency 1 and 4 keep a full KV copy on every GPU and run small decode steps as fused launches (--decode-monokernel). Concurrency 4 also runs at least one decode round between two prefill chunks (--prefill-decode-min-interval 1). Concurrency 16, 24, 32 and 48 shard the KV cache over the eight GPUs (--kv-parallel-size 8 --decode-context-parallel-size 8). At most 32 requests run at a time, 48 at concurrency 48, which also has a Host L2 of 128 GB per GPU."
     - "MXFP8 weights as released, BF16 KV including the loop window and the draft, BF16 attention query, FP8 indexer K cache (one FP32 scale per 128 values), and no quantized all-reduce."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6058
+
+- config-keys:
+    - glm5.4-fp8-mi355x-tokenspeed-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Re-pin the TokenSpeed wheels to the rebuilt 20261229 nightly, built from lightseekorg/tokenspeed@22aea40b49aff151ecb5075c8a0eed15500432aa. The wheels pinned before, built from 34850fb0eaafccbea7b048f4a1d6aaf47493cd52, were replaced upstream and no longer install. No other setting changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6077
