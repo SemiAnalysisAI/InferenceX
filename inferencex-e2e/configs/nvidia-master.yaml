@@ -9203,9 +9203,6 @@ wan22-bf16-rtx4090-sglang-video:
       - spec: wan22-v2.yaml
         set: release-v1
         search-space:
-          - gpus: 4
-            srt-recipe: video/agg-tp2-cfg2.yaml
-            conc-list: [1]
           - gpus: 8
             srt-recipe: video/agg-tp4-cfg2.yaml
             conc-list: [1]
