@@ -220,6 +220,8 @@ jobs:
       IS_AGENTIC: ${{ matrix.config['scenario-type'] == 'agentic-coding' && '1' || '0' }}
       DURATION: ${{ inputs.duration || matrix.config.duration }}
       KV_OFFLOADING: ${{ matrix.config['kv-offloading'] || 'none' }}
+      THINKING_MODE: thinking_on
+      DISAGG: ${{ matrix.config['scenario-type'] == 'agentic-coding' && 'false' || matrix.config.disagg }}
       MODEL: ${{ matrix.config.model }}
       MODEL_PREFIX: ${{ matrix.config.model-prefix }}
       ISL: ${{ matrix.config['scenario-type'] == 'agentic-coding' && '0' || matrix.config.isl }}
