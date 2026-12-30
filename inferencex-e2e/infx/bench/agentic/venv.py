@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from infx.bench import proc, uv
+from infx.bench.agentic import pilot
 from infx.bench.env import BenchError, require
 
 PYTHON_VERSION = "3.11"
@@ -85,7 +86,7 @@ def bootstrap(runtime: Runtime) -> int:
         return rc
     install = [uv_exe, "pip", "install", "--python", str(runtime.python)]
     install += ["--no-config", "--quiet", "-r", str(REQUIREMENTS)]
-    install.append(f"agentx-harness{constraint}")
+    install.append("agentx-harness==1.1.3")
     if proc.call(install, {**env, "UV_HTTP_TIMEOUT": "120", "UV_HTTP_RETRIES": "3"}):
         raise BenchError(
             "benchmark client dependency bootstrap failed; inspect network/package "
@@ -93,6 +94,7 @@ def bootstrap(runtime: Runtime) -> int:
         )
     if not (_executable(runtime.agentx) and _executable(runtime.hf)):
         raise BenchError(f"isolated AgentX environment is incomplete at {runtime.venv}")
+    pilot.patch_harness(runtime.venv)
     return 0
 
 

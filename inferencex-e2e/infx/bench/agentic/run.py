@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Literal
 
 from infx.bench import env as inputs, idle_window, proc, server
+from infx.bench.agentic import pilot
 from infx.bench.agentic.replay import (
     REQUIRED as REPLAY_REQUIRED,
     ReplayConfig,
@@ -153,6 +154,7 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
     rc = _download_traces(cfg, runtime, env)
     if rc:
         return rc
+    folder = pilot.trace_folder(runtime.root, cfg.dataset)
     print(f"Using server endpoint: {cfg.url}", flush=True)
     if plan.chat_budget is not None:
         server.wait_chat_route(cfg.url.rstrip("/"), cfg.model, plan.chat_budget)
@@ -165,6 +167,10 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
     if rc:
         return rc
     argv = replay_argv(cfg, runtime.agentx)
+    at = argv.index("--public-dataset")
+    argv[at : at + 2] = ["--custom-dataset-type", "weka_trace", "--input-file", str(folder)]
+    if "--unsafe-override" not in argv:
+        argv.append("--unsafe-override")
     (plan.result_dir / "benchmark_command.txt").write_text(f"{shlex.join(argv)}\n")
     # The venv install is quiet, so this file is the record of what it resolved.
     packages = {f"{dist.name}=={dist.version}" for dist in importlib.metadata.distributions()}
