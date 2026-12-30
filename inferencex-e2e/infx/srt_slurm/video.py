@@ -353,7 +353,7 @@ _REVIEWED = {
                 {"dit,text_encoder", "dit,text_encoder,vae"}
             ),
             "--dit-offload-prefetch-size": frozenset({"1"}),
-            "--dit-layerwise-resident-layers": frozenset({"0", "8", "20"}),
+            "--dit-layerwise-resident-layers": frozenset({"0", "8", "20", "24"}),
             "--dit-layerwise-residency-policy": frozenset({"strided"}),
             # The plan pins it; srt_selected and the attestation compare.
             "--flow-shift": None,
