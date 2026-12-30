@@ -5948,7 +5948,7 @@ glm5.3flash-fp4-gb300-sglang-agentic-mtp:
       - { gpus-per-worker: 4, tp: 4, ep: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [40, 44, 48], srt-recipe: "agentic.yaml:override_hicache" }
 
 glm5.3flash-fp4-gb300-dynamo-sglang-agentic-disagg:
-  image: lmsysorg/sglang:dev-glm53-flash-agentx@sha256:0dd53a4da901e196f9af84923cc7b4464c78670cd05ffa1c948f719be30516d9
+  image: lmsysorg/sglang-agentx:glm53-flash-agentx-lowlat-7f6788f@sha256:616bd7704538a3978dab019f7cad5aaae59d1acaa2b7b2bb0383f400b0cdd6cc
   model: nvidia/GLM-5.3-Flash-NVFP4
   model-prefix: glm5.3flash
   runner: cluster:gb300-nv
