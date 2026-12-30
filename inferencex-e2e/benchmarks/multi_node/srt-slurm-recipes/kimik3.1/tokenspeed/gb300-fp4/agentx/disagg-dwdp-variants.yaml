@@ -324,9 +324,9 @@ override_dwdp16_dep16: &dwdp16_dep16
   - <<: *owner
     args: [--num-providers, '16']
   - <<: *prefill_providers
-    args: [--provider-bytes, '390000000000', --head-provider-bytes, '350000000000', --decode-ranks, '16']
+    args: [--provider-bytes, '360777252864', --head-provider-bytes, '200000000000', --decode-ranks, '16']
   - <<: *decode_providers
-    args: [--provider-bytes, '350000000000', --head-provider-bytes, '350000000000', --decode-ranks, '16']
+    args: [--provider-bytes, '360777252864', --head-provider-bytes, '200000000000', --decode-ranks, '16']
   roles:
     prefill: *dwdp16
     decode:
@@ -346,7 +346,7 @@ override_dwdp16_dep16: &dwdp16_dep16
         ]
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: '5840GB'
+      KV_OFFLOAD_DRAM_SIZE: '5451GB'
 
 override_dwdp16_dep16_eval:
   <<: *dwdp16_dep16
