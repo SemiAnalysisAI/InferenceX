@@ -6,7 +6,7 @@ base:
       revision: dba1be0a40aa45a94ad051997016db3960a90277
     container: {}
     frameworks:
-      sglang: 0.0.0.dev1+g1c0856b665
+      sglang: 0.0.0.dev1+g6af44a321
   resources:
     gpu_type: b300
     gpus_per_node: 8
