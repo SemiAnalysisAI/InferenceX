@@ -16,7 +16,9 @@ PORT="${PORT:-8000}"
 PROMPT_TOKENS="${PROMPT_TOKENS:-190000}"
 REQUESTS="${REQUESTS:-4}"
 PROFILE_SECONDS="${PROFILE_SECONDS:-6}"
-mkdir -p "$OUT"
+rm -rf "$OUT"; mkdir -p "$OUT"
+PROFDIR="/logs/attn_blkm_profile_${BLOCK_M}"
+rm -rf "$PROFDIR"
 
 python3 - "$BLOCK_M" "$OUT" <<'PY'
 import json
@@ -93,7 +95,7 @@ export HSA_DISABLE_COREDUMP_ON_EXCEPTION=1
 export VLLM_ENGINE_READY_TIMEOUT_S=7200
 export PYTHONUNBUFFERED=1
 
-PROFILER_CONFIG='{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"torch_profiler_record_shapes":true,"ignore_frontend":true}'
+PROFILER_CONFIG='{"profiler":"torch","torch_profiler_dir":"'"$PROFDIR"'","torch_profiler_with_stack":false,"torch_profiler_record_shapes":true,"ignore_frontend":true}'
 SPEC_CONFIG='{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"ROCM_AITER_UNIFIED_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
 
 vllm serve Amazon-FMR/Ergo \
@@ -188,6 +190,6 @@ sleep 5
 kill $SERVER 2>/dev/null || true
 wait $SERVER 2>/dev/null || true
 mkdir -p "$OUT/profile"
-cp -a /logs/profile/. "$OUT/profile/" 2>/dev/null || true
+cp -a "$PROFDIR"/. "$OUT/profile/" 2>/dev/null || true
 find "$OUT/profile" -name "*.gz" | wc -l > "$OUT/trace_count.txt"
 echo "traces: $(cat "$OUT/trace_count.txt"), output in $OUT"
