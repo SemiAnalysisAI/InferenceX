@@ -62,6 +62,72 @@ def install() -> None:
 
     if site not in sys.path:
         sys.path.insert(0, site)
+
+    shown = {}
+    for rel in ("srt/layers/attention/dsa_backend.py", "srt/layers/attention/dsa/utils.py"):
+        path = os.path.join(target, rel)
+        shown[rel.rsplit("/", 1)[-1]] = _sha(path) if os.path.exists(path) else "missing"
     print(f"[sglang-overlay] arm {arm}: {site} ahead of {installed}; "
           f"base {record['base_commit'][:9]} + {record['cherry_pick'][:9]}; "
-          f"replaced {sorted(record['files'])}", flush=True)
+          f"replaced {sorted(record['files'])}; hashes {shown}", flush=True)
+    _watch_shard_q(arm)
+
+
+def _watch_shard_q(arm: str) -> None:
+    """Print whether the shard-q prefill path is active once the backend exists.
+
+    The attribute is computed in DeepseekSparseAttnBackend.__init__, so the
+    module loader is wrapped and the class init is wrapped after the module
+    executes. One line per process; the log then states the arm's real state.
+    """
+    import importlib.abc
+    import importlib.machinery
+
+    target = "sglang.srt.layers.attention.dsa_backend"
+    if getattr(sys, "_gb200_shard_q_watch", False):
+        return
+    sys._gb200_shard_q_watch = True
+
+    class _Watcher(importlib.abc.MetaPathFinder):
+        def find_spec(self, name, path=None, target=None):
+            if name != target:
+                return None
+            for finder in sys.meta_path:
+                if isinstance(finder, _Watcher):
+                    continue
+                spec = finder.find_spec(name, path, target)
+                if spec is not None:
+                    break
+            else:
+                return None
+            if spec.loader is None:
+                return None
+            inner = spec.loader
+
+            class _Loader(importlib.abc.Loader):
+                def create_module(self, spec):
+                    return inner.create_module(spec)
+
+                def exec_module(self, module):
+                    inner.exec_module(module)
+                    cls = getattr(module, "DeepseekSparseAttnBackend", None)
+                    if cls is None or getattr(cls, "_gb200_watched", False):
+                        return
+                    orig = cls.__init__
+
+                    def wrapped(self, *a, **kw):
+                        orig(self, *a, **kw)
+                        print(f"[sglang-overlay] backend: arm={arm} "
+                              f"module={module.__file__} "
+                              f"shard_q={getattr(self, '_trtllm_prefill_shard_q', None)} "
+                              f"world={getattr(self, '_shard_q_world', None)} "
+                              f"local_heads={getattr(self, 'local_num_q_heads', None)}",
+                              flush=True)
+
+                    cls.__init__ = wrapped
+                    cls._gb200_watched = True
+
+            spec.loader = _Loader()
+            return spec
+
+    sys.meta_path.insert(0, _Watcher())
