@@ -3,7 +3,7 @@
 # MoE files exactly as they sit on SemiAnalysisAI/vllm-private at 79d584b90,
 # whose base is the image commit 17d1fbeb2cf4. Test branch only, never a recipe.
 set -eo pipefail
-site_dir="$(python3 -c 'import importlib.util, os; spec = importlib.util.find_spec("vllm"); print(os.path.dirname(list(spec.submodule_search_locations)[0]))')"
+site_dir="$(python3 -c 'import importlib.util; spec = importlib.util.find_spec("vllm"); print(list(spec.submodule_search_locations)[0])')"
 dest="$site_dir/models/deepseek_v41/amd/largestep"
 if [ ! -d "$dest" ]; then echo "moe-78599: $dest missing" >&2; exit 1; fi
 cat > "$dest/moe.py" <<'VLLM_MOE_EOF_78599'
