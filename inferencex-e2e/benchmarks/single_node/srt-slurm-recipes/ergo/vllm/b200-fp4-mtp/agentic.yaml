@@ -89,6 +89,7 @@ override_tp8_c64:
     agg:
       args:
         max-num-seqs: 128
+        draft-kv-pool: null
   benchmark:
     env:
       CONC: '64'
