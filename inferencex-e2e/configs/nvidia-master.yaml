@@ -9326,6 +9326,30 @@ h3-bf16-b200-sglang-video:
             srt-recipe: video/agg-ulysses.yaml
             conc-list: [1]
 
+h3-bf16-vr200-sglang-video:
+  image: lmsysorg/sglang:v1.0.1@sha256:f5dadc3465011967c98900d007ee02ae39e760fe1f79c788dfeebc9f4ca41af3
+  model: MiniMaxAI/MiniMax-H3
+  model-prefix: h3
+  runner: cluster:vr200-nv
+  precision: bf16
+  framework: sglang
+  multinode: false
+  srt-recipe-dir: h3/sglang/vr200-bf16
+  scenarios:
+    video-generation:
+      - spec: h3-v2.yaml
+        set: release-v2
+        search-space:
+          - gpus: 1
+            srt-recipe: video/agg-ulysses.yaml
+            conc-list: [1]
+          - gpus: 2
+            srt-recipe: video/agg-ulysses.yaml
+            conc-list: [1]
+          - gpus: 4
+            srt-recipe: video/agg-ulysses.yaml
+            conc-list: [1]
+
 h3-bf16-b200-vllm-omni-video:
   image: vllm/vllm-omni:nightly-6793dedca04686cc093ba21f1c5f362df0ba08c9@sha256:ce15e94c329e76caccdfae1d7d568b682e5d4fb38490b518d8c6bfcfc7595f07
   model: MiniMaxAI/MiniMax-H3
@@ -9350,6 +9374,30 @@ h3-bf16-b200-vllm-omni-video:
             srt-recipe: video/agg-ulysses.yaml
             conc-list: [1]
           - gpus: 8
+            srt-recipe: video/agg-ulysses.yaml
+            conc-list: [1]
+
+h3-bf16-vr200-vllm-omni-video:
+  image: vllm/vllm-omni:nightly-6793dedca04686cc093ba21f1c5f362df0ba08c9@sha256:e89629e547eede4331ce2b274d671da9b6a80cd26540e0cc4aabe7b5149ae595
+  model: MiniMaxAI/MiniMax-H3
+  model-prefix: h3
+  runner: cluster:vr200-nv
+  precision: bf16
+  framework: vllm-omni
+  multinode: false
+  srt-recipe-dir: h3/vllm-omni/vr200-bf16
+  scenarios:
+    video-generation:
+      - spec: h3-v2.yaml
+        set: release-v2
+        search-space:
+          - gpus: 1
+            srt-recipe: video/agg-ulysses.yaml
+            conc-list: [1]
+          - gpus: 2
+            srt-recipe: video/agg-ulysses.yaml
+            conc-list: [1]
+          - gpus: 4
             srt-recipe: video/agg-ulysses.yaml
             conc-list: [1]
 
@@ -9402,6 +9450,30 @@ wan22-bf16-b200-vllm-omni-video:
             conc-list: [1]
           - gpus: 8
             srt-recipe: video/agg-cfg2-ulysses4.yaml
+            conc-list: [1]
+
+wan22-bf16-vr200-vllm-omni-video:
+  image: vllm/vllm-omni:nightly-6793dedca04686cc093ba21f1c5f362df0ba08c9@sha256:e89629e547eede4331ce2b274d671da9b6a80cd26540e0cc4aabe7b5149ae595
+  model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
+  model-prefix: wan22
+  runner: cluster:vr200-nv
+  precision: bf16
+  framework: vllm-omni
+  multinode: false
+  srt-recipe-dir: wan22/vllm-omni/vr200-bf16
+  scenarios:
+    video-generation:
+      - spec: wan22-v2.yaml
+        set: release-v1
+        search-space:
+          - gpus: 1
+            srt-recipe: video/agg-tp1.yaml
+            conc-list: [1]
+          - gpus: 2
+            srt-recipe: video/agg-cfg2.yaml
+            conc-list: [1]
+          - gpus: 4
+            srt-recipe: video/agg-cfg2-ulysses2.yaml
             conc-list: [1]
 
 wan22-fp8-b200-vllm-omni-video:
@@ -9579,6 +9651,30 @@ wan22-bf16-b200-sglang-video:
             conc-list: [1]
           - gpus: 8
             srt-recipe: video/agg-cfg2-ulysses4.yaml
+            conc-list: [1]
+
+wan22-bf16-vr200-sglang-video:
+  image: lmsysorg/sglang:v1.0.1@sha256:f5dadc3465011967c98900d007ee02ae39e760fe1f79c788dfeebc9f4ca41af3
+  model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
+  model-prefix: wan22
+  runner: cluster:vr200-nv
+  precision: bf16
+  framework: sglang
+  multinode: false
+  srt-recipe-dir: wan22/sglang/vr200-bf16
+  scenarios:
+    video-generation:
+      - spec: wan22-v2.yaml
+        set: release-v1
+        search-space:
+          - gpus: 1
+            srt-recipe: video/agg-tp1.yaml
+            conc-list: [1]
+          - gpus: 2
+            srt-recipe: video/agg-cfg2.yaml
+            conc-list: [1]
+          - gpus: 4
+            srt-recipe: video/agg-cfg2-ulysses2.yaml
             conc-list: [1]
 
 wan22-bf16-b300-sglang-video:
