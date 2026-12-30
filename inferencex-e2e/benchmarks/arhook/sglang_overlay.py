@@ -18,6 +18,29 @@ import shutil
 import sys
 
 
+def _claim(marker: str) -> bool:
+    """Exclusive right to build the overlay; every rank loads this module."""
+    lock = marker + ".lock"
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return False
+    os.write(fd, str(os.getpid()).encode())
+    os.close(fd)
+    return True
+
+
+def _wait_for(marker: str, timeout_s: int) -> bool:
+    import time
+
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if os.path.exists(marker):
+            return True
+        time.sleep(0.5)
+    return False
+
+
 def _sha(path: str) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -46,7 +69,15 @@ def install() -> None:
     record = {"arm": arm, "installed": installed, "base_commit": manifest["base_commit"],
               "cherry_pick": manifest["cherry_pick"], "files": {}}
 
-    if not os.path.exists(marker):
+    if not _claim(marker):
+        print(f"[sglang-overlay] arm {arm}: waiting for another rank to build {root}",
+              flush=True)
+        if not _wait_for(marker, timeout_s=180):
+            print(f"[sglang-overlay] arm {arm}: overlay missing, running the installed "
+                  "tree; this process does not match its arm", flush=True)
+            return
+        record = json.load(open(marker, encoding="utf-8"))
+    else:
         os.makedirs(root, exist_ok=True)
         shutil.copytree(installed, target, dirs_exist_ok=True)
         for src_name, rel in manifest["files"].items():
@@ -57,8 +88,6 @@ def install() -> None:
             record["files"][rel] = {"shipped": _sha(src), "installed": _sha(dst)}
             shutil.copy2(src, dst)
         json.dump(record, open(marker, "w", encoding="utf-8"), indent=1)
-    else:
-        record = json.load(open(marker, encoding="utf-8"))
 
     if site not in sys.path:
         sys.path.insert(0, site)
@@ -73,7 +102,7 @@ def install() -> None:
     _watch_shard_q(arm)
 
 
-def _watch_shard_q(arm: str) -> None:
+def _watch_shard_q(arm: str, target: str = "sglang.srt.layers.attention.dsa_backend") -> None:
     """Print whether the shard-q prefill path is active once the backend exists.
 
     The attribute is computed in DeepseekSparseAttnBackend.__init__, so the
@@ -81,16 +110,16 @@ def _watch_shard_q(arm: str) -> None:
     executes. One line per process; the log then states the arm's real state.
     """
     import importlib.abc
-    import importlib.machinery
 
-    target = "sglang.srt.layers.attention.dsa_backend"
     if getattr(sys, "_gb200_shard_q_watch", False):
         return
-    sys._gb200_shard_q_watch = True
+    sys._gb200_shard_q_watch = target
+
+    name_watched = target
 
     class _Watcher(importlib.abc.MetaPathFinder):
         def find_spec(self, name, path=None, target=None):
-            if name != target:
+            if name != name_watched:
                 return None
             for finder in sys.meta_path:
                 if isinstance(finder, _Watcher):
@@ -107,6 +136,9 @@ def _watch_shard_q(arm: str) -> None:
             class _Loader(importlib.abc.Loader):
                 def create_module(self, spec):
                     return inner.create_module(spec)
+
+                def __getattr__(self, item):
+                    return getattr(inner, item)
 
                 def exec_module(self, module):
                     inner.exec_module(module)
@@ -130,4 +162,5 @@ def _watch_shard_q(arm: str) -> None:
             spec.loader = _Loader()
             return spec
 
-    sys.meta_path.insert(0, _Watcher())
+    watcher = _Watcher()
+    sys.meta_path.insert(0, watcher)
