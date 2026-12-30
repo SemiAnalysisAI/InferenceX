@@ -15623,3 +15623,11 @@
     - "Concurrency 1 and 4 keep a full KV copy on every GPU and run small decode steps as fused launches (--decode-monokernel). Concurrency 4 also runs at least one decode round between two prefill chunks (--prefill-decode-min-interval 1). Concurrency 16, 24, 32 and 48 shard the KV cache over the eight GPUs (--kv-parallel-size 8 --decode-context-parallel-size 8). At most 32 requests run at a time, 48 at concurrency 48, which also has a Host L2 of 128 GB per GPU."
     - "MXFP8 weights as released, BF16 KV including the loop window and the draft, BF16 attention query, FP8 indexer K cache (one FP32 scale per 128 values), and no quantized all-reduce."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6058
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the TokenSpeed wheels from the December 2 nightly (lightseekorg/tokenspeed@9bdb146b8) to the December 30 nightly (lightseekorg/tokenspeed@8f9438555), which includes lightseekorg/tokenspeed PRs 5285, 5292, 5293, 5294, 5305, 5318, 5319, 5336, 5386, 5408 and 5417, and tokenspeed-smg from 1.16.0.post20261121 to 1.18.0.post20261224, the gateway that revision pins. SMG 1.18 takes Symphony parser names, so the gateway runs the plain reasoning and tool-call parsers, which pass the engine's text through unparsed. This TokenSpeed has no enable-speculative-sampling, so the recipe drops it; the triton sampling backend samples the drafts."
+    - "Retune prefill scheduling at concurrency 8, 16 and 24 to shorten time to first token: decode is owed its interval only while at least 4, 5 or 8 requests are ready to decode, and with fewer, waiting prompts prefill at once for at most 4, 3 or 3 rounds in a row; short prefills go first (prefill-scheduling-policy short-prefill-first) and eager prefills pad to whole row tiles. Concurrency 8 raises its interval from 64 to 128 decode rounds with a minimum of 8, 16 raises its minimum from 8 to 24, and 24 raises its running cap from 12 to 14 and its minimum from 24 to 32. Concurrency 1, 4, 32 and 48 are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXXX
