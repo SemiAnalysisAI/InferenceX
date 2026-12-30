@@ -7,7 +7,7 @@ import yaml
 from hypothesis import given, settings, strategies as st
 
 from infx.matrix.generate import generate_config_matrix, with_fingerprints
-from infx.matrix.validation import srt_recipe_references
+from infx.matrix.validation import _master_entries
 from infx.tests.srt_recipes import (
     VIDEO_RECIPE,
     video_entry,
@@ -56,13 +56,13 @@ def test_a_video_row_and_its_master_entry_list_exactly_concurrency_one(conc):
     master["video"]["scenarios"]["video-generation"][0]["search-space"][0]["conc-list"] = conc
     if conc == [1]:
         validate_matrix([{**row, "conc-list": conc}])
-        srt_recipe_references(master)
+        _master_entries(master)
         return
     rule = re.escape(f"'conc-list' is {conc}, but a video-generation row must list exactly [1]")
     with pytest.raises(ValueError, match=rule):
         validate_matrix([{**row, "conc-list": conc}])
     with pytest.raises(ValueError, match=rule):
-        srt_recipe_references(master)
+        _master_entries(master)
 
 
 def test_video_row_must_name_a_released_set_and_pin_its_image_by_digest(master):
@@ -74,7 +74,7 @@ def test_video_row_must_name_a_released_set_and_pin_its_image_by_digest(master):
         generate_config_matrix(["video"], master, RUNNERS, scenario_types=VIDEO)
     master["video"]["scenarios"]["video-generation"][0]["set"] = "smoke"
     with pytest.raises(ValueError, match=r"video-generation\.0\.set\n +String should match pattern"):
-        srt_recipe_references(master)
+        _master_entries(master)
 
 
 def test_changelog_entry_for_a_video_config_must_name_video_generation(master, monkeypatch):
@@ -103,11 +103,11 @@ def test_video_cannot_upload_without_a_renderable_recipe_fingerprint(master, tmp
 
 def test_video_recipe_must_be_named_by_its_gpu_split(master):
     [row] = master["video"]["scenarios"]["video-generation"][0]["search-space"]
-    srt_recipe_references(master)
+    _master_entries(master)
     for unsplit in ("serving-client.yaml", "serving-client-g2.yaml"):
         row["srt-recipe"] = unsplit
         with pytest.raises(ValueError, match="video/agg-<layout>.yaml"):
-            srt_recipe_references(master)
+            _master_entries(master)
 
 
 NOT_RUN = {"gpus": 1, "reason": "exceeds-gpu-memory", "note": "does not fit one GPU"}
@@ -153,7 +153,7 @@ def test_declared_non_result_reaches_the_plan_without_changing_or_adding_a_job(
 def test_declared_non_result_cannot_be_scheduled_repeated_or_unreasoned(master):
     [scenario] = master["video"]["scenarios"]["video-generation"]
     scenario["not-run"] = [NOT_RUN]
-    srt_recipe_references(master)
+    _master_entries(master)
     for not_run, rule in (
         ([{**NOT_RUN, "gpus": 2}], r"'not-run' lists GPU counts 'search-space' schedules: \[2\]"),
         ([NOT_RUN, NOT_RUN], r"'not-run' lists a GPU count twice: \[1, 1\]"),
@@ -161,4 +161,4 @@ def test_declared_non_result_cannot_be_scheduled_repeated_or_unreasoned(master):
     ):
         scenario["not-run"] = not_run
         with pytest.raises(ValueError, match=rule):
-            srt_recipe_references(master)
+            _master_entries(master)
