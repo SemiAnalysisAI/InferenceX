@@ -91,7 +91,7 @@ base:
       args:
         <<: &model_args
           trust-remote-code: true
-          load-format: futuretensor
+          load-format: auto
           language-model-only: true
           served-model-name: moonshotai/Kimi-K3.1-Pro
           revision: d9e99b0792a5e93b78ea9bea62a68167e36ddd9e
@@ -153,6 +153,8 @@ base:
       env: *worker_env
       args:
         <<: *model_args
+        # Prefill shares expert weights between GPUs, which FutureTensor does not support.
+        load-format: futuretensor
         moe-backend: mega_moe
         kv-events-config:
           enable_kv_cache_events: true
