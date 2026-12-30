@@ -3891,8 +3891,8 @@ ergo-fp4-h200-vllm-agentic-dspark:
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [1], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c1' }
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [4], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c4' }
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [8], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c8' }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [16], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c16' }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [32], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c32' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [16], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_dram_c16' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [32], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_dram_c32' }
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [64], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c64' }
 
 # Qwen3.8-Flash-Next NVFP4 AgentX on B200 via SGLang with native NEXTN MTP.

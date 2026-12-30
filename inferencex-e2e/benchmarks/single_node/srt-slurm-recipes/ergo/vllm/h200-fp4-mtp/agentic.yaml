@@ -122,3 +122,29 @@ override_dp2tp4_c64:
   benchmark:
     env:
       CONC: '64'
+
+# Host KV offload for the points whose cached turns do not fit the GPU pool. Eight
+# ranks reserve 140 GB each. The connector does not support a separate draft pool.
+override_dp2tp4_dram_c16:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+        draft-kv-pool: null
+        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use_per_rank":140000000000,"lazy_offload":false}}'
+  benchmark:
+    env:
+      CONC: '16'
+      KV_OFFLOAD_DRAM_SIZE: '1120GB'
+
+override_dp2tp4_dram_c32:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 32
+        draft-kv-pool: null
+        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use_per_rank":140000000000,"lazy_offload":false}}'
+  benchmark:
+    env:
+      CONC: '32'
+      KV_OFFLOAD_DRAM_SIZE: '1120GB'
