@@ -53,6 +53,10 @@ be verified there before execution. On the clusters in `HUB_DOWNLOAD_CLUSTERS`
 snapshot, without the Ref2VA weights, into that cache before it submits. Historical artifacts remain evidence of their
 original workloads.
 
+A recipe can bind the server to one address, such as the Docker bridge on a host with a public
+address. The node name does not reach that address, so the launcher waits for the server's
+startup line in its log and the client waits for `/health`.
+
 Each video service uses `command: [python3, -m, infx.bench, video, serve]`.
 Its `args` select `--model-view snapshot` or `--model-view h3-fl2va`, followed
 by `--` and the complete engine executable and flags. TP, Ulysses, offload,

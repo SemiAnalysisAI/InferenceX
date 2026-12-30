@@ -411,6 +411,16 @@ Both hosts run the dashboard collector, so the priority controller admits their 
 other cluster. The RTX 5090 host holds neither H3 nor Wan2.2 in bf16 across its 64 GB, so no
 video config targets it yet.
 
+### Exo eight-GPU RTX 4090
+
+Use `cluster:rtx4090-exo8` for the eight-card VideoGenX rows. Its only runner is
+`rtx4090-exo8_00`. Keep priority admission enabled.
+
+The video service and DCGM exporter bind to the Docker bridge address, `172.17.0.1`, so neither
+port is open on the host's other interfaces. `network-interface: docker0` gives the client and the
+power collector the same address. The launcher downloads both pinned snapshots into the hub cache
+when they are missing.
+
 The login node (where the runners live) and the Slurm compute nodes (where benchmarks
 run) exchange everything through the filesystem, so every path the CI touches must be
 visible from the compute node that the job lands on. Each path must either live on

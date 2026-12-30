@@ -43,7 +43,7 @@ services:
       - --performance-mode
       - speed
       - --host
-      - 127.0.0.1
+      - 172.17.0.1
       - --port
       - '30283'
       - --enable-torch-compile
