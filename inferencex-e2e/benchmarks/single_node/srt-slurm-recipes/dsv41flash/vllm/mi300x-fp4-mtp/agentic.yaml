@@ -118,9 +118,11 @@ override_tp8_c16:
       CONC: '16'
 
 override_tp8_c32:
+  setup_script: vllm-torch-profile.sh
   roles:
     agg:
       args:
+        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
         tensor-parallel-size: 8
         engram-config: '{"cpu_offload":false}'
         monokernel: true
@@ -206,9 +208,11 @@ override_tp8_c20:
       CONC: '20'
 
 override_tp8_c24:
+  setup_script: vllm-torch-profile.sh
   roles:
     agg:
       args:
+        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
         tensor-parallel-size: 8
         engram-config: '{"cpu_offload":false}'
         monokernel: true
