@@ -1,5 +1,5 @@
 schema: 2
-name: h3-sglang-agg-ulysses4-ring2
+name: h3-sglang-agg-ulysses8
 
 resources:
   gpu_type: gb300
@@ -32,11 +32,9 @@ services:
       - "{index}"
       - --dist-init-addr
       - "{pool_ip}:20000"
-      # Ulysses inside each node, Ring across the two.
+      # Ulysses across both nodes: Ring would force the slower FlashAttention 4 kernels.
       - --ulysses-degree
-      - "4"
-      - --ring-degree
-      - "2"
+      - "8"
       - --tp-size
       - "1"
       - --encoder-parallel
@@ -59,6 +57,8 @@ services:
       - --dit-cpu-offload
       - "false"
     env:
+      # The pipelined exchange needs every rank on one host; 0 selects the NCCL exchange.
+      SGLANG_DIFFUSION_ULYSSES_PIPELINE_GROUPS: "0"
       NCCL_DEBUG: INFO
       VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
     readiness:
