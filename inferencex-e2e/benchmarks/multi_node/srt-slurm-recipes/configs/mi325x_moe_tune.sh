@@ -1,5 +1,7 @@
 #!/bin/bash
-# MI325X test 4: is the prefill MoE GEMM slow because its tile was never tuned?
+# MI325X test 4 stage c: block_k 64 and pipelined stages at the served MoE shape.
+# Stage a washed out; stage c adds the tile aiter's own shipped rows use (block_k 64)
+# and stages 2 to 4, which stage a could not reach at block_k 128 or 256.
 #
 # Test 3 measured the engine's _moe_gemm_a16w4 at 21.6 ms mean and 18.92 ms median
 # per launch for the serving shape, where a dense BF16 GEMM of the same arithmetic
@@ -216,7 +218,27 @@ def spec_of(bn, bk, st, w, wv, kp, nd):
     }
 
 
-if stage == "b":
+if stage == "c":
+    # block_k 64 was never tested in test 4: that run swept block_k 128 and 256 with
+    # block_n 256 and 512, and stages 2 failed shared memory on all of them. Every
+    # shipped bm128 row in the gfx942 table uses block_k 64 or 128 with stages 2, so
+    # the one configuration aiter itself trusts at this block_m was out of the sweep.
+    # Byte cost per stage: activations BLOCK_M x BLOCK_K x 2 plus packed weights
+    # BLOCK_K/2 x BLOCK_N, so 128x64 is 16 KB + 4 KB and three stages fit in 61 KB.
+    grid = [
+        spec_of(bn, bk, st, 8, 2, 1, 16)
+        for bn, bk, st in (
+            (256, 64, 2),
+            (256, 64, 3),
+            (128, 64, 2),
+            (128, 64, 3),
+            (128, 64, 4),
+            (128, 128, 2),
+            (64, 64, 3),
+            (256, 128, 1),
+        )
+    ]
+elif stage == "b":
     grid = [
         spec_of(bn, bk, st, w, wv, kp, nd)
         for bn, bk, st in ((256, 128, 2), (256, 64, 2), (512, 128, 2))
