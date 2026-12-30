@@ -1079,6 +1079,8 @@ clusters:
           # The SGLang image asks for a CUDA 13.4 driver and exempts data-center GPUs only. CUDA 13
           # minor versions share the driver ABI, so the older GeForce driver runs it too.
           NVIDIA_DISABLE_REQUIRE: "1"
+          # Ulysses all-to-all hangs on these cards when NCCL uses peer-to-peer copies.
+          NCCL_P2P_DISABLE: "1"
         gpus-per-node-directive: false
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
