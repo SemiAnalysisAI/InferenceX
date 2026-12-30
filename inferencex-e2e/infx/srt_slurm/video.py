@@ -367,6 +367,7 @@ _REVIEWED = {
             "TRANSFORMERS_OFFLINE": None,
             "PYTHONPATH": None,
             "PYTHONUNBUFFERED": None,
+            "PYTORCH_CUDA_ALLOC_CONF": frozenset({"expandable_segments:True"}),
             "ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),
             "SGLANG_USE_AITER": None,
             "VIDEO_PREFETCH_MODEL": None,
