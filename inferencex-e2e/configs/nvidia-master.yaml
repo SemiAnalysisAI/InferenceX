@@ -9555,6 +9555,10 @@ wan22-bf16-rtx6000pro-vllm-omni-video:
           - gpus: 8
             srt-recipe: video/agg-cfg2-ulysses4.yaml
             conc-list: [1]
+        not-run:
+          - gpus: 1
+            reason: exceeds-request-time-limit
+            note: About 1,400 s per clip, estimated as twice the 2 GPU median, against a 900 s limit
 
 wan22-fp8-b200-vllm-omni-video:
   image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
@@ -9780,6 +9784,10 @@ wan22-bf16-rtx6000pro-sglang-video:
           - gpus: 8
             srt-recipe: video/agg-cfg2-ulysses4.yaml
             conc-list: [1]
+        not-run:
+          - gpus: 1
+            reason: exceeds-request-time-limit
+            note: About 1,400 s per clip, estimated as twice the 2 GPU median, against a 900 s limit
 
 wan22-bf16-b300-sglang-video:
   image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
