@@ -437,6 +437,10 @@ class Provenance(unittest.TestCase):
                     # No source patch: UCCL's stock kernels take top-16 and the padded 4096 width.
                     "uccl@df000fd3001d deep_ep==0.1.0 USE_DMABUF=1 PER_EXPERT_BATCHING=1",
                 )
+                written = _prepare('uccl_record_build "$1" sm90', tmp, env={
+                    "COLLX_UCCL_COMMIT": PIN, "COLLX_UCCL_RELAXED_ORDERING": "1"})
+                self.assertEqual(written.returncode, 0, written.stderr)
+                self.assertIn("UCCL_RELAXED_ORDERING=1", self.module._library_version().split())
                 record_path.unlink()
                 self.assertEqual(self.module._library_version(), "uccl@unrecorded deep_ep==0.1.0")
 
@@ -446,6 +450,18 @@ class Provenance(unittest.TestCase):
         self.assertEqual(rooted.returncode, 0, rooted.stderr)
         # cache root, backend, cpu, arch, image, commit prefix, then the build generation.
         self.assertRegex(rooted.stdout, r"^/cache/uccl-ep-[^/]+-9\.0-img-df000fd3001d-[^/-]+$")
+
+    def test_relaxed_ordering_separates_builds_and_excludes_efa(self):
+        def key(flag, fabric):
+            result = _prepare('uccl_cache_root "9.0"', env={
+                "COLLX_BACKEND_CACHE_ROOT": "/cache", "COLLECTIVEX_IMAGE": "img",
+                "COLLX_UCCL_COMMIT": PIN, "COLLX_UCCL_RELAXED_ORDERING": flag,
+                "COLLX_RDMA_FABRIC": fabric})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        self.assertNotEqual(key("1", ""), key("0", ""))
+        self.assertEqual(key("1", "efa"), key("0", "efa"))
 
 
 class EfaBuild(unittest.TestCase):

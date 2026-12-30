@@ -44,6 +44,7 @@ SNAPSHOT_PATHS = (
     "utils/matrix_logic",
     *CONFIG_DIRS,
     "benchmarks/single_node/srt-slurm-recipes",
+    "benchmarks/single_node/vr200-omni.sh",
     "benchmarks/multi_node/srt-slurm-recipes",
 )
 REPOSITORY_PATHS = (VIDEO_SPEC_DIR,)

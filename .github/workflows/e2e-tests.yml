@@ -12,8 +12,8 @@ on: # zizmor: ignore[concurrency-limits]
                 required: false
                 type: string
                 default: ""
-            klaud-run:
-                description: "Run Klaud Cold benchmarks at background priority"
+            background:
+                description: "Run benchmarks at background priority: behind all other work, preemptible"
                 required: false
                 type: boolean
                 default: false
@@ -91,7 +91,7 @@ on: # zizmor: ignore[concurrency-limits]
                 type: boolean
                 default: false
             fail-fast:
-                description: "Cancel the rest of each matrix after its first failure (always on for klaud-run)"
+                description: "Cancel the rest of each matrix after its first failure (always on for background)"
                 required: false
                 type: boolean
                 default: false
@@ -171,7 +171,7 @@ jobs:
             - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
             - name: Classify priority criteria
               id: priority-criteria
-              if: vars.PRIORITY_SCHEDULER_ENABLED == 'true' && !inputs.klaud-run
+              if: vars.PRIORITY_SCHEDULER_ENABLED == 'true' && !inputs.background
               uses: $/.github/actions/classify-priority
               with:
                   base-ref: ${{ inputs.changelog-base-ref }}
@@ -355,14 +355,14 @@ jobs:
         uses: $/.github/workflows/benchmark-multinode-tmpl.yml
         name: multi-node /
         strategy:
-            fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
+            fail-fast: ${{ inputs.fail-fast || inputs.background }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.multi-node-config) }}
         secrets: &hf-token-secret
             INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
         with:
             config: ${{ toJSON(matrix.config) }}
-            klaud-run: ${{ inputs.klaud-run }}
+            background: ${{ inputs.background }}
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -379,13 +379,13 @@ jobs:
         uses: $/.github/workflows/benchmark-multinode-tmpl.yml
         name: multi-node eval /
         strategy:
-            fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
+            fail-fast: ${{ inputs.fail-fast || inputs.background }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.multi-node-eval-config) }}
         secrets: *hf-token-secret
         with:
             config: ${{ toJSON(matrix.config) }}
-            klaud-run: ${{ inputs.klaud-run }}
+            background: ${{ inputs.background }}
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -405,14 +405,14 @@ jobs:
         uses: $/.github/workflows/benchmark-tmpl.yml
         name: agentic /
         strategy:
-            fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
+            fail-fast: ${{ inputs.fail-fast || inputs.background }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.agentic-config) }}
         secrets: *hf-token-secret
         with:
             require-power: ${{ inputs.require-power }}
             config: ${{ toJSON(matrix.config) }}
-            klaud-run: ${{ inputs.klaud-run }}
+            background: ${{ inputs.background }}
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -443,13 +443,13 @@ jobs:
         uses: $/.github/workflows/benchmark-tmpl.yml
         name: agentic eval /
         strategy:
-            fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
+            fail-fast: ${{ inputs.fail-fast || inputs.background }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.agentic-eval-config) }}
         secrets: *hf-token-secret
         with:
             config: ${{ toJSON(matrix.config) }}
-            klaud-run: ${{ inputs.klaud-run }}
+            background: ${{ inputs.background }}
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -470,13 +470,13 @@ jobs:
         uses: $/.github/workflows/benchmark-multinode-tmpl.yml
         name: multi-node agentic /
         strategy:
-            fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
+            fail-fast: ${{ inputs.fail-fast || inputs.background }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.multi-node-agentic-config) }}
         secrets: *hf-token-secret
         with:
             config: ${{ toJSON(matrix.config) }}
-            klaud-run: ${{ inputs.klaud-run }}
+            background: ${{ inputs.background }}
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -497,13 +497,13 @@ jobs:
         uses: $/.github/workflows/benchmark-multinode-tmpl.yml
         name: multi-node agentic eval /
         strategy:
-            fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
+            fail-fast: ${{ inputs.fail-fast || inputs.background }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.multi-node-agentic-eval-config) }}
         secrets: *hf-token-secret
         with:
             config: ${{ toJSON(matrix.config) }}
-            klaud-run: ${{ inputs.klaud-run }}
+            background: ${{ inputs.background }}
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -526,14 +526,14 @@ jobs:
         uses: $/.github/workflows/benchmark-tmpl.yml
         name: video /
         strategy:
-            fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
+            fail-fast: ${{ inputs.fail-fast || inputs.background }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.video-config) }}
         secrets: *hf-token-secret
         with:
             require-power: ${{ inputs.require-power }}
             config: ${{ toJSON(matrix.config) }}
-            klaud-run: ${{ inputs.klaud-run }}
+            background: ${{ inputs.background }}
             runner: ${{ matrix.config.runner }}
             test-name: ${{ inputs.test-name }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -567,20 +567,46 @@ jobs:
                   python3 -m infx.results.video_artifacts --artifacts-dir video-artifacts \
                     --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --head-sha "$HEAD_SHA"
 
+    # Bot-dispatched sweeps can finish without a workflow_run event.
+    dispatch-video-quality:
+        name: Request video reference scores
+        needs: [get-jobs, test-sweep-video]
+        if: >-
+            !cancelled()
+            && github.event_name == 'workflow_dispatch'
+            && github.workflow_ref == 'SemiAnalysisAI/InferenceX/.github/workflows/e2e-tests.yml@refs/heads/main'
+            && inputs.source-pr-number != ''
+            && needs.get-jobs.result == 'success'
+            && needs.get-jobs.outputs.video-manifest == 'true'
+            && needs.test-sweep-video.result != 'skipped'
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        continue-on-error: true
+        permissions:
+            actions: write # Dispatch the reference scorer without checking out PR code.
+        steps:
+            - name: Dispatch Video Quality on main
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  args=(video-quality.yml --repo "$GITHUB_REPOSITORY" --ref main
+                    -f run_id="$GITHUB_RUN_ID" -f run_attempt="$GITHUB_RUN_ATTEMPT")
+                  gh workflow run "${args[@]}" || echo "::warning::Do not rerun End-to-End Tests. Retry only Video Quality with gh workflow run ${args[*]}"
+
     test-sweep-single-node:
         needs: get-jobs
         if: ${{ needs.get-jobs.outputs.single-node-config != '' && needs.get-jobs.outputs.single-node-config != '[]' }}
         uses: $/.github/workflows/benchmark-tmpl.yml
         name: single-node /
         strategy:
-            fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
+            fail-fast: ${{ inputs.fail-fast || inputs.background }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.single-node-config) }}
         secrets: *hf-token-secret
         with:
             require-power: ${{ inputs.require-power }}
             config: ${{ toJSON(matrix.config) }}
-            klaud-run: ${{ inputs.klaud-run }}
+            background: ${{ inputs.background }}
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -594,13 +620,13 @@ jobs:
         uses: $/.github/workflows/benchmark-tmpl.yml
         name: eval /
         strategy:
-            fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
+            fail-fast: ${{ inputs.fail-fast || inputs.background }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.eval-config) }}
         secrets: *hf-token-secret
         with:
             config: ${{ toJSON(matrix.config) }}
-            klaud-run: ${{ inputs.klaud-run }}
+            background: ${{ inputs.background }}
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}

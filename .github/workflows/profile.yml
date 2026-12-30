@@ -235,11 +235,17 @@ jobs:
       - name: Slurm cleanup
         run: |
           if command -v squeue >/dev/null 2>&1; then
-            for job_name in "${RUNNER_NAME}" "inferencex-${RUNNER_NAME}"; do
-              echo "[Slurm] Cleaning up jobs with name: ${job_name} ..."
-              scancel --name="${job_name}" || true
-              while [ -n "$(squeue --name="${job_name}" --noheader --format='%i')" ]; do
-                squeue --name="${job_name}"
+            : "${RUNNER_NAME:?}"
+            names=("$RUNNER_NAME" "inferencex-$RUNNER_NAME")
+            queued=$(squeue --user="$UID" --noheader --format='%j')
+            while read -r name; do
+              [[ $name =~ ^inferencex-"$RUNNER_NAME"-[0-9]+-[0-9]+$ ]] && names+=("$name")
+            done <<< "$queued"
+            for job_name in "${names[@]}"; do
+              echo "[Slurm] Cleaning up jobs named: $job_name ..."
+              scancel --user="$UID" --name="$job_name" || true
+              while [ -n "$(squeue --user="$UID" --name="$job_name" --noheader --format='%i')" ]; do
+                squeue --user="$UID" --name="$job_name"
                 sleep 5
               done
             done
