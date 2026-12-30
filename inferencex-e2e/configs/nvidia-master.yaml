@@ -10178,6 +10178,26 @@ glm5.4-fp8-gb300-vllm-agentic-mtp-agg:
 
 # Each prefill tray runs one TP4 engine; decode is TP4 or TP8 specialized decode at low
 # concurrency and DP8 or DP16 with EP above it.
+glm5.4-fp8-vr200-vllm-agentic-mtp-agg:
+  image: vllm/vllm-openai:cu135-nightly-17d1fbeb2cf4119e04ab42efcc29406341dee1e8@sha256:635dc8e432693cacc45487941428b178d64af3658b673714c8bae83f69890e7d
+  model: zai-org/GLM-5.4
+  model-prefix: glm5.4
+  runner: cluster:vr200-nv
+  precision: fp8
+  framework: vllm
+  router: { name: dynamo-router, version: "1.7.1" }
+  multinode: true
+  disagg: false
+  srt-recipe-dir: glm5.4/vllm/vr200-fp8/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        kv-offloading: none
+        conc-list: [8]
+        srt-recipe: agg-variants.yaml:override_tp8_c8
+        worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false }
+
 glm5.4-fp8-gb300-vllm-agentic-mtp-disagg:
   image: vllm/vllm-openai:glm54@sha256:bde579c2994540ae6b205f1fa139b0323893f207f5499236687dd7e4652e4238
   model: zai-org/GLM-5.4
