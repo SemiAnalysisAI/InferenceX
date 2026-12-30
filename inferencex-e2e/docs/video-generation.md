@@ -5,6 +5,9 @@ The `video-generation` scenario schedules one server job per deployment.
 The VR200 recipes select 1, 2 or 4 GPUs at concurrency 1 for MiniMax-H3
 and Wan2.2-T2V-A14B in BF16 on SGLang and vLLM-Omni.
 
+The GB200 recipes select the same GPU counts for Wan2.2-T2V-A14B in BF16 on both engines, with the
+B200 server flags and the arm64 images.
+
 The VR200 vLLM-Omni recipes install a hash-pinned Arm64 Triton 3.9 wheel
 in a temporary server directory before launch. Its LLVM and CUDA 13.4
 assembler support Rubin's `sm_107a` target.
