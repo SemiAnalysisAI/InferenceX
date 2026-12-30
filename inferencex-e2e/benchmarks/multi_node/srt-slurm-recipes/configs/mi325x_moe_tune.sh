@@ -366,8 +366,8 @@ if stage == "h":
                 moe_mod.get_kernel_config_triton = patched(spec)
                 c = cases[kind]
                 ms = timed(lambda: run(kind))
-                out = run(kind).float()
-                diff = (out - want[kind]).abs()
+                got = run(kind).float()
+                diff = (got - want[kind]).abs()
                 res.setdefault("rows", {}).setdefault(name, {})[kind] = {
                     "ms": ms,
                     "tflops": tflops(ROWS, c["k"], c["n"], ms),
