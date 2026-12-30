@@ -1106,9 +1106,8 @@ ergo-fp4-mi355x-vllm-agentic-dspark:
       - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [64], srt-recipe: 'agentic.yaml:override_tp8_c64' }
 
 ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels:
-  # vLLM nightly 124544149 (has vllm-project/vllm#71245, #74450, #74493, #74750) + overlay of vllm-project/vllm#74613, #74677, #74744, #75090
-  # and #75381 (FP32 accumulation of the sequence-parallel reduce-scatters) + Inferact/amd-kernels v20261215.01+4e5d7fd (unchanged from the base)
-  image: vllm/vllm-openai-rocm:amazon-fmr-ergo-92248b2d@sha256:34f36389e563d228eba6ac325eab1d61bb826b55cdd83f60f8e55cd407d0eb3d
+  # Profile only, not for results: nightly c389fd6f plus open Ergo ROCm pull requests.
+  image: docker.io/aigmkt/ergo-vllm-261211:round18-20261226@sha256:186d1c5fa6a8408bba89b2cd1918ad53fdea88046d11f2af59ff62eb5f3dd351
   model: Amazon-FMR/Ergo
   model-prefix: ergo
   runner: cluster:mi355x-amds
@@ -1119,10 +1118,6 @@ ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: 'agentic.yaml:override_tp8_amdk_c1' }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [4], srt-recipe: 'agentic.yaml:override_tp8_amdk_c4' }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: 'agentic.yaml:override_tp8_amdk_c8' }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: 'agentic.yaml:override_tp8_amdk_c16' }
       - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp8_amdk_c32' }
       - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [64], srt-recipe: 'agentic.yaml:override_tp8_amdk_c64' }
 
