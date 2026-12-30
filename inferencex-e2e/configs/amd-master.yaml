@@ -675,6 +675,44 @@ dsv41flash-fp4-mi300x-vllm-agentic-dspark:
       # -13.51 GiB" and refused to start. A 192 GB card cannot hold this
       # checkpoint at TP2 with a usable KV pool; MI325X does it on 256 GB.
 
+# vllm-project/vllm#78599 A/B on MI300X, arm A. Same image as the profile branch
+# (17d1fbeb2cf4) and the same recipe, untouched. The B key below overlays the four
+# largestep MoE files from SemiAnalysisAI/vllm-private 79d584b90 at start.
+# Two concurrency points and 600 s per run, A/B/B/A by run order. Test keys only,
+# never merge. The image's MoE block is 31.9% of large decode and large decode is
+# 61.6% of the step, so a 1.4x block gain is about 6% of step time.
+dsv41flash-fp4-mi300x-vllm-moe-a:
+  image: vllm/vllm-openai-rocm:nightly-rocm101-17d1fbeb2cf4119e04ab42efcc29406341dee1e8@sha256:9dbbb4099a80521476d71ecc87aa7d058c87c259191c7623c8c40df256950e53
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:mi300x-amd
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: dsv41flash/vllm/mi300x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [16, 32], srt-recipe: agentic.yaml }
+
+# vllm-project/vllm#78599 A/B on MI300X, arm B: identical to arm A except that the
+# four largestep MoE files are overwritten in the image's own vLLM before the
+# engine starts. It binds agentic-moe78599.yaml, which is agentic.yaml with the
+# setup script on the c16 and c32 overrides and nothing else changed.
+dsv41flash-fp4-mi300x-vllm-moe-b:
+  image: vllm/vllm-openai-rocm:nightly-rocm101-17d1fbeb2cf4119e04ab42efcc29406341dee1e8@sha256:9dbbb4099a80521476d71ecc87aa7d058c87c259191c7623c8c40df256950e53
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:mi300x-amd
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: dsv41flash/vllm/mi300x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [16, 32], srt-recipe: agentic-moe78599.yaml }
+
 # GLM-5.2 FP8 full-context AgentX refresh on MI325X. This preserves the TP8
 # GPU-resident-KV c1/c2/c3/c4/c5/c6/c8 curve from Actions run 29657732517
 # and enables EAGLE MTP with the committed thinking-on golden AL.
