@@ -149,3 +149,21 @@ override_tp8_c16_row_tuned:
   benchmark:
     env:
       CONC: '16'
+
+# Chunked 16-bit reduce-scatter on gfx942, measurement only: the setup script runs a
+# 4-rank torch.distributed check at 4096, 8262, 16384 and 32768 rows and prints the
+# per-rank layout check and the timings of today's FP32 path against the chunked one.
+# The benchmark below is a short formality; the setup script output is the deliverable.
+override_tp4_c32_rs_chunk:
+  setup_script: mi325x_rs_chunk.sh
+  resources:
+    gpus_per_node: 4
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        max-num-seqs: 64
+        max-num-batched-tokens: 32768
+  benchmark:
+    env:
+      CONC: '32'

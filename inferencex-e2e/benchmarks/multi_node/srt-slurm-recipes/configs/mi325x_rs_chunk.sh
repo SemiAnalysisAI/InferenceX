@@ -80,12 +80,17 @@ def main():
     if ca.disabled:
         log("rank", rank, "aiter custom RS disabled, nothing to measure")
         return
+    def attr(name):
+        try:
+            return getattr(ca, name)
+        except Exception:
+            return None
+
     info = dict(
         rank=rank,
         gfx=torch.cuda.get_device_properties(rank).gcnArchName,
-        pool=ca._pool["input"].max_size if hasattr(ca, "_pool") else None,
-        rs_max=ca._crs_max_size,
-        rs_first_dim_max=ca._crs_first_dim_max_size,
+        rs_max=attr("_crs_max_size"),
+        rs_first_dim_max=attr("_crs_first_dim_max_size"),
     )
     log("rank", rank, "sizes", json.dumps(info))
 
