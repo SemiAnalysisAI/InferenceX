@@ -39,6 +39,13 @@ DEPLOYMENT_FLAGS: dict[str, dict[str, tuple[str, Any]]] = {
         "--diffusion-attention-backend": ("attention_backend", str),
         "--quantization": ("quantization", str),
     },
+    "trt": {
+        "--tp-size": ("tp_size", int),
+        "--ulysses-degree": ("ulysses_degree", int),
+        "--vae-patch-parallel-size": ("vae_patch_parallel_size", int),
+        "--attention-backend": ("attention_backend", str),
+        "--enable-torch-compile": ("torch_compile", lambda value: _BOOLEAN[value.lower()]),
+    },
 }
 # Each GPU runs one rank of every factor, so the factors a launch passes multiply to its GPUs.
 GPU_FACTORS = ("tp_size", "cfg_parallel_size", "ulysses_degree", "ring_degree")

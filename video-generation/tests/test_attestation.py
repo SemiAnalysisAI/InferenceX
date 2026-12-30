@@ -435,3 +435,234 @@ def test_vllm_omni_attestation_fails_when_the_log_does_not_prove_the_declared_wo
     document = attest("vllm-omni", log, plan, records, precision)
 
     assert (document["valid"], _failed(document)) == (False, failed)
+
+
+# The work-log lines are what trtllm-serve writes for H3 on 8 GPUs at NVIDIA/TensorRT-LLM
+# 7172f6a835e616ac9d10069f82c19bd617ecf1d7, with new timestamps and job ids: startup, the
+# client warmup and the first measured request. The step field counts the plan's 50 sigma
+# points; the loop makes its 49 denoising updates.
+TRT_PLAN = {**PLAN, "fairness": {"schedule": {"sigma_points": 50, "denoising_updates": 49}}}
+TRT_RECORDS = _records(
+    "video_3c1f5d0e8a7b4c2d9e6f0a1b2c3d4e5f", "video_9a8b7c6d5e4f40312a1b0c9d8e7f6a5b"
+)
+TRT_ENGINE = {
+    "pipeline": "MiniMaxH3Pipeline",
+    "world_size": 8,
+    "ulysses_size": 8,
+    "tp_size": 1,
+    "cfg_size": 1,
+    # The checkpoint keeps its projections and its timestep embedder in float32.
+    "dit_dtypes": ["bfloat16", "float32"],
+    "attention_backend": "FA4",
+    "quant_algo": None,
+    "quant_algos": {"transformer": None},
+    "quant_attention": False,
+    "sparse_attention": False,
+    "step_cache": False,
+    "lora": False,
+    "cpu_offload": False,
+    "torch_compile": False,
+    "cuda_graphs": False,
+    "schema_version": 1,
+}
+TRT_DENOISE = {
+    "width": 1344,
+    "height": 768,
+    "num_frames": 124,
+    "fps": 24.0,
+    # The four values above are those of the clip the request got back.
+    "from_output": True,
+    "num_inference_steps": 50,
+    "seed": 11,
+    "completed": 49,
+    "total": 49,
+    "loops": 1,
+    "schema_version": 1,
+}
+
+
+def _trt_line(module, message):
+    return f"[12/01/2026-10:00:00] [TRT-LLM] [I] [{module}] {message}\n"
+
+
+def _trt_log(engine=TRT_ENGINE, denoise=(TRT_DENOISE, TRT_DENOISE), jobs=TRT_RECORDS):
+    """A server log with the work-log lines among the lines a server writes around them."""
+    text = ""
+    if engine is not None:
+        text += _trt_line("_torch", "visual_gen_engine: " + json.dumps(engine, sort_keys=True))
+    text += _trt_line("commands", f"World size: {TRT_ENGINE['world_size']}")
+    text += 'INFO:     203.0.113.1:50410 - "GET /health HTTP/1.1" 200 OK\n'
+    for request_id, (job, line) in enumerate(zip(jobs, denoise)):
+        named = {"job_id": job["job_id"], "request_id": request_id, "schema_version": 1}
+        text += _trt_line("serve", "visual_gen_request: " + json.dumps(named))
+        text += 'INFO:     203.0.113.1:50412 - "POST /v1/videos HTTP/1.1" 202 Accepted\n'
+        text += _trt_line("_torch", "Denoising [primary, audio]: 49 steps, guidance=1.0")
+        work = {"request_id": request_id, **line}
+        text += _trt_line("_torch", "visual_gen_denoise: " + json.dumps(work, sort_keys=True))
+        text += f'INFO:     203.0.113.1:50414 - "GET /v1/videos/{job["job_id"]} HTTP/1.1" 200 OK\n'
+    return text
+
+
+def test_trt_work_log_attests_that_every_request_did_the_declared_work(tmp_path):
+    log = tmp_path / "server.out"
+    log.write_text(_trt_log(), encoding="utf-8")
+
+    document = attest("trt", log, TRT_PLAN, TRT_RECORDS, "bf16")
+
+    assert (document["valid"], _failed(document)) == (True, set())
+    assert document["runtime"] == "trt"
+    assert document["server_log"]["sha256"] == hashlib.sha256(log.read_bytes()).hexdigest()
+    assert document["server"]["observed"] == {
+        "pipeline": "MiniMaxH3Pipeline",
+        "world_size": 8,
+        "tp_size": 1,
+        "ulysses_size": 8,
+        "cfg_size": 1,
+        "cpu_offload": False,
+        "torch_compile": False,
+        "cuda_graphs": False,
+    }
+    assert [request["slot_id"] for request in document["requests"]] == [
+        "warmup-001",
+        "measurement-r001-c001",
+    ]
+    for request in document["requests"]:
+        checks = {check["name"]: check for check in request["checks"]}
+        # The engine is sent the sigma points and completes the plan's denoising updates.
+        assert checks["request.parameters"]["observed"]["num_inference_steps"] == 50
+        assert checks["request.denoise_steps"]["observed"] == {"completed": 49, "totals": [49]}
+        # The work log carries no pipeline stage timers.
+        assert request["engine_stage_seconds"] is None
+    assert "203.0.113.1" not in json.dumps(document)
+
+
+@pytest.mark.parametrize(
+    "fault,failed",
+    [
+        ({"quant_algo": "FP8"}, {"server.quality_features_off"}),
+        ({"quant_algos": {"transformer": "NVFP4"}}, {"server.quality_features_off"}),
+        ({"step_cache": True}, {"server.quality_features_off"}),
+        ({"lora": True}, {"server.quality_features_off"}),
+        ({"quant_attention": True}, {"server.quality_features_off"}),
+        ({"sparse_attention": True}, {"server.quality_features_off"}),
+        ({"attention_backend": "SAGE"}, {"server.attention_backends"}),
+        ({"dit_dtypes": ["float32"]}, {"server.dit_dtype"}),
+        ({"dit_dtypes": ["bfloat16", "float8_e4m3fn"]}, {"server.dit_dtype"}),
+    ],
+)
+def test_trt_attestation_fails_when_the_engine_did_not_load_the_declared_model(
+    tmp_path, fault, failed
+):
+    log = tmp_path / "server.out"
+    log.write_text(_trt_log(engine={**TRT_ENGINE, **fault}), encoding="utf-8")
+
+    document = attest("trt", log, TRT_PLAN, TRT_RECORDS, "bf16")
+
+    assert (document["valid"], _failed(document)) == (False, failed)
+
+
+@pytest.mark.parametrize(
+    "fault,failed",
+    [
+        ({"num_inference_steps": 26, "completed": 25, "total": 25}, {"request.parameters", "request.denoise_steps"}),
+        ({"completed": 48}, {"request.denoise_steps"}),
+        # Neither is a whole count, though its text ends in the declared one.
+        ({"completed": -49}, {"request.denoise_steps"}),
+        ({"completed": 0.49}, {"request.denoise_steps"}),
+        ({"seed": 12}, {"request.parameters"}),
+        ({"num_frames": 107}, {"request.parameters"}),
+        # A number logged as a JSON string is not that number.
+        ({"num_frames": "124"}, {"request.parameters"}),
+    ],
+)  # fmt: skip
+def test_trt_attestation_fails_when_a_request_did_not_do_the_declared_work(tmp_path, fault, failed):
+    log = tmp_path / "server.out"
+    log.write_text(_trt_log(denoise=(TRT_DENOISE, {**TRT_DENOISE, **fault})), encoding="utf-8")
+
+    document = attest("trt", log, TRT_PLAN, TRT_RECORDS, "bf16")
+
+    warmup, measured = document["requests"]
+    assert all(check["status"] == "passed" for check in warmup["checks"])
+    assert {check["name"] for check in measured["checks"] if check["status"] == "failed"} == failed
+    assert document["valid"] is False
+
+
+def test_trt_attestation_binds_a_request_only_through_its_own_job_and_engine_request(tmp_path):
+    every = {"request.server_record", "request.parameters", "request.denoise_steps"}
+    unserved = [*TRT_RECORDS, {**TRT_RECORDS[1], "slot_id": "measurement-r001-c002", "job_id": "x"}]
+    log = tmp_path / "server.out"
+    log.write_text(_trt_log(), encoding="utf-8")
+    document = attest("trt", log, TRT_PLAN, unserved, "bf16")
+    assert (document["valid"], _failed(document)) == (False, every)
+    assert [
+        all(check["status"] == "passed" for check in request["checks"])
+        for request in document["requests"]
+    ] == [True, True, False]
+
+    # The same job named for two engine requests is not guessed.
+    twice = _trt_log(jobs=[TRT_RECORDS[0], TRT_RECORDS[0]])
+    log.write_text(twice, encoding="utf-8")
+    document = attest("trt", log, TRT_PLAN, TRT_RECORDS[:1], "bf16")
+    assert (document["valid"], _failed(document)) == (False, every)
+
+
+def test_trt_build_without_the_work_log_cannot_be_attested(tmp_path):
+    log = tmp_path / "server.out"
+    log.write_text(_trt_log(engine=None, denoise=(), jobs=()), encoding="utf-8")
+
+    document = attest("trt", log, TRT_PLAN, TRT_RECORDS, "bf16")
+
+    assert document["valid"] is False
+    assert _failed(document) == {
+        "server.args",
+        "server.quality_features_off",
+        "server.attention_backends",
+        "server.dit_dtype",
+        "request.server_record",
+        "request.parameters",
+        "request.denoise_steps",
+    }
+
+
+@pytest.mark.parametrize(
+    "tag,stated,failed",
+    [
+        (
+            "visual_gen_engine",
+            '"schema_version": 2',
+            {
+                "server.args",
+                "server.quality_features_off",
+                "server.attention_backends",
+                "server.dit_dtype",
+            },
+        ),
+        (
+            "visual_gen_request",
+            '"schema_version": 2',
+            {"request.server_record", "request.parameters", "request.denoise_steps"},
+        ),
+        (
+            "visual_gen_denoise",
+            '"schema_version": 2',
+            {"request.server_record", "request.parameters", "request.denoise_steps"},
+        ),
+        (
+            "visual_gen_denoise",
+            '"version": 1',
+            {"request.server_record", "request.parameters", "request.denoise_steps"},
+        ),
+    ],
+)
+def test_trt_attestation_reads_only_work_records_of_schema_version_1(tmp_path, tag, stated, failed):
+    # Another version may give a field another meaning, so such a record is not read.
+    text = "".join(
+        line.replace('"schema_version": 1', stated) if f"] {tag}: " in line else line
+        for line in _trt_log().splitlines(keepends=True)
+    )
+    log = tmp_path / "server.out"
+    log.write_text(text, encoding="utf-8")
+
+    document = attest("trt", log, TRT_PLAN, TRT_RECORDS, "bf16")
+
+    assert (document["valid"], _failed(document)) == (False, failed)

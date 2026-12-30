@@ -32,7 +32,8 @@
 与绑定值一致。
 
 - `serve` 记录封存的服务端 spec 与启动信息，然后在任务的 GPU 上 exec
-  引擎（`sglang` 或 `vllm-omni`）。
+  引擎（`sglang`、`vllm-omni`，或经由入口 `python3 -m evaluator.trt_serve`
+  启动的 `trtllm-serve`）。
 - `client` 对服务端点以并发度 1 运行同一计划（校验后的行只携带这一个
   `CONC_LIST`），写入 `gpu/c1/` 单元并发布其测量窗口。
 

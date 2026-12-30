@@ -140,7 +140,11 @@ Inspect the run's artifacts:
   and log; rules 6 and 7 in [Enforcement on main](STANDARD.md#enforcement-on-main)
   list what the SGLang attestation checks and what it misses. A vLLM-Omni log shows
   less: its attestation checks quantization and each request, and lists the rest
-  under `server.declared_only`. A failed attestation leaves the cell unverified.
+  under `server.declared_only`. The TensorRT-LLM attestation reads the engine's JSON
+  work-log lines: that quantization, sparse attention, step cache and LoRA are off,
+  that the attention backend is dense, that the DiT weights load in BF16 (float32
+  may stand beside it), and each request's shape, seed and denoising updates. A
+  failed attestation leaves the cell unverified.
 - Each cell's `metrics.time_breakdown` in `serving-smoke.json` splits a clip's time
   by source and gates nothing:
   - `client_measured`: segment medians the client measured;
