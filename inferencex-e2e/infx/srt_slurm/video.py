@@ -423,10 +423,13 @@ _REVIEWED = {
             "--diffusion-offload-config": frozenset(
                 {
                     '{"mode":"layer","components":["dit","text_encoder"]}',
+                    '{"mode":"layer","components":["dit","text_encoder"],"layer_options":'
+                    '{"dit":{"weight_transfer":"allgather"},'
+                    '"text_encoder":{"weight_transfer":"allgather"}}}',
                     '{"mode":"module","components":["text_encoder"]}',
                 }
             ),
-            "--dlo-resident-layers": frozenset({"12", "20", "24", "40"}),
+            "--dlo-resident-layers": frozenset({"8", "12", "20", "24", "36", "40"}),
         },
         env={
             "HF_HUB_OFFLINE": None,
