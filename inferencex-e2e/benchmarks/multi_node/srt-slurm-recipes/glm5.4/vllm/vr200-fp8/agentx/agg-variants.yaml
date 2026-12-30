@@ -97,6 +97,8 @@ base:
         # Native MTP head, three draft tokens; it inherits the target KV dtype.
         speculative-config: '{"method":"mtp","num_speculative_tokens":3}'
         gpu-memory-utilization: 0.92
+        # The specialized decode builds a top-k extension at load, and the image has no cusparse.h for it.
+        additional-config: '{"decode_backend":"stock"}'
         max-num-batched-tokens: 8192
         max-num-seqs: 16
         compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":64}'
