@@ -8,6 +8,8 @@ import importlib.metadata
 import os
 import shlex
 import sys
+import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
@@ -168,15 +170,69 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
     packages = {f"{dist.name}=={dist.version}" for dist in importlib.metadata.distributions()}
     (plan.result_dir / "client_packages.txt").write_text("\n".join(sorted(packages)) + "\n")
     log = plan.result_dir / "benchmark.log"
-    _post_profile(env, "/start_profile")
+    arm = _ArmProfiler(env, log)
+    arm.start()
     try:
         with proc.RelaySignals() as signals:
             replay_rc = 0 if signals.received else proc.tee(argv, log, env)
     finally:
+        arm.stop()
         _post_profile(env, "/stop_profile")
     if signals.received:
         return 128 + signals.received
     return _score(plan, python, env, replay_rc)
+
+
+class _ArmProfiler(threading.Thread):
+    """Arm the engine profiler when the replay's measured phase starts.
+
+    A step-counted delay cannot find the measured window by itself: the replay
+    warms up for tens of minutes inside the same process, and warmup steps are
+    not steady-state steps. So the start request waits for the replay's own
+    ``Phase profiling`` line, and the profiler's step window (from
+    ``--profiler-config``) counts from there.
+    """
+
+    MARKER = b"Phase profiling (profiling) started"
+    POLL_SECONDS = 0.5
+
+    def __init__(self, env: Mapping[str, str], log: Path) -> None:
+        super().__init__(daemon=True)
+        self.env, self.log = env, log
+        self.armed = False
+        self._done = threading.Event()
+
+    def stop(self) -> None:
+        """Ask the watcher to return, then wait for it."""
+        self._done.set()
+        self.join(timeout=5)
+
+    def run(self) -> None:
+        """Post the start request once the marker appears in the replay log."""
+        if not _profile_endpoints(self.env):
+            return
+        offset, carry = 0, b""
+        while not self._done.is_set():
+            try:
+                with self.log.open("rb") as handle:
+                    handle.seek(offset)
+                    chunk = handle.read()
+            except OSError:
+                chunk = b""
+            if chunk:
+                offset += len(chunk)
+                window = carry + chunk
+                if self.MARKER in window:
+                    self.armed = True
+                    print("Arming the engine profiler at the measured window", flush=True)
+                    _post_profile(self.env, "/start_profile")
+                    return
+                carry = window[-(len(self.MARKER) - 1) :]
+            self._done.wait(self.POLL_SECONDS)
+        print(
+            "WARNING: the replay never reached its measured phase; no trace captured",
+            file=sys.stderr,
+        )
 
 
 def _download_traces(cfg: ReplayConfig, runtime: Runtime, env: Mapping[str, str]) -> int:
@@ -207,6 +263,12 @@ def _profile_endpoints(env: Mapping[str, str]) -> tuple[str, ...]:
     return tuple(out)
 
 
+def _profile_url(env: Mapping[str, str], endpoint: str, path: str) -> str:
+    """The engine's profiler control URL; a frontend may own the route prefix."""
+    prefix = env.get("SRTCTL_PROFILE_CONTROL_PREFIX") or ""
+    return f"http://{endpoint}{prefix}{path}"
+
+
 def _post_profile(env: Mapping[str, str], path: str) -> None:
     """POST one profiler control request to every aggregated worker.
 
@@ -214,7 +276,7 @@ def _post_profile(env: Mapping[str, str], path: str) -> None:
     and only the capture is lost.
     """
     for endpoint in _profile_endpoints(env):
-        url = f"http://{endpoint}{path}"
+        url = _profile_url(env, endpoint, path)
         request = urllib.request.Request(
             url, data=b"{}", method="POST", headers={"Content-Type": "application/json"}
         )
