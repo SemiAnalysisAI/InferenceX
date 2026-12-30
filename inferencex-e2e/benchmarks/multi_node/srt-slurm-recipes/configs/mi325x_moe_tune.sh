@@ -200,7 +200,7 @@ for kind in ("up", "down"):
 
 
 # ---- sweep ------------------------------------------------------------------
-KEYS = ("block_n", "block_k", "num_stages", "num_warps", "waves_per_eu", "kpack", "matrix_instr_nonkdim")
+KEYS = ("block_n", "block_k", "num_stages", "num_warps", "waves_per_eu", "kpack", "matrix_instr_nonkdim", "group_m", "xcd_swizzle")
 
 
 def patched(spec):
@@ -226,7 +226,50 @@ def spec_of(bn, bk, st, w, wv, kp, nd, gm=4, xs=8):
     }
 
 
-if stage == "d":
+bf16_arms = {}
+if stage == "f":
+    # The three-arm split: what does the mxfp4 path cost against 16-bit weights, and
+    # what does splitting by expert cost against one big dense GEMM. No probe needed.
+    for kind in ("up", "down"):
+        try:
+            c = cases[kind]
+            per = ROWS // E_LOCAL
+            xs = x[kind].view(E_LOCAL, per, c["k"])
+            w_bf = torch.randn((E_LOCAL, c["n"], c["k"]), dtype=torch.bfloat16, device="cuda")
+            ws = w_bf.transpose(1, 2)
+
+            def one_expert_pass():
+                for e in range(E_LOCAL):
+                    torch.matmul(xs[e], ws[e])
+
+            ms = timed(one_expert_pass)
+            bf16_arms[kind] = {
+                "per_expert_64_gemms_ms": ms,
+                "tflops": tflops(ROWS, c["k"], c["n"], ms),
+                "note": "64 per-expert bf16 GEMMs, 1024 rows each, same total work as the routed shape",
+            }
+            print(
+                f"bf16 64x per-expert {kind:5s} {ms:8.3f} ms"
+                f" {bf16_arms[kind]['tflops']:8.1f} TFLOPS"
+            )
+            del w_bf, ws, xs
+            torch.cuda.empty_cache()
+        except Exception:  # noqa: BLE001
+            res["errors"].append({"case": f"bf16_per_expert_{kind}", "trace": traceback.format_exc()})
+            print(f"bf16 64x per-expert {kind} FAILED")
+    try:
+        from aiter.ops.triton.moe.moe_op_gemm_a16w16 import is_triton_a16w16_available
+
+        bf16_arms["a16w16_available_on_this_arch"] = bool(is_triton_a16w16_available())
+    except Exception as error:  # noqa: BLE001
+        bf16_arms["a16w16_available_on_this_arch"] = repr(error)[:200]
+    print("a16w16 routed op available:", bf16_arms["a16w16_available_on_this_arch"])
+    res["bf16_arms"] = bf16_arms
+
+
+if stage == "f":
+    grid = [spec_of(256, 128, 1, 8, 2, 1, 16)]
+elif stage == "d":
     # incumbent only: run the whole script at several ROWS to separate the part of
     # the time that does not move with the row count, which is the weight read and
     # the per-launch overhead, from the part that does, which is activations and MMA.
