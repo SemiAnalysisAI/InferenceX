@@ -98,6 +98,17 @@ window). Each window appends running/waiting, prompt and generation token deltas
 9` and the rank-0 trace size to `/logs/profile/windows-<host>.jsonl`; ranks 1-7 are deleted, keeping
 each trace near rank 0's size and every point well under 1 GB.
 
+## Reading the traces
+
+`utils/ergo_trace_summary.py <trace>` reads a torch-profiler chrome trace and prints the group shares
+the rule below uses. Standard library only. `--list 40` first, to see the kernel names before trusting
+a share; `--windows /logs/profile/windows-<host>.jsonl --window-index N` attaches the rows and token
+deltas that window recorded. Names are matched on the modules that build the fused kernels — `ops/
+routed_moe`, `ops/qkv_tcgen05`, `ops/small_m_tcgen05`, `specialized_decode/{global,swa}_attention.py`,
+`boundary.py` — so anything it does not recognise is printed under its own name instead of being
+hidden inside a group. Kernel time above the window span is flagged, because that means two streams
+overlapped.
+
 Step time by rows: this frontend prints only 10 s aggregates and no per-step rows line, so rows come
 from `/metrics` at the window edge and per-step cost from the trace's step boundaries; `stalls.py`
 client chunk medians are the cross-check.
