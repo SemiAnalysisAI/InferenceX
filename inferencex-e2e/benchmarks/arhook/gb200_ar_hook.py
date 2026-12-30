@@ -32,6 +32,10 @@ def log(*a) -> None:
     print("[ar-hook]", *a, flush=True)
 
 
+def _ensure(path: str) -> None:
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+
+
 def bf16_steps(a, b):
     import torch
 
@@ -291,6 +295,7 @@ def bench_exchange(world, reps) -> dict:
 
 
 def write_json(path, obj) -> None:
+    _ensure(path)
     try:
         with open(path) as fh:
             prior = json.load(fh)

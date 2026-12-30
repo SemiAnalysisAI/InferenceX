@@ -44,7 +44,7 @@ base:
         NCCL_MNNVL_ENABLE: '1'
         # Bench-only: run the all-reduce arms on the server's own 8-rank group.
         # Set by the gb200 ar bench branch, never merged.
-        PYTHONPATH: /n/benchmarks/arhook
+        PYTHONPATH: /infmax-workspace/benchmarks/arhook:/n/benchmarks/arhook
         GB200_AR_HOOK: '1'
         GB200_AR_REPS: '10'
         HF_HUB_CACHE: /hf_hub_cache
