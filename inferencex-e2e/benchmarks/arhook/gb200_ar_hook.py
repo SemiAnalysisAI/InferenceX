@@ -20,8 +20,6 @@ import traceback
 HIDDEN = 6144
 ROWS = 8192
 TAG = "hook"
-OUT = "/logs/ar_bench.json"
-EXCH_OUT = "/logs/shardq_exchange.json"
 # The server container's /logs is not the directory the benchmark step collects,
 # but both containers mount the harness workspace, so a copy goes there too and
 # srt_agentic.sh picks it up.
@@ -101,12 +99,14 @@ def ar_ours(x, world, block_bytes=0):
 
 
 def ring_bf16_hops_sim(x, world):
-    """Per-hop bf16 rounding, emulated with collectives only.
+    """Per-hop bf16 rounding as an error reference, built from collectives only.
 
     A real ring was tried first: unbatched P2P on a lazy NCCL group creates a
     2-rank communicator per pair and deadlocked, which aborted the server. This
-    version gathers one chunk at a time and folds the ranks in ring order with a
-    bf16 cast after every add, so the arithmetic is the same and no P2P is used.
+    version gathers one chunk at a time and folds the ranks in ring order, own
+    data first, then r-1, r-2 and so on, with a bf16 cast after every add. That
+    is the sequence a ring reduce-scatter produces, but it is a model: NVLS or a
+    tree nods to a different (smaller) error. Treat it as the per-hop floor.
     Error only, no timing.
     """
     import torch
@@ -124,7 +124,7 @@ def ring_bf16_hops_sim(x, world):
         acc = recv[c].clone()
         for k in range(1, world):
             src = recv[(c - k) % world]
-            acc = (acc.float() + src.float()).to(xf.dtype)
+            acc = (acc.float() + src.float()).float().to(xf.dtype)
         out[c * slice_len : (c + 1) * slice_len].copy_(acc)
     del rank
     return out.view_as(x)
@@ -142,6 +142,18 @@ def barrier(timeout_s: int = 60) -> None:
         log("barrier gave up:", repr(exc))
 
 
+def gloo_group():
+    """All-rank gloo group. pynccl refuses an NCCL group; SGLang uses its TP cpu_group."""
+    import torch.distributed as dist
+
+    state = globals().setdefault("_STATE", {})
+    g = state.get("gloo_group")
+    if g is None:
+        g = dist.new_group(backend="gloo")
+        state["gloo_group"] = g
+    return g
+
+
 def pynccl_comm():
     """SGLang's own PyNcclCommunicator, attached the way SGLang attaches it.
 
@@ -154,10 +166,7 @@ def pynccl_comm():
     import torch.distributed as dist
 
     state = globals().setdefault("_STATE", {})
-    g = state.get("gloo_group")
-    if g is None:
-        g = dist.new_group(backend="gloo")
-        state["gloo_group"] = g
+    g = gloo_group()
     from sglang.srt.distributed.device_communicators.pynccl import PyNcclCommunicator
 
     dev = torch.device("cuda", torch.cuda.current_device())
@@ -224,8 +233,10 @@ def bench_allreduce(world, reps) -> dict:
     )
     payload = x.numel() * x.element_size()
     ring_bytes = payload * 2 * (world - 1) / world
+    fp32_bytes = payload * 4 * 2 * (world - 1) / world
     res = {
         "tag": TAG,
+        "host": os.uname().nodename,
         "rank": dist.get_rank(),
         "world": world,
         "rows": ROWS,
@@ -239,16 +250,47 @@ def bench_allreduce(world, reps) -> dict:
     }
 
     # FP64 reference through the same SGLang communicator as the arms, so the
-    # denominator is not measured on a different transport.
-    comm = pynccl_comm()
-    res["nccl_pynccl_raw"] = getattr(comm, "nccl_version", None)
-    res["pynccl_available"] = bool(getattr(comm, "available", False))
+    # denominator is not measured on a different transport. If pynccl cannot be
+    # built, the reference falls back to torch and the pynccl arms report errors.
+    comm = None
+    try:
+        comm = pynccl_comm()
+        res["nccl_pynccl_raw"] = getattr(comm, "nccl_version", None)
+        res["pynccl_available"] = bool(getattr(comm, "available", False))
+    except BaseException as exc:  # noqa: BLE001
+        res["pynccl_available"] = False
+        res["pynccl_error"] = f"{type(exc).__name__}: {exc}"
+        log("pynccl setup failed:", repr(exc))
     log(
-        "pynccl nccl raw %s torch nccl %s world %d"
-        % (res["nccl_pynccl_raw"], res["nccl_torch"], world)
+        "pynccl nccl raw %s torch nccl %s world %d host %s"
+        % (res.get("nccl_pynccl_raw"), res["nccl_torch"], world, res["host"])
     )
     ref64 = x.double()
-    pynccl_all_reduce(ref64)
+    if comm is not None:
+        pynccl_all_reduce(ref64)
+    else:
+        dist.all_reduce(ref64)
+    log("reference sum computed")
+    return _bench_arms(x, ref64, res, comm, world, reps, ring_bytes, fp32_bytes)
+
+
+def _bench_arms(x, ref64, res, comm, world, reps, ring_bytes, fp32_bytes) -> dict:
+    import torch
+    import torch.distributed as dist
+
+    state = {"stop": False}
+
+    def sync_stop(failed: bool) -> None:
+        """One flag per arm on the gloo group, so every rank stops together."""
+        t = torch.tensor([0 if (failed or state["stop"]) else 1], dtype=torch.int32)
+        try:
+            dist.all_reduce(t, group=gloo_group())
+        except BaseException as exc:  # noqa: BLE001
+            log("flag sync failed:", repr(exc))
+            state["stop"] = True
+            return
+        if int(t.item()) == 0:
+            state["stop"] = True
 
     def note(name, ms, out, nbytes):
         entry = {"ms": ms, "gbps": (nbytes / (ms * 1e6)) if ms else None}
@@ -266,48 +308,85 @@ def bench_allreduce(world, reps) -> dict:
             )
         )
 
-    def arm(name, fn, nbytes, timed=True):
+    def arm(name, collective, dtype_buffer, nbytes, timed=True, cast_to=None):
+        """collective(buf) does only the collective; the buffer is built outside timing."""
+        if state["stop"]:
+            res["arms"][name] = {"skipped": "an earlier arm failed on some rank"}
+            log(f"{name} skipped")
+            return None
+        ok, out = True, None
         try:
-            ms = time_arm(fn, reps) if timed else None
-            out = fn()
+            if comm is None and name.startswith("pynccl"):
+                raise RuntimeError("pynccl not available")
+            acc = dtype_buffer.clone()
+            collective(acc)
+            out = acc.to(cast_to) if cast_to is not None else acc.clone()
+            ms = None
+            if timed:
+                buf = dtype_buffer.clone()
+                for _ in range(3):
+                    collective(buf)
+                torch.cuda.synchronize()
+                barrier()
+                times = []
+                for _ in range(reps):
+                    ev0 = torch.cuda.Event(enable_timing=True)
+                    ev1 = torch.cuda.Event(enable_timing=True)
+                    ev0.record()
+                    collective(buf)
+                    ev1.record()
+                    torch.cuda.synchronize()
+                    times.append(ev0.elapsed_time(ev1))
+                ms = statistics.median(times)
             note(name, ms, out, nbytes)
-            return out
         except BaseException as exc:  # noqa: BLE001
+            ok = False
             res["arms"][name] = {"error": f"{type(exc).__name__}: {exc}"}
             log(f"{name} failed: {type(exc).__name__}: {exc}")
-            log(traceback.format_exc())
-            return None
+        sync_stop(not ok)
+        return out
 
-    def nccl_bf16():
-        y = x.clone()
-        dist.all_reduce(y)
-        return y
-
-    def pynccl_bf16():
-        y = x.clone()
-        return pynccl_all_reduce(y)
-
-    def pynccl_fp32_once():
-        y = x.float()
-        pynccl_all_reduce(y)
-        return y.to(torch.bfloat16)
-
-    def pynccl_fp32_full():
-        y = x.float()
-        return pynccl_all_reduce(y)
-
-    arm("nccl_bf16", nccl_bf16, ring_bytes)
-    arm("pynccl_bf16", pynccl_bf16, ring_bytes)
-    once = arm("pynccl_fp32_once_cast", pynccl_fp32_once, ring_bytes)
-    fp32_bytes = payload * 4 * 2 * (world - 1) / world
-    arm("pynccl_fp32_exact", pynccl_fp32_full, fp32_bytes)
-    arm("ours_full", lambda: ar_ours(x, world, 0), ring_bytes)
-    arm("ours_16mb_blocks", lambda: ar_ours(x, world, 16 << 20), ring_bytes)
+    arm("nccl_bf16", lambda b: dist.all_reduce(b), x, ring_bytes)
+    arm("pynccl_bf16", lambda b: pynccl_all_reduce(b), x, ring_bytes)
+    once = arm(
+        "pynccl_fp32_once_cast",
+        lambda b: pynccl_all_reduce(b),
+        x.float(),
+        fp32_bytes,
+        cast_to=torch.bfloat16,
+    )
+    if once is not None:
+        res["arms"]["pynccl_fp32_once_cast"]["rounds"] = "fp32 sum, cast to bf16 once"
+    arm("pynccl_fp32_exact", lambda b: pynccl_all_reduce(b), x.float(), fp32_bytes)
+    arm("ours_full", lambda b: b.copy_(ar_ours(x, world, 0)), x, ring_bytes)
+    arm(
+        "ours_16mb_blocks",
+        lambda b: b.copy_(ar_ours(x, world, 16 << 20)),
+        x,
+        ring_bytes,
+    )
     # error floor for the rounding question: bf16 add and cast on every hop
-    arm("ring_bf16_hops", lambda: ring_bf16_hops_sim(x, world), ring_bytes, timed=False)
+    if state["stop"]:
+        res["arms"]["ring_bf16_hops"] = {"skipped": "an earlier arm failed on some rank"}
+    else:
+        try:
+            out = ring_bf16_hops_sim(x, world).clone()
+            entry = {"error_only_arm": True, "ms": None}
+            entry.update(err_vs_fp64(out, ref64))
+            res["arms"]["ring_bf16_hops"] = entry
+            log(
+                "ring_bf16_hops (error only): max %.4e (%.3f%% of largest) rel_rms %.3e"
+                % (
+                    entry["max_abs_vs_fp64"],
+                    entry["max_rel_pct_of_largest"],
+                    entry["rel_rms_vs_fp64"],
+                )
+            )
+        except BaseException as exc:  # noqa: BLE001
+            res["arms"]["ring_bf16_hops"] = {"error": f"{type(exc).__name__}: {exc}"}
+            log("ring_bf16_hops failed:", repr(exc))
+        sync_stop(False)
 
-    # how each arm compares with rounding exactly once in fp32, the reference the
-    # lead's rule is written against
     base = res["arms"].get("pynccl_fp32_once_cast", {})
     if "max_rel_pct_of_largest" in base:
         res["one_rounding_measured_pct"] = base["max_rel_pct_of_largest"]
@@ -320,6 +399,7 @@ def bench_allreduce(world, reps) -> dict:
     res["input_head"] = [float(x[0, 0]), float(x[0, 1])]
     res["input_sum"] = float(x.float().sum().item())
     res["ref64_max_abs"] = float(ref64.abs().max().item())
+    res["stopped"] = bool(state["stop"])
     log(
         "one-rounding limit %.3f%% of the largest FP64 element; largest %.4e"
         % (100.0 * 2 ** -8, res["ref64_max_abs"])
@@ -339,7 +419,8 @@ def bench_exchange(world, reps) -> dict:
     o = torch.randn(O_ROWS, O_HEADS, O_DIM, device=dev, dtype=torch.bfloat16)
     q_rows_out, o_rows_out = Q_ROWS // world, Q_HEADS * world
     q_dst = torch.empty(Q_ROWS // world * Q_HEADS * world, Q_DIM, dtype=q.dtype, device=dev)
-    o_dst = torch.empty(Q_ROWS, O_DIM, dtype=o.dtype, device=dev)
+    # the all_to_all output holds every rank's share: o.numel() elements, not one gather
+    o_dst = torch.empty(o.numel(), dtype=o.dtype, device=dev)
     q_send = [q.numel() // world] * world
     o_send = [o.numel() // world] * world
 
@@ -383,8 +464,15 @@ def bench_exchange(world, reps) -> dict:
     }
 
 
-def write_json(path, obj) -> None:
+def write_json(base, obj) -> None:
+    """Write one file per node: /logs/<base>.json and the shared workspace copy.
+
+    Both nodes run the hook, both rank-0 processes would otherwise append to the
+    same workspace file with no lock, so the workspace name carries the host.
+    """
+    path = "/logs/" + base + ".json"
     _ensure(path)
+    host = obj.get("host") or os.uname().nodename
     try:
         with open(path) as fh:
             prior = json.load(fh)
@@ -397,7 +485,7 @@ def write_json(path, obj) -> None:
         json.dump(prior, fh, indent=1)
     try:
         _ensure(WS_DIR + "/x")
-        with open(WS_DIR + "/" + os.path.basename(path), "w") as fh:
+        with open(WS_DIR + "/%s.%s.json" % (base, host), "w") as fh:
             json.dump(prior, fh, indent=1)
     except Exception as exc:  # noqa: BLE001
         log("workspace copy failed:", repr(exc))
@@ -416,22 +504,30 @@ def run() -> None:
     if world < 2:
         log("single rank; skipping")
         return
+    if world != 8:
+        log(f"world {world} is not the 8-GPU serving domain; skipping")
+        return
+    stopped = True
     try:
         res = bench_allreduce(world, reps)
         if rank == 0:
-            write_json(OUT, res)
-            log("wrote", OUT)
+            write_json("ar_bench", res)
+            log("wrote /logs/ar_bench.json")
+        stopped = bool(res.get("stopped"))
     except BaseException as exc:  # noqa: BLE001
         log("all-reduce bench failed:", repr(exc))
         log(traceback.format_exc())
-    try:
-        ex = bench_exchange(world, reps)
-        if rank == 0:
-            write_json(EXCH_OUT, ex)
-            log("wrote", EXCH_OUT)
-    except BaseException as exc:  # noqa: BLE001
-        log("exchange bench failed:", repr(exc))
-        log(traceback.format_exc())
+    if not stopped:
+        try:
+            ex = bench_exchange(world, reps)
+            if rank == 0:
+                write_json("shardq_exchange", ex)
+                log("wrote /logs/shardq_exchange.json")
+        except BaseException as exc:  # noqa: BLE001
+            log("exchange bench failed:", repr(exc))
+            log(traceback.format_exc())
+    else:
+        log("exchange skipped: an all-reduce arm failed on some rank")
     barrier()
     log("done")
 

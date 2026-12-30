@@ -24,12 +24,11 @@ export PYTHONUNBUFFERED=1
 } | tee /logs/bench_env.log
 
 # the hook may have written into the shared workspace instead of this /logs
-for f in ar_bench.json shardq_exchange.json; do
-  if [ ! -s "/logs/$f" ] && [ -s "/infmax-workspace/$f" ]; then
-    cp "/infmax-workspace/$f" "/logs/$f" && echo "copied $f from the workspace"
-  fi
+for f in /infmax-workspace/ar_bench*.json /infmax-workspace/shardq_exchange*.json; do
+  [ -s "$f" ] || continue
+  cp "$f" "/logs/$(basename "$f")" && echo "copied $(basename "$f") from the workspace"
 done | tee -a /logs/bench_env.log
-ls -la /logs/ar_bench.json /logs/shardq_exchange.json 2>/dev/null | tee -a /logs/bench_env.log
+ls -la /logs/ar_bench*.json /logs/shardq_exchange*.json 2>/dev/null | tee -a /logs/bench_env.log
 
 # 1. the attention microbench, one GPU
 CUDA_VISIBLE_DEVICES=0 timeout 600 python3 "$root/fmha_bench.py" --dry-run --out /logs/fmha_bench_dry.json \
@@ -43,6 +42,12 @@ echo "trtllm arms exit=$?"
 CUDA_VISIBLE_DEVICES=0 timeout 1500 python3 "$root/fmha_bench.py" --arms a1,c1 \
   --out /logs/fmha_bench_refs.json >> /logs/fmha_refs.log 2>&1
 echo "reference arms exit=$?"
+
+# again at the end: the hook writes while the server starts, after the top of this step
+for f in /infmax-workspace/ar_bench*.json /infmax-workspace/shardq_exchange*.json; do
+  [ -s "$f" ] || continue
+  cp "$f" "/logs/$(basename "$f")" && echo "copied $(basename "$f") from the workspace"
+done | tee -a /logs/bench_env.log
 
 grep -h "^\[arm " /logs/fmha_trtllm.log 2>/dev/null | tail -20
 grep -h "ar-hook" /logs/benchmark.out 2>/dev/null | tail -40
