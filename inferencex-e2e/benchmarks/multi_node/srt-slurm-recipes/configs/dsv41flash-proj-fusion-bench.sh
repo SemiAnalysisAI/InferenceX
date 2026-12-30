@@ -11,9 +11,14 @@
 # Timings are graph-replay medians, so they exclude host launch gaps and measure
 # the GPU work the fusion would actually remove.
 set -uo pipefail
+out=/logs/proj-fusion-bench
+mkdir -p "$out"
+{ hostname; date -u +%FT%TZ; } > "$out/node.txt" 2>&1
+export BENCH_OUT="$out"
 
-python3 - <<'PY'
+python3 - 2>&1 <<'PY' | tee "$out/bench.log"
 import json
+import os
 import statistics
 import torch
 
@@ -166,6 +171,9 @@ def main():
         }
         rows.append(row)
         print("BENCH " + json.dumps(row), flush=True)
+    with open(os.path.join(os.environ["BENCH_OUT"], "proj_fusion.json"), "w") as handle:
+        json.dump({"rows": rows, "widths": WIDTHS, "compressor_layers": COMPRESS_LAYERS,
+                   "step_ms": STEP_MS}, handle, indent=1)
     print("BENCH summary " + json.dumps({
         "widths": WIDTHS,
         "compressor_layers": COMPRESS_LAYERS,
@@ -185,3 +193,6 @@ if __name__ == "__main__":
 PY
 
 echo "proj-fusion-bench: done"
+
+# The benchmark is the whole job: a non-zero exit keeps the server from starting.
+exit 1
