@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Kernel analysis only: all-reduce latency on two H100 nodes over EFA, 16 ranks, at the
-# message sizes one Ergo decode step uses. Not a benchmark result.
-# Runs on both nodes from the recipe's setup_script, before the server starts. It never
-# fails the job: everything is written to /logs/bench so a broken bench cannot cost a run.
+# Kernel analysis only: where does the per-call cost of one collective on two H100 nodes
+# come from. v4 sweeps rank count inside one node, decomposes the 16-rank call into
+# reduce-scatter plus all-gather, and measures a hand-rolled ring over P2P links.
+# Not a benchmark result. Runs from the recipe's setup_script before the server starts.
+# It never fails the job: everything is written to /logs/bench.
 set -u
 mkdir -p /logs/bench
 LOG="/logs/bench/setup-$$.log"
@@ -106,13 +107,21 @@ def main():
     rank = dist.get_rank()
     world = dist.get_world_size()
     nodes = world // 8
+    local = rank % 8
     node_of = lambda r: r // 8
     roots = [8 * n for n in range(nodes)]
     # Every rank must create every group, in the same order, or NCCL bootstraps
-    # mismatched comms (this is where the previous attempt died).
+    # mismatched comms (this is where an earlier attempt died).
     node_groups = [dist.new_group(list(range(8 * n, 8 * n + 8))) for n in range(nodes)]
     node_group = node_groups[node_of(rank)]
     cross_group = dist.new_group(roots)
+    # Which node-local ranks are in each node-local group. Non-members get a valid
+    # handle but skip the call, so the timing is the member ranks' own.
+    n2 = [[dist.new_group([8 * n + i, 8 * n + i + 1]) for i in range(0, 8, 2)] for n in range(nodes)]
+    n4 = [[dist.new_group([8 * n + i for i in range(0, 4)]), dist.new_group([8 * n + i for i in range(4, 8)])] for n in range(nodes)]
+    group2 = n2[node_of(rank)][local // 2]
+    group4 = n4[node_of(rank)][local // 4]
+    ring = [(local + 1) % 8, (local - 1) % 8, 8 * node_of(rank) + (local + 1) % 8, 8 * node_of(rank) + (local - 1) % 8]
     record = {
         "host": os.uname().nodename,
         "world": world,
@@ -122,60 +131,51 @@ def main():
         "nccl_algo": os.environ.get("NCCL_ALGO", ""),
         "nccl_version": ".".join(str(v) for v in torch.cuda.nccl.version()),
         "device": torch.cuda.get_device_name(0),
+        "local_rank": local,
         "cases": [],
     }
 
-    def hier_bf16(y):
-        dist.all_reduce(y, group=node_group)
-        if rank in roots:
-            dist.all_reduce(y, group=cross_group)
-        dist.broadcast(y, src=8 * node_of(rank), group=node_group)
+    def arm(entry, name, fn, *args):
+        try:
+            entry[name] = timed(lambda: fn(*args))
+        except Exception:
+            entry[name + "_error"] = traceback.format_exc(limit=2).splitlines()[-1][:300]
+
+    def hop(x, y):
+        # One hop of the payload each way over the node-local P2P link. A hand-written
+        # in-node all-reduce needs three such exchanges at half size or less.
+        ops = [dist.P2POp(dist.isend, x, ring[2]), dist.P2POp(dist.irecv, y, ring[3])]
+        for work in dist.batch_isend_irecv(ops):
+            work.wait()
 
     for rows in ROWS:
         n = rows * HIDDEN
         entry = {"rows": rows, "kb": round(n * 2 / 1024, 1)}
         try:
             x = torch.randn(n, dtype=torch.bfloat16, device="cuda")
-            ref = x.clone()
-            dist.all_reduce(ref)
             buf = torch.empty_like(x)
             y = torch.empty_like(x)
-            yf = torch.empty(n, dtype=torch.float32, device="cuda")
-            scale = ref.abs().max().item() or 1.0
+            rs = torch.empty(n // world, dtype=torch.bfloat16, device="cuda")
+            rs_out = torch.empty_like(x)
+            tiny = torch.zeros(4, dtype=torch.bfloat16, device="cuda")
 
-            entry["nccl_allreduce_world_bf16"] = timed(lambda: dist.all_reduce(buf))
-            entry["nccl_allreduce_node8_bf16"] = timed(lambda: dist.all_reduce(buf, group=node_group))
-            entry["nccl_allreduce_cross2_bf16"] = timed(lambda: dist.all_reduce(buf, group=cross_group))
-            entry["nccl_allreduce_world_fp32_x2bytes"] = timed(lambda: dist.all_reduce(yf))
+            arm(entry, "nccl_allreduce_world_bf16", dist.all_reduce, buf)
+            arm(entry, "nccl_allreduce_node8_bf16", dist.all_reduce, buf, node_group)
+            arm(entry, "nccl_allreduce_node4_bf16", dist.all_reduce, buf, group4)
+            arm(entry, "nccl_allreduce_node2_bf16", dist.all_reduce, buf, group2)
+            arm(entry, "nccl_allreduce_cross2_bf16", dist.all_reduce, buf, cross_group)
+            # 8 bytes on the wire: the floor of one collective, with no payload cost.
+            arm(entry, "nccl_allreduce_tiny_world_bf16", dist.all_reduce, tiny)
+            arm(entry, "nccl_allreduce_tiny_node8_bf16", dist.all_reduce, tiny, node_group)
+            arm(entry, "nccl_allreduce_tiny_node2_bf16", dist.all_reduce, tiny, group2)
 
-            entry["hier_node_cross_bcast_bf16"] = timed(lambda: hier_bf16(y))
-            y.copy_(x)
-            hier_bf16(y)
-            entry["hier_bf16_wire_err"] = round((y.float() - ref.float()).abs().max().item() / scale, 6)
+            def rs_ag():
+                dist.reduce_scatter_tensor(rs, x)
+                dist.all_gather_into_tensor(rs_out, rs)
 
-            # Same two stages, but the sums stay fp32 end to end, so there is one
-            # bf16 rounding at the end exactly as in a plain NCCL bf16 all-reduce.
-            xf = x.float()
-
-            def hier_fp32():
-                dist.all_reduce(yf, group=node_group)
-                if rank in roots:
-                    dist.all_reduce(yf, group=cross_group)
-                dist.broadcast(yf, src=8 * node_of(rank), group=node_group)
-                y.copy_(yf)
-
-            entry["hier_node_cross_bcast_fp32_wire"] = timed(hier_fp32)
-            yf.copy_(xf)
-            hier_fp32()
-            entry["hier_fp32_wire_err"] = round((y.float() - ref.float()).abs().max().item() / scale, 6)
-            entry["hier_fp32_matches_nccl"] = bool(torch.equal(y, ref))
-
-            entry["x128_world_bf16_us_per_call"] = batched(
-                lambda: dist.all_reduce(buf, async_op=True)
-            )
-            entry["x128_hier_bf16_us_per_call"] = batched(lambda: hier_bf16(y))
-            # A second pass of the baseline, to see drift over the run.
-            entry["nccl_allreduce_world_bf16_again"] = timed(lambda: dist.all_reduce(buf))
+            arm(entry, "nccl_rs_plus_ag_bf16", rs_ag)
+            arm(entry, "p2p_hop_bf16", hop, x, y)
+            entry["x128_world_bf16_us_per_call"] = batched(lambda: dist.all_reduce(buf, async_op=True))
         except Exception:
             entry["error"] = traceback.format_exc(limit=3)
         record["cases"].append(entry)
@@ -183,6 +183,36 @@ def main():
         if rank == 0:
             with open(OUT, "w") as handle:
                 json.dump(record, handle, indent=1)
+
+    # One-off probes: raw link rate and the shape of torch's own P2P cost.
+    extra = {}
+    try:
+        big = torch.empty(64 * 1024 * 1024 // 2, dtype=torch.bfloat16, device="cuda")
+        big.normal_()
+        sink = torch.empty_like(big)
+        torch.cuda.synchronize()
+        dist.barrier()
+        start = torch.cuda.Event(enable_timing=True)
+        end = torch.cuda.Event(enable_timing=True)
+        for work in dist.batch_isend_irecv(
+            [dist.P2POp(dist.isend, big, ring[2]), dist.P2POp(dist.irecv, sink, ring[3])]
+        ):
+            work.wait()
+        start.record()
+        for _ in range(20):
+            for work in dist.batch_isend_irecv(
+                [dist.P2POp(dist.isend, big, ring[2]), dist.P2POp(dist.irecv, sink, ring[3])]
+            ):
+                work.wait()
+        end.record()
+        torch.cuda.synchronize()
+        ms = start.elapsed_time(end) / 20
+        extra["p2p_inode_64mb_ms"] = round(ms, 3)
+        extra["p2p_inode_gb_per_s"] = round(64 / 1024 / (ms / 1e3), 1)
+    except Exception:
+        extra["p2p_error"] = traceback.format_exc(limit=2).splitlines()[-1][:300]
+    record["extra"] = extra
+    print("BENCH_EXTRA " + TAG + " " + json.dumps(extra), flush=True)
 
     if rank == 0:
         print("BENCH_JSON " + TAG + " " + json.dumps(record), flush=True)
@@ -198,5 +228,3 @@ PY
 timeout 600 torchrun --nnodes=2 --nproc-per-node=8 \
   --rdzv-backend=c10d --rdzv-id="h100arb-${SLURM_JOB_ID:-0}" \
   --rdzv-endpoint="${master}:29511" --max-restarts=0 /tmp/h100_allreduce_bench.py
-echo "bench: torchrun exit $?"
-exit 0
