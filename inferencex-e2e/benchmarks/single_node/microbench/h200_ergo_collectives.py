@@ -68,6 +68,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--cold-l2", action="store_true")
     parser.add_argument("--json-out", type=str, default="")
     parser.add_argument("--skip-single-lamport", action="store_true")
+    parser.add_argument(
+        "--ag-rows",
+        type=int,
+        nargs="*",
+        default=[224, 8192],
+        help="Rows per rank for the all-gather cases; 224 is over the 2 MiB direct cap at "
+        "world 8, 8192 is the prefill size.",
+    )
     return parser.parse_args()
 
 
@@ -79,6 +87,15 @@ def nccl_reduce_scatter(
 ) -> Callable[[], None]:
     def run() -> None:
         _REDUCE_SCATTER(output, inp, group=group)
+
+    return run
+
+
+def nccl_all_gather_run(
+    out: torch.Tensor, inp: torch.Tensor, group: dist.ProcessGroup
+) -> Callable[[], None]:
+    def run() -> None:
+        dist.all_gather_into_tensor(out, inp, group=group)
 
     return run
 
@@ -270,6 +287,108 @@ def time_candidates(
     return {name: statistics.median(values) for name, values in times.items()}
 
 
+def lamport_all_gather_run(comm: CustomAllreduce, inp: torch.Tensor, out: torch.Tensor):
+    """Direct MNNVL Lamport all-gather into a preallocated buffer."""
+
+    def run() -> None:
+        ops.mnnvl_lamport_all_gather(
+            comm._ptr,
+            inp,
+            out,
+            comm.mnnvl_lamport_ag_local_ptr,
+            comm.mnnvl_lamport_ag_multicast_ptr,
+            comm.mnnvl_lamport_ag_epoch_ptr,
+            comm.mnnvl_buffer_size,
+        )
+
+    return run
+
+
+def time_one(run, warmup: int, samples: int, device_group: dist.ProcessGroup) -> float:
+    """Median microseconds per call, slowest rank, with a device barrier around each call."""
+    sync = torch.zeros(1, dtype=torch.float32, device=torch.accelerator.current_device_index())
+
+    def barrier() -> None:
+        dist.all_reduce(sync, group=device_group)
+
+    for _ in range(warmup):
+        barrier()
+        run()
+    torch.accelerator.synchronize()
+    start = torch.cuda.Event(enable_timing=True)
+    end = torch.cuda.Event(enable_timing=True)
+    values: list[float] = []
+    for _ in range(samples):
+        barrier()
+        start.record()
+        run()
+        end.record()
+        end.synchronize()
+        elapsed = torch.tensor(
+            start.elapsed_time(end) * 1000.0,
+            dtype=torch.float64,
+            device=torch.accelerator.current_device_index(),
+        )
+        dist.all_reduce(elapsed, op=dist.ReduceOp.MAX, group=device_group)
+        values.append(float(elapsed.item()))
+    return statistics.median(values)
+
+
+def all_gather_case(
+    comm: CustomAllreduce,
+    inp: torch.Tensor,
+    device_group: dist.ProcessGroup,
+    rank: int,
+    world_size: int,
+    args: argparse.Namespace,
+) -> dict[str, object]:
+    """Time NCCL and direct all-gather at one size and check where every block lands."""
+    rows = inp.shape[0]
+    expected = torch.empty((rows * world_size, inp.shape[1]), dtype=inp.dtype, device=inp.device)
+    dist.all_gather_into_tensor(expected, inp, group=device_group)
+    torch.accelerator.synchronize()
+
+    direct_out = torch.empty_like(expected)
+    direct = lamport_all_gather_run(comm, inp, direct_out)
+    direct()
+    torch.accelerator.synchronize()
+    nccl_out = torch.empty_like(expected)
+    nccl = nccl_all_gather_run(nccl_out, inp, device_group)
+    nccl()
+    torch.accelerator.synchronize()
+
+    def placement(out: torch.Tensor) -> dict[str, object]:
+        block = out[rank * rows : (rank + 1) * rows]
+        return {
+            "exact_vs_gather": bool(torch.equal(out, expected)),
+            "own_block_at_rank_offset": bool(torch.equal(block, inp)),
+            "row_order_matches": bool(
+                torch.equal(
+                    out.view(world_size, rows, inp.shape[1])[rank], inp
+                )
+            ),
+            "mismatch_rows": int(
+                (out.view(world_size, rows, inp.shape[1]) != expected.view(world_size, rows, -1))
+                .any(dim=-1)
+                .sum()
+                .item()
+            ),
+        }
+
+    result = {
+        "rows_per_rank": rows,
+        "mib_per_rank": rows * inp.shape[1] * inp.element_size() / 2**20,
+        "nccl_us": time_one(nccl, args.warmup, args.samples, device_group),
+        "direct_us": time_one(direct, args.warmup, args.samples, device_group),
+        "nccl_placement": placement(nccl_out),
+        "direct_placement": placement(direct_out),
+    }
+    result["saved_us"] = result["nccl_us"] - result["direct_us"]
+    del expected, direct_out, nccl_out
+    torch.cuda.empty_cache()
+    return result
+
+
 def main() -> int:
     args = parse_args()
     local_rank = int(os.environ["LOCAL_RANK"])
@@ -365,6 +484,15 @@ def main() -> int:
             ),
         }
 
+    ag_cases = []
+    for ag_rows in (args.ag_rows or []):
+        if rank == 0:
+            print(f"all-gather world={world_size} rows={ag_rows}", flush=True)
+        ag_inp = weight[:ag_rows].contiguous()
+        ag_cases.append(all_gather_case(comm, ag_inp, device_group, rank, world_size, args))
+        del ag_inp
+        torch.cuda.empty_cache()
+
     flush = None
     if args.cold_l2:
         l2_bytes = torch.cuda.get_device_properties(device).L2_cache_size
@@ -387,6 +515,7 @@ def main() -> int:
             name: bus_bytes / (value * 1e3) for name, value in latency_us.items()
         },
         "correctness": correctness,
+        "all_gather": ag_cases,
         "notes": {
             "multimem_available": multimem,
             **(

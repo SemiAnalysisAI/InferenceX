@@ -158,6 +158,25 @@ def compare(actual: torch.Tensor, refs: dict[str, torch.Tensor]) -> dict[str, ob
             "match_frac": float((actual == ref_f).float().mean().item()),
             "mean_abs": float(diff.mean().item()),
         }
+    # The bound that actually settles the question: elements near the peak have no
+    # cancellation, so for them a single rounding of an exact sum cannot exceed half a bf16
+    # unit. Read the error in units of the element's own spacing, 2**(e-8) for |x| in
+    # [2**e, 2**(e+1)), and only over elements at a quarter of the peak or more.
+    peak = refs["fp64_once"].float()
+    mask = peak.abs() >= (scale / 4.0)
+    if bool(mask.any()):
+        diff = (actual - peak).abs()[mask]
+        near = peak.abs()[mask].clamp_min(2.0**-126)
+        units = diff / torch.pow(2.0, torch.floor(torch.log2(near)) - 8)
+        out["near_peak"] = {
+            "elements": int(mask.sum().item()),
+            "frac_of_tensor": float(mask.float().mean().item()),
+            "max_units": float(units.max().item()),
+            "mean_units": float(units.mean().item()),
+            "frac_gt_half_unit": float((units > 0.5).float().mean().item()),
+            "frac_gt_one_unit": float((units > 1.0).float().mean().item()),
+            "exact": bool(torch.equal(actual[mask], peak[mask])),
+        }
     out["scale_peak"] = scale
     out["one_rounding_ok"] = bool(
         out["fp64_once"]["max_rel_own"] <= 2 * half_unit
