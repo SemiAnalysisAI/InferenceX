@@ -903,7 +903,7 @@ clusters:
     slurm:
       partition: MI300X-UBUNTU
       exclusive: true
-      exclude: [smci300x-ccs-aus-e07-40, smci300x-ccs-aus-e07-31]
+      exclude: [smci300x-ccs-aus-e07-40, smci300x-ccs-aus-e07-31, smci300x-ccs-aus-e06-10, smci300x-ccs-aus-e07-22]
       gres: "gpu:{gpus}"
       cpus-per-task: 128
       srun-args: [--container-remap-root, --container-writable]
