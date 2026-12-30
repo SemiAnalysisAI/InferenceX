@@ -217,6 +217,8 @@ def _score(plan: Plan, python: str, env: Mapping[str, str], replay_rc: int) -> i
             print(f"ERROR: {message}", file=sys.stderr)
             return failed
     _check_server_metrics(plan.replay.artifact_dir, plan.required_metric_prefix)
+    script = Path(__file__).parents[3] / "experiments_workers_bench.sh"
+    proc.call(["bash", str(script), python, str(plan.result_dir)], env)
     return 0
 
 
