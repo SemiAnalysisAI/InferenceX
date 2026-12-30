@@ -83,22 +83,19 @@ override_tp8_c8:
       CONC: '8'
 
 override_tp8_c16:
-  setup_script: vllm-torch-profile.sh
+  setup_script: ergo-forward-bench.sh
   roles:
     agg:
       args:
-        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
         max-num-seqs: 32
   benchmark:
     env:
       CONC: '16'
 
 override_tp8_c32:
-  setup_script: vllm-torch-profile.sh
   roles:
     agg:
       args:
-        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
         max-num-seqs: 64
         max-num-batched-tokens: 32768
         prefill-schedule-interval: 96
