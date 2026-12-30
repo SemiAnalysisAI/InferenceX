@@ -9231,15 +9231,6 @@ wan22-bf16-rtx4090-vllm-omni-video:
           - gpus: 1
             srt-recipe: video/agg-tp1.yaml
             conc-list: [1]
-          - gpus: 2
-            srt-recipe: video/agg-cfg2.yaml
-            conc-list: [1]
-          - gpus: 4
-            srt-recipe: video/agg-cfg2-ulysses2.yaml
-            conc-list: [1]
-          - gpus: 8
-            srt-recipe: video/agg-cfg2-ulysses4.yaml
-            conc-list: [1]
 
 h3-bf16-a100-sglang-video:
   image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
