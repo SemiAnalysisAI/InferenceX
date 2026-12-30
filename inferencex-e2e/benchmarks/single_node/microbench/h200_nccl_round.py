@@ -6,13 +6,14 @@ published run used: the NCCL library under test is the one that image loads, not
 Two collectives, matching the published H200 Ergo layout (TP4 x DP2, EP8, no DP attention):
 
 * 8-rank reduce-scatter, the AgRs MoE combine. Rank r receives the sum of every rank's
-  chunk r. Decode rows per rank r give an input of 8*r rows because the combine input
-  concatenates all ranks; the 8,192-token prefill passes 8,192 input rows (134 MB bf16).
+  chunk r. 54 and 224 decode rows per rank give an input of 8x that many rows; the
+  8,192-token prefill passes 8,192 input rows (134 MB bf16) and gets 1,024 rows back.
 * 4-rank all-reduce, the TP group, at 54, 224 and 8,192 rows.
 
-Each case is run through vLLM's pynccl when that image exposes it (ncclAllReduce and
-ncclReduceScatter on the loaded library), with torch.distributed as the fallback, and the
-result is compared against four references computed from the same random inputs:
+Each case runs through vLLM's pynccl when the image exposes it (ncclAllReduce and
+ncclReduceScatter on the library that image loads), with torch.distributed as the
+fallback, and the result is compared against four references built from the same random
+inputs:
 
 * fp64_once: FP64 sum, rounded to bf16 once.
 * fp32_once: FP64 sum, rounded to fp32, then to bf16.
@@ -22,6 +23,9 @@ result is compared against four references computed from the same random inputs:
 The 0.39% bound comes from one rounding of a 32-bit sum to bf16; anything above it proves
 more than one rounding. Inputs differ per rank (seed from the global rank) because identical
 inputs across ranks hide every rounding error.
+
+pynccl only attaches to a non-NCCL process group, so the control group is gloo and the
+NCCL groups carry the reference gathers and the rank-to-rank timing sync.
 
 Run through microbench_fp4_b300_vllm_ncclround.sh, which the speedbench-al.yml script
 driver calls on one H200 node.
@@ -63,13 +67,26 @@ def log(message: str) -> None:
     print(message, flush=True)
 
 
+def nccl_library_path() -> str | None:
+    """Return the libnccl this process has mapped, so the version has a file on record."""
+    try:
+        with open("/proc/self/maps") as handle:
+            for line in handle:
+                if "libnccl.so" in line:
+                    return line.split()[-1]
+    except OSError:
+        return None
+    return None
+
+
 def make_input(rows: int, hidden: int, rank: int, tag: str) -> torch.Tensor:
     """Return this rank's own random bf16 block; the seed differs per rank on purpose."""
     device = torch.device("cuda", torch.cuda.current_device())
     generator = torch.Generator(device=device)
     stable = zlib.crc32(f"{tag}:{rows}".encode()) & 0xFFFF
     generator.manual_seed(SEED_BASE + 7919 * rank + stable)
-    return torch.randn((rows, hidden), generator=generator, device=device, dtype=DTYPE) * 0.125
+    wide = torch.randn((rows, hidden), generator=generator, device=device, dtype=torch.float32)
+    return (wide * 0.125).to(DTYPE)
 
 
 def refs_from_stack(stack: torch.Tensor, rank: int, world_size: int) -> dict[str, torch.Tensor]:
@@ -77,10 +94,10 @@ def refs_from_stack(stack: torch.Tensor, rank: int, world_size: int) -> dict[str
     sum64 = stack.double().sum(dim=0)
     ref64 = sum64.to(DTYPE)
     ref32 = sum64.float().to(DTYPE)
-    hop = stack[0].to(torch.float32)
+    hop = stack[0].float()
     for index in range(1, world_size):
         hop = (hop + stack[index].float()).to(DTYPE).float()
-    hop_ring = stack[rank % world_size].to(torch.float32)
+    hop_ring = stack[rank % world_size].float()
     for step in range(1, world_size):
         hop_ring = (hop_ring + stack[(rank + step) % world_size].float()).to(DTYPE).float()
     return {
@@ -107,7 +124,7 @@ def compare(actual: torch.Tensor, refs: dict[str, torch.Tensor]) -> dict[str, ob
     return out
 
 
-def time_op(run, warmup: int, samples: int, group: dist.ProcessGroup) -> float:
+def time_op(run, warmup: int, samples: int, torch_group: dist.ProcessGroup) -> float:
     """Return the slowest rank's median milliseconds for one call."""
     for _ in range(warmup):
         run()
@@ -123,7 +140,7 @@ def time_op(run, warmup: int, samples: int, group: dist.ProcessGroup) -> float:
         elapsed = torch.tensor(
             start.elapsed_time(end), dtype=torch.float64, device=torch.cuda.current_device()
         )
-        dist.all_reduce(elapsed, op=dist.ReduceOp.MAX, group=group)
+        dist.all_reduce(elapsed, op=dist.ReduceOp.MAX, group=torch_group)
         values.append(float(elapsed.item()))
     return statistics.median(values)
 
@@ -131,30 +148,44 @@ def time_op(run, warmup: int, samples: int, group: dist.ProcessGroup) -> float:
 class Backend:
     """Call one collective through pynccl when the image has it, else torch.distributed."""
 
-    def __init__(self, pynccl, group: dist.ProcessGroup, label: str) -> None:
+    def __init__(self, pynccl, torch_group: dist.ProcessGroup, label: str) -> None:
         self.pynccl = pynccl
-        self.group = group
+        self.torch_group = torch_group
         self.label = label
+
+    def _pynccl_all_reduce(self, inp: torch.Tensor) -> torch.Tensor:
+        out = torch.empty_like(inp)
+        try:
+            result = self.pynccl.all_reduce(inp, out)
+            torch.cuda.synchronize()
+            return result if result is not None else out
+        except TypeError:
+            # Images from before all_reduce grew an out tensor do it in place.
+            out.copy_(inp)
+            self.pynccl.all_reduce(out)
+            torch.cuda.synchronize()
+            return out
 
     def reduce_scatter(self, output: torch.Tensor, inp: torch.Tensor) -> str:
         if self.pynccl is not None:
             try:
                 self.pynccl.reduce_scatter(output, inp)
-                return "pynccl"
+                torch.cuda.synchronize()
+                return f"pynccl/{self.label}"
             except Exception as error:  # noqa: BLE001 - older images may not expose it
                 log(f"  pynccl reduce_scatter unavailable ({error!r}); using torch.distributed")
-        dist.reduce_scatter_tensor(output, inp, group=self.group)
-        return "torch.distributed"
+        dist.reduce_scatter_tensor(output, inp, group=self.torch_group)
+        return f"torch.distributed/{self.label}"
 
     def all_reduce(self, inp: torch.Tensor) -> tuple[torch.Tensor, str]:
         if self.pynccl is not None:
             try:
-                return self.pynccl.all_reduce(inp), "pynccl"
+                return self._pynccl_all_reduce(inp), f"pynccl/{self.label}"
             except Exception as error:  # noqa: BLE001 - older images may not expose it
                 log(f"  pynccl all_reduce unavailable ({error!r}); using torch.distributed")
         out = inp.clone()
-        dist.all_reduce(out, group=self.group)
-        return out, "torch.distributed"
+        dist.all_reduce(out, group=self.torch_group)
+        return out, f"torch.distributed/{self.label}"
 
 
 def build_pynccl(group: dist.ProcessGroup):
@@ -162,8 +193,13 @@ def build_pynccl(group: dist.ProcessGroup):
     try:
         from vllm.distributed.device_communicators.pynccl import PyNcclCommunicator
 
-        comm = PyNcclCommunicator(group=group, device=torch.device("cuda", torch.cuda.current_device()))
-        if getattr(comm, "disabled", False):
+        device = torch.device("cuda", torch.cuda.current_device())
+        try:
+            comm = PyNcclCommunicator(group=group, device=device)
+        except TypeError:
+            # Older images name the arguments differently; the order is the same.
+            comm = PyNcclCommunicator(group, device)
+        if getattr(comm, "disabled", False) or not getattr(comm, "available", True):
             log("  pynccl reported disabled")
             return None
         return comm
@@ -172,9 +208,19 @@ def build_pynccl(group: dist.ProcessGroup):
         return None
 
 
+def agree(pynccl, label: str):
+    """Drop pynccl unless every rank built it, so no rank mixes paths inside a collective."""
+    flag = torch.tensor([1 if pynccl is not None else 0], dtype=torch.int32)
+    dist.all_reduce(flag, op=dist.ReduceOp.MIN)  # minimum over a gloo group needs CPU tensors
+    if int(flag.item()) == 1:
+        return pynccl
+    log(f"  {label}: at least one rank has no pynccl, dropping it for every rank")
+    return None
+
+
 def run_reduce_scatter(
     backend: Backend,
-    group: dist.ProcessGroup,
+    torch_group: dist.ProcessGroup,
     world_size: int,
     rank: int,
     input_rows: int,
@@ -189,7 +235,7 @@ def run_reduce_scatter(
 
     mine = inp[rank * rows_per_rank : (rank + 1) * rows_per_rank].contiguous()
     gathered = [torch.empty_like(mine) for _ in range(world_size)]
-    dist.all_gather(gathered, mine, group=group)
+    dist.all_gather(gathered, mine, group=torch_group)
     refs = refs_from_stack(torch.stack(gathered), rank, world_size)
     result = {
         "kind": "reduce_scatter",
@@ -203,7 +249,7 @@ def run_reduce_scatter(
         lambda: backend.reduce_scatter(output, inp),
         args.warmup,
         args.samples,
-        group,
+        torch_group,
     )
     del inp, output, gathered, refs
     torch.cuda.empty_cache()
@@ -212,20 +258,20 @@ def run_reduce_scatter(
 
 def run_all_reduce(
     backend: Backend,
-    group: dist.ProcessGroup,
+    torch_group: dist.ProcessGroup,
+    sub_rank: int,
     world_size: int,
-    rank: int,
     rows: int,
     hidden: int,
     args: argparse.Namespace,
 ) -> dict[str, object]:
     """Run one 4-rank all-reduce case and score it."""
-    inp = make_input(rows, hidden, rank, f"ar{rows}")
+    inp = make_input(rows, hidden, sub_rank, f"ar{rows}")
     out, how = backend.all_reduce(inp)
 
     gathered = [torch.empty_like(inp) for _ in range(world_size)]
-    dist.all_gather(gathered, inp, group=group)
-    refs = refs_from_stack(torch.stack(gathered), rank, world_size)
+    dist.all_gather(gathered, inp, group=torch_group)
+    refs = refs_from_stack(torch.stack(gathered), sub_rank, world_size)
     result = {
         "kind": "all_reduce",
         "rows_per_rank": rows,
@@ -234,7 +280,7 @@ def run_all_reduce(
         "error": compare(out, refs),
     }
     result["latency_ms"] = time_op(
-        lambda: backend.all_reduce(inp), args.warmup, args.samples, group
+        lambda: backend.all_reduce(inp), args.warmup, args.samples, torch_group
     )
     del inp, out, gathered, refs
     torch.cuda.empty_cache()
@@ -244,9 +290,12 @@ def run_all_reduce(
 def main() -> int:
     args = parse_args()
     rank = int(os.environ["RANK"])
-    world_size = dist.get_world_size()
     torch.cuda.set_device(int(os.environ["LOCAL_RANK"]))
-    dist.init_process_group("nccl")
+    # gloo for control and for anything pynccl attaches to; NCCL groups carry tensors.
+    dist.init_process_group("gloo")
+    world_size = dist.get_world_size()
+    world_ranks = list(range(world_size))
+    nccl_world = dist.new_group(world_ranks, backend="nccl")
 
     report: dict[str, object] = {
         "rank0": {
@@ -254,6 +303,7 @@ def main() -> int:
             "world_size": world_size,
             "torch": torch.__version__,
             "nccl": list(torch.cuda.nccl.version()),
+            "nccl_library": nccl_library_path(),
             "cuda": torch.version.cuda,
             "nccl_env": {
                 key: value for key, value in sorted(os.environ.items()) if key.startswith("NCCL_")
@@ -269,17 +319,25 @@ def main() -> int:
     except Exception as error:  # noqa: BLE001 - the image may not import vllm from this path
         report["rank0"]["vllm"] = f"unavailable: {error!r}"
 
-    world = dist.group.WORLD
-    pynccl_world = build_pynccl(world)
-    rs_backend = Backend(pynccl_world, world, "world8")
+    pynccl_world = agree(build_pynccl(dist.group.WORLD), "world8")
+    rs_backend = Backend(pynccl_world, nccl_world, "world8")
+    if pynccl_world is not None and rank == 0:
+        version = getattr(pynccl_world, "nccl_version", None)
+        report["rank0"]["pynccl_nccl_version"] = (
+            list(version) if isinstance(version, tuple) else version
+        )
+        report["rank0"]["pynccl_path"] = type(pynccl_world).__module__
 
     # 4-rank subgroup for the TP all-reduce, mirroring TP4 inside one DP replica.
     subgroup_lists = ([0, 1, 2, 3], [4, 5, 6, 7])
-    groups = [dist.new_group(ranks) for ranks in subgroup_lists]
-    subgroup_ranks = subgroup_lists[rank // 4]
-    subgroup = groups[rank // 4]
-    pynccl_sub = build_pynccl(subgroup)
-    ar_backend = Backend(pynccl_sub, subgroup, "tp4")
+    control_groups = [dist.new_group(ranks, backend="gloo") for ranks in subgroup_lists]
+    torch_groups = [dist.new_group(ranks, backend="nccl") for ranks in subgroup_lists]
+    which = rank // 4
+    subgroup_ranks = subgroup_lists[which]
+    control_sub = control_groups[which]
+    torch_sub = torch_groups[which]
+    pynccl_sub = agree(build_pynccl(control_sub), "tp4")
+    ar_backend = Backend(pynccl_sub, torch_sub, "tp4")
     sub_rank = subgroup_ranks.index(rank)
     sub_world = len(subgroup_ranks)
 
@@ -288,13 +346,13 @@ def main() -> int:
             log(f"reduce-scatter world={world_size} input_rows={input_rows}")
         try:
             result = run_reduce_scatter(
-                rs_backend, world, world_size, rank, input_rows, args.hidden, args
+                rs_backend, nccl_world, world_size, rank, input_rows, args.hidden, args
             )
             result["group_world"] = world_size
             report["cases"].append(result)
         except Exception as error:  # noqa: BLE001 - record and keep going
             report["failures"].append(
-                {"case": f"rs_world{world_size}_rows{rows}", "error": repr(error),
+                {"case": f"rs_world{world_size}_input_rows{input_rows}", "error": repr(error),
                  "traceback": traceback.format_exc()}
             )
 
@@ -302,7 +360,9 @@ def main() -> int:
         if rank == 0:
             log(f"all-reduce world={sub_world} rows={rows}")
         try:
-            result = run_all_reduce(ar_backend, subgroup, sub_world, sub_rank, rows, args.hidden, args)
+            result = run_all_reduce(
+                ar_backend, torch_sub, sub_rank, sub_world, rows, args.hidden, args
+            )
             result["group_world"] = sub_world
             report["cases"].append(result)
         except Exception as error:  # noqa: BLE001 - record and keep going
@@ -317,7 +377,7 @@ def main() -> int:
         with open(args.json_out, "w") as handle:
             json.dump(report, handle, indent=2, sort_keys=True, default=str)
 
-    bad = torch.tensor(len(report["failures"]), dtype=torch.int32, device="cuda")
+    bad = torch.tensor([len(report["failures"])], dtype=torch.int32)
     dist.all_reduce(bad, op=dist.ReduceOp.MAX)
     dist.barrier()
     dist.destroy_process_group()

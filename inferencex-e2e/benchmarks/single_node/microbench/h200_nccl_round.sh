@@ -17,6 +17,7 @@ GPU_COUNT="${GPU_COUNT:-8}"
 echo "### NCCL rounding test: ${GPU_COUNT} ranks, hidden ${HIDDEN}, bf16"
 python3 -c "import torch, vllm; print('torch', torch.__version__, 'vllm', vllm.__version__, 'nccl', torch.cuda.nccl.version())" || true
 nvidia-smi --query-gpu=index,name,memory.total --format=csv || true
+env | grep -E '^(NCCL_|VLLM_DISABLE_PYNCCL|VLLM_ALLREDUCE)' | sort || true
 
 python3 -m torch.distributed.run \
     --standalone \
