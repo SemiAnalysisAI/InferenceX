@@ -48,6 +48,10 @@ services:
       - 'false'
       - --dit-cpu-offload
       - 'true'
+      - --text-encoder-cpu-offload
+      - 'true'
+      - --vae-cpu-offload
+      - 'true'
       - --attention-backend
       - torch_sdpa
     env:
