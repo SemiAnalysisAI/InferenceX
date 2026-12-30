@@ -355,7 +355,7 @@ override_tp8_hicache_c36:
       node: dedicated
 
 override_tep4_hicache_c36:
-  setup_script: sglang-cached-prefix.sh
+  setup_script: sglang-host-timing.sh
   roles:
     agg:
       nodes: 1
