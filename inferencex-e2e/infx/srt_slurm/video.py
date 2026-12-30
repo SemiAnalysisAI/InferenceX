@@ -347,7 +347,6 @@ _REVIEWED = {
             "--performance-mode": frozenset({"speed"}),
             "--enable-torch-compile": None,
             "--dit-cpu-offload": None,
-            "--use-fsdp-inference": frozenset({"true"}),
             "--text-encoder-cpu-offload": frozenset({"true"}),
             "--vae-cpu-offload": frozenset({"true"}),
             "--layerwise-offload-components": frozenset(
