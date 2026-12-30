@@ -80,6 +80,8 @@ override_tp16_c4:
         max-num-seqs: 8
 
 override_tp16_c8:
+  # Kernel analysis in the setup script, before the server starts.
+  setup_script: h100-pynccl-bench.sh
   roles:
     agg:
       args:
