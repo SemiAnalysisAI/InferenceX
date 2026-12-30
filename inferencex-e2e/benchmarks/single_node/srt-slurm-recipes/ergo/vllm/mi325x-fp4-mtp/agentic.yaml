@@ -1,5 +1,6 @@
 base:
   schema: 2
+  setup_script: vllm-torch-profile.sh
   name: ergo-fp4-mi325x-vllm-agentic
   resources:
     gpu_type: mi325x
@@ -22,6 +23,7 @@ base:
       nodes: 1
       args:
         served-model-name: Amazon-FMR/Ergo
+        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"torch_profiler_record_shapes":true,"ignore_frontend":true}'
         tensor-parallel-size: 8
         enable-expert-parallel: true
         # The gfx942 oracle selects AiterW4A16Experts with VLLM_ROCM_USE_AITER=1.
