@@ -10,6 +10,7 @@ import copy
 import hashlib
 import json
 import math
+import multiprocessing
 import re
 import sys
 import threading
@@ -721,6 +722,34 @@ def test_watchdog_deadline_wins_over_socket_teardown_errors(
     )
     assert run["serving"]["outcomes"]["timed_out"] == 1
     assert run["summary"]["not_started"] == 3
+
+
+def test_client_stuck_in_its_poll_exits(plan, tmp_path, mocked_media, monkeypatch):
+    submitted = tmp_path / "submitted"
+
+    def stuck_poll(parts, method, path, **kwargs):
+        if method == "POST":
+            submitted.touch()
+            return {"id": "fixture-1", "status": "queued"}
+        threading.Event().wait()
+
+    monkeypatch.setattr(runner, "_json_request", stuck_poll)
+    monkeypatch.setattr(runner, "WATCHDOG_GRACE_SECONDS", 0.5)
+    # The watchdog ends the whole process, so the client needs its own.
+    client = multiprocessing.get_context("fork").Process(
+        target=execute,
+        args=(plan, tmp_path / "stuck", "http://127.0.0.1:1"),
+        kwargs={"timeout_seconds": 0.5},
+        daemon=True,
+    )
+    client.start()
+    client.join(timeout=20)
+    stuck = client.is_alive()
+    client.kill()
+    client.join()
+    assert submitted.exists()
+    assert not stuck
+    assert client.exitcode == 1
 
 
 WAN22_SPEC = Path(__file__).resolve().parents[1] / "specs" / "wan22.yaml"

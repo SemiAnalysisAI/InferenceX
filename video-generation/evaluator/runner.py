@@ -8,6 +8,7 @@ form fields. Those source pins do not attest to a supplied server's revision.
 
 from __future__ import annotations
 
+import faulthandler
 import hashlib
 import http.client
 import json
@@ -38,6 +39,7 @@ MAX_JSON_BYTES = 1024 * 1024
 MAX_MEDIA_BYTES = 512 * 1024 * 1024
 MAX_SLOTS = 10000
 SOCKET_TIMEOUT_SECONDS = 30.0
+WATCHDOG_GRACE_SECONDS = 120.0
 # A job is seen as done only at the next poll, so latency includes up to one interval.
 POLL_INTERVAL_SECONDS = 0.1
 # Keeps the poll budget past the default 3600 s attempt timeout.
@@ -872,6 +874,10 @@ def run_plan(
     interrupted = None
     stop = threading.Event()
 
+    def arm_watchdog() -> None:
+        # Runs outside the interpreter, so it also ends a client that no longer executes Python.
+        faulthandler.dump_traceback_later(timeout_seconds + WATCHDOG_GRACE_SECONDS, exit=True)
+
     def validate_media(record: dict, deadline: float) -> None:
         validation_started = time.monotonic()
         try:
@@ -947,6 +953,7 @@ def run_plan(
             )
             record["attempted"] = True
             record["outcome"] = "transport_error"
+            arm_watchdog()
             start = time.monotonic()
             record["timing_window"] = {
                 "start_monotonic_seconds": start,
@@ -1084,6 +1091,7 @@ def run_plan(
                     pending.remove(future)
                     record = future.result()
                     if record["outcome"] == "downloaded":
+                        arm_watchdog()
                         try:
                             _event(journal, "validation_started", slot_id=record["slot_id"])
                             validate_media(record, time.monotonic() + timeout_seconds)
@@ -1102,6 +1110,7 @@ def run_plan(
             except KeyboardInterrupt as exc:
                 interrupted, abort_reason = exc, "interrupted by operator"
                 stop.set()
+    faulthandler.cancel_dump_traceback_later()
     end = max(
         (
             r.get("timing_window", {}).get("transport_end_monotonic_seconds", measured_start)
