@@ -15629,5 +15629,5 @@
   scenario-type: [agentic-coding]
   description:
     - "Add GLM-5.4 vLLM AgentX on Vera Rubin NVL72: one aggregated TP8 worker over two trays at concurrency 8, with MXFP8 weights as released, FP8 KV cache and query, FP8 indexer cache and native MTP with three draft tokens."
-    - "Uses the digest-pinned stock vllm/vllm-openai cu135 nightly at 17d1fbeb2cf4119e04ab42efcc29406341dee1e8, which includes upstream GLM-5.4 support, because the glm54 image series is built only for CUDA 13.2. The decode backend is left on auto."
+    - "Uses the digest-pinned stock vllm/vllm-openai cu135 nightly at 17d1fbeb2cf4119e04ab42efcc29406341dee1e8, which includes upstream GLM-5.4 support, because the glm54 image series is built only for CUDA 13.2. The decode backend is stock, and the checkpoint is staged on each node."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6094
