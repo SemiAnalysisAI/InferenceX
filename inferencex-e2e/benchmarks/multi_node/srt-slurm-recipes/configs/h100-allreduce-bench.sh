@@ -251,8 +251,12 @@ def main():
             if rank == 0:
                 xi = gath.view(world, n)
                 true64 = xi.double().sum(0)
-                den = true64.abs().clamp_min(1e-30)
                 mag = true64.abs().max().item() or 1.0
+                # Floor the per-element denominator: sums that cancel to ~0 give
+                # |err/true| in the 1e20 range and swamp the mean. Flooring at
+                # 1e-3 of the max magnitude keeps cancellation points bounded.
+                den = true64.abs().clamp_min(mag * 1e-3)
+                rms_ref = float(true64.pow(2).mean().sqrt().item()) or 1.0
 
                 def stats(cand):
                     err = (cand.double() - true64).abs()
@@ -262,6 +266,9 @@ def main():
                         "rms": round(float((rel * rel).mean().sqrt()), 8),
                         "max": round(float(rel.max()), 6),
                         "of_max": round(float(err.max().item() / mag), 6),
+                        "mean_of_max": round(float(err.mean().item() / mag), 6),
+                        "rms_of_ref_rms": round(float(err.pow(2).mean().sqrt().item() / rms_ref), 6),
+                        "frac_gt_true": round(float((err > true64.abs()).float().mean().item()), 6),
                     }
 
                 refs = {
