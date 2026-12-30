@@ -219,6 +219,14 @@ def err_vs_fp64(out, ref64) -> dict:
     }
 
 
+def _torch_nccl_version():
+    """torch.cuda.nccl.version() without the tensors argument is_available needs."""
+    try:
+        return list(torch.cuda.nccl.version())
+    except BaseException as exc:  # noqa: BLE001
+        return f"{type(exc).__name__}: {exc}"
+
+
 def bench_allreduce(world, reps) -> dict:
     import torch
     import torch.distributed as dist
@@ -244,7 +252,7 @@ def bench_allreduce(world, reps) -> dict:
         "payload_mb": payload / 1e6,
         "nccl_algo_env": os.environ.get("NCCL_ALGO", ""),
         "torch": torch.__version__,
-        "nccl_torch": list(torch.cuda.nccl.version()) if torch.cuda.nccl.is_available() else None,
+        "nccl_torch": _torch_nccl_version(),
         "one_rounding_limit_pct": 100.0 * 2 ** -8,
         "arms": {},
     }
@@ -507,7 +515,7 @@ def run() -> None:
     if world != 8:
         log(f"world {world} is not the 8-GPU serving domain; skipping")
         return
-    stopped = True
+    stopped = False
     try:
         res = bench_allreduce(world, reps)
         if rank == 0:
@@ -515,8 +523,12 @@ def run() -> None:
             log("wrote /logs/ar_bench.json")
         stopped = bool(res.get("stopped"))
     except BaseException as exc:  # noqa: BLE001
+        # A Python-level failure before the group is touched leaves it usable, and
+        # the exchange arms carry the numbers the lead asked for. Barriers time out
+        # in 60 s, so a broken group cannot stall the server.
         log("all-reduce bench failed:", repr(exc))
         log(traceback.format_exc())
+        log("exchange still attempted on this rank")
     if not stopped:
         try:
             ex = bench_exchange(world, reps)
