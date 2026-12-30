@@ -195,12 +195,27 @@ class _ArmProfiler(threading.Thread):
 
     MARKER = b"Phase profiling (profiling) started"
     POLL_SECONDS = 0.5
+    DELAY_ENV = "PROF_ARM_DELAY_S"
 
     def __init__(self, env: Mapping[str, str], log: Path) -> None:
         super().__init__(daemon=True)
         self.env, self.log = env, log
         self.armed = False
         self._done = threading.Event()
+        self.delay = _float_env(env, self.DELAY_ENV)
+
+    def _wait_delay(self) -> None:
+        """Hold the start request so the capture lands past the load ramp.
+
+        The measured phase begins with an empty server and the AgentX clients
+        fill it over the first minutes, so a capture armed at the phase start
+        sees a fraction of the configured concurrency.
+        """
+        remaining = self.delay
+        while remaining > 0 and not self._done.is_set():
+            step = min(remaining, self.POLL_SECONDS)
+            self._done.wait(step)
+            remaining -= step
 
     def stop(self) -> None:
         """Ask the watcher to return, then wait for it."""
@@ -224,7 +239,14 @@ class _ArmProfiler(threading.Thread):
                 window = carry + chunk
                 if self.MARKER in window:
                     self.armed = True
-                    print("Arming the engine profiler at the measured window", flush=True)
+                    self._wait_delay()
+                    if self._done.is_set():
+                        return
+                    print(
+                        "Arming the engine profiler at the measured window"
+                        f", {self.delay:.0f} s after the phase started",
+                        flush=True,
+                    )
                     _post_profile(self.env, "/start_profile")
                     return
                 carry = window[-(len(self.MARKER) - 1) :]
@@ -242,6 +264,15 @@ def _download_traces(cfg: ReplayConfig, runtime: Runtime, env: Mapping[str, str]
     if rc:
         print(f"ERROR: downloading {cfg.dataset} failed with code {rc}", file=sys.stderr)
     return rc
+
+
+def _float_env(env: Mapping[str, str], name: str) -> float:
+    """Read a non-negative float from the environment, 0 when unset or bad."""
+    try:
+        value = float(env.get(name, "") or 0)
+    except ValueError:
+        return 0.0
+    return max(0.0, value)
 
 
 def _profile_endpoints(env: Mapping[str, str]) -> tuple[str, ...]:

@@ -265,6 +265,9 @@ override_tp8ep8_megamoe_c32_prof:
     env:
       CONC: '32'
       KV_OFFLOAD_DRAM_SIZE: '1050GiB'
+      # Arm 300 s into the measured window: the first capture ran at 3 to 7
+      # requests because it was armed at the window start, during the ramp.
+      PROF_ARM_DELAY_S: '300'
   profiling:
     type: torch
     aggregated:

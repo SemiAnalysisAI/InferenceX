@@ -109,3 +109,32 @@ def test_a_replay_that_never_measures_arms_nothing(tmp_path: Path, control) -> N
     watcher.stop()
     assert control.paths == []
     assert not watcher.armed
+
+
+def test_arm_delay_holds_the_start_request(tmp_path: Path, control) -> None:
+    """A ramp-up capture arms late: PROF_ARM_DELAY_S seconds after the marker."""
+    log = tmp_path / "benchmark.log"
+    log.write_text("Phase warmup (warmup) started\\n")
+    env = {
+        "PROFILE_TYPE": "torch",
+        "PROFILE_AGG_ENDPOINTS": f"127.0.0.1:{control.server_port}",
+        "PROF_ARM_DELAY_S": "0.4",
+    }
+    watcher = agentic_run._ArmProfiler(env, log)
+    watcher.start()
+    try:
+        with log.open("a") as handle:
+            handle.write("NOTICE   Phase profiling (profiling) started\\n")
+        time.sleep(0.2)
+        assert control.paths == []
+        assert _wait_for(lambda: bool(control.paths), timeout=5.0)
+        assert control.paths == ["/start_profile"]
+    finally:
+        watcher.stop()
+
+
+def test_arm_delay_is_zero_when_unset_or_bad() -> None:
+    assert agentic_run._float_env({}, "PROF_ARM_DELAY_S") == 0.0
+    assert agentic_run._float_env({"PROF_ARM_DELAY_S": "300"}, "PROF_ARM_DELAY_S") == 300.0
+    assert agentic_run._float_env({"PROF_ARM_DELAY_S": "soon"}, "PROF_ARM_DELAY_S") == 0.0
+    assert agentic_run._float_env({"PROF_ARM_DELAY_S": "-5"}, "PROF_ARM_DELAY_S") == 0.0
