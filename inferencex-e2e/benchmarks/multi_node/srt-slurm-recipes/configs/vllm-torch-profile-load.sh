@@ -15,6 +15,10 @@ OUT = "/logs/profile"
 BASE = "http://127.0.0.1:8000"
 WARMUP_S = 480
 WANTED = {"low": 2, "high": 2}
+# Every rank for the first window at one request: the per-call cost of one collective
+# is set by the rank that arrives last, so the split has to come from all of them, not
+# from rank 0. Later windows keep rank 0 only, because the files are large.
+KEEP_ALL = {"low": 1}
 
 
 def log(message):
@@ -64,10 +68,14 @@ while any(WANTED.values()) and time.time() < deadline:
     except Exception as error:
         log(f"profile failed: {error!r}")
     WANTED[kind] -= 1
-    # Keep rank 0: the ranks run the same kernels and the files are large.
-    for path in glob.glob(f"{OUT}/*"):
-        if re.search(r"rank_?[1-9]", os.path.basename(path)):
-            os.remove(path)
+    if KEEP_ALL.get(kind):
+        KEEP_ALL[kind] -= 1
+        log(f"kept every rank for this {kind} window")
+    else:
+        # Keep rank 0: the ranks run the same kernels and the files are large.
+        for path in glob.glob(f"{OUT}/*"):
+            if re.search(r"rank_?[1-9]", os.path.basename(path)):
+                os.remove(path)
     time.sleep(30)
 log("watcher done")
 PY
