@@ -245,3 +245,18 @@ override_forward_bench:
   benchmark:
     env:
       CONC: '16'
+
+# Collective timing arm, not a curve: eight ranks time TP collectives at prefill message
+# sizes and exit non-zero so no server starts. See
+# multi_node/srt-slurm-recipes/configs/gfx942-collective-bench.sh.
+override_collective_bench:
+  setup_script: gfx942-collective-bench.sh
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 8
+        engram-config: '{"cpu_offload":false}'
+        monokernel: true
+  benchmark:
+    env:
+      CONC: '16'
