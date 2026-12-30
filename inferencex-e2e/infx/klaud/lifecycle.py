@@ -1,6 +1,6 @@
 """A candidate session's PR, owned runs and reports on GitHub, and how it finishes.
 
-Planner waves start every ``WAVE_HOURS`` as scheduled in klaud-plan.yml.
+Planner waves started every ``WAVE_HOURS``. klaud-plan.yml now only recovers candidates they own.
 """
 
 from __future__ import annotations
