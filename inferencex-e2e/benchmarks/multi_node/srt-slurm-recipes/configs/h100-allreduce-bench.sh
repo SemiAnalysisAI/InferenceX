@@ -136,9 +136,9 @@ def main():
         "cases": [],
     }
 
-    def arm(entry, name, fn, *args):
+    def arm(entry, name, fn, **kw):
         try:
-            entry[name] = timed(lambda: fn(*args))
+            entry[name] = timed(lambda: fn(**kw))
         except Exception:
             entry[name + "_error"] = traceback.format_exc(limit=2).splitlines()[-1][:300]
 
@@ -175,22 +175,22 @@ def main():
             tiny = torch.zeros(4, dtype=torch.bfloat16, device="cuda")
             xf = x.float()
 
-            arm(entry, "nccl_allreduce_world_bf16", dist.all_reduce, buf)
-            arm(entry, "nccl_allreduce_node8_bf16", dist.all_reduce, buf, node_group)
-            arm(entry, "nccl_allreduce_node4_bf16", dist.all_reduce, buf, group4)
-            arm(entry, "nccl_allreduce_node2_bf16", dist.all_reduce, buf, group2)
-            arm(entry, "nccl_allreduce_cross2_bf16", dist.all_reduce, buf, cross_group)
+            arm(entry, "nccl_allreduce_world_bf16", dist.all_reduce, tensor=buf)
+            arm(entry, "nccl_allreduce_node8_bf16", dist.all_reduce, tensor=buf, group=node_group)
+            arm(entry, "nccl_allreduce_node4_bf16", dist.all_reduce, tensor=buf, group=group4)
+            arm(entry, "nccl_allreduce_node2_bf16", dist.all_reduce, tensor=buf, group=group2)
+            arm(entry, "nccl_allreduce_cross2_bf16", dist.all_reduce, tensor=buf, group=cross_group)
             # 8 bytes on the wire: the floor of one collective, with no payload cost.
-            arm(entry, "nccl_allreduce_tiny_world_bf16", dist.all_reduce, tiny)
-            arm(entry, "nccl_allreduce_tiny_node8_bf16", dist.all_reduce, tiny, node_group)
-            arm(entry, "nccl_allreduce_tiny_node2_bf16", dist.all_reduce, tiny, group2)
+            arm(entry, "nccl_allreduce_tiny_world_bf16", dist.all_reduce, tensor=tiny)
+            arm(entry, "nccl_allreduce_tiny_node8_bf16", dist.all_reduce, tensor=tiny, group=node_group)
+            arm(entry, "nccl_allreduce_tiny_node2_bf16", dist.all_reduce, tensor=tiny, group=group2)
 
             def rs_ag():
                 dist.reduce_scatter_tensor(rs, x)
                 dist.all_gather_into_tensor(rs_out, rs)
 
             arm(entry, "nccl_rs_plus_ag_bf16", rs_ag)
-            arm(entry, "p2p_hop_bf16", hop, x, y)
+            arm(entry, "p2p_hop_bf16", lambda: hop(x, y))
             # Queued calls, no host sync between them: this is what a server on CUDA
             # graphs pays, and it is the number a new kernel has to beat.
             entry["x128_node8_bf16_us_per_call"] = batched(
