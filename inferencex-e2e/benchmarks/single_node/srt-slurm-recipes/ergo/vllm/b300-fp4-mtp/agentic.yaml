@@ -24,11 +24,14 @@ base:
       args:
         served-model-name: Amazon-FMR/Ergo
         tensor-parallel-size: 8
-        enable-expert-parallel: true
-        moe-backend: deep_gemm_mega_moe
+        # Ergo's specialized decode needs TP-sharded experts: TP8 without EP is the
+        # 324-token persistent-MoE tier of vllm#78632, EP8 is only the 64-token tier.
+        moe-backend: flashinfer_trtllm
         attention-backend: FLASHINFER
         # The Ergo precision policy does not allow FP8 query quantization.
-        attention-config: '{"disable_flashinfer_q_quantization":true,"use_trtllm_attention":true,"flashinfer_balanced_decode":true,"flash_attn_balanced_decode":true}'
+        attention-config: '{"disable_flashinfer_q_quantization":true,"use_trtllm_attention":true}'
+        # vllm#78632: the TP8 specialized decode loop replaces the stock decode step.
+        additional-config: '{"decode_backend":"latency_specialized"}'
         # FP8 KV on the 16 global layers; the precision policy keeps sliding-window KV BF16.
         kv-cache-dtype: fp8
         kv-cache-dtype-skip-layers: sliding_window
@@ -46,11 +49,9 @@ base:
         reasoning-parser: ergo
         # Throughput runs replace block rejection with the golden acceptance length.
         speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        draft-kv-pool: true
         disable-uvicorn-access-log: true
       env:
         VLLM_USE_RUST_FRONTEND: '1'
-        VLLM_ERGO_SP_FUSED_ALL_GATHER_MIN_ROWS: '2048'
         VLLM_ENABLE_GEMM_RS: '1'
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         VLLM_ENGINE_READY_TIMEOUT_S: '7200'
@@ -69,7 +70,14 @@ override_tp8_c4:
     env:
       CONC: '4'
 
+# Profile points: kernel analysis only. Throughput and latency from these three
+# overrides are not results.
 override_tp8_c8:
+  setup_script: vllm-torch-profile-ergo-b300.sh
+  roles:
+    agg:
+      args:
+        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
   benchmark:
     env:
       CONC: '8'
@@ -80,15 +88,22 @@ override_tp8_c16:
       CONC: '16'
 
 override_tp8_c32:
+  setup_script: vllm-torch-profile-ergo-b300.sh
+  roles:
+    agg:
+      args:
+        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
   benchmark:
     env:
       CONC: '32'
 
 override_tp8_c64:
+  setup_script: vllm-torch-profile-ergo-b300.sh
   roles:
     agg:
       args:
         max-num-seqs: 128
+        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
   benchmark:
     env:
       CONC: '64'
