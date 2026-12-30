@@ -9154,7 +9154,7 @@ h3-bf16-rtx4090-sglang-video:
             srt-recipe: video/agg-tp4.yaml
             conc-list: [1]
           - gpus: 8
-            srt-recipe: video/agg-tp8.yaml
+            srt-recipe: video/agg-tp4-ulysses2.yaml
             conc-list: [1]
         not-run:
           - gpus: 1
@@ -9182,7 +9182,7 @@ h3-bf16-rtx4090-vllm-omni-video:
             srt-recipe: video/agg-tp4.yaml
             conc-list: [1]
           - gpus: 8
-            srt-recipe: video/agg-tp8.yaml
+            srt-recipe: video/agg-tp4-ulysses2.yaml
             conc-list: [1]
         not-run:
           - gpus: 1
@@ -9204,10 +9204,10 @@ wan22-bf16-rtx4090-sglang-video:
         set: release-v1
         search-space:
           - gpus: 4
-            srt-recipe: video/agg-tp2-cfg2.yaml
+            srt-recipe: video/agg-cfg2-ulysses2.yaml
             conc-list: [1]
           - gpus: 8
-            srt-recipe: video/agg-tp4-cfg2.yaml
+            srt-recipe: video/agg-cfg2-ulysses4.yaml
             conc-list: [1]
         not-run:
           - gpus: 1
@@ -9232,10 +9232,10 @@ wan22-bf16-rtx4090-vllm-omni-video:
         set: release-v1
         search-space:
           - gpus: 4
-            srt-recipe: video/agg-tp2-cfg2.yaml
+            srt-recipe: video/agg-cfg2-ulysses2.yaml
             conc-list: [1]
           - gpus: 8
-            srt-recipe: video/agg-tp4-ulysses2.yaml
+            srt-recipe: video/agg-cfg2-ulysses4.yaml
             conc-list: [1]
         not-run:
           - gpus: 1

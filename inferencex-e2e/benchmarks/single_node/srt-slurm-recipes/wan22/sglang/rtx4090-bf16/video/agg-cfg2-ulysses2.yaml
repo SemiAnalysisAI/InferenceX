@@ -1,5 +1,5 @@
 schema: 2
-name: wan22-sglang-agg-tp4-cfg2
+name: wan22-sglang-agg-cfg2-ulysses2
 
 resources:
   gpu_type: rtx4090
@@ -27,11 +27,11 @@ services:
       - --cfg-parallel-size
       - '2'
       - --ulysses-degree
-      - '1'
+      - '2'
       - --tp-size
-      - '4'
+      - '1'
       - --encoder-parallel
-      - fold
+      - auto
       - --flow-shift
       - '12.0'
       - --warmup-resolutions
@@ -49,11 +49,15 @@ services:
       - --enable-torch-compile
       - 'false'
       - --dit-cpu-offload
+      - 'false'
+      - --use-fsdp-inference
       - 'true'
       - --attention-backend
       - torch_sdpa
       - --warmup-num-frames
       - '21'
+      - --text-encoder-cpu-offload
+      - 'true'
     env:
       VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
     readiness:
