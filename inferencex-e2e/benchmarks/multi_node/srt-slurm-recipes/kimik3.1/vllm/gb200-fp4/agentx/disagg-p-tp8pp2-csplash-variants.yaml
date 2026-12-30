@@ -49,7 +49,7 @@ base:
         CSPLASH_CACHE_DIR: "/tmp/csplash"
         CSPLASH_VLLM_PATCH: "vllm-kimik31-csplash-7074371.patch"
         K3_DFLASH_KV_GROUP_SIZE: "4"
-        K3_DFLASH_SWA_AS_FULL: "1"
+        K3_DFLASH_SWA_AS_FULL: "0"
         # NIXL moves the KDA short-conv state in three reads, which needs the DS layout.
         VLLM_SSM_CONV_STATE_LAYOUT: "DS"
         VLLM_SERVER_DEV_MODE: "1"
