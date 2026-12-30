@@ -13,8 +13,13 @@ R = random.Random(7)
 ids = lambda n: [R.randrange(1000, 100000) for _ in range(n)]
 
 
+ADMIN_KEY = os.environ.get("SGLANG_ADMIN_API_KEY", "buttertrace")
+
+
 def post(path, body, timeout=900):
-    req = urllib.request.Request(URL + path, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    # /start_profile and /stop_profile are admin_force routes on this image: 403 without the key.
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {ADMIN_KEY}"}
+    req = urllib.request.Request(URL + path, json.dumps(body).encode(), headers)
     return urllib.request.urlopen(req, timeout=timeout)
 
 
