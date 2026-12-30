@@ -4,6 +4,14 @@ merge; gated by an env var the recipe sets only for bench runs."""
 
 import os
 
+if os.environ.get("GB200_SGLANG_OVERLAY") == "1":
+    try:
+        from sglang_overlay import install as install_overlay
+
+        install_overlay()
+    except Exception as exc:  # noqa: BLE001
+        print("[sglang-overlay] install failed:", repr(exc), flush=True)
+
 if os.environ.get("GB200_AR_HOOK") == "1":
     try:
         from gb200_ar_hook import install
