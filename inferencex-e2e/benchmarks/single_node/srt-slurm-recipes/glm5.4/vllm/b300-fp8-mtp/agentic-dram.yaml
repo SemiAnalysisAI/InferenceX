@@ -55,6 +55,8 @@ zip_override_tp8:
         additional-config: '{"decode_backend":"latency_specialized"}'
         # Four verification rows per sequence fit the 64-row fused boundary.
         max-num-seqs: 16
+        # The KV cache is sized after warmup and graph capture, so only 3% stays free.
+        gpu-memory-utilization: 0.97
         compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_prefill_cudagraph_capture_tokens":8704,"max_decode_cudagraph_capture_requests":16}'
   benchmark:
     env:
