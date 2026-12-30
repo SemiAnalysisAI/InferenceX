@@ -1127,6 +1127,42 @@ ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels:
       - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [64], srt-recipe: 'agentic.yaml:override_tp8_amdk_c64' }
 
 # Amazon Ergo AgentX on MI325X (gfx942): TP8/EP8 and TP4/EP4, MXFP4 W4A16 experts on AiterW4A16Experts, BF16 query and sliding-window KV, native BF16 DSpark.
+ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels-btok16:
+  # vLLM nightly 124544149 (has vllm-project/vllm#71245, #74450, #74493, #74750) + overlay of vllm-project/vllm#74613, #74677, #74744, #75090
+  # and #75381 (FP32 accumulation of the sequence-parallel reduce-scatters) + Inferact/amd-kernels v20261215.01+4e5d7fd (unchanged from the base)
+  image: vllm/vllm-openai-rocm:amazon-fmr-ergo-92248b2d@sha256:34f36389e563d228eba6ac325eab1d61bb826b55cdd83f60f8e55cd407d0eb3d
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/mi355x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp8_amdk_c32_btok16384' }
+
+# Amazon Ergo AgentX on MI325X (gfx942): TP8/EP8 and TP4/EP4, MXFP4 W4A16 experts on AiterW4A16Experts, BF16 query and sliding-window KV, native BF16 DSpark.
+
+ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels-btok32:
+  # vLLM nightly 124544149 (has vllm-project/vllm#71245, #74450, #74493, #74750) + overlay of vllm-project/vllm#74613, #74677, #74744, #75090
+  # and #75381 (FP32 accumulation of the sequence-parallel reduce-scatters) + Inferact/amd-kernels v20261215.01+4e5d7fd (unchanged from the base)
+  image: vllm/vllm-openai-rocm:amazon-fmr-ergo-92248b2d@sha256:34f36389e563d228eba6ac325eab1d61bb826b55cdd83f60f8e55cd407d0eb3d
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/mi355x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp8_amdk_c32_btok32768' }
+
+# Amazon Ergo AgentX on MI325X (gfx942): TP8/EP8 and TP4/EP4, MXFP4 W4A16 experts on AiterW4A16Experts, BF16 query and sliding-window KV, native BF16 DSpark.
+
 ergo-fp4-mi325x-vllm-agentic-dspark:
   image: vllm/vllm-openai-rocm:nightly-fc6955592016cc3ab267446c9613936ef35e7823@sha256:6d6e99247ff7741154c3234a06701196bed215aa778b3b94429f95b2f04b0b44
   model: Amazon-FMR/Ergo

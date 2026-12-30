@@ -27,6 +27,10 @@ on: # zizmor: ignore[concurrency-limits]
         description: "Ref (branch/sha) to checkout"
         required: false
         type: string
+      duration:
+        description: "Benchmark duration in seconds (defaults to the config entry)"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -211,11 +215,17 @@ jobs:
       ) }}
     env:
       EXP_NAME: ${{ matrix.config.exp-name }}
+      SRT_RECIPE: ${{ matrix.config['srt-recipe'] }}
+      SCENARIO_TYPE: ${{ matrix.config['scenario-type'] }}
+      IS_AGENTIC: ${{ matrix.config['scenario-type'] == 'agentic-coding' && '1' || '0' }}
+      DURATION: ${{ inputs.duration || matrix.config.duration }}
+      KV_OFFLOADING: ${{ matrix.config['kv-offloading'] || 'none' }}
+      THINKING_MODE: thinking_on
       MODEL: ${{ matrix.config.model }}
       MODEL_PREFIX: ${{ matrix.config.model-prefix }}
-      ISL: ${{ matrix.config.isl }}
-      OSL: ${{ matrix.config.osl }}
-      MAX_MODEL_LEN: ${{ matrix.config.max-model-len }}
+      ISL: ${{ matrix.config['scenario-type'] == 'agentic-coding' && '0' || matrix.config.isl }}
+      OSL: ${{ matrix.config['scenario-type'] == 'agentic-coding' && '0' || matrix.config.osl }}
+      MAX_MODEL_LEN: ${{ matrix.config['scenario-type'] == 'agentic-coding' && '0' || matrix.config.max-model-len }}
       IMAGE: ${{ matrix.config.image }}
       FRAMEWORK: ${{ matrix.config.framework }}
       PRECISION: ${{ matrix.config.precision }}
@@ -344,12 +354,14 @@ jobs:
           "$INFERENCEX_LAUNCH_PYTHON" -m infx.launch run
 
           if [ ! -f "${res_name}.json" ]; then
-            echo "Run failed: Benchmark result ${res_name}.json not found." >&2
-            exit 1
+            echo "Warning: Benchmark result ${res_name}.json not found; continuing so the profile trace uploads." >&2
           fi
 
           trace_path="profile_${res_name}.trace.json.gz"
-          if [ -f "$trace_path" ]; then
+          if [ ! -f "$trace_path" ]; then
+            trace_path=$(ls -t profile_*.trace.json.gz 2>/dev/null | head -n1 || true)
+          fi
+          if [ -n "$trace_path" ] && [ -f "$trace_path" ]; then
             echo "trace=$PWD/$trace_path" >> "$GITHUB_OUTPUT"
             if [ "${FRAMEWORK}" = "sglang" ]; then
               # Try to locate corresponding TP-0 traces produced by SGLang profiler
