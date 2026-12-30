@@ -43,6 +43,8 @@ services:
       VLLM_WORKER_MULTIPROC_METHOD: spawn
       OMNI_DIFFUSION_PROMPT_EMBED_CACHE: "0"
       VLLM_OMNI_VIDEO_SYNC_TIMEOUT: "14400"
+      # The engine stops a multi-GPU request after 600 s by default.
+      VLLM_OMNI_DLO_DP_WAVE_TIMEOUT: "14400"
       VLLM_OMNI_SERVER_STORAGE__PATH: /logs/video/server/storage
     readiness:
       timeout_seconds: 3600

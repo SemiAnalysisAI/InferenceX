@@ -406,6 +406,7 @@ _REVIEWED = {
             "VIDEO_SERVER_PORT": None,
             "VLLM_OMNI_SERVER_STORAGE__PATH": None,
             "VLLM_OMNI_VIDEO_SYNC_TIMEOUT": None,
+            "VLLM_OMNI_DLO_DP_WAVE_TIMEOUT": None,
             "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),
             "VLLM_WORKER_MULTIPROC_METHOD": None,
         },
