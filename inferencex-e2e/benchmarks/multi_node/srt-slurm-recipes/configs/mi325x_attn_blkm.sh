@@ -49,9 +49,15 @@ print(f"aiter {getattr(aiter, '__version__', 'unknown')}: attn_3d BLOCK_M {befor
 PY
 
 # A stale JIT build keyed by kernel name would keep the old constant.
-for cache in "$HOME/.cache/aiter" "$HOME/.aiter" /tmp/aiter; do
-    [ -d "$cache" ] && rm -rf "$cache" && echo "cleared $cache"
+for cache in "$HOME/.cache/aiter" "$HOME/.aiter" /tmp/aiter "$HOME/.triton" /tmp/triton "${TRITON_CACHE_DIR:-}"; do
+    [ -n "$cache" ] && [ -d "$cache" ] && rm -rf "$cache" && echo "cleared $cache"
 done
+# BLOCK_M is a compile-time constant and it is NOT part of the kernel name, so a stale
+# binary would look identical to a fresh one. Force a rebuild when asked.
+if [ "${ALWAYS_COMPILE:-0}" = "1" ]; then
+    export TRITON_ALWAYS_COMPILE=1
+    echo "TRITON_ALWAYS_COMPILE=1"
+fi
 
 # Peak measurement for the same node, so every MoE or attention number has a measured
 # denominator instead of a datasheet one. BF16 and, where the build allows, FP8 matmul.
