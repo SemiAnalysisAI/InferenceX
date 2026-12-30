@@ -1140,6 +1140,23 @@ ergo-fp4-mi300x-vllm-agentic-dspark:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: 'agentic.yaml:override_tp8_c16' }
 
+# Attention config arm, not a curve: the setup script serves Ergo with three 190k-token
+# requests and profiles decode under attn_3d BLOCK_M 16 and 128, order A B B A. Exit
+# non-zero by design.
+ergo-fp4-mi300x-vllm-attn-blkm:
+  image: vllm/vllm-openai-rocm:nightly-fc6955592016cc3ab267446c9613936ef35e7823@sha256:6d6e99247ff7741154c3234a06701196bed215aa778b3b94429f95b2f04b0b44
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:mi300x-amd
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/mi300x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: 'agentic.yaml:override_attn_blkm' }
+
 # Amazon Ergo AgentX on MI325X (gfx942): TP8/EP8 and TP4/EP4, MXFP4 W4A16 experts on AiterW4A16Experts, BF16 query and sliding-window KV, native BF16 DSpark.
 ergo-fp4-mi325x-vllm-agentic-dspark:
   image: vllm/vllm-openai-rocm:nightly-fc6955592016cc3ab267446c9613936ef35e7823@sha256:6d6e99247ff7741154c3234a06701196bed215aa778b3b94429f95b2f04b0b44

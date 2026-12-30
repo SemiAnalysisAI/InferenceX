@@ -105,3 +105,16 @@ override_tp8_c32:
   benchmark:
     env:
       CONC: '32'
+
+# Decode-attention BLOCK_M arm: the setup script serves Ergo itself, runs the A B B A
+# order with three profile windows per hold, and exits non-zero so no second server
+# starts. See configs/mi300x-attn-blkm.sh.
+override_attn_blkm:
+  setup_script: mi300x-attn-blkm.sh
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+  benchmark:
+    env:
+      CONC: '16'
