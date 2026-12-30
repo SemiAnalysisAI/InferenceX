@@ -71,6 +71,9 @@ H_V = 512           # kv_lora_rank, V = row[:512]
 QK_SCALE = 1.0 / math.sqrt(H_QK)   # 1/24, layer.scaling with unit q/k/v scales
 KV_ROW_BYTES = H_QK                # one fp8_e4m3 row per token
 POOL_ROWS = 100_000                # largest row-id pool any arm indexes
+PAGE = 64                           # trtllm-gen requires block_size in (32, 64);
+                                    # sglang hands it physical_page_size pages, and the
+                                    # indexer's top-k selects pages of this size.
 
 
 def log(*a) -> None:
@@ -82,14 +85,17 @@ def log(*a) -> None:
 # --------------------------------------------------------------------------- #
 
 def build_pool(rows: int, device, seed: int, kv_scale: float = 1.0):
-    """The KV pool: fp8_e4m3 rows, page_size 1, shaped [pages, 1, 1, 576].
+    """The KV pool: fp8_e4m3, shaped [pages, 1, PAGE, 576].
 
-    Pages and page_size 1 collapse to rows, which is exactly the layout
-    dsa/sparse_rows.py hands the kernel on a static pool (slot id == row id).
+    dsa/sparse_rows.py hands trtllm-gen [pages, 1, physical_page_size, row] and
+    the indexer's top-k selects whole pages, so the pool is page organised and
+    a slot id is a page id. flashinfer rejects block_size 1 outright
+    (trtllm-gen requires block_size in (32, 64)).
     """
     import torch
+    rows = (rows + PAGE - 1) // PAGE * PAGE
     g = torch.Generator(device=device).manual_seed(seed)
-    raw = torch.empty((rows, 1, 1, H_QK), dtype=torch.float32, device=device)
+    raw = torch.empty((rows // PAGE, 1, PAGE, H_QK), dtype=torch.float32, device=device)
     raw.uniform_(-kv_scale, kv_scale, generator=g)
     return raw.to(torch.float8_e4m3fn)
 
@@ -109,23 +115,34 @@ def build_q(rows: int, heads: int, device, seed: int, q_scale: float = 8.0):
     return raw.to(torch.float8_e4m3fn)
 
 
+def page_slots(topk: int) -> int:
+    """How many page slots cover topk tokens, padded to the width the kernel reads."""
+    return (topk + PAGE - 1) // PAGE
+
+
+def _pad_slots(w: int) -> int:
+    return (w + 3) // 4 * 4
+
+
 def make_ids(pattern: str, rows: int, topk: int, extent: int, device, seed: int):
-    """[rows, 1, topk] int32 row ids. 'same' repeats one 2048-id block."""
+    """[rows, 1, slots] int32 page ids; slots = topk/PAGE padded to a multiple of 4.
+
+    'same' repeats one block of pages, so every query reads the same 2,048 rows.
+    """
     import torch
+    slots = _pad_slots(page_slots(topk))
+    pages = max((extent + PAGE - 1) // PAGE, slots)
     if pattern == "same":
-        if rows == 1:
-            ids = torch.arange(topk, dtype=torch.int32, device=device).view(1, 1, topk)
-        else:
-            ids = (
-                torch.arange(topk, dtype=torch.int32, device=device)
-                .view(1, 1, topk)
-                .repeat(rows, 1, 1)
-            )
-        return ids.contiguous()
+        return (
+            torch.arange(slots, dtype=torch.int32, device=device)
+            .view(1, 1, slots)
+            .repeat(rows, 1, 1)
+            .contiguous()
+        )
     if pattern == "random":
         g = torch.Generator(device=device).manual_seed(seed + 2 + extent + topk)
         return torch.randint(
-            0, extent, (rows, 1, topk), dtype=torch.int32, device=device, generator=g
+            0, pages, (rows, 1, slots), dtype=torch.int32, device=device, generator=g
         ).contiguous()
     raise ValueError(f"unknown key pattern {pattern!r}")
 
@@ -144,8 +161,11 @@ def torch_reference(q, kv_pool, ids, n_rows: int, scale: float = QK_SCALE):
     ids_n = ids[:n, 0].to(torch.long)
     if bool((ids_n < 0).any()):
         raise ValueError("reference does not handle -1 padding; arm has invalid slots")
+    # page ids -> the PAGE rows each selected page holds
+    offs = torch.arange(PAGE, dtype=torch.long, device=ids_n.device)
+    row_ids = (ids_n.unsqueeze(-1) * PAGE + offs).reshape(n, -1)
     kv_rows = kv_pool.reshape(-1, H_QK)
-    kf = kv_rows[ids_n].to(torch.float32)                      # [n, K, 576]
+    kf = kv_rows[row_ids].to(torch.float32)                    # [n, K, 576]
     qf = q[:n, 0].to(torch.float32)                            # [n, H, 576]
     logits = torch.einsum("nhd,nkd->nhk", qf, kf) * scale
     p = torch.softmax(logits, dim=-1)
@@ -319,13 +339,16 @@ def run_trtllm_arm(name, args, pool, workspace, seed):
     ids = make_ids(pattern, rows, topk, extent, device, seed)
     q = build_q(rows, heads, device, seed, args.q_scale)
 
+    slots = ids.shape[-1]
+    # sglang clamps the lengths to the page-table width, so on this path the
+    # length unit is page slots, not tokens.
     if args.seq_len_mode == "topk":
-        seq_len_value = topk
+        seq_len_value = slots
     else:
         seq_len_value = int(ids.max().item()) + 1
     seq_lens = torch.full((rows, 1), seq_len_value, dtype=torch.int32, device=device)
     topk_lens = (
-        torch.full((rows,), topk, dtype=torch.int32, device=device)
+        torch.full((rows,), slots, dtype=torch.int32, device=device)
         if args.top_k_lens
         else None
     )
@@ -339,7 +362,7 @@ def run_trtllm_arm(name, args, pool, workspace, seed):
         kv_lora_rank=H_V,
         qk_rope_head_dim=H_ROPE,
         max_seq_len=int(args.max_seq_len or seq_len_value),
-        sparse_mla_top_k=topk,
+        sparse_mla_top_k=slots,
         bmm1_scale=QK_SCALE,
         backend="trtllm-gen",
         skip_softmax_threshold_scale_factor=args.skip_softmax,
@@ -366,6 +389,8 @@ def run_trtllm_arm(name, args, pool, workspace, seed):
         "rows": rows,
         "heads": heads,
         "topk": topk,
+        "page_size": PAGE,
+        "page_slots": slots,
         "key_pattern": pattern,
         "pool_extent_rows": extent,
         "unique_kv_mb": extent * KV_ROW_BYTES / 1e6,
@@ -374,8 +399,8 @@ def run_trtllm_arm(name, args, pool, workspace, seed):
         "top_k_lens": bool(args.top_k_lens),
         "counter_buffer": counter_src,
         "dropped_kwargs": dropped,
-        "flops_tflop": flops_of(rows, heads, topk) / 1e12,
-        "kv_gb_touched": rows * topk * KV_ROW_BYTES / 1e9,
+        "flops_tflop": flops_of(rows, heads, slots * PAGE) / 1e12,
+        "kv_gb_touched": rows * slots * PAGE * KV_ROW_BYTES / 1e9,
         "validation": validation,
         "trust": "validated" if validation["passed"] else "UNVALIDATED",
     }
@@ -404,8 +429,9 @@ def run_prims_ts_arm(name, source_arm, args, pool):
     extent = ARM_EXTENT[source_arm]
     device = pool.device
     ids = make_ids(pattern, rows, topk, extent, device, 0)
+    slots = ids.shape[-1]
     q = build_q(rows, heads, device, 0, args.q_scale)
-    lengths = torch.full((rows,), topk, dtype=torch.int32, device=device)
+    lengths = torch.full((rows,), slots, dtype=torch.int32, device=device)
     out = torch.empty((rows, heads, H_V), dtype=torch.bfloat16, device=device)
 
     prims = PrimsTSSparseMLA(torch.device(device))
@@ -438,8 +464,8 @@ def run_prims_ts_arm(name, source_arm, args, pool):
         "source_arm": source_arm,
         "rows": rows, "heads": heads, "topk": topk,
         "key_pattern": pattern, "pool_extent_rows": extent,
-        "flops_tflop": flops_of(rows, heads, topk) / 1e12,
-        "kv_gb_touched": rows * topk * KV_ROW_BYTES / 1e9,
+        "flops_tflop": flops_of(rows, heads, slots * PAGE) / 1e12,
+        "kv_gb_touched": rows * slots * PAGE * KV_ROW_BYTES / 1e9,
         "validation": validation,
         "status": "ok",
     }
