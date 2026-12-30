@@ -347,6 +347,13 @@ _REVIEWED = {
             "--performance-mode": frozenset({"speed"}),
             "--enable-torch-compile": None,
             "--dit-cpu-offload": None,
+            "--text-encoder-cpu-offload": frozenset({"true"}),
+            "--vae-cpu-offload": frozenset({"true"}),
+            "--layerwise-offload-components": frozenset(
+                {"dit,text_encoder", "dit,text_encoder,vae"}
+            ),
+            "--dit-offload-prefetch-size": frozenset({"1"}),
+            "--dit-layerwise-resident-layers": frozenset({"0", "8", "20"}),
             # The plan pins it; srt_selected and the attestation compare.
             "--flow-shift": None,
             # Copies SGLANG.dense_attention in attestation.py, which infx has no import path to.
@@ -372,7 +379,17 @@ _REVIEWED = {
     # is the only check of every other setting. --cache-config is judged by its JSON.
     "vllm-omni": _Reviewed(
         engine="vLLM-Omni",
-        switches=frozenset({"--omni", "--trust-remote-code", "--vae-use-tiling"}),
+        switches=frozenset(
+            {
+                "--omni",
+                "--trust-remote-code",
+                "--vae-use-tiling",
+                "--enforce-eager",
+                "--enable-cpu-offload",
+                "--enable-distributed-layerwise-offload",
+                "--dlo-no-use-allgather",
+            }
+        ),
         flags={
             "--served-model-name": None,
             "--host": None,
@@ -400,6 +417,10 @@ _REVIEWED = {
                 }
             ),
             "--cache-config": None,
+            "--diffusion-offload-config": frozenset(
+                {'{"mode":"layer","components":["dit","text_encoder"]}'}
+            ),
+            "--dlo-resident-layers": frozenset({"12", "20", "24", "40"}),
         },
         env={
             "HF_HUB_OFFLINE": None,
@@ -438,7 +459,14 @@ class _ReviewedModel:
 _REVIEWED_MODELS = {
     "MiniMaxAI/MiniMax-H3": _ReviewedModel(
         # The pipeline the spec's workload names.
-        flags={"sglang": {"--model-variant": frozenset({"fl2va"})}, "vllm-omni": {}},
+        flags={
+            "sglang": {
+                "--model-variant": frozenset({"fl2va"}),
+                # Only memory mode decodes one VAE tile at a time; no flag sets that.
+                "--performance-mode": frozenset({"speed", "memory"}),
+            },
+            "vllm-omni": {},
+        },
         vllm_omni_default_on=("minimax_h3_adaln_cache",),
     ),
 }
