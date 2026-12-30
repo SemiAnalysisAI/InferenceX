@@ -15631,5 +15631,6 @@
     - wan22-bf16-rtx4090-vllm-omni-video
   scenario-type: [video-generation]
   description:
-    - "Add BF16 MiniMax-H3 and Wan2.2 video benchmarks on eight RTX 4090 GPUs with SGLang and vLLM-Omni."
+    - "Add BF16 MiniMax-H3 (2, 4 and 8 GPUs) and Wan2.2 (4 and 8 GPUs) video benchmarks on RTX 4090 with SGLang and vLLM-Omni."
+    - "Points below 8 GPUs keep part of the BF16 weights in host memory and copy them to the GPU as needed."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6092
