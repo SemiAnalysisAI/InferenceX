@@ -1079,8 +1079,8 @@ clusters:
           # The SGLang image asks for a CUDA 13.4 driver and exempts data-center GPUs only. CUDA 13
           # minor versions share the driver ABI, so the older GeForce driver runs it too.
           NVIDIA_DISABLE_REQUIRE: "1"
-          # Diagnostic run: NCCL fails with "invalid device ordinal" in its first cross-group all-reduce.
-          NCCL_CUMEM_HOST_ENABLE: "0"
+          # The driver reports GPU peer access, but NCCL cannot map a peer buffer on these cards.
+          NCCL_P2P_DISABLE: "1"
           NCCL_DEBUG: "INFO"
         gpus-per-node-directive: false
         agentic-volume-mounts:
