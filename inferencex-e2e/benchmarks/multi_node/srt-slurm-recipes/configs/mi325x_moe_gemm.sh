@@ -24,8 +24,10 @@ mkdir -p "$OUT"
 
 python3 - "$OUT" <<'PY'
 import json
+import re
 import subprocess
 import sys
+import threading
 import time
 
 import torch
@@ -40,6 +42,28 @@ try:
     ).stdout[-4000:]
 except Exception as error:  # noqa: BLE001
     res["clocks"] = repr(error)
+
+
+samples = []
+stop_sampling = threading.Event()
+
+
+def sampler():
+    """Sample clocks while the GPU is busy. A sample taken before the load starts
+    says nothing about the clocks the kernels actually ran at."""
+    while not stop_sampling.is_set():
+        try:
+            text = subprocess.run(
+                ["rocm-smi", "--showclocks"], capture_output=True, text=True, timeout=20
+            ).stdout
+            samples.append(re.findall(r"sclk[^0-9]{0,40}(\d+)", text, re.I))
+        except Exception:  # noqa: BLE001
+            pass
+        stop_sampling.wait(2)
+
+
+sampler_thread = threading.Thread(target=sampler, daemon=True)
+sampler_thread.start()
 
 
 def timed(fn, warmup=3, runs=10):
@@ -129,6 +153,17 @@ try:
 except Exception as error:  # noqa: BLE001
     res["aiter_moe_entry"] = {"error": repr(error)}
 
+stop_sampling.set()
+sampler_thread.join(timeout=30)
+if samples:
+    flat = [int(v) for row in samples for v in row if v.isdigit()]
+    res["clocks_under_load"] = {
+        "samples": len(samples),
+        "min_mhz": min(flat) if flat else None,
+        "max_mhz": max(flat) if flat else None,
+        "median_mhz": sorted(flat)[len(flat) // 2] if flat else None,
+        "first_rows": samples[:3],
+    }
 with open(f"{out}/gemm_shapes.json", "w") as handle:
     json.dump(res, handle, indent=2)
 print(json.dumps(res, indent=2)[:6000])
