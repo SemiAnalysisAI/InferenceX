@@ -254,6 +254,9 @@ override_tp8ep8_megamoe_c32_prof:
         kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"lazy_offload":true}}'
         speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":6,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
         compilation-config: '{"max_cudagraph_capture_size":512}'
+        # The image has no nsys. Use vLLM's own torch profiler: 40 engine steps
+        # after the 60-step delay, kernels from CUDA graph replay included.
+        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profiles/agg","torch_profiler_with_stack":false,"torch_profiler_record_shapes":true,"torch_profiler_activities":["CPU","CUDA"],"ignore_frontend":true,"delay_iterations":60,"max_iterations":40}'
       env:
         ERGO_DRAFTER_CONTEXT_ROWS_CAP: '256'
         ERGO_MEGAMOE_BLOCK_M_MULT: '4.0'
@@ -262,11 +265,10 @@ override_tp8ep8_megamoe_c32_prof:
       CONC: '32'
       KV_OFFLOAD_DRAM_SIZE: '1050GiB'
   profiling:
-    type: nsys
-    nsys_trace: cuda,nvtx
+    type: torch
     aggregated:
-      start_step: 1200
-      stop_step: 1240
+      start_step: 60
+      stop_step: 100
 
 override_tp8ep8_megamoe_c32:
   roles:
