@@ -695,6 +695,22 @@ dsv41flash-fp4-mi300x-vllm-moe-a:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [16, 32], srt-recipe: agentic.yaml }
 
+# Arm A of the same A/B, concurrency 16 only, so a single point can be rerun
+# beside a running pair.
+dsv41flash-fp4-mi300x-vllm-moe-a-c16:
+  image: vllm/vllm-openai-rocm:nightly-rocm101-17d1fbeb2cf4119e04ab42efcc29406341dee1e8@sha256:9dbbb4099a80521476d71ecc87aa7d058c87c259191c7623c8c40df256950e53
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:mi300x-amd
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: dsv41flash/vllm/mi300x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [16], srt-recipe: agentic.yaml }
+
 # vllm-project/vllm#78599 A/B on MI300X, arm B: identical to arm A except that the
 # four largestep MoE files are overwritten in the image's own vLLM before the
 # engine starts. It binds agentic-moe78599.yaml, which is agentic.yaml with the
