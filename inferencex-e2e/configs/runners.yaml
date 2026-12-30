@@ -954,6 +954,7 @@ clusters:
     slurm:
       partition: MI325X-UBUNTU
       exclusive: true
+      exclude: [quanta-ccs-aus-k09-45, quanta-ccs-aus-k11-45]
       gres: "gpu:{gpus}"
       cpus-per-task: 384
       srun-args: [--container-remap-root, --container-writable]

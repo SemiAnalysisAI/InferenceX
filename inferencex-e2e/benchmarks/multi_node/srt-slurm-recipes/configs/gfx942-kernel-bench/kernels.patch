@@ -1,0 +1,730 @@
+diff --git a/vllm/models/deepseek_v41/amd/largestep/moe.py b/vllm/models/deepseek_v41/amd/largestep/moe.py
+index d93e25f14769b75bb50b3d204b400cde828281e5..cc638f4dd0f50296a69e084358c718d5fd46caaa 100644
+--- a/vllm/models/deepseek_v41/amd/largestep/moe.py
++++ b/vllm/models/deepseek_v41/amd/largestep/moe.py
+@@ -89,9 +89,9 @@ class LargeStepMoE:
+         self, x: torch.Tensor, topk_ids: torch.Tensor, topk_weights: torch.Tensor
+     ) -> torch.Tensor:
+         s = x.shape[0]
+-        # A raise, not an assert, so python -O keeps it: moe_sort keeps its
+-        # pick ids in an LDS array of MAX_ROWS * TOPK, and more picks would
+-        # overwrite its scan and counts and give a wrong table without an error.
++        # A raise, not an assert, so python -O keeps it: moe_sort reads
++        # MAX_ROWS * TOPK picks at most and would leave the rest out of the table
++        # without an error.
+         if not 1 <= s <= MAX_ROWS:
+             raise ValueError(f"large-step MoE takes 1 to {MAX_ROWS} rows, got {s}")
+         p = s * TOPK
+diff --git a/vllm/models/deepseek_v41/amd/largestep/moe_down.py b/vllm/models/deepseek_v41/amd/largestep/moe_down.py
+index c77446970f6acf84671646dbcd7fcce863197ce7..cd5e585d404aead8be014f95efeea9ef7bf42b76 100644
+--- a/vllm/models/deepseek_v41/amd/largestep/moe_down.py
++++ b/vllm/models/deepseek_v41/amd/largestep/moe_down.py
+@@ -3,8 +3,9 @@
+ """Routed-MoE stage 2 on gfx942: each pick's down projection times its
+ routing weight, as a grouped GEMM. A unit is one pick group and 256 output
+ rows. Each of the 8 waves takes 2 tiles of 16 rows over the whole K, so no
+-partial sums cross waves. Output `y` bf16 [P, 5120], combined per token by
+-`moe_small.build_combine`.
++partial sums cross waves. A CTA runs a contiguous range of units, so it loads a
++group's activations once and a unit's weights under the unit before. Output `y`
++bf16 [P, 5120], combined per token by `moe_small.build_combine`.
+ """
+ 
+ import functools
+@@ -13,7 +14,7 @@ import flydsl.compiler as flyc
+ import flydsl.expr as fx
+ from aiter.ops.flydsl.kernels import buffer_ops as bo
+ from flydsl.expr import math as fmath
+-from flydsl.expr import range_constexpr
++from flydsl.expr import range_constexpr, rocdl
+ from flydsl.expr.typing import Int64, T
+ 
+ from vllm.models.deepseek_v41.amd.mono.attention.device import kernel_symbol
+@@ -25,6 +26,7 @@ from vllm.models.deepseek_v41.amd.mono.common.gfx942 import (
+ )
+ from vllm.models.deepseek_v41.amd.mono.common.ops import CM_NT, bf16_pair, fresh, rsrc
+ from vllm.models.deepseek_v41.amd.mono.stages.dims import MOE_INTER
++from vllm.models.deepseek_v41.amd.mono.stages.moe import code_f32
+ 
+ from .shapes import EXPERTS, GROUP_WORDS, HIDDEN
+ 
+@@ -39,63 +41,38 @@ CHUNKS = HIDDEN // (16 * CHUNK_TILES)  # 20
+ TILES_WAVE = CHUNK_TILES // WAVES  # 2
+ 
+ 
+-def _w2_tile_loads(w2, w2_s, e, tile, inter, lane):
+-    """The lane's w2 operands of rows 16 tile .. + 15 of expert e over the
+-    whole K (inter): a dword of 8 e2m1 a K block (row lane % 16, K chunk
+-    lane / 16), in `fp4_tile_major` order: 64-byte steps of 4 blocks, 1 KB a
+-    step for the 16 rows, and a last step of 2 blocks (TP4) or 1 block (TP8)
+-    with 8 or 4 bytes a lane. And the codes of rows 4 (lane / 16) .. + 3:
+-    4 rows x inter / 32 bytes, contiguous because the codes are row-major."""
+-    j = lane // 16
+-    kd, kc = inter // 8, inter // 32
+-    tile0 = (e * HIDDEN + tile * 16) * kd
+-    base = fresh(tile0 + 4 * lane)
+-    wd = []
+-    for m in range_constexpr(kc // 4):
+-        v = fx.Vector(
+-            bo.buffer_load(
+-                rsrc(w2), base + 256 * m, vec_width=4, dtype=T.i32, cache_modifier=CM_NT
+-            )
+-        )
+-        wd += [fx.Int32(v[i]) for i in range(4)]
+-    tail = kc % 4
+-    if tail == 2:
+-        v = fx.Vector(
+-            bo.buffer_load(
+-                rsrc(w2),
+-                fresh(tile0 + 2 * lane) + 256 * (kc // 4),
+-                vec_width=2,
+-                dtype=T.i32,
+-                cache_modifier=CM_NT,
+-            )
+-        )
+-        wd += [fx.Int32(v[i]) for i in range(2)]
+-    elif tail == 1:
+-        wd.append(
+-            fx.Int32(
+-                bo.buffer_load(
+-                    rsrc(w2),
+-                    fresh(tile0 + lane) + 256 * (kc // 4),
+-                    vec_width=1,
+-                    dtype=T.i32,
+-                    cache_modifier=CM_NT,
+-                )
+-            )
+-        )
+-    # 4 rows' codes, 4 kc bytes, kc dwords from row 4 j.
+-    sw0 = (e * HIDDEN + tile * 16 + 4 * j) * kc // 4
++def _w2_step(w2, e, tile, inter, lane, m):
++    """The lane's w2 dwords of K step m (4 blocks, or the last inter / 32 % 4) of
++    rows 16 tile .. + 15 of expert e: a dword of 8 e2m1 a K block (row lane %
++    16, K chunk lane / 16), in `fp4_tile_major` order: 64-byte steps of 4
++    blocks, 1 KB a step for the 16 rows, and a last step of 2 blocks (TP4) or 1
++    block (TP8) with 8 or 4 bytes a lane."""
++    n = min(4, inter // 32 - 4 * m)
++    at = fresh((e * HIDDEN + tile * 16) * (inter // 8) + n * lane) + 256 * m
++    v = bo.buffer_load(rsrc(w2), at, vec_width=n, dtype=T.i32, cache_modifier=CM_NT)
++    return fx.Int32(v) if n == 1 else fx.Vector(v)
++
++
++def _w2_codes(w2_s, e, tile, inter, lane):
++    """The codes of rows 4 (lane / 16) .. + 3 of the tile: 4 rows x inter / 32
++    bytes, contiguous because the codes are row-major."""
++    kc = inter // 32
++    sw0 = (e * HIDDEN + tile * 16 + 4 * (lane // 16)) * kc // 4
+     sc = []
+     for w0 in range_constexpr(0, kc, 4):
+         n = min(4, kc - w0)
+         v = bo.buffer_load(
+             rsrc(w2_s), sw0 + w0, vec_width=n, dtype=T.i32, cache_modifier=CM_NT
+         )
+-        if n == 1:
+-            sc.append(fx.Int32(v))
+-        else:
+-            v = fx.Vector(v)
+-            sc += [fx.Int32(v[q]) for q in range(n)]
+-    return wd, sc
++        sc.append(fx.Int32(v) if n == 1 else fx.Vector(v))
++    return sc
++
++
++def _dword(loads, i):
++    """Dword i of loads of 4 dwords each (the last may be shorter). Taken at its
++    use: a copy of a loaded register waits for its load."""
++    v = loads[i // 4]
++    return v if isinstance(v, fx.Int32) else fx.Int32(v[i % 4])
+ 
+ 
+ def _h_loads(hq, hqs, pick, inter, lane):
+@@ -130,8 +107,8 @@ def _h_loads(hq, hqs, pick, inter, lane):
+ # code object when its launcher is collected).
+ @functools.cache
+ def build_moe_down(tp: int, experts: int = EXPERTS, inter: int | None = None):
+-    """The stage 2 launch for one TP rank: `BLOCKS` CTAs, each running units
+-    bid, bid + BLOCKS, ... of n_groups x CHUNKS units."""
++    """The stage 2 launch for one TP rank: `BLOCKS` CTAs over n_groups x CHUNKS
++    units."""
+     inter = inter if inter is not None else MOE_INTER // tp
+     kc = inter // 32
+     assert inter % 32 == 0 and kc % 4 in (0, 1, 2)
+@@ -156,9 +133,11 @@ def build_moe_down(tp: int, experts: int = EXPERTS, inter: int | None = None):
+         # no host value and runs inside a CUDA graph.
+         n_groups = fx.Int32(bo.buffer_load(rsrc(count), 0, vec_width=1, dtype=T.i32))
+         n_units = n_groups * CHUNKS
+-        for unit in range(bid, n_units, BLOCKS):
+-            g = unit // CHUNKS
+-            ch = unit % CHUNKS
++        per = (n_units + BLOCKS - 1) // BLOCKS
++        u0 = bid * per
++        u1 = fx.min(u0 + per, n_units)
++        steps = (kc + 3) // 4
++        for g in range(u0 // CHUNKS, (u1 + CHUNKS - 1) // CHUNKS, 1):
+             e = fx.Int32(
+                 bo.buffer_load(rsrc(groups), g * GROUP_WORDS, vec_width=1, dtype=T.i32)
+             )
+@@ -174,52 +153,65 @@ def build_moe_down(tp: int, experts: int = EXPERTS, inter: int | None = None):
+             pr = fx.max(pick, fx.Int32(0))
+             bx, cw = _h_loads(hq, hqs, pr, inter, lane)
+             wgt = fx.Float32(bo.buffer_load(rsrc(wts), pr, vec_width=1, dtype=T.f32))
+-            # Both of the wave's tiles' weights are loaded before either
+-            # computes, so the second tile's loads overlap the first's MFMAs.
+-            tiles = [
+-                ch * CHUNK_TILES + wave * TILES_WAVE + tw for tw in range(TILES_WAVE)
++            ch0 = fx.max(u0 - g * CHUNKS, fx.Int32(0))
++            ch1 = fx.min(u1 - g * CHUNKS, fx.Int32(CHUNKS))
++            tile0 = ch0 * CHUNK_TILES + wave * TILES_WAVE
++            wds = [
++                [_w2_step(w2, e, tile0 + tw, inter, lane, m) for m in range(steps)]
++                for tw in range(TILES_WAVE)
++            ]
++            scs = [
++                _w2_codes(w2_s, e, tile0 + tw, inter, lane) for tw in range(TILES_WAVE)
+             ]
+-            wops = [_w2_tile_loads(w2, w2_s, e, tile, inter, lane) for tile in tiles]
+-            for tw in range_constexpr(TILES_WAVE):
+-                tile = tiles[tw]
+-                wd, sc = wops[tw]
+-                acc = fx.Vector.filled(4, 0.0, fx.Float32)
+-                for b in range_constexpr(kc):
+-                    even, odd = fp4x8_fnuz(wd[b])
+-                    d = mfma_fp8(
+-                        pair_i64(even, odd), bx[b], fx.Vector.filled(4, 0.0, fx.Float32)
+-                    )
+-                    vals = []
+-                    for q in range_constexpr(4):
+-                        # row 4 (lane / 16) + q's code of block b: byte
+-                        # q * kc + b of the lane's 4 rows of codes
+-                        i = q * kc + b
+-                        cq = (sc[i // 4] >> (8 * (i % 4))) & 0xFF
+-                        # 2^(code_h + 7 + code_w - 254) as f32 bits, as in
+-                        # moe_ug: the f32 exponent field is code_h + code_w
+-                        # - 120, a normal f32 while code_h + code_w lies in
+-                        # 121..374. Outside it the bits wrap.
+-                        f = ((cq + cw[b] - 120) << 23).bitcast(fx.Float32)
+-                        vals.append(fx.Float32(fmath.fma(d[q], f, acc[q])))
+-                    acc = fx.Vector.from_elements(vals, fx.Float32)
+-                    if b % 6 == 5:
++            for ch in range(ch0, ch1, 1):
++                for tw in range_constexpr(TILES_WAVE):
++                    tile = ch * CHUNK_TILES + wave * TILES_WAVE + tw
++                    # A step's registers take the group's next unit's step once
++                    # used, so a whole unit of weights is always in flight (the
++                    # last unit loads its own again).
++                    nxt = fx.min(ch + 1, ch1 - 1) * CHUNK_TILES + wave * TILES_WAVE + tw
++                    acc = fx.Vector.filled(4, 0.0, fx.Float32)
++                    for m in range_constexpr(steps):
++                        for b in range_constexpr(4 * m, min(4 * m + 4, kc)):
++                            even, odd = fp4x8_fnuz(_dword(wds[tw], b))
++                            d = mfma_fp8(
++                                pair_i64(even, odd),
++                                bx[b],
++                                fx.Vector.filled(4, 0.0, fx.Float32),
++                            )
++                            # The factor 2^(code_h + 7 + code_w - 254) as
++                            # 2^(code_w - 127) and this one. The first product
++                            # is exact for a normal sf, so the FMA rounds once.
++                            sf = ((cw[b] + 7) << 23).bitcast(fx.Float32)
++                            vals = []
++                            for q in range_constexpr(4):
++                                # row 4 (lane / 16) + q's code of block b: byte
++                                # q * kc + b of the lane's 4 rows of codes
++                                i = q * kc + b
++                                f = code_f32([_dword(scs[tw], i // 4)], i % 4)
++                                v = fmath.fma(d[q] * sf, f, acc[q])
++                                vals.append(fx.Float32(v))
++                            acc = fx.Vector.from_elements(vals, fx.Float32)
+                         acc = pin_acc(acc)
+-                # D: lane l holds rows 4 (l / 16) .. + 3 of column (pick)
+-                # l % 16: the 4 rows' weighted values as bf16 in one 8-byte
+-                # store (two words), not four 2-byte stores.
+-                if pick >= 0:
+-                    row0 = tile * 16 + 4 * (lane // 16)
+-                    words = [
+-                        bf16_pair(acc[2 * h] * wgt, acc[2 * h + 1] * wgt).bitcast(
+-                            fx.Int32
++                        rocdl.sched_barrier(0)
++                        wds[tw][m] = _w2_step(w2, e, nxt, inter, lane, m)
++                    scs[tw] = _w2_codes(w2_s, e, nxt, inter, lane)
++                    # D: lane l holds rows 4 (l / 16) .. + 3 of column (pick)
++                    # l % 16: the 4 rows' weighted values as bf16 in one 8-byte
++                    # store (two words), not four 2-byte stores.
++                    if pick >= 0:
++                        row0 = tile * 16 + 4 * (lane // 16)
++                        words = [
++                            bf16_pair(acc[2 * h] * wgt, acc[2 * h + 1] * wgt).bitcast(
++                                fx.Int32
++                            )
++                            for h in range(2)
++                        ]
++                        bo.buffer_store(
++                            fx.Vector.from_elements(words, fx.Int32),
++                            rsrc(y),
++                            (pick * HIDDEN + row0) // 2,
+                         )
+-                        for h in range(2)
+-                    ]
+-                    bo.buffer_store(
+-                        fx.Vector.from_elements(words, fx.Int32),
+-                        rsrc(y),
+-                        (pick * HIDDEN + row0) // 2,
+-                    )
+         return
+ 
+     @flyc.jit
+diff --git a/vllm/models/deepseek_v41/amd/largestep/moe_sort.py b/vllm/models/deepseek_v41/amd/largestep/moe_sort.py
+index 7695f692e8fab43fdc2a85bc466422580b29e4ed..27d54ce6e3c0b942bd2518d2f0d72691c341d220 100644
+--- a/vllm/models/deepseek_v41/amd/largestep/moe_sort.py
++++ b/vllm/models/deepseek_v41/amd/largestep/moe_sort.py
+@@ -4,7 +4,9 @@
+ the GPU, bit for bit the table of `pick_groups` in the tests'
+ `dsv41_largestep_reference`, so the routed MoE needs no host step inside a CUDA
+ graph. Table int32 [G, 4 + 16]: the
+-expert, three zeros, then 16 picks (-1 past the last). `count` gets G.
++expert, three zeros, then 16 picks (-1 past the last). `count` gets G. A token
++picks an expert at most once, so a pick's place among its expert's picks is the
++number of earlier tokens in the expert's token mask.
+ """
+ 
+ import functools
+@@ -12,17 +14,18 @@ import functools
+ import flydsl.compiler as flyc
+ import flydsl.expr as fx
+ from aiter.ops.flydsl.kernels import buffer_ops as bo
+-from flydsl.expr import gpu
++from flydsl.expr import gpu, range_constexpr
+ from flydsl.expr.typing import Int32, Int64, T
+ 
+ from vllm.models.deepseek_v41.amd.mono.attention.device import kernel_symbol
+-from vllm.models.deepseek_v41.amd.mono.common.ops import rsrc
++from vllm.models.deepseek_v41.amd.mono.common.ops import popcount, rsrc
+ 
+ from .shapes import EXPERTS, GROUP, GROUP_WORDS, TOPK
+ 
+ THREADS = 512
+ MAX_ROWS = 256
+ MAX_PICKS = MAX_ROWS * TOPK
++MASK_WORDS = MAX_ROWS // 32
+ _STREAM = fx.Stream(None)
+ 
+ 
+@@ -34,33 +37,51 @@ def build_moe_sort(experts: int = EXPERTS):
+     assert experts <= THREADS
+     name = kernel_symbol("dsv41_ls_moe_sort", e=experts)
+ 
++    max_groups = experts + MAX_PICKS // GROUP
++
+     @fx.struct
+     class _Lds:
+-        ids: fx.Array[fx.Int32, MAX_PICKS, 16]
+-        cnt: fx.Array[fx.Int32, THREADS, 16]
++        mask: fx.Array[fx.Int32, THREADS * MASK_WORDS, 16]
+         scan: fx.Array[fx.Int32, 2 * THREADS, 16]
++        first: fx.Array[fx.Int32, THREADS, 16]
++        slots: fx.Array[fx.Int32, max_groups * GROUP, 16]
+ 
+     @flyc.kernel(name=name, known_block_size=[THREADS, 1, 1])
+     def kernel(topk_ids: Int64, picks: Int32, table: Int64, count: Int64):
+         lds = fx.SharedAllocator().allocate(_Lds).peek()
+-        ids, cnt, scan = lds.ids.ptr, lds.cnt.ptr, lds.scan.ptr
++        mask, scan = lds.mask.ptr, lds.scan.ptr
++        first, slots = lds.first.ptr, lds.slots.ptr
+         tid = fx.thread_idx.x
+-        fx.ptr_store(fx.Int32(0), cnt + tid)
++        for w in range_constexpr(MASK_WORDS):
++            fx.ptr_store(fx.Int32(0), mask + tid * MASK_WORDS + w)
++        for i in range(tid, max_groups * GROUP, THREADS):
++            fx.ptr_store(fx.Int32(-1), slots + i)
+         gpu.barrier()
+-        # 1. count. The router gives CUDA graph padding rows expert -1
+-        # (VLLM_MOE_SKIP_PADDING). Such a pick is not counted: -1 as an LDS
+-        # index would add to the word before `cnt`. Step 3 never matches it,
+-        # so it is left out of every group.
+-        for i in range(tid, picks, THREADS):
+-            e = fx.Int32(bo.buffer_load(rsrc(topk_ids), i, vec_width=1, dtype=T.i32))
+-            fx.ptr_store(e, ids + i)
++        # 1. each expert's token mask. The router gives CUDA graph padding rows
++        # expert -1 (VLLM_MOE_SKIP_PADDING): such a pick is in no mask and no
++        # group.
++        mine = []
++        for r in range_constexpr(MAX_PICKS // THREADS):
++            i = tid + r * THREADS
++            e = fx.Int32(-1)
++            if i < picks:
++                e = fx.Int32(
++                    bo.buffer_load(rsrc(topk_ids), i, vec_width=1, dtype=T.i32)
++                )
++            mine.append(e)
++            t = i // TOPK
+             if (e >= 0) & (e < experts):
+-                fx.llvm.atomic_add(cnt + e, fx.Int32(1), syncscope="workgroup")
++                bit = fx.Int32(1) << (t % 32)
++                fx.llvm.atomic_or(
++                    mask + e * MASK_WORDS + t // 32, bit, syncscope="workgroup"
++                )
+         gpu.barrier()
+         # 2. groups an expert, then an inclusive prefix sum (two LDS buffers,
+         # each step reads one and writes the other)
+-        n = fx.ptr_load(cnt + tid)
+-        ng = (tid < experts).select((n + GROUP - 1) // GROUP, fx.Int32(0))
++        n = fx.Int32(0)
++        for w in range_constexpr(MASK_WORDS):
++            n = n + popcount(fx.ptr_load(mask + tid * MASK_WORDS + w))
++        ng = (n + GROUP - 1) // GROUP
+         fx.ptr_store(ng, scan + tid)
+         gpu.barrier()
+         src = 0
+@@ -73,25 +94,36 @@ def build_moe_sort(experts: int = EXPERTS):
+             gpu.barrier()
+             src = 1 - src
+             off = off * 2
+-        incl = fx.ptr_load(scan + src * THREADS + tid)
+-        first = incl - ng
+-        if tid == THREADS - 1:
+-            bo.buffer_store(incl, rsrc(count), 0)
++        first0 = fx.ptr_load(scan + src * THREADS + tid) - ng
++        fx.ptr_store(first0, first + tid)
++        total = fx.ptr_load(scan + src * THREADS + THREADS - 1)
++        gpu.barrier()
+         # 3. place: an expert's picks in pick order
+-        if (tid < experts) & (ng > 0):
+-            for gi in range(0, ng, 1):
+-                row = (first + gi) * GROUP_WORDS
+-                bo.buffer_store(tid, rsrc(table), row)
+-                for z in range(1, 4, 1):
+-                    bo.buffer_store(fx.Int32(0), rsrc(table), row + z)
+-                for z in range(0, GROUP, 1):
+-                    bo.buffer_store(fx.Int32(-1), rsrc(table), row + 4 + z)
+-            k = fx.Int32(0)
+-            for p in range(0, picks, 1):
+-                if fx.ptr_load(ids + p) == tid:
+-                    at = (first + k // GROUP) * GROUP_WORDS + 4 + k % GROUP
+-                    bo.buffer_store(p, rsrc(table), at)
+-                    k = k + 1
++        for r in range_constexpr(MAX_PICKS // THREADS):
++            i = tid + r * THREADS
++            e = mine[r]
++            t = i // TOPK
++            if (e >= 0) & (e < experts):
++                k = fx.Int32(0)
++                for w in range_constexpr(MASK_WORDS):
++                    m = fx.ptr_load(mask + e * MASK_WORDS + w)
++                    below = (fx.Int32(1) << (t % 32)) - 1
++                    m = (w < t // 32).select(
++                        m, (w == t // 32).select(m & below, fx.Int32(0))
++                    )
++                    k = k + popcount(m)
++                fx.ptr_store(i, slots + fx.ptr_load(first + e) * GROUP + k)
++        gpu.barrier()
++        # 4. the table's rows and the group count
++        for g in range(first0, first0 + ng, 1):
++            zero = fx.Int32(0)
++            head = fx.Vector.from_elements([tid, zero, zero, zero], fx.Int32)
++            bo.buffer_store(head, rsrc(table), g * GROUP_WORDS)
++        for i in range(tid, total * GROUP, THREADS):
++            at = i // GROUP * GROUP_WORDS + 4 + i % GROUP
++            bo.buffer_store(fx.ptr_load(slots + i), rsrc(table), at)
++        if tid == 0:
++            bo.buffer_store(total, rsrc(count), 0)
+         return
+ 
+     @flyc.jit
+diff --git a/vllm/models/deepseek_v41/amd/largestep/moe_ug.py b/vllm/models/deepseek_v41/amd/largestep/moe_ug.py
+index 5793124d29fe702882eeafc3872a98104dab13ba..e000599ca8d3c55b797a3b01aef9da6e851d7458 100644
+--- a/vllm/models/deepseek_v41/amd/largestep/moe_ug.py
++++ b/vllm/models/deepseek_v41/amd/largestep/moe_ug.py
+@@ -12,6 +12,7 @@ import functools
+ import flydsl.compiler as flyc
+ import flydsl.expr as fx
+ from aiter.ops.flydsl.kernels import buffer_ops as bo
++from flydsl._mlir.dialects import llvm
+ from flydsl.expr import gpu, range_constexpr, rocdl
+ from flydsl.expr import math as fmath
+ from flydsl.expr.typing import Int64, T
+@@ -35,6 +36,7 @@ from vllm.models.deepseek_v41.amd.mono.common.ops import (
+     rsrc,
+ )
+ from vllm.models.deepseek_v41.amd.mono.stages.dims import MOE_INTER
++from vllm.models.deepseek_v41.amd.mono.stages.moe import code_f32
+ 
+ from .shapes import EXPERTS, GROUP_WORDS, HIDDEN, LIMIT, TOPK
+ 
+@@ -46,11 +48,10 @@ BLOCKS = 304
+ WAVES = THREADS // 64
+ KB = HIDDEN // 32  # 160 K blocks of 32
+ KB_WAVE = KB // WAVES  # 20 a wave
+-# K blocks a load round of a wave: 4 (one 16-byte load a lane of the
+-# tile-major weights covers 4 blocks), and rounds in flight ahead of the one
+-# computing.
++# K blocks a load round of a wave: one 16-byte load a lane of the tile-major
++# weights covers 4 blocks.
+ ROUND = 4
+-AHEAD = 2
++RED = WAVES * 2 * 64 * 4  # partial sums a unit
+ LOG2E = 1.4426950408889634
+ 
+ 
+@@ -60,38 +61,53 @@ def _w_round_loads(w, ws, e, n_rows, tile, kb0, lane):
+     `fp4_tile_major`: a 64-byte K step of a tile's 16 rows is 1 KB, lane l's
+     16 bytes at 16 l, which are its 4 blocks' dwords (row l % 16, K chunk
+     l / 16). Codes `codes_tile_rounds` with 8-block rounds: 16 rows x 8
+-    bytes a round, lane group j's rows 4 j .. 4 j + 3 at 32 j. Returns the 4
+-    weight dwords and, for each of the lane's 4 rows, the round's 4 code
+-    bytes as one dword."""
++    bytes a round, lane group j's rows 4 j .. 4 j + 3 at 32 j. Returns the loads
++    as they are: `_w_round` takes the values out of them at their use, since a
++    copy of a loaded register waits for its load."""
+     j = lane // 16
+     kd = HIDDEN // 2 // 4  # dwords a weight row
+     tile_row = e * n_rows + tile * 16
+     base = fresh(tile_row * kd + 4 * lane) + kb0 * 64
+-    v = fx.Vector(
++    wv = fx.Vector(
+         bo.buffer_load(rsrc(w), base, vec_width=4, dtype=T.i32, cache_modifier=CM_NT)
+     )
+-    wd = [fx.Int32(v[b]) for b in range(4)]
+-    # Codes: 8-block rounds, so a 4-block round is the low or high half of
+-    # each row's 8 bytes. Row 4 j + q's 8 bytes start at byte
+-    # 8 (4 j + q) of the 128-byte round.
+-    rnd8 = kb0 // 8
+-    half = (kb0 // 4) % 2
+-    kc = KB  # code bytes a row
+-    sbase = fresh(tile_row * (kc // 4) + 8 * j) + rnd8 * 32
+-    # The lane's 4 rows are 32 bytes: two 16-byte loads (a buffer load takes
+-    # 16 bytes at most).
++    # Codes: row 4 j + q's 8 bytes start at byte 8 (4 j + q) of the 128-byte
++    # round, and a 4-block round is the low or high half of them. A load takes
++    # two rows' halves, dwords 0 and 2 of it.
++    sbase = fresh(tile_row * (KB // 4) + 8 * j) + kb0 // 8 * 32 + kb0 // 4 % 2
+     sv = [
+         fx.Vector(
+             bo.buffer_load(
+-                rsrc(ws), sbase + 4 * i, vec_width=4, dtype=T.i32, cache_modifier=CM_NT
++                rsrc(ws), sbase + 4 * i, vec_width=3, dtype=T.i32, cache_modifier=CM_NT
+             )
+         )
+         for i in range(2)
+     ]
+-    codes = [fx.Int32(sv[q // 2][2 * (q % 2) + half]) for q in range(4)]
++    return [wv, *sv]
++
++
++def _w_round(ops):
++    """`_w_round_loads`' 4 weight dwords and, for each of the lane's 4 rows, the
++    round's 4 code bytes as one dword."""
++    wv, *sv = ops
++    wd = [fx.Int32(wv[b]) for b in range(4)]
++    codes = [fx.Int32(sv[q // 2][2 * (q % 2)]) for q in range(4)]
+     return wd, codes
+ 
+ 
++def _hold(v):
++    """Keeps every element of the loaded vector `v` allocated up to here. LLVM
++    gives the register of an element without a use to other values, whose first
++    write then waits for the load."""
++    llvm.inline_asm(
++        None,
++        [fx.Int32(v[i]).ir_value() for i in range(3)],
++        "",
++        "v,v,v",
++        has_side_effects=True,
++    )
++
++
+ def _w_fnuz(wd, fold):
+     """A weight dword's 8 e2m1 values as FNUZ bytes (even K, odd K): the
+     values times 2^-7, or of a fold-encoded copy (`weights942.folded`) times
+@@ -141,9 +157,9 @@ def build_moe_ug(
+     tp: int, experts: int = EXPERTS, inter: int | None = None, fold: bool = False
+ ):
+     """The stage 1 launch for one TP rank: intermediate width `inter` (MOE_INTER /
+-    tp by default), `experts` experts. Launch with one CTA a unit stride:
+-    `BLOCKS` CTAs, each running units bid, bid + BLOCKS, ... `fold`: w13 is
+-    a fold-encoded copy (`weights942.fold_copy`)."""
++    tp by default), `experts` experts. `BLOCKS` CTAs, each running a
++    contiguous range of units. `fold`: w13 is a fold-encoded copy
++    (`weights942.fold_copy`)."""
+     inter = inter if inter is not None else MOE_INTER // tp
+     assert inter % 16 == 0
+     n_rows = 2 * inter  # rows of an expert's w13 copy
+@@ -157,8 +173,9 @@ def build_moe_ug(
+ 
+     @fx.struct
+     class _Lds:
+-        # each wave's partial sums of the unit's two tiles: [wave][tile][lane][4]
+-        red: fx.Array[fx.Float32, WAVES * 2 * 64 * 4, 16]
++        # each wave's partial sums of the unit's two tiles, for two units in
++        # turn: [unit % 2][wave][tile][lane][4]
++        red: fx.Array[fx.Float32, 2 * RED, 16]
+ 
+     @flyc.kernel(name=name, known_block_size=[THREADS, 1, 1])
+     def kernel(
+@@ -171,7 +188,6 @@ def build_moe_ug(
+         h: Int64,
+     ):
+         lds = fx.SharedAllocator().allocate(_Lds).peek()
+-        red = lds.red.ptr
+         tid = fx.thread_idx.x
+         bid = fx.block_idx.x
+         lane = tid % 64
+@@ -206,47 +222,56 @@ def build_moe_ug(
+             bx, cw = _x_loads(xb, xs, tok, kb0, lane)
+             cb0 = fx.max(u0 - g * col_blocks, fx.Int32(0))
+             cb1 = fx.min(u1 - g * col_blocks, fx.Int32(col_blocks))
++            rounds = KB_WAVE // ROUND
++
++            def round_ops(cb, r, e=e):
++                return [
++                    _w_round_loads(
++                        w13, w13_s, e, n_rows, 2 * cb + t, kb0 + ROUND * r, lane
++                    )
++                    for t in range(2)
++                ]
++
++            ops = [round_ops(cb0, r) for r in range(rounds)]
+             for cb in range(cb0, cb1, 1):
+                 # The unit's two tiles: tile 2 cb holds columns 16 cb .. + 7 (gate
+                 # and up interleaved a row), tile 2 cb + 1 columns 16 cb + 8 .. + 15.
+                 accs = [fx.Vector.filled(4, 0.0, fx.Float32) for _ in range(2)]
+-                # Weight loads run AHEAD rounds before their MFMAs.
+-                rounds = KB_WAVE // ROUND
+-
+-                def round_ops(r, e=e, cb=cb):
+-                    return [
+-                        _w_round_loads(
+-                            w13, w13_s, e, n_rows, 2 * cb + t, kb0 + ROUND * r, lane
+-                        )
+-                        for t in range(2)
+-                    ]
+-
+-                pending = [round_ops(r) for r in range(min(AHEAD, rounds))]
++                # The next unit's sums go to the other half of LDS, so they
++                # need no barrier behind this unit's epilogue.
++                red = lds.red.ptr + (cb % 2) * RED
++                # A round's registers take the next column block's round once
++                # used, so a whole unit of weights is always in flight (the
++                # last column block loads its own again).
++                nxt = fx.min(cb + 1, cb1 - 1)
+                 for r in range_constexpr(rounds):
+-                    if r + AHEAD < rounds:
+-                        pending.append(round_ops(r + AHEAD))
+-                    ops = pending[r]
++                    cur = [_w_round(ops[r][t]) for t in range(2)]
+                     for b in range_constexpr(ROUND):
+                         kb = ROUND * r + b
+-                        sx = _byte(cw, kb)
++                        # The factor 2^(code_w + 7 + code_x - 254) (a fold-encoded
++                        # weight: + 6) as 2^(code_w - 127) and this one. The first
++                        # product is exact for a normal sf, so the FMA rounds once.
++                        sf = ((_byte(cw, kb) + 127 - w_exp) << 23).bitcast(fx.Float32)
+                         for t in range_constexpr(2):
+-                            wd, codes = ops[t]
++                            wd, codes = cur[t]
+                             even, odd = _w_fnuz(wd[b], fold)
+                             d = mfma_fp8(
+                                 pair_i64(even, odd),
+                                 bx[kb],
+                                 fx.Vector.filled(4, 0.0, fx.Float32),
+                             )
+-                            # 2^(code_w + 7 + code_x - 254) as f32 bits (a
+-                            # fold-encoded weight: + 6).
+                             vals = []
+                             for q in range_constexpr(4):
+-                                cq = (codes[q] >> (8 * b)) & 0xFF
+-                                f = ((cq + sx - w_exp) << 23).bitcast(fx.Float32)
+-                                vals.append(fx.Float32(fmath.fma(d[q], f, accs[t][q])))
++                                f = code_f32(codes, 4 * q + b)
++                                v = fmath.fma(d[q] * sf, f, accs[t][q])
++                                vals.append(fx.Float32(v))
+                             accs[t] = fx.Vector.from_elements(vals, fx.Float32)
+                     accs = [pin_acc(a) for a in accs]
++                    for _, *sv in ops[r]:
++                        for v in sv:
++                            _hold(v)
+                     rocdl.sched_barrier(0)
++                    ops[r] = round_ops(nxt, r)
+                 for t in range_constexpr(2):
+                     fx.ptr_store(accs[t], red + ((wave * 2 + t) * 64 + lane) * 4)
+                 gpu.barrier()
+@@ -272,19 +297,12 @@ def build_moe_ug(
+                     uc = fx.max(fx.min(gu[1], fx.Float32(LIMIT)), fx.Float32(-LIMIT))
+                     sig = hw_rcp(fx.Float32(1.0) + hw_exp2(gc * fx.Float32(-LOG2E)))
+                     v = bf16_round(gc * sig * uc)
+-                    p = fx.Int32(
+-                        bo.buffer_load(
+-                            rsrc(groups),
+-                            g * GROUP_WORDS + 4 + pk,
+-                            vec_width=1,
+-                            dtype=T.i32,
+-                        )
+-                    )
+-                    if p >= 0:
++                    if pick >= 0:
+                         bo.buffer_store(
+-                            v.to(fx.BFloat16), rsrc(h), p * inter + 16 * cb + col
++                            v.to(fx.BFloat16), rsrc(h), pick * inter + 16 * cb + col
+                         )
+-                gpu.barrier()
++            # The next group's first unit may take the last one's half.
++            gpu.barrier()
+ 
+     @flyc.jit
+     def launch(
+diff --git a/vllm/v1/attention/ops/rocm_aiter_mla_sparse.py b/vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+index c6d59e1643a07517d12e233ab669d737915ecc12..c867274898688950ec3b2b2c999afc5f94aa977b 100644
+--- a/vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
++++ b/vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+@@ -3145,12 +3145,19 @@ def _sparse_attn_decode_ragged_kernel(
+             x_fp8 = x_uint8.to(tl.float8e4b8, bitcast=True)
+         else:
+             x_fp8 = x_uint8.to(tl.float8e4nv, bitcast=True)
++        # One e8m0 byte per 64 nope columns: load [BLOCK_K, NOPE_BLOCK // 64]
++        # and broadcast in registers (bit-identical to a [BLOCK_K, NOPE_BLOCK]
++        # byte gather, which loads each scale byte 64 times).
+         encoded_scales = tl.load(
+-            token_scale_ptr[:, None] + nope_offsets[None, :] // 64,
+-            mask=valid[:, None] & nope_mask[None, :],
++            token_scale_ptr[:, None] + scale_offsets[None, :],
++            mask=valid[:, None] & scale_mask[None, :],
+             other=127,
+         )
+         scales = tl.exp2(encoded_scales.to(tl.float32) - 127.0)
++        scales = tl.reshape(
++            tl.broadcast_to(scales[:, :, None], (BLOCK_K, NOPE_BLOCK // 64, 64)),
++            (BLOCK_K, NOPE_BLOCK),
++        )
+         k_nope = x_fp8.to(tl.bfloat16) * scales.to(tl.bfloat16)
+         k_nope = tl.where(valid[:, None] & nope_mask[None, :], k_nope, zero_nope)
+         k_nope = tl.where(k_nope == k_nope, k_nope, zero_nope)
+@@ -3213,12 +3220,19 @@ def _sparse_attn_decode_ragged_kernel(
+                 x_fp8 = x_uint8.to(tl.float8e4b8, bitcast=True)
+             else:
+                 x_fp8 = x_uint8.to(tl.float8e4nv, bitcast=True)
++            # One e8m0 byte per 64 nope columns: load [BLOCK_K, NOPE_BLOCK // 64]
++            # and broadcast in registers (bit-identical to a [BLOCK_K, NOPE_BLOCK]
++            # byte gather, which loads each scale byte 64 times).
+             encoded_scales = tl.load(
+-                token_scale_ptr[:, None] + nope_offsets[None, :] // 64,
+-                mask=valid[:, None] & nope_mask[None, :],
++                token_scale_ptr[:, None] + scale_offsets[None, :],
++                mask=valid[:, None] & scale_mask[None, :],
+                 other=127,
+             )
+             scales = tl.exp2(encoded_scales.to(tl.float32) - 127.0)
++            scales = tl.reshape(
++                tl.broadcast_to(scales[:, :, None], (BLOCK_K, NOPE_BLOCK // 64, 64)),
++                (BLOCK_K, NOPE_BLOCK),
++            )
+             k_nope = x_fp8.to(tl.bfloat16) * scales.to(tl.bfloat16)
+             k_nope = tl.where(valid[:, None] & nope_mask[None, :], k_nope, zero_nope)
+             k_nope = tl.where(k_nope == k_nope, k_nope, zero_nope)
+@@ -3361,6 +3375,8 @@ def _sparse_attn_decode_partial_kernel(
+     k_offsets = tl.arange(0, BLOCK_K)
+ 
+     zero_nope = tl.zeros((BLOCK_K, NOPE_BLOCK), dtype=tl.bfloat16)
++    scale_offsets = tl.arange(0, NOPE_BLOCK // 64)
++    scale_mask = scale_offsets < (NOPE_DIM + 63) // 64
+     zero_rope = tl.zeros((BLOCK_K, ROPE_DIM), dtype=tl.bfloat16)
+ 
+     # Each split processes a contiguous slice of this query's main (SWA) and

@@ -186,6 +186,10 @@ override_tp4_c16:
       CONC: '16'
 
 override_tp4_c32:
+  setup_script: gfx942-kernel-bench.sh
+  # The readiness wait starts before setup_script, which may take 3300 s.
+  health_check:
+    max_attempts: 720
   roles:
     agg:
       args:
