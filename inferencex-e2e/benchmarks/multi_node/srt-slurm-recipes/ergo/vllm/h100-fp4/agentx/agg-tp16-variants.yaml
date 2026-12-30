@@ -95,9 +95,11 @@ override_tp16_c4:
         max-num-seqs: 8
 
 override_tp16_c8:
+  setup_script: vllm-torch-profile-load.sh
   roles:
     agg:
       args:
+        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
         max-num-seqs: 16
 
 override_tp16_c16:
