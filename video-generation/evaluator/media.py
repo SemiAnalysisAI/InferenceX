@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 
-IMPLEMENTATION_VERSION = "1.3.0"
+IMPLEMENTATION_VERSION = "1.4.0"
 SILENCE_AMPLITUDE = 1e-4  # -80 dBFS sample threshold, also used for RMS presence.
 CLIPPING_AMPLITUDE = 1.0 - 1.0 / 32768.0
 FROZEN_MAE = 1.0 / 1024.0
@@ -24,6 +24,12 @@ REPEATED_MAE = 1.0 / 32768.0
 # Spatial standard deviation, as a share of full scale, at or below which a channel is one colour:
 # above an encoded solid frame's and below the calmest published frame's.
 FLAT_STDDEV = 1.0 / 64.0
+# Moving, low-contrast diagonal bands can fill the frame without being flat or frozen.
+STRIPE_STDDEV = 0.05
+STRIPE_OFFSETS = (3, 16)
+STRIPE_DIRECTION_RATIO = 1.5
+STRIPE_MIN_CHANGE = 0.8
+STRIPE_FRACTION = 0.8
 SPECTRAL_WINDOW_SAMPLES = 1024
 # An MP4 records the codec family, not which encoder produced it.
 _DECODED_VIDEO_CODEC = {"libx264": "h264"}
@@ -219,9 +225,29 @@ def _channel_stddev(pixels: Any, np: Any) -> float:
     return math.sqrt(max(0.0, float((mean_square - mean * mean).max()))) / 255.0
 
 
+def _diagonal_stripes(pixels: Any, stddev: float, np: Any) -> bool:
+    """Look for the pervasive, faint diagonal pattern seen in corrupt Wan outputs."""
+    if not FLAT_STDDEV < stddev <= STRIPE_STDDEV:
+        return False
+    # Crossing the bands changes most pixels. Following them changes little.
+    # A step can land on the next stripe. Use two steps with no common factor.
+    rgb = pixels.astype(np.int16)
+    for d in STRIPE_OFFSETS:
+        # Require room for several bands, even on small test clips.
+        if 8 * d > min(rgb.shape[:2]):
+            continue
+        down = np.abs(rgb[:-d, :-d] - rgb[d:, d:]).mean()
+        up = np.abs(rgb[:-d, d:] - rgb[d:, :-d]).mean()
+        along, across = sorted((up, down))
+        # A single diagonal edge has direction but little frame-wide change.
+        if across >= STRIPE_DIRECTION_RATIO * along and across >= STRIPE_MIN_CHANGE * stddev * 255:
+            return True
+    return False
+
+
 def _video_analysis(container: Any, stream: Any, np: Any, deadline: float | None) -> dict:
     timing = _Timing()
-    count = blank = black = white = flat = duplicates = repeated = frozen = corrupt = 0
+    count = blank = black = white = flat = striped = duplicates = repeated = frozen = corrupt = 0
     min_stddev = math.inf
     previous = None
     first_shape = None
@@ -253,6 +279,7 @@ def _video_analysis(container: Any, stream: Any, np: Any, deadline: float | None
         stddev = _channel_stddev(pixels, np)
         min_stddev = min(min_stddev, stddev)
         flat += int(stddev <= FLAT_STDDEV)
+        striped += int(_diagonal_stripes(pixels, stddev, np))
         if previous is not None and previous.shape == shape:
             exact = bool(np.array_equal(previous, pixels))
             duplicates += int(exact)
@@ -315,6 +342,7 @@ def _video_analysis(container: Any, stream: Any, np: Any, deadline: float | None
         "black_fraction": black / count if count else None,
         "white_fraction": white / count if count else None,
         "flat_fraction": flat / count if count else None,
+        "diagonal_stripe_fraction": striped / count if count else None,
         "min_frame_stddev": min_stddev if count else None,
         "duplicate_fraction": duplicates / (count - 1) if count > 1 else None,
         "repeated_fraction": repeated / (count - 1) if count > 1 else None,
@@ -461,6 +489,13 @@ def analyze_media(path: Path, expected: dict | None = None) -> dict:
             "repeated_adjacent_rgb_mae_threshold": REPEATED_MAE,
             "frozen_adjacent_rgb_mae_threshold": FROZEN_MAE,
             "flat_frame_rgb_stddev_threshold": FLAT_STDDEV,
+            "diagonal_stripes": {
+                "max_rgb_stddev": STRIPE_STDDEV,
+                "offsets_pixels": list(STRIPE_OFFSETS),
+                "min_direction_ratio": STRIPE_DIRECTION_RATIO,
+                "min_change_in_stddevs": STRIPE_MIN_CHANGE,
+                "reject_fraction": STRIPE_FRACTION,
+            },
             "blank_definition": "all decoded RGB samples <=3 or all >=252 on the 0..255 scale",
             "timestamp_policy": "use decoded PTS; final video duration fallback is explicitly labeled",
             "timeout_policy": "monotonic checks between hash chunks and decoded frames; not a native-call interrupt",
@@ -780,6 +815,16 @@ def analyze_media(path: Path, expected: dict | None = None) -> dict:
                 actual,
                 {"less_than": 1},
                 "At least one decoded frame is not uniformly black or white; a technical proxy, not visual quality.",
+            )
+        )
+        actual = video.get("diagonal_stripe_fraction")
+        checks.append(
+            _check(
+                "video.diagonal_stripes",
+                actual is not None and actual < STRIPE_FRACTION,
+                actual,
+                {"less_than": STRIPE_FRACTION},
+                "Persistent low-contrast diagonal bands can pass both motion and flat-frame checks.",
             )
         )
     for key, detail in (

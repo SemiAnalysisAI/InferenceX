@@ -381,6 +381,47 @@ def test_flat_frames_are_judged_per_colour_channel_against_a_supplied_limit(tmp_
     assert (check["status"], check["observed"]) == ("failed", 0.25)
 
 
+def test_moving_diagonal_bands_can_pass_motion_and_flatness_without_a_picture(tmp_path):
+    y, x = np.indices((128, 128))
+
+    def bands(axis, width, contrast=16):
+        gray = 120 + contrast * ((axis + np.arange(8)[:, None, None] * 2) // width % 2)
+        return list(np.repeat(gray.astype(np.uint8)[..., None], 3, axis=-1))
+
+    def encode(name, frames):
+        return encode_media(
+            tmp_path / name, frames=frames, width=128, height=128, audio_mode="absent"
+        )
+
+    expected = {
+        "requires_picture": True,
+        "requires_motion": True,
+        "max_flat_fraction": 0.0,
+        "max_repeated_fraction": 0.1,
+    }
+    # One diagonal step can span a full period and make the bands look uniform.
+    narrow = bands(x + y, 4)
+    wide = bands(x - y, 32)
+    for name, frames in (("narrow.mkv", narrow), ("wide.mp4", wide)):
+        path = encode(name, frames)
+        assert analyze_media(path)["valid"]
+        report = analyze_media(path, expected)
+        assert not report["valid"]
+        assert [c["name"] for c in report["checks"] if c["status"] == "failed"] == [
+            "video.diagonal_stripes"
+        ]
+        assert report["video"]["diagonal_stripe_fraction"] == 1
+
+    # The same contrast and motion without diagonals, or a brief intro before
+    # high-contrast detail, must not disqualify the clip.
+    dim = encode("dim.mkv", bands(x, 4))
+    assert analyze_media(dim, expected)["valid"]
+    intro = encode("intro.mkv", wide[:1] + bands(x - y, 32, 90)[1:])
+    checked = analyze_media(intro, expected)
+    assert checked["valid"]
+    assert checked["video"]["diagonal_stripe_fraction"] == 1 / 8
+
+
 def test_invalid_expectations_never_produce_nonfinite_or_accepted_results(tmp_path):
     path = encode_media(tmp_path / "valid.mkv")
     report = analyze_media(path, {"fps": float("nan")})
