@@ -33,6 +33,8 @@ services:
       - --use-hsdp
       - --hsdp-shard-size
       - '{gpus_per_node}'
+      - --diffusion-offload-config
+      - '{"mode":"module","components":["text_encoder"]}'
       - --vae-patch-parallel-size
       - '{gpus_per_node}'
       - --vae-use-tiling
