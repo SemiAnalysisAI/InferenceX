@@ -192,6 +192,7 @@ class VideoRequest(SrtRequest):
     srt_recipe: str = Field(alias="SRT_RECIPE")
     model: str = Field(alias="MODEL")
     gpu_count: int = Field(alias="GPU_COUNT", gt=0)
+    node_count: int = Field(default=1, alias="NODE_COUNT", gt=0)
     conc_list: IntList = Field(alias="CONC_LIST", min_length=1)
     video_spec: str = Field(alias="VIDEO_SPEC", min_length=1)
     video_set: str = Field(alias="VIDEO_SET", min_length=1)

@@ -53,6 +53,15 @@ be verified there before execution. On the clusters in `HUB_DOWNLOAD_CLUSTERS`
 snapshot, without the Ref2VA weights, into that cache before it submits. Historical artifacts remain evidence of their
 original workloads.
 
+A row with `node-count: 2` runs one server over two nodes; `gpus` stays the total and must divide
+evenly. Its recipe passes `--num-gpus` as a literal, because `{gpus_per_node}` is one node's share,
+and SGLang's `--nnodes 2 --node-rank {index} --dist-init-addr {pool_ip}:20000`; the binder refuses
+two nodes for any other engine. Each node publishes its GPU UUIDs under `video/server/` and waits
+for the other. Node 0 alone serves HTTP and writes `spec.json` and `launch.json`, which list every
+GPU; `launch.json` `nodes` maps them to hosts. The launcher's probe reads each node's log, and the
+client then waits for `/health` before its first request. The aggregate records `is_multinode` and
+`num_nodes`.
+
 Each video service uses `command: [python3, -m, infx.bench, video, serve]`.
 Its `args` select `--model-view snapshot` or `--model-view h3-fl2va`, followed
 by `--` and the complete engine executable and flags. TP, Ulysses, offload,

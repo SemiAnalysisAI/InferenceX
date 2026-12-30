@@ -242,6 +242,16 @@ def validate_video_results(
     return proc.run(argv, env=_results_env(), cwd=workspace).returncode
 
 
+def _video_server_log(logs_dir: Path) -> Path:
+    """The log of the node that serves HTTP; srt-slurm names one log per node when there are more."""
+    try:
+        launch = json.loads((logs_dir / "video/server/launch.json").read_text())
+    except (OSError, ValueError):
+        launch = {}
+    node = f"_{launch['nodes'][0]['hostname']}" if launch.get("nodes") else ""
+    return logs_dir / f"service_video-server{node}.out"
+
+
 def build_video_bundle(
     python: str,
     workspace: Path,
@@ -257,7 +267,7 @@ def build_video_bundle(
     argv = [
         python, "-P", "-m", "evaluator.cli", "srt-finalize",
         "--video-dir", str(logs_dir / "video"), "--power-dir", str(logs_dir / "power"),
-        "--server-log", str(logs_dir / "service_video-server.out"), "--precision", precision,
+        "--server-log", str(_video_server_log(logs_dir)), "--precision", precision,
         "--workspace", str(workspace), "--result-filename", result_filename,
         "--output", str(output), "--concurrencies", *map(str, concurrencies),
     ]  # fmt: skip

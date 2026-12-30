@@ -199,11 +199,13 @@ def write_single_node_job(
     **fields: Any,
 ) -> None:
     """Write the single-node srtslurm.yaml; ``fields`` are the job's own SrtJob inputs."""
+    nodes = request.node_count if isinstance(request, VideoRequest) else 1
+    gpus_per_job_node = request.gpu_count // nodes
     job_mib = (
         0
         if run.srt.single_node_exclusive
         else gpu_share_mib(
-            run.cluster.available_cpu_dram_mib, request.gpu_count, run.cluster.gpus_per_node
+            run.cluster.available_cpu_dram_mib, gpus_per_job_node, run.cluster.gpus_per_node
         )
     )
     job_config = config.SrtJob(
