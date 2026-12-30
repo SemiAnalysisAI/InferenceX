@@ -124,16 +124,24 @@ def moe_inputs(layer: dict, seed: int) -> dict:
     return out
 
 
+def main_snapshot(snapshots: Path) -> Path | None:
+    """Return the snapshot the server loads (revision main), or None if nothing is mounted."""
+    if not any(snapshots.glob("*/model.safetensors.index.json")):
+        return None
+    snapshot = snapshots / (snapshots.parent / "refs" / "main").read_text().strip()
+    if not (snapshot / "model.safetensors.index.json").exists():
+        raise RuntimeError(f"revision main points to {snapshot}, which has no checkpoint index")
+    return snapshot
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--snapshots", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     args.out.mkdir(parents=True)
-    found = sorted(args.snapshots.glob("*/model.safetensors.index.json"))
-    if len(found) > 1:
-        raise RuntimeError(f"several checkpoint snapshots: {found}")
-    ckpt = Checkpoint(found[0].parent) if found else None
+    snapshot = main_snapshot(args.snapshots)
+    ckpt = Checkpoint(snapshot) if snapshot else None
     routing = {}
     for index, number in enumerate(LAYERS):
         started = time.time()
