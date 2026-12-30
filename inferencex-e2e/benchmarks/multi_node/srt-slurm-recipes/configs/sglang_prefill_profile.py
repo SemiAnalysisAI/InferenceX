@@ -1,0 +1,151 @@
+import json
+import os
+import random
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+
+OUT = os.environ.get("PREFILL_PROFILE_OUT", "/logs/prefill-profile")
+PORT = 18000
+BASE = f"http://127.0.0.1:{PORT}"
+PREFIX = 100_000
+SIZES = [256, 1024, 2048, 4096, 8192]
+CONVERSATIONS = 21  # the first is warmup
+TRACES = 2
+DECODE_ROWS = 12
+DECODE_CONTEXT = 70_000
+
+
+def server_command(parent_pid):
+    """The recipe's own server command, which the parent shell runs after this script."""
+    args = open(f"/proc/{parent_pid}/cmdline", "rb").read().decode().split("\0")
+    shell = max(args, key=len)
+    found = re.search(r"python3? -m sglang\.launch_server .*", shell, re.S)
+    if not found:
+        raise RuntimeError(f"no server command in {shell!r}")
+    command = []
+    for token in shlex.split(found[0]):
+        if token in ("&&", "||", ";", "|"):
+            break
+        command.append(token)
+    for flag, value in (("--port", PORT), ("--nccl-port", 17900)):
+        if flag in command:
+            command[command.index(flag) + 1] = str(value)
+        else:
+            command += [flag, str(value)]
+    return command
+
+
+def post(route, body, timeout=1200):
+    request = urllib.request.Request(
+        BASE + route,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    started = time.perf_counter()
+    text = urllib.request.urlopen(request, timeout=timeout).read().decode()
+    return text, time.perf_counter() - started
+
+
+def tokens(rng, count):
+    return [rng.randrange(1000, 50000) for _ in range(count)]
+
+
+def generate(ids, new_tokens=1):
+    """One request, or a batch when ids is a list of lists."""
+    text, seconds = post(
+        "/generate",
+        {
+            "input_ids": ids,
+            "sampling_params": {"max_new_tokens": new_tokens, "temperature": 0, "ignore_eos": True},
+        },
+    )
+    replies = json.loads(text)
+    metas = [r["meta_info"] for r in (replies if isinstance(replies, list) else [replies])]
+    row = {"ms": seconds * 1000}
+    for name in ("prompt_tokens", "cached_tokens", "completion_tokens", "e2e_latency", "spec_verify_ct"):
+        values = [meta.get(name) for meta in metas]
+        row[name] = values if len(values) > 1 else values[0]
+    return row
+
+
+def trace(name, ids, new_tokens=1):
+    post(
+        "/start_profile",
+        {
+            "output_dir": f"{OUT}/traces",
+            "profile_prefix": name,
+            "activities": ["CPU", "GPU"],
+            "with_stack": False,
+            "record_shapes": True,
+        },
+    )
+    time.sleep(0.5)
+    row = generate(ids, new_tokens)
+    time.sleep(0.3)
+    post("/stop_profile", {})
+    print("trace", name, json.dumps(row), flush=True)
+
+
+def wait_ready(server):
+    deadline = time.time() + 2700
+    while time.time() < deadline:
+        if server.poll() is not None:
+            raise RuntimeError(f"server exited with {server.returncode}")
+        try:
+            # /health_generate also needs a finished warmup.
+            urllib.request.urlopen(f"{BASE}/health_generate", timeout=60).read()
+            return
+        except OSError:
+            time.sleep(5)
+    raise RuntimeError("server not ready")
+
+
+def probe():
+    rng = random.Random(7)
+    with open(f"{OUT}/timings.jsonl", "w") as handle:
+        for conversation in range(CONVERSATIONS):
+            ids = tokens(rng, PREFIX)
+            generate(ids)
+            shift = conversation % len(SIZES)
+            for size in SIZES[shift:] + SIZES[:shift]:
+                ids += tokens(rng, size)
+                time.sleep(0.3)
+                row = {"conversation": conversation, "size": size} | generate(ids)
+                handle.write(json.dumps(row) + "\n")
+                handle.flush()
+    print("timings done", flush=True)
+    for repeat in range(TRACES):
+        ids = tokens(rng, PREFIX)
+        generate(ids)
+        for size in SIZES:
+            ids += tokens(rng, size)
+            trace(f"n{size}-r{repeat}", ids)
+    # Decode steps at the c36 point's average load: 12 running requests.
+    batch = [tokens(rng, DECODE_CONTEXT) for _ in range(DECODE_ROWS)]
+    for ids in batch:
+        generate(ids)
+    print("decode untraced", json.dumps(generate(batch, 256)), flush=True)
+    trace("decode", batch, 32)
+
+
+def main():
+    os.makedirs(f"{OUT}/traces", exist_ok=True)
+    command = server_command(sys.argv[1])
+    print(shlex.join(command), flush=True)
+    with open(f"{OUT}/server.log", "w") as log:
+        server = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        wait_ready(server)
+        print("server ready", flush=True)
+        probe()
+    finally:
+        os.killpg(server.pid, signal.SIGKILL)
+
+
+if __name__ == "__main__":
+    main()
