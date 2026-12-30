@@ -9133,6 +9133,78 @@ glm5.3flash-fp4-gb200-sglang-agentic-mtp:
     - search-space:
       - { gpus-per-worker: 4, tp: 4, ep: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [24, 32, 40, 48], srt-recipe: agentic.yaml }
 
+h3-bf16-rtx4090-sglang-video:
+  image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
+  model: MiniMaxAI/MiniMax-H3
+  model-prefix: h3
+  runner: cluster:rtx4090-exo8
+  precision: bf16
+  framework: sglang
+  multinode: false
+  srt-recipe-dir: h3/sglang/rtx4090-bf16
+  scenarios:
+    video-generation:
+      - spec: h3-v2.yaml
+        set: release-v2
+        search-space:
+          - gpus: 8
+            srt-recipe: video/agg-tp8.yaml
+            conc-list: [1]
+
+h3-bf16-rtx4090-vllm-omni-video:
+  image: vllm/vllm-omni:nightly-6793dedca04686cc093ba21f1c5f362df0ba08c9@sha256:ce15e94c329e76caccdfae1d7d568b682e5d4fb38490b518d8c6bfcfc7595f07
+  model: MiniMaxAI/MiniMax-H3
+  model-prefix: h3
+  runner: cluster:rtx4090-exo8
+  precision: bf16
+  framework: vllm-omni
+  multinode: false
+  srt-recipe-dir: h3/vllm-omni/rtx4090-bf16
+  scenarios:
+    video-generation:
+      - spec: h3-v2.yaml
+        set: release-v2
+        search-space:
+          - gpus: 8
+            srt-recipe: video/agg-tp8.yaml
+            conc-list: [1]
+
+wan22-bf16-rtx4090-sglang-video:
+  image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
+  model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
+  model-prefix: wan22
+  runner: cluster:rtx4090-exo8
+  precision: bf16
+  framework: sglang
+  multinode: false
+  srt-recipe-dir: wan22/sglang/rtx4090-bf16
+  scenarios:
+    video-generation:
+      - spec: wan22-v2.yaml
+        set: release-v1
+        search-space:
+          - gpus: 8
+            srt-recipe: video/agg-tp4-cfg2.yaml
+            conc-list: [1]
+
+wan22-bf16-rtx4090-vllm-omni-video:
+  image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
+  model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
+  model-prefix: wan22
+  runner: cluster:rtx4090-exo8
+  precision: bf16
+  framework: vllm-omni
+  multinode: false
+  srt-recipe-dir: wan22/vllm-omni/rtx4090-bf16
+  scenarios:
+    video-generation:
+      - spec: wan22-v2.yaml
+        set: release-v1
+        search-space:
+          - gpus: 8
+            srt-recipe: video/agg-tp4-ulysses2.yaml
+            conc-list: [1]
+
 h3-bf16-a100-sglang-video:
   image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
   model: MiniMaxAI/MiniMax-H3
