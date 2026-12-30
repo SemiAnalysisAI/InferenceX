@@ -1082,6 +1082,8 @@ clusters:
           # The driver reports GPU peer access, but NCCL cannot map a peer buffer on these cards
           # ("invalid device ordinal"). NCCL then uses host shared memory.
           NCCL_P2P_DISABLE: "1"
+          SGLANG_AUTO_NUMA_BIND: "0"
+          NCCL_DEBUG: INFO
         gpus-per-node-directive: false
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
