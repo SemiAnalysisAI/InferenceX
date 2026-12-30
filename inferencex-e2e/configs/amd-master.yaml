@@ -729,6 +729,23 @@ dsv41flash-fp4-mi300x-vllm-moe-b:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [16, 32], srt-recipe: agentic-moe78599.yaml }
 
+# Candidate 1 microbenchmark for the DeepSeek V4.1 Flash decode path: one node,
+# one point, and the setup script times the four separate normed-input
+# projections against one concatenated GEMM at 96 and 192 rows.
+dsv41flash-fp4-mi300x-vllm-projbench:
+  image: vllm/vllm-openai-rocm:nightly-rocm101-17d1fbeb2cf4119e04ab42efcc29406341dee1e8@sha256:9dbbb4099a80521476d71ecc87aa7d058c87c259191c7623c8c40df256950e53
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:mi300x-amd
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: dsv41flash/vllm/mi300x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [32], srt-recipe: agentic-projbench.yaml }
+
 # GLM-5.2 FP8 full-context AgentX refresh on MI325X. This preserves the TP8
 # GPU-resident-KV c1/c2/c3/c4/c5/c6/c8 curve from Actions run 29657732517
 # and enables EAGLE MTP with the committed thinking-on golden AL.
