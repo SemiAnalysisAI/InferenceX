@@ -103,7 +103,12 @@ override_tp8_c20:
         max-running-requests: 16
 
 override_tp8_c24:
+  # Trace one steady-state window of this point. Never merge.
+  setup_script: hicache-profile.sh
   roles:
     agg:
       args:
         max-running-requests: 16
+      env:
+        SGLANG_TORCH_PROFILER_DIR: /logs/torch_profile
+        SGLANG_PROFILE_WITH_STACK: '0'
