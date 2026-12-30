@@ -347,6 +347,7 @@ _REVIEWED = {
             "--performance-mode": frozenset({"speed"}),
             "--enable-torch-compile": None,
             "--dit-cpu-offload": None,
+            "--use-fsdp-inference": frozenset({"true"}),
             "--text-encoder-cpu-offload": frozenset({"true"}),
             "--vae-cpu-offload": frozenset({"true"}),
             "--layerwise-offload-components": frozenset(
@@ -388,6 +389,7 @@ _REVIEWED = {
                 "--enable-cpu-offload",
                 "--enable-distributed-layerwise-offload",
                 "--dlo-no-use-allgather",
+                "--use-hsdp",
             }
         ),
         flags={
@@ -402,6 +404,7 @@ _REVIEWED = {
             "--cfg-parallel-size": None,
             "--usp": None,
             "--ring": None,
+            "--hsdp-shard-size": None,
             "--text-encoder-tp-size": None,
             "--vae-parallel-mode": None,
             "--vae-patch-parallel-size": None,
