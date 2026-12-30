@@ -71,6 +71,8 @@ zip_override_dep8:
   roles:
     agg:
       args:
+        # At 0.88, 28 GB per GPU stays free after graph capture and KV fills at high load.
+        mem-fraction-static: 0.94
         attn-dp-size: 8
         expert-parallel-size: 8
         moe-a2a-backend: megamoe
