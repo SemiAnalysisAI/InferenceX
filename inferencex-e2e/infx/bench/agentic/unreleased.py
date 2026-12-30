@@ -9,7 +9,7 @@ import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
 
-SHA = "16a909740277324907206fb02015400161501f86"
+SHA = "90b958d6b3ea56548f46a2ff9b20d9960071a0b3"
 ARCHIVE = f"https://codeload.github.com/SemiAnalysisAI/agentx-harness/tar.gz/{SHA}"
 # Marks the build as unreleased in client_packages.txt; it is never published.
 TAG = "agentx-v1.1.4.dev0"
