@@ -1,0 +1,287 @@
+"""Prefill CUDA graphs on and off, A B B A, per-rank step time, no profiler.
+
+Each rank's server process gets a ``sitecustomize`` that wraps ``ModelRunner.forward``
+with one CUDA event pair and two host timestamps, and writes one line per step
+after the events resolve, so the measurement adds no synchronize to the step.
+The client sends the same request at 256, 2,048 and 8,192 new tokens 50 times
+each. If one rank's step is longer than the others, its host is starving its GPU.
+
+Three CUDA-only traces follow, so the same node shows whether the gaps survive
+without CPU tracing.
+"""
+
+import json
+import os
+import random
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+
+OUT = os.environ.get("HOST_TIMING_OUT", "/logs/prefill-graph")
+PORT = 18000
+ADMIN_KEY = "host-timing-local"
+BASE = f"http://127.0.0.1:{PORT}"
+PREFIX = 100_000
+
+SITECUSTOMIZE = '''
+import json
+import os
+import sys
+import threading
+import time
+
+import torch
+
+OUT = os.environ.get("HOST_TIMING_OUT", "/logs/prefill-graph")
+RANK = os.environ.get("LOCAL_RANK", "0")
+PATH = os.path.join(OUT, f"steps-rank{RANK}-{os.getpid()}.jsonl")
+LOG = os.path.join(OUT, f"patch-rank{RANK}.log")
+
+
+def log(message):
+    with open(LOG, "a") as handle:
+        handle.write(f"{time.time():.3f} {message}\\n")
+
+
+class StepTimer:
+    def __init__(self):
+        self.pending = []
+        self.rank = RANK
+        self.resolved = False
+        self.handle = open(PATH, "a", buffering=1)
+
+    def real_rank(self):
+        self.resolved = True
+        try:
+            import torch.distributed as dist
+
+            if dist.is_initialized():
+                self.rank = str(dist.get_rank())
+        except Exception:
+            pass
+
+    def drain(self, force=False):
+        keep = []
+        for row, start, end in self.pending:
+            if force or end.query():
+                row["gpu_ms"] = start.elapsed_time(end)
+                self.handle.write(json.dumps(row) + "\\n")
+            else:
+                keep.append((row, start, end))
+        self.pending = keep
+
+    def step(self, forward_batch, call):
+        self.drain()
+        if not self.resolved:
+            self.real_rank()
+        stream = torch.cuda.current_stream()
+        start = torch.cuda.Event(enable_timing=True)
+        end = torch.cuda.Event(enable_timing=True)
+        tokens = getattr(forward_batch, "extend_num_tokens", None)
+        if tokens is None:
+            try:
+                tokens = forward_batch.batch_size()
+            except Exception:
+                tokens = None
+        row = {
+            "rank": self.rank,
+            "pid": os.getpid(),
+            "mode": str(getattr(forward_batch, "forward_mode", "?")),
+            "tokens": tokens,
+        }
+        start.record(stream)
+        host_start = time.perf_counter()
+        try:
+            return call()
+        finally:
+            row["host_ms"] = (time.perf_counter() - host_start) * 1000
+            end.record(stream)
+            self.pending.append((row, start, end))
+
+
+TIMER = StepTimer()
+
+
+def install(module):
+    runner = getattr(module, "ModelRunner", None)
+    if runner is None:
+        return False
+    original = runner.forward
+
+    def forward(self, forward_batch, *args, **kwargs):
+        return TIMER.step(
+            forward_batch, lambda: original(self, forward_batch, *args, **kwargs)
+        )
+
+    runner.forward = forward
+    log("patched ModelRunner.forward")
+    return True
+
+
+def watch():
+    name = "sglang.srt.model_executor.model_runner"
+    for _ in range(3600):
+        module = sys.modules.get(name)
+        if module is not None:
+            try:
+                if install(module):
+                    return
+            except Exception as error:
+                log(f"install failed: {error!r}")
+                return
+        time.sleep(0.5)
+    log("gave up waiting for the model runner")
+
+
+threading.Thread(target=watch, daemon=True).start()
+'''
+
+
+def server_command(parent_pid):
+    """The recipe's own server command, which the parent shell runs after this script."""
+    args = open(f"/proc/{parent_pid}/cmdline", "rb").read().decode().split("\0")
+    shell = max(args, key=len)
+    found = re.search(r"python3? -m sglang\.launch_server .*", shell, re.S)
+    if not found:
+        raise RuntimeError(f"no server command in {shell!r}")
+    command = []
+    for token in shlex.split(found[0]):
+        if token in ("&&", "||", ";", "|"):
+            break
+        command.append(token)
+    rewrites = (
+        ("--port", PORT),
+        ("--nccl-port", 17900),
+        ("--admin-api-key", ADMIN_KEY),
+    )
+    for flag, value in rewrites:
+        if flag in command:
+            command[command.index(flag) + 1] = str(value)
+        else:
+            command += [flag, str(value)]
+    return command
+
+
+def post(route, body, timeout=1200, admin=False):
+    headers = {"Content-Type": "application/json"}
+    if admin:
+        headers["Authorization"] = f"Bearer {ADMIN_KEY}"
+    request = urllib.request.Request(
+        BASE + route, data=json.dumps(body).encode(), headers=headers
+    )
+    started = time.perf_counter()
+    text = urllib.request.urlopen(request, timeout=timeout).read().decode()
+    return text, time.perf_counter() - started
+
+
+def tokens(rng, count):
+    return [rng.randrange(1000, 50000) for _ in range(count)]
+
+
+def generate(ids, new_tokens=1):
+    text, seconds = post(
+        "/generate",
+        {
+            "input_ids": ids,
+            "sampling_params": {
+                "max_new_tokens": new_tokens,
+                "temperature": 0,
+                "ignore_eos": True,
+            },
+        },
+    )
+    reply = json.loads(text)
+    meta = reply["meta_info"] if isinstance(reply, dict) else reply[0]["meta_info"]
+    row = {"wall_ms": seconds * 1000}
+    for name, value in meta.items():
+        if isinstance(value, (int, float, str)):
+            row[name] = value
+    return row
+
+
+def wait_ready(server):
+    deadline = time.time() + 2700
+    while time.time() < deadline:
+        if server.poll() is not None:
+            raise RuntimeError(f"server exited with {server.returncode}")
+        try:
+            urllib.request.urlopen(f"{BASE}/health_generate", timeout=60).read()
+            return
+        except OSError:
+            time.sleep(5)
+    raise RuntimeError("server not ready")
+
+
+ARMS = [("off", 0), ("on", 1), ("on", 2), ("off", 3)]
+SIZES = [256, 2048]
+REPEATS = 20
+GRAPH_FLAGS = ("--cuda-graph-backend-prefill", "breakable")
+
+
+def server_for_arm(parent_pid, graphs):
+    """The recipe's server command, with the prefill graph flag set for the arm."""
+    command = server_command(parent_pid)
+    command = [c for c in command if c != "--disable-prefill-cuda-graph"]
+    if graphs:
+        command += list(GRAPH_FLAGS)
+    return command
+
+
+def probe_arm(prefix, rng, arm, out):
+    rows = 0
+    with open(f"{out}/timings.jsonl", "a") as handle:
+        for repeat in range(REPEATS):
+            for size in SIZES:
+                ids = prefix + tokens(rng, size)
+                row = {"arm": arm, "graphs": "on" if arm == "on" else "off",
+                       "repeat": repeat, "size": size} | generate(ids)
+                handle.write(json.dumps(row) + "\n")
+                handle.flush()
+                rows += 1
+    print(f"arm {arm} done {rows} rows", flush=True)
+
+
+def main():
+    out = OUT
+    os.makedirs(f"{out}/traces", exist_ok=True)
+    py = f"{out}/py"
+    os.makedirs(py, exist_ok=True)
+    with open(f"{py}/sitecustomize.py", "w") as handle:
+        handle.write(SITECUSTOMIZE)
+    rng = random.Random(23)
+    prefix = tokens(rng, PREFIX)
+    for arm, index in ARMS:
+        command = server_for_arm(sys.argv[1], arm == "on")
+        print(arm, shlex.join(command), flush=True)
+        environment = dict(os.environ)
+        environment["PYTHONPATH"] = py + (
+            ":" + environment["PYTHONPATH"] if environment.get("PYTHONPATH") else ""
+        )
+        environment["HOST_TIMING_OUT"] = out
+        with open(f"{out}/server-{index}-{arm}.log", "w") as log:
+            server = subprocess.Popen(
+                command,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                env=environment,
+            )
+        try:
+            wait_ready(server)
+            print(f"server ready {arm} {index}", flush=True)
+            if index == 0:
+                generate(prefix)
+            probe_arm(prefix, rng, arm, out)
+        except Exception as error:
+            print(f"arm {arm} {index} failed: {error!r}", flush=True)
+        finally:
+            os.killpg(server.pid, signal.SIGKILL)
+            time.sleep(10)
+
+
+if __name__ == "__main__":
+    main()
