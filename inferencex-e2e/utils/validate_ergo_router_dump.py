@@ -1,0 +1,153 @@
+"""Check a captured Ergo routed-expert dump against the invariants it must hold.
+
+    python3 utils/validate_ergo_router_dump.py /logs/router/ergo-router-dump-c8.npz
+
+Checks, per case file:
+
+- 63 MoE layers and 8 expert ids per row;
+- the 8 ids of an unmasked row are distinct;
+- every unmasked id is in 0..255 (padding rows carry 255 and must be masked);
+- full steps hold ``block * conc`` rows, i.e. 9 rows per request;
+- ``accepted_rows - 1`` is the accepted draft-token count, never negative and
+  never above the rows forwarded, so acceptance per step is real;
+- the step's row mask, draft positions and request index agree;
+- the mean acceptance length is close to the published real-acceptance value.
+
+The acceptance check takes an expected mean and tolerance, because the point of
+the dump is a specific load, not a benchmark result:
+
+    --expect-accept 4.2 --accept-tol 1.0
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+import numpy as np
+
+
+def check(path: str, expect_accept: float | None, accept_tol: float) -> int:
+    failures: list[str] = []
+    data = np.load(path)
+    layers = int(data["meta_num_layers"])
+    top_k = int(data["meta_top_k"])
+    block = int(data["meta_block"])
+    conc = int(data["meta_conc"])
+    steps = int(data["meta_num_steps"])
+
+    if layers != 63:
+        failures.append(f"layers {layers} != 63")
+    if top_k != 8:
+        failures.append(f"top_k {top_k} != 8")
+    expert_ids = data["expert_ids"]
+    mask = data["row_mask"]
+    if expert_ids.shape != (steps, layers, block * conc, top_k):
+        failures.append(f"expert_ids shape {expert_ids.shape}")
+
+    real = expert_ids.transpose(2, 0, 1, 3)[mask.transpose(1, 0)]
+    if real.size:
+        if int(real.max()) > 255:
+            failures.append(f"expert id {int(real.max())} above 255")
+        rows = real.reshape(-1, top_k)
+        sorted_rows = np.sort(rows, axis=1)
+        duplicated = (np.diff(sorted_rows, axis=1) == 0).any(axis=1)
+        if duplicated.any():
+            failures.append(f"{int(duplicated.sum())} rows repeat an expert id")
+
+    full = data["step_full"]
+    step_rows = data["step_rows"]
+    if (step_rows[full] != block * conc).any():
+        failures.append("a full step does not hold block*conc rows")
+    if (step_rows[~full] > block * conc).any():
+        failures.append("a partial step holds more than block*conc rows")
+
+    present = data["request_present"]
+    if (present.sum(axis=1) != conc).any():
+        failures.append("a step does not hold conc requests")
+    rows_per_request = data["rows_per_request"][present]
+    accepted = data["accepted_rows"][present]
+    drafts = data["accepted_draft_tokens"][present]
+    if (rows_per_request < 1).any() or (rows_per_request > block).any():
+        failures.append("rows_per_request outside 1..block")
+    if (accepted < 1).any():
+        failures.append("accepted_rows below 1")
+    if (accepted > rows_per_request).any():
+        failures.append("accepted_rows above the rows forwarded")
+    if not np.array_equal(drafts, np.maximum(accepted - 1, 0)):
+        failures.append("accepted_draft_tokens is not accepted_rows - 1")
+
+    # Row-level agreement: draft position is the row's place in the block, and
+    # every unmasked row belongs to a present request with enough rows.
+    draft_position = data["draft_position"]
+    row_request = data["row_request"]
+    if (draft_position[mask] < 0).any() or (row_request[mask] < 0).any():
+        failures.append("unmasked rows carry a padding position or request")
+    if ((~mask) & ((draft_position != -1) | (row_request != -1))).any():
+        failures.append("masked rows are not marked with -1")
+    for step in range(steps):
+        for index in np.unique(row_request[step][mask[step]]):
+            rows = np.flatnonzero(row_request[step] == index)
+            if draft_position[step, rows].tolist() != list(range(len(rows))):
+                failures.append(f"step {step} request {index} draft positions are not 0..n")
+                break
+
+    mean_accept = float(accepted.mean()) if accepted.size else float("nan")
+    mean_drafts = float(drafts.mean()) if drafts.size else float("nan")
+    if expect_accept is not None and not (
+        expect_accept - accept_tol <= mean_accept <= expect_accept + accept_tol
+    ):
+        failures.append(
+            f"mean acceptance {mean_accept:.2f} away from {expect_accept:.2f} +- {accept_tol:.2f}"
+        )
+
+    meta = {
+        key: str(data[f"meta_{key}"])
+        for key in (
+            "case",
+            "image",
+            "engine_commit",
+            "checkpoint_revision",
+            "backend",
+            "acceptance",
+            "warmup_steps_skipped",
+            "candidate_steps",
+            "rejected_steps",
+            "full_steps",
+            "vllm_version",
+        )
+        if f"meta_{key}" in data
+    }
+    print(f"{path}")
+    print(
+        f"  steps {steps} ({int(full.sum())} full), layers {layers}, top_k {top_k}, "
+        f"conc {conc}, block {block}, requests {len(data['request_ids'])}"
+    )
+    print(f"  rows per step {int(step_rows.min())}..{int(step_rows.max())}, "
+          f"rows per request {int(rows_per_request.min())}..{int(rows_per_request.max())}")
+    print(f"  accepted rows mean {mean_accept:.2f}, accepted drafts mean {mean_drafts:.2f}")
+    for key, value in meta.items():
+        print(f"  {key}: {value}")
+    if failures:
+        print("  FAIL")
+        for failure in failures:
+            print(f"    - {failure}")
+        return 1
+    print("  ok")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("paths", nargs="+")
+    parser.add_argument("--expect-accept", type=float, default=None)
+    parser.add_argument("--accept-tol", type=float, default=1.0)
+    args = parser.parse_args()
+    status = 0
+    for path in args.paths:
+        status |= check(path, args.expect_accept, args.accept_tol)
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

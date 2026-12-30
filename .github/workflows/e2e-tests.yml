@@ -105,6 +105,9 @@ on: # zizmor: ignore[concurrency-limits]
 
 env:
   PYTHONPATH: ${{ github.workspace }}/inferencex-e2e
+  # This branch's runs are routed-expert dumps: drafts are verified for real, never with a pinned
+  # acceptance length, and no run on it is a performance result.
+  INFX_REAL_ACCEPTANCE: '1'
 
 jobs:
     get-jobs:

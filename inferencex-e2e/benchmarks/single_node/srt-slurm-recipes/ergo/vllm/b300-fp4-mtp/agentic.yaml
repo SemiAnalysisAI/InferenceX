@@ -30,8 +30,9 @@ base:
         attention-backend: FLASHINFER
         # The Ergo precision policy does not allow FP8 query quantization.
         attention-config: '{"disable_flashinfer_q_quantization":true,"use_trtllm_attention":true}'
-        # vllm#78632: the TP8 specialized decode loop replaces the stock decode step.
-        additional-config: '{"decode_backend":"latency_specialized"}'
+        # This branch runs the stock decode path: Ergo's specialized decode refuses routed-expert
+        # capture (vllm/models/ergo/nvidia/specialized_decode/decode.py:176-179), and the dump needs
+        # the capture. Timings from these runs mean nothing.
         # FP8 KV on the 16 global layers; the precision policy keeps sliding-window KV BF16.
         kv-cache-dtype: fp8
         kv-cache-dtype-skip-layers: sliding_window
@@ -61,6 +62,26 @@ base:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
 
 override_tp8_c1:
+  setup_script: ergo-router-dump-b300.sh
+  roles:
+    agg:
+      args:
+        # Routed-expert capture for the dump only; decode stays stock and unprofiled.
+        enable-return-routed-experts: true
+        aux-output-config: '{"compact_layers":true}'
+      env:
+        # One compressed .npz per case, written on the node by the patched aux-output connector.
+        INFX_ERGO_DUMP_DIR: /logs/router
+        INFX_ERGO_DUMP_CASE: 'c1'
+        INFX_ERGO_DUMP_STEPS: '200'
+        INFX_ERGO_DUMP_WARMUP: '200'
+        INFX_ERGO_DUMP_CONC: '1'
+        INFX_ERGO_DUMP_BLOCK: '9'
+        INFX_ERGO_DUMP_IMAGE: vllm/vllm-openai:nightly-17d1fbeb2cf4119e04ab42efcc29406341dee1e8@sha256:1edba771363734a1cd9a5f17cd974605f863accfa675bc7f956e25a272e20f7d
+        INFX_ERGO_DUMP_ENGINE_COMMIT: ba7111d19
+        INFX_ERGO_DUMP_CKPT: Amazon-FMR/Ergo@main,hub default; draft Amazon-FMR/Ergo-dspark@dd6ea892381880c614a3b6167efb37ebd6dc781f
+        INFX_ERGO_DUMP_BACKEND: flashinfer_trtllm,TP8,no-EP,stock-decoding
+        INFX_ERGO_DUMP_ACCEPTANCE: real,rejection_sample_method=block
   benchmark:
     env:
       CONC: '1'
@@ -70,14 +91,27 @@ override_tp8_c4:
     env:
       CONC: '4'
 
-# Profile points: kernel analysis only. Throughput and latency from these three
-# overrides are not results.
 override_tp8_c8:
-  setup_script: vllm-torch-profile-ergo-b300.sh
+  setup_script: ergo-router-dump-b300.sh
   roles:
     agg:
       args:
-        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
+        # Routed-expert capture for the dump only; decode stays stock and unprofiled.
+        enable-return-routed-experts: true
+        aux-output-config: '{"compact_layers":true}'
+      env:
+        # One compressed .npz per case, written on the node by the patched aux-output connector.
+        INFX_ERGO_DUMP_DIR: /logs/router
+        INFX_ERGO_DUMP_CASE: 'c8'
+        INFX_ERGO_DUMP_STEPS: '200'
+        INFX_ERGO_DUMP_WARMUP: '200'
+        INFX_ERGO_DUMP_CONC: '8'
+        INFX_ERGO_DUMP_BLOCK: '9'
+        INFX_ERGO_DUMP_IMAGE: vllm/vllm-openai:nightly-17d1fbeb2cf4119e04ab42efcc29406341dee1e8@sha256:1edba771363734a1cd9a5f17cd974605f863accfa675bc7f956e25a272e20f7d
+        INFX_ERGO_DUMP_ENGINE_COMMIT: ba7111d19
+        INFX_ERGO_DUMP_CKPT: Amazon-FMR/Ergo@main,hub default; draft Amazon-FMR/Ergo-dspark@dd6ea892381880c614a3b6167efb37ebd6dc781f
+        INFX_ERGO_DUMP_BACKEND: flashinfer_trtllm,TP8,no-EP,stock-decoding
+        INFX_ERGO_DUMP_ACCEPTANCE: real,rejection_sample_method=block
   benchmark:
     env:
       CONC: '8'
@@ -88,22 +122,35 @@ override_tp8_c16:
       CONC: '16'
 
 override_tp8_c32:
-  setup_script: vllm-torch-profile-ergo-b300.sh
+  setup_script: ergo-router-dump-b300.sh
   roles:
     agg:
       args:
-        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
+        # Routed-expert capture for the dump only; decode stays stock and unprofiled.
+        enable-return-routed-experts: true
+        aux-output-config: '{"compact_layers":true}'
+      env:
+        # One compressed .npz per case, written on the node by the patched aux-output connector.
+        INFX_ERGO_DUMP_DIR: /logs/router
+        INFX_ERGO_DUMP_CASE: 'c32'
+        INFX_ERGO_DUMP_STEPS: '200'
+        INFX_ERGO_DUMP_WARMUP: '200'
+        INFX_ERGO_DUMP_CONC: '32'
+        INFX_ERGO_DUMP_BLOCK: '9'
+        INFX_ERGO_DUMP_IMAGE: vllm/vllm-openai:nightly-17d1fbeb2cf4119e04ab42efcc29406341dee1e8@sha256:1edba771363734a1cd9a5f17cd974605f863accfa675bc7f956e25a272e20f7d
+        INFX_ERGO_DUMP_ENGINE_COMMIT: ba7111d19
+        INFX_ERGO_DUMP_CKPT: Amazon-FMR/Ergo@main,hub default; draft Amazon-FMR/Ergo-dspark@dd6ea892381880c614a3b6167efb37ebd6dc781f
+        INFX_ERGO_DUMP_BACKEND: flashinfer_trtllm,TP8,no-EP,stock-decoding
+        INFX_ERGO_DUMP_ACCEPTANCE: real,rejection_sample_method=block
   benchmark:
     env:
       CONC: '32'
 
 override_tp8_c64:
-  setup_script: vllm-torch-profile-ergo-b300.sh
   roles:
     agg:
       args:
         max-num-seqs: 128
-        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
   benchmark:
     env:
       CONC: '64'

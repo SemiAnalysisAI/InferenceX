@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import fnmatch
 import json
+import os
 import re
 import subprocess
 import sys
@@ -219,17 +220,27 @@ def apply(
 ) -> subprocess.CompletedProcess[str]:
     """Run ``srtctl apply`` for ``config``, through the golden AgentX acceptance planner.
 
+    With ``INFX_REAL_ACCEPTANCE=1`` the planner is skipped and ``srtctl`` runs the recipe as written,
+    so drafts are verified by the recipe's own rejection sampling.
+
     Containers start in the workspace mount: PyTorch's generated module imports fail from /
     with PYTHONPYCACHEPREFIX set. ``arguments`` still win. ``stdout`` receives srtctl's JSON
     manifest; the planner's golden acceptance length goes into the launch's record, and an
     acceptance gate it skipped is written beside the eval.
     """
     record = checkout.root / ACCEPTANCE_RECORD
-    argv = [
-        str(checkout.venv / "bin/python"), "-m", "infx.srt_slurm.synthetic_acceptance",
-        "--record", str(record), config, run.request.framework, "--",
-        "--set", 'srun_options.container-workdir="/infmax-workspace"', *arguments,
-    ]  # fmt: skip
+    workdir = ["--set", 'srun_options.container-workdir="/infmax-workspace"']
+    if os.environ.get("INFX_REAL_ACCEPTANCE") == "1":
+        # Data-dump runs verify drafts for real, so they skip the planner that pins a synthetic
+        # acceptance length on every speculative AgentX throughput run and keep the recipe's own
+        # rejection sampling.
+        argv = ["srtctl", "apply", "--file", config, *workdir, *arguments]
+    else:
+        argv = [
+            str(checkout.venv / "bin/python"), "-m", "infx.srt_slurm.synthetic_acceptance",
+            "--record", str(record), config, run.request.framework, "--",
+            *workdir, *arguments,
+        ]  # fmt: skip
     env = {**run.env, "RUNNER_NAME": run.backend.srtctl_job_name}
     event = run.life.event
     event.evidence(stdout)
