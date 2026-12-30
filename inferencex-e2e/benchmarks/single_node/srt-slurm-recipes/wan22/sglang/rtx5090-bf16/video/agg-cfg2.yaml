@@ -58,7 +58,7 @@ services:
       - --dit-offload-prefetch-size
       - '1'
       - --dit-layerwise-resident-layers
-      - '8'
+      - '20'
     env:
       VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
     readiness:
