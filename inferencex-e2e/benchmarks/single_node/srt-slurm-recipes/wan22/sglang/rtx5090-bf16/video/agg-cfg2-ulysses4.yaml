@@ -1,5 +1,5 @@
 schema: 2
-name: h3-sglang-agg-tp8
+name: wan22-sglang-agg-cfg2-ulysses4
 
 resources:
   gpu_type: rtx5090
@@ -22,18 +22,20 @@ services:
       - '{model_id}'
       - --revision
       - '{model_revision}'
-      - --model-variant
-      - fl2va
       - --num-gpus
       - '{gpus_per_node}'
+      - --cfg-parallel-size
+      - '2'
       - --ulysses-degree
-      - '1'
+      - '4'
       - --tp-size
-      - '8'
+      - '1'
       - --encoder-parallel
-      - auto
+      - fold
+      - --flow-shift
+      - '12.0'
       - --warmup-resolutions
-      - 1344x768
+      - 1280x720
       - --disable-conditioning-cache
       - --log-requests
       - --log-requests-level
@@ -47,10 +49,14 @@ services:
       - --enable-torch-compile
       - 'false'
       - --dit-cpu-offload
+      - 'false'
+      - --use-fsdp-inference
       - 'true'
       - --attention-backend
       - torch_sdpa
+      - --warmup-num-frames
+      - '21'
     env:
       VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
     readiness:
-      timeout_seconds: 1800
+      timeout_seconds: 3600

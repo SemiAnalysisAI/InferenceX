@@ -1,5 +1,5 @@
 schema: 2
-name: wan22-vllm-omni-agg-tp2-cfg2
+name: wan22-vllm-omni-agg-cfg2-ulysses4
 
 resources:
   gpu_type: rtx5090
@@ -23,13 +23,16 @@ services:
       - --num-gpus
       - '{gpus_per_node}'
       - --tensor-parallel-size
-      - '2'
+      - '1'
       - --cfg-parallel-size
       - '2'
       - --usp
-      - '1'
+      - '4'
       - --ring
       - '1'
+      - --use-hsdp
+      - --hsdp-shard-size
+      - '{gpus_per_node}'
       - --vae-patch-parallel-size
       - '{gpus_per_node}'
       - --vae-use-tiling
@@ -39,7 +42,6 @@ services:
       - '3600'
       - --diffusion-attention-backend
       - TORCH_SDPA
-      - --enable-cpu-offload
     env:
       VIDEO_RUNTIME_REVISION: 5917730a4b02aedb44d374173cdc1b10484ccd52
       VLLM_WORKER_MULTIPROC_METHOD: spawn

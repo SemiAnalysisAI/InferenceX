@@ -1,5 +1,5 @@
 schema: 2
-name: h3-vllm-omni-agg-tp8
+name: h3-vllm-omni-agg-tp4-ulysses2
 
 resources:
   gpu_type: rtx5090
@@ -26,9 +26,9 @@ services:
       - --num-gpus
       - '{gpus_per_node}'
       - --tensor-parallel-size
-      - '8'
+      - '4'
       - --usp
-      - '1'
+      - '2'
       - --ring
       - '1'
       - --text-encoder-tp-size
@@ -40,6 +40,11 @@ services:
       - --vae-use-tiling
       - --cache-config
       - '{"minimax_h3_adaln_cache": false}'
+      - --enable-distributed-layerwise-offload
+      - --dlo-no-use-allgather
+      - --dlo-resident-layers
+      - '40'
+      - --enforce-eager
     env:
       VIDEO_RUNTIME_REVISION: 6793dedca04686cc093ba21f1c5f362df0ba08c9
       VLLM_WORKER_MULTIPROC_METHOD: spawn
