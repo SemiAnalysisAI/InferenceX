@@ -240,9 +240,12 @@ def _patch(module):
 
 
 def _run():
-    import torch  # noqa: F401  (makes the engine's own import order unchanged)
-
+    # Never import torch here: this module is imported by every python process in
+    # the container, and only the engine has torch loaded. Wait for the engine's
+    # own import instead.
     deadline = time.time() + 3600
+    while time.time() < deadline and "torch" not in sys.modules:
+        time.sleep(1)
     while time.time() < deadline:
         module = sys.modules.get(TARGET)
         if module is not None:
@@ -343,6 +346,7 @@ def parse():
     parser.add_argument("--replays", type=int, default=5)
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--ref-calls", type=int, default=4)
+    parser.add_argument("--device", type=int, default=0)
     return parser.parse_args()
 
 
@@ -516,7 +520,11 @@ def main():
     global LOG_PATH
     args = parse()
     LOG_PATH = args.out + ".log"
-    log("kernel=%s seed=%d" % (args.kernel, args.seed))
+    torch.cuda.set_device(args.device)
+    log(
+        "kernel=%s seed=%d device=%d (%s)"
+        % (args.kernel, args.seed, args.device, torch.cuda.get_device_name(args.device))
+    )
     shutil.copyfile(args.kernel, args.target)
 
     import vllm.v1.attention.ops.rocm_aiter_mla_sparse as module
@@ -628,12 +636,13 @@ if __name__ == "__main__":
     main()
 PY_REPLAY
 cat > /tmp/mi300x_attn_watch.py <<'PY_WATCH'
-"""Take the node once the call dump exists, then replay four arms A B B A.
+"""Replay the dumped decode calls four times, A B B A, on this node.
 
-Started detached by the setup script. Waits for the hook to dump real decode
-calls, stops the engine so the eight dies are free for timing, runs one process
-per arm (a separate process per arm, so both kernel variants load cleanly),
-restores today's kernel and writes summary.json.
+Started detached by the setup script. The engine serves at TP4 in this recipe,
+so four of the eight dies stay free: the four arms run at the same time, one
+per die, which also removes clock drift between arms. If the container only
+exposes four dies, the watcher stops the engine first and runs the same four
+arms one after another on die 0 instead.
 """
 
 import glob
@@ -650,6 +659,7 @@ CALLS = os.path.join(OUT, "calls.pt")
 REPLAY = "/tmp/mi300x_attn_replay.py"
 TARGET = os.environ.get("MI300X_ATTN_TARGET", "")
 ARMS = [("today", 1), ("pr", 2), ("pr", 3), ("today", 4)]
+CLEAN = ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")
 
 
 def log(msg):
@@ -658,7 +668,14 @@ def log(msg):
         handle.write(line)
 
 
-def wait_for_dump(timeout=5400):
+def clean_env():
+    env = dict(os.environ)
+    for key in CLEAN:
+        env.pop(key, None)
+    return env
+
+
+def wait_for_dump(timeout=3600):
     start = time.time()
     while time.time() - start < timeout:
         if os.path.exists(CALLS) and os.path.getsize(CALLS) > 0:
@@ -667,6 +684,21 @@ def wait_for_dump(timeout=5400):
         time.sleep(5)
     log("no dump after %.0fs" % timeout)
     return False
+
+
+def visible_devices():
+    probe = subprocess.run(
+        [sys.executable, "-c", "import torch; print(torch.cuda.device_count())"],
+        capture_output=True,
+        text=True,
+        env=clean_env(),
+    )
+    lines = probe.stdout.strip().splitlines()
+    try:
+        return int(lines[-1])
+    except Exception:
+        log("device probe failed: %r %r" % (probe.stdout[-400:], probe.stderr[-400:]))
+        return 0
 
 
 def engine_pids():
@@ -689,7 +721,7 @@ def stop_engine():
             os.kill(pid, signal.SIGKILL)
         except Exception as error:
             log("kill %d: %r" % (pid, error))
-    deadline = time.time() + 180
+    deadline = time.time() + 240
     while time.time() < deadline:
         if not engine_pids():
             break
@@ -698,41 +730,73 @@ def stop_engine():
     log("engine stopped")
 
 
-def run_arm(name, round_id):
-    kernel = os.path.join(OUT, "kernel_%s.py" % name)
-    result = os.path.join(OUT, "result_%s_%d.json" % (name, round_id))
-    command = [
+def command(name, round_id, device):
+    return [
         sys.executable,
         REPLAY,
         "--kernel",
-        kernel,
+        os.path.join(OUT, "kernel_%s.py" % name),
         "--target",
         TARGET,
         "--calls",
         CALLS,
         "--out",
-        result,
+        os.path.join(OUT, "result_%s_%d.json" % (name, round_id)),
         "--save-out",
         os.path.join(OUT, "out_%s_%d.pt" % (name, round_id)),
         "--seed",
         str(round_id),
+        "--device",
+        str(device),
     ]
-    log("arm %s round %d: %s" % (name, round_id, " ".join(command)))
+
+
+def launch(name, round_id, device):
+    handle = open(os.path.join(OUT, "replay_%s_%d.log" % (name, round_id)), "w")
+    process = subprocess.Popen(
+        command(name, round_id, device),
+        stdout=handle,
+        stderr=subprocess.STDOUT,
+        env=clean_env(),
+    )
+    log("arm %s round %d on die %d pid %d" % (name, round_id, device, process.pid))
+    return process, handle
+
+
+def run_parallel(devices):
     started = time.time()
-    with open(os.path.join(OUT, "replay_%s_%d.log" % (name, round_id)), "w") as handle:
+    running = []
+    for (name, round_id), device in zip(ARMS, devices):
+        running.append((name, round_id) + launch(name, round_id, device))
+    for name, round_id, process, handle in running:
         try:
-            code = subprocess.call(command, stdout=handle, stderr=subprocess.STDOUT, timeout=3600)
+            code = process.wait(timeout=3600)
         except subprocess.TimeoutExpired:
+            process.kill()
             code = -9
-    log("arm %s round %d exit=%s in %.0fs" % (name, round_id, code, time.time() - started))
-    return result if os.path.exists(result) else None
+        handle.close()
+        log("arm %s round %d exit=%s at %.0fs" % (name, round_id, code, time.time() - started))
 
 
-def summarize(results):
+def run_sequential(device):
+    for name, round_id in ARMS:
+        started = time.time()
+        process, handle = launch(name, round_id, device)
+        try:
+            code = process.wait(timeout=3600)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            code = -9
+        handle.close()
+        log("arm %s round %d exit=%s in %.0fs" % (name, round_id, code, time.time() - started))
+
+
+def summarize():
     arms = {}
-    for (name, round_id), path in zip(ARMS, results):
+    for name, round_id in ARMS:
         key = "%s_%d" % (name, round_id)
-        if path is None:
+        path = os.path.join(OUT, "result_%s.json" % key)
+        if not os.path.exists(path):
             arms[key] = {"failed": True}
             continue
         with open(path) as handle:
@@ -747,43 +811,38 @@ def summarize(results):
             "rows": payload["rows"],
             "calls": payload["calls"],
         }
-    today = [arms.get("today_1", {}), arms.get("today_4", {})]
-    pr = [arms.get("pr_2", {}), arms.get("pr_3", {})]
-    hashes = {}
-    for key, value in arms.items():
-        if "hashes" in value:
-            hashes[key] = value["hashes"]
+    hashes = {
+        key: value["hashes"] for key, value in arms.items() if "hashes" in value
+    }
     identical = None
-    if len(hashes) == 4:
+    if len(hashes) == len(ARMS):
         base = hashes["today_1"]
         identical = all(other == base for other in hashes.values())
-    medians_today = [value["median_ms_per_call"] for value in today if "median_ms_per_call" in value]
-    medians_pr = [value["median_ms_per_call"] for value in pr if "median_ms_per_call" in value]
+    today = [
+        arms[key]["median_ms_per_call"]
+        for key in ("today_1", "today_4")
+        if "median_ms_per_call" in arms.get(key, {})
+    ]
+    pr = [
+        arms[key]["median_ms_per_call"]
+        for key in ("pr_2", "pr_3")
+        if "median_ms_per_call" in arms.get(key, {})
+    ]
     summary = {
         "arms": arms,
         "bit_identical_across_arms": identical,
-        "today_median_ms_per_call": medians_today,
-        "pr_median_ms_per_call": medians_pr,
+        "today_median_ms_per_call": today,
+        "pr_median_ms_per_call": pr,
         "pr_over_today": (
-            statistics.mean(medians_pr) / statistics.mean(medians_today)
-            if medians_today and medians_pr
-            else None
+            statistics.mean(pr) / statistics.mean(today) if today and pr else None
         ),
     }
     with open(os.path.join(OUT, "summary.json"), "w") as handle:
         json.dump(summary, handle, indent=1)
-    log(
-        "bit identical: %s, pr/today = %s"
-        % (identical, summary["pr_over_today"])
-    )
+    log("bit identical: %s, pr/today = %s" % (identical, summary["pr_over_today"]))
 
 
-def main():
-    if not wait_for_dump():
-        return
-    stop_engine()
-    results = [run_arm(name, round_id) for name, round_id in ARMS]
-    summarize(results)
+def restore():
     today = os.path.join(OUT, "kernel_today.py")
     if os.path.exists(today) and TARGET:
         try:
@@ -792,6 +851,20 @@ def main():
             log("restored today's kernel")
         except Exception as error:
             log("restore failed: %r" % (error,))
+
+
+def main():
+    if not wait_for_dump():
+        return
+    devices = visible_devices()
+    log("container exposes %d dies" % devices)
+    if devices >= 8:
+        run_parallel([4, 5, 6, 7])
+    else:
+        stop_engine()
+        run_sequential(0)
+    summarize()
+    restore()
     log("watcher done")
 
 
@@ -810,6 +883,11 @@ fi
 
 python3 -m py_compile /tmp/mi300x_attn_replay.py /tmp/mi300x_attn_watch.py "$PYDIR/mi300x_attn_hook.py" "$PYDIR/sitecustomize.py"
 echo "scripts compiled" >> "$OUT/bench.log"
+
+# Smoke tests: the hook must import, and the container must expose all eight dies
+# to a process that drops the worker mask (the replay runs on dies 4-7).
+PYTHONPATH="$PYDIR" python3 -c 'import mi300x_attn_hook' >> "$OUT/bench.log" 2>&1 && echo "hook import ok" >> "$OUT/bench.log"
+env -u ROCR_VISIBLE_DEVICES -u HIP_VISIBLE_DEVICES -u CUDA_VISIBLE_DEVICES python3 -c 'import torch; print("dies visible without mask:", torch.cuda.device_count())' >> "$OUT/bench.log" 2>&1 || true
 
 MI300X_ATTN_TARGET="$KERNEL" setsid nohup python3 /tmp/mi300x_attn_watch.py > "$OUT/watcher.out" 2>&1 < /dev/null &
 echo "watcher started" >> "$OUT/bench.log"
