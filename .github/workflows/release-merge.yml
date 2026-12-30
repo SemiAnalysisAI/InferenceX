@@ -1,0 +1,236 @@
+name: Controlled Merge
+run-name: Controlled Merge PR #${{ inputs.pr }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+        type: number
+      head:
+        description: Full reviewed pull request HEAD SHA
+        required: true
+        type: string
+      run:
+        description: Explicitly authorized sweep run (0 for no publication)
+        required: true
+        type: string
+      attempt:
+        description: Reviewed run attempt (0 for no publication)
+        required: true
+        type: string
+      merge:
+        description: Request protected merge after preflight (false is read-only)
+        required: true
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: controlled-merge-main
+  cancel-in-progress: false
+
+env:
+  PR_NUMBER: ${{ inputs.pr }}
+  PR_HEAD: ${{ inputs.head }}
+  SOURCE_RUN_ID: ${{ inputs.run }}
+  SOURCE_RUN_ATTEMPT: ${{ inputs.attempt }}
+  BASE_SHA: ${{ github.sha }}
+
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      candidate: ${{ steps.inspect.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: inspect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: ${{ github.workspace }}/inferencex-e2e
+        run: |
+          python3 -m infx.workflows.release_merge inspect --repo "$GITHUB_REPOSITORY" \
+            --pr "$PR_NUMBER" --head "$PR_HEAD" --base "$BASE_SHA" \
+            --run "$SOURCE_RUN_ID" --attempt "$SOURCE_RUN_ATTEMPT"
+
+  plan:
+    needs: inspect
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.inspect.outputs.candidate }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - name: Build the exact candidate plan
+        env:
+          CANDIDATE_SHA: ${{ needs.inspect.outputs.candidate }}
+        working-directory: inferencex-e2e
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          if git diff --quiet "$BASE_SHA" "$CANDIDATE_SHA" -- perf-changelog.yaml; then
+            printf '%s\n' '{"changelog_metadata":{"entries":[]},"single_node":{"video":[]}}' > "$RUNNER_TEMP/plan.json"
+            echo false > "$RUNNER_TEMP/changelog-changed"
+          else
+            uv run --no-project --exclude-newer PT12H --python 3.12 --with pydantic --with pyyaml \
+              python -m infx.matrix.plan --changelog-file perf-changelog.yaml \
+              --base-ref "$BASE_SHA" --head-ref "$CANDIDATE_SHA" \
+              --repository "$GITHUB_REPOSITORY" --pull-request "$PR_NUMBER" > "$RUNNER_TEMP/plan.json"
+            echo true > "$RUNNER_TEMP/changelog-changed"
+          fi
+          if jq -e '(.single_node.video // []) | length > 0' "$RUNNER_TEMP/plan.json" >/dev/null; then
+            cd "$GITHUB_WORKSPACE"
+            uv run --no-project --exclude-newer PT12H --python 3.12 --with pyyaml \
+              python video-generation/specs/released_sets.py
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: controlled-merge-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/plan.json
+            ${{ runner.temp }}/changelog-changed
+          if-no-files-found: error
+
+  validate:
+    needs: [inspect, plan]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: read
+    outputs:
+      release: ${{ steps.validate.outputs.release }}
+      video: ${{ steps.validate.outputs.video }}
+      source-sha: ${{ steps.validate.outputs.source-sha }}
+      request-id: ${{ steps.validate.outputs.request-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: controlled-merge-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate-plan
+      - name: Fetch candidate objects without checking out candidate code
+        env:
+          CANDIDATE_SHA: ${{ needs.inspect.outputs.candidate }}
+        run: |
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/merge"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE_SHA"
+      - name: Validate publication identity and staging
+        id: validate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: ${{ github.workspace }}/inferencex-e2e
+          CANDIDATE_SHA: ${{ needs.inspect.outputs.candidate }}
+        run: |
+          uv run --no-project --exclude-newer PT12H --python 3.12 --with pyyaml \
+            python -m infx.workflows.release_merge validate --repo "$GITHUB_REPOSITORY" \
+            --pr "$PR_NUMBER" --head "$PR_HEAD" --base "$BASE_SHA" \
+            --run "$SOURCE_RUN_ID" --attempt "$SOURCE_RUN_ATTEMPT" --candidate "$CANDIDATE_SHA" \
+            --plan "$RUNNER_TEMP/candidate-plan/plan.json" \
+            --changelog-changed "$(cat "$RUNNER_TEMP/candidate-plan/changelog-changed")"
+      - name: Download the selected video bundles
+        if: steps.validate.outputs.video == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run }}
+          pattern: '{h3-results-*,video-sweep-manifest}'
+          path: video-artifacts
+      - name: Validate video coverage against the candidate plan
+        if: steps.validate.outputs.video == 'true'
+        env:
+          PYTHONPATH: ${{ github.workspace }}/inferencex-e2e
+          SOURCE_HEAD_SHA: ${{ steps.validate.outputs.source-sha }}
+        run: |
+          python3 -m infx.results.video_artifacts --artifacts-dir video-artifacts \
+            --run-id "$SOURCE_RUN_ID" --run-attempt "$SOURCE_RUN_ATTEMPT" \
+            --head-sha "$SOURCE_HEAD_SHA" --merged-plan "$RUNNER_TEMP/candidate-plan/plan.json"
+      - name: Recheck the source attempt after artifact validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: ${{ github.workspace }}/inferencex-e2e
+          CANDIDATE_SHA: ${{ needs.inspect.outputs.candidate }}
+          EXPECTED_SOURCE: ${{ steps.validate.outputs.source-sha }}
+          EXPECTED_REQUEST: ${{ steps.validate.outputs.request-id }}
+        run: |
+          uv run --no-project --exclude-newer PT12H --python 3.12 --with pyyaml \
+            python -m infx.workflows.release_merge validate --repo "$GITHUB_REPOSITORY" \
+            --pr "$PR_NUMBER" --head "$PR_HEAD" --base "$BASE_SHA" \
+            --run "$SOURCE_RUN_ID" --attempt "$SOURCE_RUN_ATTEMPT" --candidate "$CANDIDATE_SHA" \
+            --plan "$RUNNER_TEMP/candidate-plan/plan.json" \
+            --changelog-changed "$(cat "$RUNNER_TEMP/candidate-plan/changelog-changed")" \
+            --source-sha "$EXPECTED_SOURCE" --request-id "$EXPECTED_REQUEST"
+
+  merge:
+    needs: [inspect, validate]
+    if: >-
+      github.ref == 'refs/heads/main' && inputs.merge &&
+      vars.RELEASE_MERGE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: release-merge
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - name: Fetch candidate objects without checking out candidate code
+        env:
+          CANDIDATE_SHA: ${{ needs.inspect.outputs.candidate }}
+        run: |
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/merge"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE_SHA"
+      - name: Install trusted merge dependencies
+        working-directory: inferencex-e2e
+        run: uv sync --locked --extra workflows --no-dev
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        id: app
+        with:
+          app-id: ${{ vars.RELEASE_MERGE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }} # zizmor: ignore[secrets-outside-env]
+          permission-contents: write
+          permission-pull-requests: read
+      - name: Revalidate and squash merge with the immutable pin
+        working-directory: inferencex-e2e
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_MERGE_TOKEN: ${{ steps.app.outputs.token }}
+          PYTHONPATH: ${{ github.workspace }}/inferencex-e2e
+          CANDIDATE_SHA: ${{ needs.inspect.outputs.candidate }}
+          RELEASE: ${{ needs.validate.outputs.release }}
+          VIDEO: ${{ needs.validate.outputs.video }}
+          SOURCE_HEAD_SHA: ${{ needs.validate.outputs.source-sha }}
+          REQUEST_ID: ${{ needs.validate.outputs.request-id }}
+        run: |
+          .venv/bin/python -m infx.workflows.release_merge merge --repo "$GITHUB_REPOSITORY" \
+            --pr "$PR_NUMBER" --head "$PR_HEAD" --base "$BASE_SHA" \
+            --run "$SOURCE_RUN_ID" --attempt "$SOURCE_RUN_ATTEMPT" --candidate "$CANDIDATE_SHA" \
+            --release "$RELEASE" --video "$VIDEO" --source-sha "$SOURCE_HEAD_SHA" --request-id "$REQUEST_ID"
