@@ -45,6 +45,21 @@ def fused(x, wcat, widths):
     return parts
 
 
+def concurrent(x, ws, streams):
+    """What the layer does today: the projections are issued on separate
+    streams, so the wall is the longest of them plus fork/join, not their sum.
+    Forking off the capture stream keeps this valid inside graph capture."""
+    cur = torch.cuda.current_stream()
+    outs = [None] * len(ws)
+    for i, (w, s) in enumerate(zip(ws, streams)):
+        s.wait_stream(cur)
+        with torch.cuda.stream(s):
+            outs[i] = torch.mm(x, w.T, out_dtype=torch.float32)
+    for s in streams:
+        cur.wait_stream(s)
+    return outs
+
+
 def time_graph(fn, replays=20, inner=5):
     for _ in range(10):
         fn()
@@ -119,23 +134,31 @@ def main():
             expect += n
         leaf_ok = all(p._base is not None and p.untyped_storage().data_ptr() == fus[0].untyped_storage().data_ptr() for p in fus)
 
+        streams = [torch.cuda.Stream() for _ in WIDTHS]
         t_sep = time_graph(lambda: separate(x, ws))
+        t_str = time_graph(lambda: concurrent(x, ws, streams))
         t_fus = time_graph(lambda: fused(x, wcat, WIDTHS))
         t_fus3 = time_graph(lambda: fused(x, wcat3, WIDTHS[:3]))
         e_sep = time_eager(lambda: separate(x, ws))
         e_fus = time_eager(lambda: fused(x, wcat, WIDTHS))
 
-        save = (t_sep - t_fus) * COMPRESS_LAYERS
+        # The number that matters is against what the layer does today, which is
+        # the streamed issue, not the serial one.
+        save = (t_str - t_fus) * COMPRESS_LAYERS
+        save_serial = (t_sep - t_fus) * COMPRESS_LAYERS
         row = {
             "rows": m,
             "sep_ms": round(t_sep, 4),
+            "sep_stream_ms": round(t_str, 4),
             "fus_ms": round(t_fus, 4),
             "fus3_ms": round(t_fus3, 4),
             "sep_eager_ms": round(e_sep, 4),
             "fus_eager_ms": round(e_fus, 4),
-            "save_per_layer_ms": round(t_sep - t_fus, 4),
-            "save_per_step_ms": round(save, 3),
-            "save_pct_of_step": [round(100 * save / s, 2) for s in STEP_MS],
+            "save_vs_stream_per_layer_ms": round(t_str - t_fus, 4),
+            "save_vs_stream_per_step_ms": round(save, 3),
+            "save_vs_stream_pct_of_step": [round(100 * save / s, 2) for s in STEP_MS],
+            "save_vs_serial_per_step_ms": round(save_serial, 3),
+            "save_vs_serial_pct_of_step": [round(100 * save_serial / s, 2) for s in STEP_MS],
             "eager_save_per_step_ms": round((e_sep - e_fus) * COMPRESS_LAYERS, 3),
             "rel_err": {k: round(v, 6) for k, v in worst.items()},
             "offsets_ok": bool(offsets_ok),
@@ -148,7 +171,7 @@ def main():
         "compressor_layers": COMPRESS_LAYERS,
         "step_ms": STEP_MS,
         "bar_ms": [round(0.03 * s, 2) for s in STEP_MS],
-        "pass": all(r["save_per_step_ms"] >= 0.03 * 49.0 for r in rows),
+        "pass_vs_stream": all(r["save_vs_stream_per_step_ms"] >= 0.03 * 49.0 for r in rows),
     }), flush=True)
 
 
