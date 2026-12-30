@@ -15,10 +15,11 @@ OUT = "/logs/profile"
 BASE = "http://127.0.0.1:8000"
 WARMUP_S = 480
 WANTED = {"low": 2, "high": 2}
-# Every rank for the first window at one request: the per-call cost of one collective
-# is set by the rank that arrives last, so the split has to come from all of them, not
-# from rank 0. Later windows keep rank 0 only, because the files are large.
-KEEP_ALL = {"low": 1}
+# Every rank for the first window at one request and the first at six or more: the
+# per-call cost of one collective is set by the rank that arrives last, the split has to
+# come from all of them, and it moves with the row count, so both loads are needed.
+# Later windows keep rank 0 only, because the files are large.
+KEEP_ALL = {"low": 1, "high": 1}
 
 
 def log(message):
