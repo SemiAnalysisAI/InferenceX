@@ -139,6 +139,22 @@ def main():
         "cases": [],
     }
 
+    # What the image already ships for device-side cross-node work, since that decides
+    # whether a fused kernel can reach the network without a host call.
+    try:
+        import importlib.util
+        import glob as _glob
+
+        record["env"] = {
+            "vllm": (importlib.util.find_spec("vllm") is not None),
+            "deep_ep": (importlib.util.find_spec("deep_ep") is not None),
+            "nvshmem_lib": [os.path.basename(p) for p in _glob.glob("/**/libnvshmem*.so*", recursive=False)]
+            + [os.path.basename(p) for p in _glob.glob("/usr/local/lib/libnvshmem*.so*")],
+            "torch": torch.__version__,
+        }
+    except Exception:
+        record["env"] = {"error": traceback.format_exc(limit=1).splitlines()[-1][:200]}
+
     def arm(entry, name, fn, **kw):
         try:
             entry[name] = timed(lambda: fn(**kw))
@@ -305,6 +321,134 @@ def main():
         extra["p2p_inode_gb_per_s"] = round(64 / 1024 / (ms / 1e3), 1)
     except Exception:
         extra["p2p_error"] = traceback.format_exc(limit=2).splitlines()[-1][:300]
+    # What one call costs on the GPU with the host held off. Two ways, because both
+    # answer a different question: the gate queues everything first and times from the
+    # first start to the last end, and the graph replays the same calls with no host in
+    # the loop at all. A number that is the same across rank counts and payload sizes is
+    # the host's enqueue cost, not the GPU's.
+    try:
+        ITERS_G = 128
+        SIZE_KB = {"tiny": 4, "k288": 18 * HIDDEN, "k864": 54 * HIDDEN}
+        bufs = {k: torch.zeros(n, dtype=torch.bfloat16, device="cuda") for k, n in SIZE_KB.items()}
+        spares = {k: torch.empty_like(v) for k, v in bufs.items()}
+        gscat = {k: torch.empty(n // world, dtype=torch.bfloat16, device="cuda") for k, n in SIZE_KB.items()}
+        groups = {"world16": None, "node8": node_group, "node2": group2}
+
+        def gated_us(fn, spin=2e8):
+            for _ in range(3):
+                fn()
+            torch.cuda.synchronize()
+            dist.barrier()
+            main = torch.cuda.current_stream()
+            gate_stream = torch.cuda.Stream()
+            gate_stream.wait_stream(main)
+            gate = torch.cuda.Event()
+            with torch.cuda.stream(gate_stream):
+                torch.cuda._sleep(int(spin))
+                gate.record(gate_stream)
+            main.wait_event(gate)
+            e0 = torch.cuda.Event(enable_timing=True)
+            e1 = torch.cuda.Event(enable_timing=True)
+            e0.record(main)
+            for _ in range(ITERS_G):
+                fn()
+            e1.record(main)
+            torch.cuda.synchronize()
+            dist.barrier()
+            return round(e0.elapsed_time(e1) * 1e3 / ITERS_G, 1)
+
+        def graph_us(fn):
+            side = torch.cuda.Stream()
+            side.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(side):
+                for _ in range(3):
+                    fn()
+            torch.cuda.current_stream().wait_stream(side)
+            torch.cuda.synchronize()
+            dist.barrier()
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph, capture_error_mode="relaxed"):
+                for _ in range(ITERS_G):
+                    fn()
+            torch.cuda.synchronize()
+            vals = []
+            for _ in range(5):
+                a = torch.cuda.Event(enable_timing=True)
+                b = torch.cuda.Event(enable_timing=True)
+                a.record()
+                graph.replay()
+                b.record()
+                torch.cuda.synchronize()
+                vals.append(a.elapsed_time(b) * 1e3 / ITERS_G)
+            del graph
+            torch.cuda.synchronize()
+            dist.barrier()
+            return round(statistics.median(vals), 1)
+
+        for gname, grp in groups.items():
+            for sz, n in SIZE_KB.items():
+                buf = bufs[sz]
+                kw = {} if grp is None else {"group": grp}
+                for how, fn in (
+                    ("gated", lambda buf=buf, kw=kw: dist.all_reduce(buf, **kw)),
+                    ("graph", lambda buf=buf, kw=kw: dist.all_reduce(buf, **kw)),
+                ):
+                    try:
+                        extra["%s_us_%s_%s" % (how, gname, sz)] = (
+                            gated_us(fn) if how == "gated" else graph_us(fn)
+                        )
+                    except Exception:
+                        extra["%s_us_%s_%s" % (how, gname, sz)] = traceback.format_exc(
+                            limit=2
+                        ).splitlines()[-1][:140]
+
+        # The three-call hierarchy and the scatter plus gather split, both gated, at the
+        # payload the server actually sends. These are the shapes a kernel would replace.
+        def g_hier(buf):
+            dist.all_reduce(buf, group=node_group)
+            if rank in roots:
+                dist.all_reduce(buf, group=cross_group)
+            dist.broadcast(buf, src=8 * node_of(rank), group=node_group)
+
+        def g_rsag(buf, cat, out):
+            dist.reduce_scatter_tensor(cat, buf)
+            dist.all_gather_into_tensor(out, cat)
+
+        for sz, n in SIZE_KB.items():
+            try:
+                extra["gated_us_hier_" + sz] = gated_us(lambda sz=sz: g_hier(bufs[sz]))
+            except Exception:
+                extra["gated_us_hier_" + sz] = traceback.format_exc(limit=2).splitlines()[-1][:140]
+            if sz == "tiny":
+                continue
+            try:
+                extra["gated_us_rsag_" + sz] = gated_us(
+                    lambda sz=sz: g_rsag(bufs[sz], gscat[sz], spares[sz])
+                )
+            except Exception:
+                extra["gated_us_rsag_" + sz] = traceback.format_exc(limit=2).splitlines()[-1][:140]
+
+        # One hop across nodes between the two node leaders, gated: what a device-side
+        # exchange would have to be posted by, since a kernel cannot post to EFA itself.
+        for sz in ("tiny", "k288"):
+            buf = bufs[sz]
+            try:
+                def hop_cross(buf=buf):
+                    if rank not in roots:
+                        return
+                    with torch.cuda.stream(torch.cuda.current_stream()):
+                        ops = [
+                            dist.P2POp(dist.isend, buf, 8 if rank == 0 else 0),
+                            dist.P2POp(dist.irecv, spares[sz], 8 if rank == 0 else 0),
+                        ]
+                        for w in dist.batch_isend_irecv(ops):
+                            w.wait()
+
+                extra["gated_us_cross_hop_" + sz] = gated_us(hop_cross)
+            except Exception:
+                extra["gated_us_cross_hop_" + sz] = traceback.format_exc(limit=2).splitlines()[-1][:140]
+    except Exception:
+        extra["gate_error"] = traceback.format_exc(limit=3).splitlines()[-1][:300]
     # Same 64 MB both ways with NCCL out of the path: a direct peer copy, so a slow
     # number here is the node's link, not NCCL's chunking.
     try:
