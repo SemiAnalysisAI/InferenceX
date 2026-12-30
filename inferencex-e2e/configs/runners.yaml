@@ -1079,6 +1079,9 @@ clusters:
           # The SGLang image asks for a CUDA 13.4 driver and exempts data-center GPUs only. CUDA 13
           # minor versions share the driver ABI, so the older GeForce driver runs it too.
           NVIDIA_DISABLE_REQUIRE: "1"
+          # The driver reports GPU peer access, but NCCL cannot map a peer buffer on these cards
+          # ("invalid device ordinal"). NCCL then uses host shared memory.
+          NCCL_P2P_DISABLE: "1"
         gpus-per-node-directive: false
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache

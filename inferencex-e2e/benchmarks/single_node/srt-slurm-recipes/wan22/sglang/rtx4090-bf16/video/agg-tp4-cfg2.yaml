@@ -49,7 +49,7 @@ services:
       - --enable-torch-compile
       - 'false'
       - --dit-cpu-offload
-      - 'false'
+      - 'true'
       - --attention-backend
       - torch_sdpa
       - --warmup-num-frames
