@@ -15626,9 +15626,11 @@
 
 - config-keys:
     - dsv41flash-fp4-b300-sglang-agentic-dspark
+    - dsv41flash-fp4-b300-sglang-agentic-dspark-lowconc
   scenario-type: [agentic-coding]
   description:
-    - "Refresh the B300 DeepSeek-V4.1-Flash FP4 SGLang aggregated Pareto recipe with speculative-use-block-verification enabled across all 11 points."
+    - "Refresh the B300 DeepSeek-V4.1-Flash FP4 SGLang aggregated Pareto recipe to match all 15 points on lmsysorg/sglang-nightly:nightly-dev-20261230-6af44a32 with speculative-use-block-verification enabled."
+    - "Low-concurrency key (TP8 EP2 c1/c4, TP4 c1/c4): TP8 EP2 adds 384 redundant experts, moe_balanced, and sm148 slots (plus v41_new KV layout and attn_core_lean/window_split on c1); TP4 c1/c4 use flashmla, megakernel (sm148 slots), breakable prefill graphs, and CPU Engram."
     - "TP4 concurrency 8, 16, 20, 24, 32, and 48: flashmla, megakernel (sm148 slots and SGLANG_SPEC_TP_SYNC=rng,-dspark-accept-sample), breakable prefill graphs, CPU Engram, and measured decode graph and SWA prefix-tail caps (plus CUDA MXFP4 decode MoE and Mega MHC prefill on c48)."
     - "TP2 concurrency 48: trtllm attention, CUDA MXFP4 decode MoE, and CPU Engram."
     - "DEP4 concurrency 256, 384, 512, and 768: attn-dp-size 4, flashmla_mega, megamoe (16384 per-rank cap on c256/c384, 32768 on c512/c768), encoder SWA bounded replay, CPU Engram, KV offload off, and in-tree sgl-router (14400 s timeouts); shortest-prefill-first with sticky load_based routing on c768."
