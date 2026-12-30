@@ -130,14 +130,59 @@ def ring_bf16_hops_sim(x, world):
     return out.view_as(x)
 
 
-def time_arm(fn, reps, warmup=3) -> float:
+def barrier(timeout_s: int = 60) -> None:
+    """Barrier that gives up instead of hanging the server if a rank is absent."""
+    import datetime as _dt
+
+    import torch.distributed as dist
+
+    try:
+        dist.barrier(timeout=_dt.timedelta(seconds=timeout_s))
+    except BaseException as exc:  # noqa: BLE001
+        log("barrier gave up:", repr(exc))
+
+
+def pynccl_comm():
+    """SGLang's own PyNcclCommunicator, attached the way SGLang attaches it.
+
+    SGLang puts its pynccl communicator on the gloo CPU group of the TP group
+    (PyNcclCommunicator refuses an NCCL group), then calls all_reduce with
+    ReduceOp.SUM on the current device stream. This builds the same object over
+    all ranks; version is reported so the number can be tied to a NCCL build.
+    """
     import torch
     import torch.distributed as dist
+
+    state = globals().setdefault("_STATE", {})
+    g = state.get("gloo_group")
+    if g is None:
+        g = dist.new_group(backend="gloo")
+        state["gloo_group"] = g
+    from sglang.srt.distributed.device_communicators.pynccl import PyNcclCommunicator
+
+    dev = torch.device("cuda", torch.cuda.current_device())
+    comm = PyNcclCommunicator(group=g, device=dev)
+    state["comm"] = comm
+    return comm
+
+
+def pynccl_all_reduce(t: "torch.Tensor") -> "torch.Tensor":
+    import torch
+    from torch.distributed import ReduceOp
+
+    comm = globals()["_STATE"]["comm"]
+    with comm.change_state(enable=True):
+        comm.all_reduce(t, op=ReduceOp.SUM, stream=torch.cuda.current_stream())
+    return t
+
+
+def time_arm(fn, reps, warmup=3) -> float:
+    import torch
 
     for _ in range(warmup):
         fn()
     torch.cuda.synchronize()
-    dist.barrier()
+    barrier()
     times = []
     for _ in range(reps):
         s = torch.cuda.Event(enable_timing=True)
@@ -148,6 +193,21 @@ def time_arm(fn, reps, warmup=3) -> float:
         torch.cuda.synchronize()
         times.append(s.elapsed_time(e))
     return statistics.median(times)
+
+
+def err_vs_fp64(out, ref64) -> dict:
+    import torch
+
+    e = (out.double() - ref64).abs()
+    scale = float(ref64.abs().max().item())
+    return {
+        "max_abs_vs_fp64": float(e.max().item()),
+        "max_rel_pct_of_largest": float(e.max().item() / scale * 100.0),
+        "rel_rms_vs_fp64": float(
+            (e.square().mean().sqrt() / ref64.square().mean().sqrt()).item()
+        ),
+        "mean_bias_vs_fp64": float((out.double() - ref64).mean().item()),
+    }
 
 
 def bench_allreduce(world, reps) -> dict:
@@ -162,9 +222,6 @@ def bench_allreduce(world, reps) -> dict:
     x = torch.randn(ROWS, HIDDEN, generator=gen, device=dev, dtype=torch.float32).to(
         torch.bfloat16
     )
-    ref64 = x.double()
-    dist.all_reduce(ref64)
-    ref = ref64.to(torch.bfloat16)
     payload = x.numel() * x.element_size()
     ring_bytes = payload * 2 * (world - 1) / world
     res = {
@@ -175,78 +232,98 @@ def bench_allreduce(world, reps) -> dict:
         "hidden": HIDDEN,
         "payload_mb": payload / 1e6,
         "nccl_algo_env": os.environ.get("NCCL_ALGO", ""),
+        "torch": torch.__version__,
+        "nccl_torch": list(torch.cuda.nccl.version()) if torch.cuda.nccl.is_available() else None,
+        "one_rounding_limit_pct": 100.0 * 2 ** -8,
         "arms": {},
     }
 
-    def run(name, fn, nbytes):
-        ms = time_arm(fn, reps)
-        out = fn().clone()
-        entry = {"ms": ms, "gbps": nbytes / (ms * 1e6)}
-        entry.update(stats(out, ref, ref64))
+    # FP64 reference through the same SGLang communicator as the arms, so the
+    # denominator is not measured on a different transport.
+    comm = pynccl_comm()
+    res["nccl_pynccl_raw"] = getattr(comm, "nccl_version", None)
+    res["pynccl_available"] = bool(getattr(comm, "available", False))
+    log(
+        "pynccl nccl raw %s torch nccl %s world %d"
+        % (res["nccl_pynccl_raw"], res["nccl_torch"], world)
+    )
+    ref64 = x.double()
+    pynccl_all_reduce(ref64)
+
+    def note(name, ms, out, nbytes):
+        entry = {"ms": ms, "gbps": (nbytes / (ms * 1e6)) if ms else None}
+        entry.update(err_vs_fp64(out, ref64))
         res["arms"][name] = entry
         log(
-            "%s: %.3f ms %.1f GB/s bias %+.3e rel_rms %.3e"
+            "%s: %.3f ms %.1f GB/s max %.4e (%.3f%% of largest) rel_rms %.3e"
             % (
                 name,
-                ms,
-                entry["gbps"],
-                entry["vs_fp64_mean_bias"],
-                entry["vs_fp64_rel_rms"],
+                ms or 0.0,
+                entry["gbps"] or 0.0,
+                entry["max_abs_vs_fp64"],
+                entry["max_rel_pct_of_largest"],
+                entry["rel_rms_vs_fp64"],
             )
         )
 
-    def arm(name, fn, nbytes):
+    def arm(name, fn, nbytes, timed=True):
         try:
-            run(name, fn, nbytes)
+            ms = time_arm(fn, reps) if timed else None
+            out = fn()
+            note(name, ms, out, nbytes)
+            return out
         except BaseException as exc:  # noqa: BLE001
             res["arms"][name] = {"error": f"{type(exc).__name__}: {exc}"}
             log(f"{name} failed: {type(exc).__name__}: {exc}")
+            log(traceback.format_exc())
+            return None
 
     def nccl_bf16():
         y = x.clone()
         dist.all_reduce(y)
         return y
 
-    def fp32_round():
+    def pynccl_bf16():
+        y = x.clone()
+        return pynccl_all_reduce(y)
+
+    def pynccl_fp32_once():
         y = x.float()
-        dist.all_reduce(y)
+        pynccl_all_reduce(y)
         return y.to(torch.bfloat16)
 
-    def fp32_round_full():
+    def pynccl_fp32_full():
         y = x.float()
-        dist.all_reduce(y)
-        return y
+        return pynccl_all_reduce(y)
 
     arm("nccl_bf16", nccl_bf16, ring_bytes)
-    try:
-        ms = time_arm(fp32_round_full, reps)
-        out = fp32_round()
-        entry = {"ms": ms, "gbps": payload * 4 * 2 * (world - 1) / world / (ms * 1e6)}
-        entry.update(stats(out, ref, ref64))
-        res["arms"]["fp32_roundtrip"] = entry
-        log(
-            "fp32_roundtrip: %.3f ms bias %+.3e rel_rms %.3e"
-            % (ms, entry["vs_fp64_mean_bias"], entry["vs_fp64_rel_rms"])
-        )
-    except BaseException as exc:  # noqa: BLE001
-        res["arms"]["fp32_roundtrip"] = {"error": f"{type(exc).__name__}: {exc}"}
+    arm("pynccl_bf16", pynccl_bf16, ring_bytes)
+    once = arm("pynccl_fp32_once_cast", pynccl_fp32_once, ring_bytes)
+    fp32_bytes = payload * 4 * 2 * (world - 1) / world
+    arm("pynccl_fp32_exact", pynccl_fp32_full, fp32_bytes)
     arm("ours_full", lambda: ar_ours(x, world, 0), ring_bytes)
     arm("ours_16mb_blocks", lambda: ar_ours(x, world, 16 << 20), ring_bytes)
-    # floor for the rounding question: bf16 add and cast on every hop, error only
-    try:
-        out = ring_bf16_hops_sim(x, world).clone()
-        entry = {"error_only_arm": True, "ms": None}
-        entry.update(stats(out, ref, ref64))
-        res["arms"]["ring_bf16_hops"] = entry
-        log(
-            "ring_bf16_hops (error only): bias %+.3e rel_rms %.3e"
-            % (entry["vs_fp64_mean_bias"], entry["vs_fp64_rel_rms"])
-        )
-    except BaseException as exc:  # noqa: BLE001
-        res["arms"]["ring_bf16_hops"] = {"error": f"{type(exc).__name__}: {exc}"}
-        log("ring_bf16_hops failed:", repr(exc))
+    # error floor for the rounding question: bf16 add and cast on every hop
+    arm("ring_bf16_hops", lambda: ring_bf16_hops_sim(x, world), ring_bytes, timed=False)
+
+    # how each arm compares with rounding exactly once in fp32, the reference the
+    # lead's rule is written against
+    base = res["arms"].get("pynccl_fp32_once_cast", {})
+    if "max_rel_pct_of_largest" in base:
+        res["one_rounding_measured_pct"] = base["max_rel_pct_of_largest"]
+        for name in ("nccl_bf16", "pynccl_bf16", "ring_bf16_hops"):
+            entry = res["arms"].get(name, {})
+            if "max_rel_pct_of_largest" in entry:
+                entry["excess_over_one_rounding_pct"] = (
+                    entry["max_rel_pct_of_largest"] - base["max_rel_pct_of_largest"]
+                )
     res["input_head"] = [float(x[0, 0]), float(x[0, 1])]
     res["input_sum"] = float(x.float().sum().item())
+    res["ref64_max_abs"] = float(ref64.abs().max().item())
+    log(
+        "one-rounding limit %.3f%% of the largest FP64 element; largest %.4e"
+        % (100.0 * 2 ** -8, res["ref64_max_abs"])
+    )
     return res
 
 
@@ -355,7 +432,7 @@ def run() -> None:
     except BaseException as exc:  # noqa: BLE001
         log("exchange bench failed:", repr(exc))
         log(traceback.format_exc())
-    dist.barrier()
+    barrier()
     log("done")
 
 
