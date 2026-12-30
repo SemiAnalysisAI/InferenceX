@@ -50,8 +50,9 @@ services:
       - 'false'
       - --dit-cpu-offload
       - 'true'
+      # Automatic selection keeps the slower Torch SDPA on GeForce.
       - --attention-backend
-      - torch_sdpa
+      - dynamic_cudnn_sdpa
       - --warmup-num-frames
       - '21'
       - --text-encoder-cpu-offload

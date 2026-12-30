@@ -46,8 +46,9 @@ services:
       - '30283'
       - --enable-torch-compile
       - 'false'
+      # Automatic selection keeps the slower Torch SDPA on GeForce.
       - --attention-backend
-      - torch_sdpa
+      - dynamic_cudnn_sdpa
       - --layerwise-offload-components
       - dit,text_encoder
       - --dit-offload-prefetch-size

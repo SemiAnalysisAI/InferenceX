@@ -48,8 +48,9 @@ services:
       - 'false'
       - --dit-cpu-offload
       - 'true'
+      # Automatic selection keeps the slower Torch SDPA on GeForce.
       - --attention-backend
-      - torch_sdpa
+      - dynamic_cudnn_sdpa
     env:
       VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
     readiness:

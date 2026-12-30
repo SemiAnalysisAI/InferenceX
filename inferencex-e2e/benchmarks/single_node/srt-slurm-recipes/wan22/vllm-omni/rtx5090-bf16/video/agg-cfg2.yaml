@@ -37,8 +37,6 @@ services:
       - '3600'
       - --stage-init-timeout
       - '3600'
-      - --diffusion-attention-backend
-      - TORCH_SDPA
       - --diffusion-offload-config
       - '{"mode":"layer","components":["dit","text_encoder"]}'
     env:
