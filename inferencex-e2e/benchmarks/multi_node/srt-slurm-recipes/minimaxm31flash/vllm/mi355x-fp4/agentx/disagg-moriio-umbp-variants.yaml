@@ -251,7 +251,6 @@ override_1p3d_c40:
         UMBP_DRAM_CAPACITY: '1351000000000'
       readiness: *pool_ready
   roles:
-    # Two nodes: the prefill and one decode on the first, two decodes on the second.
     prefill:
       nodes: 2
     decode:

@@ -15631,4 +15631,4 @@
     - "Add MiniMax-M3.1-Flash PD-disaggregated AgentX on MI355X over MoRI-IO with a UMBP host-DRAM pool: 1P3D at concurrency 40 and 64, 1P2D at 128, 144, 192 and 240, 1P1D on one node at 192, and 1P1D on two nodes at 224 and 256, all TP4 behind vllm-router 0.1.16 with consistent-hash routing."
     - "The prefill offloads KV to a UMBP pool. 1P2D and two-node 1P1D add a second pool on the decode node, and a UMBP master spreads the blocks over both."
     - "The image has vLLM and MoRI changes from upstream PRs, which the pull request lists."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6089
