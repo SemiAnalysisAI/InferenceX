@@ -9147,6 +9147,9 @@ h3-bf16-rtx4090-sglang-video:
       - spec: h3-v2.yaml
         set: release-v2
         search-space:
+          - gpus: 1
+            srt-recipe: video/agg-tp1.yaml
+            conc-list: [1]
           - gpus: 2
             srt-recipe: video/agg-tp2.yaml
             conc-list: [1]
@@ -9156,10 +9159,6 @@ h3-bf16-rtx4090-sglang-video:
           - gpus: 8
             srt-recipe: video/agg-tp2-ulysses4.yaml
             conc-list: [1]
-        not-run:
-          - gpus: 1
-            reason: exceeds-request-time-limit
-            note: H3 needs an estimated 1,100 to 1,200 s per clip on one RTX 4090
 
 h3-bf16-rtx4090-vllm-omni-video:
   image: vllm/vllm-omni:nightly-6793dedca04686cc093ba21f1c5f362df0ba08c9@sha256:ce15e94c329e76caccdfae1d7d568b682e5d4fb38490b518d8c6bfcfc7595f07
@@ -9175,6 +9174,9 @@ h3-bf16-rtx4090-vllm-omni-video:
       - spec: h3-v2.yaml
         set: release-v2
         search-space:
+          - gpus: 1
+            srt-recipe: video/agg-tp1.yaml
+            conc-list: [1]
           - gpus: 2
             srt-recipe: video/agg-tp2.yaml
             conc-list: [1]
@@ -9184,10 +9186,6 @@ h3-bf16-rtx4090-vllm-omni-video:
           - gpus: 8
             srt-recipe: video/agg-tp4-ulysses2.yaml
             conc-list: [1]
-        not-run:
-          - gpus: 1
-            reason: exceeds-request-time-limit
-            note: H3 needs an estimated 1,100 to 1,200 s per clip on one RTX 4090
 
 wan22-bf16-rtx4090-sglang-video:
   image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
@@ -9203,19 +9201,18 @@ wan22-bf16-rtx4090-sglang-video:
       - spec: wan22-v2.yaml
         set: release-v1
         search-space:
+          - gpus: 1
+            srt-recipe: video/agg-tp1.yaml
+            conc-list: [1]
+          - gpus: 2
+            srt-recipe: video/agg-cfg2.yaml
+            conc-list: [1]
           - gpus: 4
             srt-recipe: video/agg-cfg2-ulysses2.yaml
             conc-list: [1]
           - gpus: 8
             srt-recipe: video/agg-tp2-cfg2-ulysses2.yaml
             conc-list: [1]
-        not-run:
-          - gpus: 1
-            reason: exceeds-request-time-limit
-            note: Wan2.2 needs an estimated 1,400 s or more per clip on one RTX 4090
-          - gpus: 2
-            reason: exceeds-request-time-limit
-            note: Wan2.2 needs an estimated 1,250 s or more per clip on two RTX 4090 GPUs
 
 wan22-bf16-rtx4090-vllm-omni-video:
   image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
@@ -9231,19 +9228,18 @@ wan22-bf16-rtx4090-vllm-omni-video:
       - spec: wan22-v2.yaml
         set: release-v1
         search-space:
+          - gpus: 1
+            srt-recipe: video/agg-tp1.yaml
+            conc-list: [1]
+          - gpus: 2
+            srt-recipe: video/agg-cfg2.yaml
+            conc-list: [1]
           - gpus: 4
             srt-recipe: video/agg-cfg2-ulysses2.yaml
             conc-list: [1]
           - gpus: 8
             srt-recipe: video/agg-cfg2-ulysses4.yaml
             conc-list: [1]
-        not-run:
-          - gpus: 1
-            reason: exceeds-request-time-limit
-            note: Wan2.2 needs an estimated 1,400 s or more per clip on one RTX 4090
-          - gpus: 2
-            reason: exceeds-request-time-limit
-            note: Wan2.2 needs an estimated 1,250 s or more per clip on two RTX 4090 GPUs
 
 h3-bf16-a100-sglang-video:
   image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
