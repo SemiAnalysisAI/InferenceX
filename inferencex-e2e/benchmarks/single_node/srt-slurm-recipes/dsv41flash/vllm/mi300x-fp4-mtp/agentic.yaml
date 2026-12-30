@@ -230,3 +230,18 @@ override_tp8_c28:
   benchmark:
     env:
       CONC: '28'
+
+# Batch-timing arm, not a curve: the setup script times single `vllm bench forward`
+# steps with dummy weights and exits non-zero so no server starts. See
+# multi_node/srt-slurm-recipes/configs/dsv41flash-forward-bench.sh.
+override_forward_bench:
+  setup_script: dsv41flash-forward-bench.sh
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 8
+        engram-config: '{"cpu_offload":false}'
+        monokernel: true
+  benchmark:
+    env:
+      CONC: '16'
