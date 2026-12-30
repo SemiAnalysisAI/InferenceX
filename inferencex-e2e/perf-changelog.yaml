@@ -15632,4 +15632,4 @@
   scenario-type: [video-generation]
   description:
     - "Add MiniMax-H3 and Wan2.2-T2V-A14B BF16 runs on RTX PRO 6000 with SGLang and vLLM-Omni."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6099
