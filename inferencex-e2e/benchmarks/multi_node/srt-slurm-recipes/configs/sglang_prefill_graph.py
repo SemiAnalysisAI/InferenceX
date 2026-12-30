@@ -3,8 +3,10 @@
 Each rank's server process gets a ``sitecustomize`` that wraps ``ModelRunner.forward``
 with one CUDA event pair and two host timestamps, and writes one line per step
 after the events resolve, so the measurement adds no synchronize to the step.
-The client sends the same request at 256, 2,048 and 8,192 new tokens 50 times
-each. If one rank's step is longer than the others, its host is starving its GPU.
+The client sends the same request at 256, 2,048 and 8,192 new tokens 20 times
+each, after a 100,000 token cached prefix. The off arms keep the recipe's
+``--disable-prefill-cuda-graph``; each arm's built prefill backend is logged so
+the arm labels are checked against the server, not assumed.
 
 Three CUDA-only traces follow, so the same node shows whether the gaps survive
 without CPU tracing.
@@ -217,18 +219,30 @@ def wait_ready(server):
 
 
 ARMS = [("off", 0), ("on", 1), ("on", 2), ("off", 3)]
-SIZES = [256, 2048]
+SIZES = [256, 2048, 8192]
 REPEATS = 20
 GRAPH_FLAGS = ("--cuda-graph-backend-prefill", "breakable")
 
 
 def server_for_arm(parent_pid, graphs):
-    """The recipe's server command, with the prefill graph flag set for the arm."""
+    """The recipe's server command, with the prefill graph flag set for the arm.
+
+    The off arms keep the recipe's own ``--disable-prefill-cuda-graph``. An earlier
+    version stripped it from every arm, so all four arms ran with the engine's
+    default ``breakable`` and the run compared graphs on against graphs on.
+    """
     command = server_command(parent_pid)
-    command = [c for c in command if c != "--disable-prefill-cuda-graph"]
     if graphs:
+        command = [c for c in command if c != "--disable-prefill-cuda-graph"]
         command += list(GRAPH_FLAGS)
     return command
+
+
+def arm_backend(path):
+    """The prefill backend the server actually built, read from its startup args."""
+    text = open(path, errors="ignore").read()
+    found = re.search(r"'prefill': \{'backend': '(\w+)'", text)
+    return found.group(1) if found else "unknown"
 
 
 def probe_arm(prefix, rng, arm, out):
@@ -272,7 +286,11 @@ def main():
             )
         try:
             wait_ready(server)
-            print(f"server ready {arm} {index}", flush=True)
+            expected = "breakable" if arm == "on" else "disabled"
+            built = arm_backend(f"{out}/server-{index}-{arm}.log")
+            print(f"server ready {arm} {index} prefill {built} (want {expected})", flush=True)
+            if built != expected:
+                print(f"VERIFY FAIL arm {arm} {index}: built {built}", flush=True)
             if index == 0:
                 generate(prefix)
             probe_arm(prefix, rng, arm, out)
