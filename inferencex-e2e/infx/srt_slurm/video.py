@@ -409,6 +409,7 @@ _REVIEWED = {
         env={
             "HF_HUB_OFFLINE": None,
             "TRANSFORMERS_OFFLINE": None,
+            "NCCL_DEBUG": frozenset({"INFO"}),
             "OMNI_DIFFUSION_PROMPT_EMBED_CACHE": None,
             "PYTHONPATH": None,
             "PYTHONUNBUFFERED": None,
