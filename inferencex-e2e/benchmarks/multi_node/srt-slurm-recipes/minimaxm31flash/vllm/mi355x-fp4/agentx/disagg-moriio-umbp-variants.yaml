@@ -167,6 +167,8 @@ base:
         <<: &pool_env
           <<: &local_pool_env
             UMBP_STANDALONE_ADDRESS: unix:///logs/umbp/pool.sock
+            # The readiness line is logged at info; the default level is error.
+            MORI_UMBP_LOG_LEVEL: info
             UMBP_DRAM_CAPACITY: '1420000000000'
             UMBP_DRAM_HIGH_WM: '0.99'
             UMBP_DRAM_LOW_WM: '0.97'
@@ -204,7 +206,8 @@ base:
         MORI_IB_GID_INDEX: '@fabric.rdma-gid-index'
         MORI_IO_QP_PER_TRANSFER: '16'
       readiness: &pool_ready
-        log: { pattern: '\[StandaloneServer\] running on .* backend=configured' }
+        # A pool without a master logs `backend=embedded`, one with a master `backend=configured`.
+        log: { pattern: '\[StandaloneServer\] running on .* backend=(configured|embedded)' }
         timeout_seconds: 1800
         interval_seconds: 1
     - &umbp_pool_decode
