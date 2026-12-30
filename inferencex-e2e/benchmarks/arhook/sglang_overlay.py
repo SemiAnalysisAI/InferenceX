@@ -30,7 +30,8 @@ def install() -> None:
     from importlib.util import find_spec
 
     overlay = os.environ.get("GB200_SGLANG_OVERLAY_SRC", "/n/benchmarks/sglang_overlay")
-    root = os.environ.get("GB200_SGLANG_OVERLAY_DST", "/infmax-workspace/sglang_py")
+    arm = os.environ.get("GB200_SGLANG_OVERLAY_SET", "shardq")
+    root = os.environ.get("GB200_SGLANG_OVERLAY_DST", f"/infmax-workspace/sglang_py_{arm}")
     site = os.path.join(root, "python")
     target = os.path.join(site, "sglang")
     marker = os.path.join(root, "overlay.json")
@@ -41,8 +42,8 @@ def install() -> None:
         return
     installed = str(spec.submodule_search_locations[0])
 
-    manifest = json.load(open(os.path.join(overlay, "manifest.json"), encoding="utf-8"))
-    record = {"installed": installed, "base_commit": manifest["base_commit"],
+    manifest = json.load(open(os.path.join(overlay, f"manifest_{arm}.json"), encoding="utf-8"))
+    record = {"arm": arm, "installed": installed, "base_commit": manifest["base_commit"],
               "cherry_pick": manifest["cherry_pick"], "files": {}}
 
     if not os.path.exists(marker):
@@ -61,6 +62,6 @@ def install() -> None:
 
     if site not in sys.path:
         sys.path.insert(0, site)
-    print(f"[sglang-overlay] active: {site} ahead of {installed}; "
+    print(f"[sglang-overlay] arm {arm}: {site} ahead of {installed}; "
           f"base {record['base_commit'][:9]} + {record['cherry_pick'][:9]}; "
           f"replaced {sorted(record['files'])}", flush=True)
