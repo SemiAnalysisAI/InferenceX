@@ -355,6 +355,7 @@ _REVIEWED = {
             ),
             "--dit-offload-prefetch-size": frozenset({"1"}),
             "--dit-layerwise-resident-layers": frozenset({"0", "8", "20"}),
+            "--dit-layerwise-residency-policy": frozenset({"strided"}),
             # The plan pins it; srt_selected and the attestation compare.
             "--flow-shift": None,
             # Copies SGLANG.dense_attention in attestation.py, which infx has no import path to.
