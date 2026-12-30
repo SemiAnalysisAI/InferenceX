@@ -71,7 +71,7 @@ or vLLM-Omni's `OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0` in the selected recipe.
 Each engine accepts only the flags, spelled in full, environment variables and
 preambles that `_REVIEWED` in [`video.py`](../infx/srt_slurm/video.py) registers
 for it, each flag and switch at most once, and SGLang rows must set
-`--performance-mode speed`. `_REVIEWED_MODELS` beside it holds what one model
+`--performance-mode speed` (H3 rows may use `memory`). `_REVIEWED_MODELS` beside it holds what one model
 adds: the flags only its rows may pass, and the vLLM-Omni caches its rows must
 turn off. The binder refuses anything else before submission, so a new setting
 needs a reviewed change there, and a new model with its own settings needs one row.
