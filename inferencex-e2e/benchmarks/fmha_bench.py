@@ -71,6 +71,8 @@ H_V = 512           # kv_lora_rank, V = row[:512]
 QK_SCALE = 1.0 / math.sqrt(H_QK)   # 1/24, layer.scaling with unit q/k/v scales
 KV_ROW_BYTES = H_QK                # one fp8_e4m3 row per token
 POOL_ROWS = 100_000                # largest row-id pool any arm indexes
+INDEX_UNITS = "page"               # what a block-table entry means: a page id (64 rows)
+                                   # or one token location; set from --index-units
 PAGE = 64                           # trtllm-gen requires block_size in (32, 64);
                                     # sglang hands it physical_page_size pages, and the
                                     # indexer's top-k selects pages of this size.
@@ -125,13 +127,22 @@ def _pad_slots(w: int) -> int:
 
 
 def make_ids(pattern: str, rows: int, topk: int, extent: int, device, seed: int):
-    """[rows, 1, slots] int32 page ids; slots = topk/PAGE padded to a multiple of 4.
+    """[rows, 1, slots] int32 indices; slots = topk/PAGE padded to a multiple of 4,
+    or topk padded to a multiple of 4 with --index-units token.
 
     'same' repeats one block of pages, so every query reads the same 2,048 rows.
     """
     import torch
-    slots = _pad_slots(page_slots(topk))
-    pages = max((extent + PAGE - 1) // PAGE, slots)
+    if INDEX_UNITS == "token":
+        # One entry per key, 2,048 keys per row: the layout
+        # transform_index_page_table_prefill produces, whose docstring says the
+        # table holds packed valid token locations. The pool still has PAGE rows
+        # per page, so token location t is flat row t.
+        slots = _pad_slots(topk)
+        pages = max((extent + PAGE - 1) // PAGE, 1)
+    else:
+        slots = _pad_slots(page_slots(topk))
+        pages = max((extent + PAGE - 1) // PAGE, slots)
     if pattern == "same":
         return (
             torch.arange(slots, dtype=torch.int32, device=device)
@@ -161,9 +172,13 @@ def torch_reference(q, kv_pool, ids, n_rows: int, scale: float = QK_SCALE):
     ids_n = ids[:n, 0].to(torch.long)
     if bool((ids_n < 0).any()):
         raise ValueError("reference does not handle -1 padding; arm has invalid slots")
-    # page ids -> the PAGE rows each selected page holds
-    offs = torch.arange(PAGE, dtype=torch.long, device=ids_n.device)
-    row_ids = (ids_n.unsqueeze(-1) * PAGE + offs).reshape(n, -1)
+    if INDEX_UNITS == "token":
+        # a token location is already a row in the flat pool
+        row_ids = ids_n
+    else:
+        # page ids -> the PAGE rows each selected page holds
+        offs = torch.arange(PAGE, dtype=torch.long, device=ids_n.device)
+        row_ids = (ids_n.unsqueeze(-1) * PAGE + offs).reshape(n, -1)
     kv_rows = kv_pool.reshape(-1, H_QK)
     kf = kv_rows[row_ids].to(torch.float32)                    # [n, K, 576]
     qf = q[:n, 0].to(torch.float32)                            # [n, H, 576]
@@ -324,6 +339,11 @@ ARM_NOTE = {
 }
 
 
+def keys_of(slots: int) -> int:
+    """How many keys per row a block table of `slots` entries selects."""
+    return slots if INDEX_UNITS == "token" else slots * PAGE
+
+
 def flops_of(rows: int, heads: int, topk: int) -> float:
     return rows * heads * topk * 2.0 * (H_QK + H_V)
 
@@ -390,6 +410,7 @@ def run_trtllm_arm(name, args, pool, workspace, seed):
         "heads": heads,
         "topk": topk,
         "page_size": PAGE,
+        "index_units": INDEX_UNITS,
         "page_slots": slots,
         "key_pattern": pattern,
         "pool_extent_rows": extent,
@@ -399,8 +420,9 @@ def run_trtllm_arm(name, args, pool, workspace, seed):
         "top_k_lens": bool(args.top_k_lens),
         "counter_buffer": counter_src,
         "dropped_kwargs": dropped,
-        "flops_tflop": flops_of(rows, heads, slots * PAGE) / 1e12,
-        "kv_gb_touched": rows * slots * PAGE * KV_ROW_BYTES / 1e9,
+        "keys_per_row": keys_of(slots),
+        "flops_tflop": flops_of(rows, heads, keys_of(slots)) / 1e12,
+        "kv_gb_touched": rows * keys_of(slots) * KV_ROW_BYTES / 1e9,
         "validation": validation,
         "trust": "validated" if validation["passed"] else "UNVALIDATED",
     }
@@ -464,8 +486,9 @@ def run_prims_ts_arm(name, source_arm, args, pool):
         "source_arm": source_arm,
         "rows": rows, "heads": heads, "topk": topk,
         "key_pattern": pattern, "pool_extent_rows": extent,
-        "flops_tflop": flops_of(rows, heads, slots * PAGE) / 1e12,
-        "kv_gb_touched": rows * slots * PAGE * KV_ROW_BYTES / 1e9,
+        "keys_per_row": keys_of(slots),
+        "flops_tflop": flops_of(rows, heads, keys_of(slots)) / 1e12,
+        "kv_gb_touched": rows * keys_of(slots) * KV_ROW_BYTES / 1e9,
         "validation": validation,
         "status": "ok",
     }
@@ -612,6 +635,12 @@ def main() -> int:
                     help="uniform(-s,s) before the fp8 cast; logits std ~= s/3, so keep "
                          "it >= 6 or the softmax is near-uniform and the check is blind")
     ap.add_argument("--kv-scale", type=float, default=1.0)
+    ap.add_argument(
+        "--index-units",
+        choices=("page", "token"),
+        default="page",
+        help="what a block-table entry means: a page id of PAGE rows, or one token location",
+    )
     ap.add_argument("--seq-len-mode", choices=["ids", "topk"], default="ids")
     ap.add_argument("--max-seq-len", type=int, default=0, help="0 = per-arm seq_len")
     ap.add_argument("--top-k-lens", action="store_true",
@@ -624,6 +653,8 @@ def main() -> int:
     ap.add_argument("--skip-refs", dest="refs", action="store_false", default=True)
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
+    global INDEX_UNITS
+    INDEX_UNITS = args.index_units
 
     if args.skip_softmax is None:
         raw = os.environ.get("SGLANG_SKIP_SOFTMAX_DECODE_THRESHOLD_SCALE_FACTOR", "")

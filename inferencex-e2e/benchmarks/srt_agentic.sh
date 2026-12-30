@@ -31,17 +31,23 @@ done | tee -a /logs/bench_env.log
 ls -la /logs/ar_bench*.json /logs/shardq_exchange*.json 2>/dev/null | tee -a /logs/bench_env.log
 
 # 1. the attention microbench, one GPU
-CUDA_VISIBLE_DEVICES=0 timeout 600 python3 "$root/fmha_bench.py" --dry-run --out /logs/fmha_bench_dry.json \
-  >> /logs/fmha_dry.log 2>&1
+CUDA_VISIBLE_DEVICES=0 timeout 600 python3 "$root/fmha_bench.py" --dry-run --index-units token \
+  --out /logs/fmha_bench_dry.json >> /logs/fmha_dry.log 2>&1
 echo "dry-run exit=$?"
 
-CUDA_VISIBLE_DEVICES=0 timeout 1500 python3 "$root/fmha_bench.py" --skip-refs --profile-kernels \
-  --out /logs/fmha_bench.json >> /logs/fmha_trtllm.log 2>&1
-echo "trtllm arms exit=$?"
-
+# token units: one block-table entry per key, 2,048 entries per row, which is
+# what transform_index_page_table_prefill packs for the production prefill path
+# pool sized so that 2,048 also fits as page ids: the run then stays valid under
+# either reading and the FP32 check alone decides which one the kernel uses
 CUDA_VISIBLE_DEVICES=0 timeout 1500 python3 "$root/fmha_bench.py" --arms a1,c1 \
-  --out /logs/fmha_bench_refs.json >> /logs/fmha_refs.log 2>&1
-echo "reference arms exit=$?"
+  --index-units token --pool-rows 131072 --profile-kernels \
+  --out /logs/fmha_bench_token.json >> /logs/fmha_trtllm.log 2>&1
+echo "token arms exit=$?"
+
+# page units: the easier pattern the previous run measured, kept as a contrast
+CUDA_VISIBLE_DEVICES=0 timeout 1500 python3 "$root/fmha_bench.py" --arms a1,c1 \
+  --index-units page --out /logs/fmha_bench_page.json >> /logs/fmha_page.log 2>&1
+echo "page arms exit=$?"
 
 # again at the end: the hook writes while the server starts, after the top of this step
 for f in /infmax-workspace/ar_bench*.json /infmax-workspace/shardq_exchange*.json; do
