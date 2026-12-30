@@ -9174,17 +9174,8 @@ h3-bf16-rtx5090-vllm-omni-video:
       - spec: h3-v2.yaml
         set: release-v2
         search-space:
-          - gpus: 1
-            srt-recipe: video/agg-tp1.yaml
-            conc-list: [1]
           - gpus: 2
-            srt-recipe: video/agg-tp2.yaml
-            conc-list: [1]
-          - gpus: 4
-            srt-recipe: video/agg-tp4.yaml
-            conc-list: [1]
-          - gpus: 8
-            srt-recipe: video/agg-tp4-ulysses2.yaml
+            srt-recipe: video/agg-ulysses2.yaml
             conc-list: [1]
 
 wan22-bf16-rtx5090-sglang-video:
