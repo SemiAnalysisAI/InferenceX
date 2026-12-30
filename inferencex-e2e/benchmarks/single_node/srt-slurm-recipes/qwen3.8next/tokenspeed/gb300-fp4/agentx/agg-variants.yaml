@@ -117,6 +117,8 @@ base:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'tokenspeed:'
       KV_OFFLOADING: dram
+      # kvstore-size on the point's one GPU.
+      KV_OFFLOAD_DRAM_SIZE: '236GB'
 
 override_tp1_c1:
   benchmark:
