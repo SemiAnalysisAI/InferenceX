@@ -16,22 +16,15 @@ base:
     request_plane: tcp
     event_plane: zmq
     sidecar: true
-    # A cold run loads the 780 GB checkpoint before the engine's gRPC port opens.
+    # The engine loads the 780 GB checkpoint before its gRPC port opens.
     sidecar_startup_timeout: 7200
     sidecar_args:
     - --grpc-startup-deadline-secs
     - "7200"
 
-  # No runner model path: workers and the srt-slurm prefetch share the mounted Hub cache.
-  environment:
-    HF_HOME: /hf_hub_cache
-    HF_HUB_CACHE: /hf_hub_cache/hub
-    HF_HUB_DOWNLOAD_TIMEOUT: "120"
-
   slurm:
     time_limit: "04:00:00"
 
-  # The first run downloads the 780 GB MXFP8 checkpoint from the Hub.
   health_check:
     max_attempts: 1440
     interval_seconds: 5
@@ -72,10 +65,6 @@ base:
       sidecar: true
       kv_events: false
       env:
-        # srt-slurm's prefetch reads HF_HOME from the role env and downloads into $HF_HOME/hub.
-        HF_HOME: /hf_hub_cache
-        HF_HUB_CACHE: /hf_hub_cache/hub
-        HF_HUB_DOWNLOAD_TIMEOUT: "120"
         VLLM_USE_RUST_FRONTEND: "1"
         VLLM_ENGINE_READY_TIMEOUT_S: "7200"
         VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "600"
@@ -84,8 +73,6 @@ base:
         PYTHONUNBUFFERED: "1"
       args:
         served-model-name: "zai-org/GLM-5.4"
-        revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
-        tokenizer-revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
         language-model-only: true
         max-model-len: 1048576
         enable-prefix-caching: true
@@ -124,9 +111,7 @@ base:
 
   benchmark:
     env:
-      # The replay client reads the tokenizer from the pinned snapshot in the same cache.
-      HF_HOME: /hf_hub_cache
-      TOKENIZER: /hf_hub_cache/hub/models--zai-org--GLM-5.4/snapshots/cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+      TOKENIZER: /model
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
