@@ -74,6 +74,8 @@ base:
           level: 3
           cudagraph-mode: FULL
           disable-uvicorn-access-log: true
+          # Above AToMesh's 50 s idle pool timeout (ATOM's uvicorn default is 5 s).
+          timeout-keep-alive: 900
           # The checkpoint's bundled DSpark head. Throughput runs get the golden AL from
           # infx/srt_slurm/synthetic_acceptance.py on both roles; evals keep real acceptance.
           method: dspark
