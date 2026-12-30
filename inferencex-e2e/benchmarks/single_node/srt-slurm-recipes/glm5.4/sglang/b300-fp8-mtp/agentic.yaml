@@ -31,7 +31,7 @@ base:
         PYTHONNOUSERSITE: '1'
         SGLANG_TIMEOUT_KEEP_ALIVE: '900'
         # Outside the container, so FlashInfer autotune winners survive the job.
-        SGLANG_CACHE_DIR: /aiperf_mmap_cache/sglang-cache-ab-1
+        SGLANG_CACHE_DIR: /aiperf_mmap_cache/sglang-cache-ab-cold3
   benchmark:
     env:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
