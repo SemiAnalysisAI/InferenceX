@@ -89,9 +89,13 @@ override_tp8_c64:
     agg:
       args:
         max-num-seqs: 128
+        # This image accepts only NixlConnector together with draft-kv-pool.
+        draft-kv-pool: null
+        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use_per_rank":187500000000,"lazy_offload":false}}'
   benchmark:
     env:
       CONC: '64'
+      KV_OFFLOAD_DRAM_SIZE: '1500GB'
 
 override_tp8_c128:
   roles:
