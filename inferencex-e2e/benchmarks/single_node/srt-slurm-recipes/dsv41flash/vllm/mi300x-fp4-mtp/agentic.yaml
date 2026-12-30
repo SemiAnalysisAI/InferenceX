@@ -122,7 +122,7 @@ override_tp8_c32:
   roles:
     agg:
       args:
-        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
+        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":true,"torch_profiler_record_shapes":true,"ignore_frontend":true}'
         tensor-parallel-size: 8
         engram-config: '{"cpu_offload":false}'
         monokernel: true
@@ -212,7 +212,10 @@ override_tp8_c24:
   roles:
     agg:
       args:
-        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
+        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":true,"torch_profiler_record_shapes":true,"ignore_frontend":true}'
+        # Eager so the profiler sees the attention input GEMMs as aten ops with
+        # their input dims and Python stacks; captured graphs replay without them.
+        enforce-eager: true
         tensor-parallel-size: 8
         engram-config: '{"cpu_offload":false}'
         monokernel: true
