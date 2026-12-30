@@ -1,5 +1,11 @@
 #!/bin/bash
-# MI325X test 4 stage c: block_k 64 and pipelined stages at the served MoE shape.
+# MI325X test 4 stage c/d/e: the tile, then the row scaling, then the L2 order.
+# Stage c result: block_k 64 with stages 2 to 4 does not beat block_k 128 with stages 1
+# (333/336 TFLOPS against 375), so pipelining is not the limit and the tile space is
+# exhausted at about 2x. Stage d runs the incumbent at 8k, 16k, 32k and 64k rows to
+# separate the fixed cost (weight read, launch) from the per-row cost. Stage e sweeps
+# group_m and xcd_swizzle, the two knobs that decide whether the tile space reuses
+# activations and weights in L2 or reads them again.
 # Stage a washed out; stage c adds the tile aiter's own shipped rows use (block_k 64)
 # and stages 2 to 4, which stage a could not reach at block_k 128 or 256.
 #
@@ -51,7 +57,7 @@ torch.cuda.set_device(0)
 
 # serving shape: 32,768 prefilled tokens, top-8 of 256 experts, ep4
 TOKENS, TOPK, E_TOTAL, E_LOCAL = 32768, 8, 256, 64
-ROWS = TOKENS * TOPK // (E_TOTAL // E_LOCAL)
+ROWS = int(os.environ["ROWS"]) if os.environ.get("ROWS") else TOKENS * TOPK // (E_TOTAL // E_LOCAL)
 HID, INTER = 8192, 4096
 
 res = {
@@ -206,7 +212,7 @@ def patched(spec):
     return config
 
 
-def spec_of(bn, bk, st, w, wv, kp, nd):
+def spec_of(bn, bk, st, w, wv, kp, nd, gm=4, xs=8):
     return {
         "block_n": bn,
         "block_k": bk,
@@ -215,10 +221,22 @@ def spec_of(bn, bk, st, w, wv, kp, nd):
         "waves_per_eu": wv,
         "kpack": kp,
         "matrix_instr_nonkdim": nd,
+        "group_m": gm,
+        "xcd_swizzle": xs,
     }
 
 
-if stage == "c":
+if stage == "d":
+    # incumbent only: run the whole script at several ROWS to separate the part of
+    # the time that does not move with the row count, which is the weight read and
+    # the per-launch overhead, from the part that does, which is activations and MMA.
+    grid = [spec_of(256, 128, 1, 8, 2, 1, 16)]
+elif stage == "e":
+    # L2 order: group_m decides how many M tiles of one expert share a weight tile,
+    # xcd_swizzle spreads the two-dimensional tile space over the XCDs. Both are
+    # fixed at 4 and 8 everywhere else, including the fallback.
+    grid = [spec_of(256, 128, 1, 8, 2, 1, 16, gm, xs) for gm in (1, 2, 4, 8, 16) for xs in (1, 2, 4, 8)]
+elif stage == "c":
     # block_k 64 was never tested in test 4: that run swept block_k 128 and 256 with
     # block_n 256 and 512, and stages 2 failed shared memory on all of them. Every
     # shipped bm128 row in the gfx942 table uses block_k 64 or 128 with stages 2, so
