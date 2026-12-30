@@ -109,6 +109,9 @@ override_tp8_c24:
     agg:
       args:
         max-running-requests: 16
+        # /start_profile is an admin_force route on this image; without a key it answers 403.
+        admin-api-key: buttertrace
       env:
+        SGLANG_ADMIN_API_KEY: buttertrace
         SGLANG_TORCH_PROFILER_DIR: /logs/torch_profile
         SGLANG_PROFILE_WITH_STACK: '0'

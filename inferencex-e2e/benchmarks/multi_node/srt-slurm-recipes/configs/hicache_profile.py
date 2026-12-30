@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Waits for the server, then traces one steady-state decode window through the HTTP
 profiler API and writes per-rank summaries. Runs inside the container, before the server."""
-import glob, json, os, sys, time, urllib.request
+import glob, json, os, sys, time, urllib.error, urllib.request
 
 sys.path.insert(0, "/configs")
 from trace_summary import summarize
@@ -14,11 +14,20 @@ def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
-def api(port, path, body=None, timeout=120):
-    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", None if body is None else json.dumps(body).encode(),
-                                 {"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode()
+KEY = os.environ.get("SGLANG_ADMIN_API_KEY", "")
+
+
+def api(port, path, body=None, timeout=120, admin=False):
+    h = {"Content-Type": "application/json"}
+    if admin:
+        # /start_profile and /stop_profile are admin_force routes: 403 without the admin key.
+        h["Authorization"] = f"Bearer {KEY}"
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", None if body is None else json.dumps(body).encode(), h)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read().decode()
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"{path} -> {e.code}: {e.read()[:400]!r}") from None
 
 
 def find_port(deadline):
@@ -60,7 +69,7 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     try:
         log(api(d, "/start_profile", {"output_dir": OUT, "num_steps": STEPS, "activities": ["CPU", "GPU"],
-                                      "with_stack": False, "record_shapes": False, "profile_id": "c24"}))
+                                      "with_stack": False, "record_shapes": False, "profile_id": "c24"}, admin=True))
     except Exception as e:
         log("start_profile failed", repr(e)); return
     files, stable = [], 0
@@ -73,7 +82,7 @@ def main():
             break
     log("traces", len(files))
     try:
-        log(api(d, "/stop_profile", {}))
+        log(api(d, "/stop_profile", {}, admin=True))
     except Exception as e:
         log("stop_profile failed", repr(e))
     time.sleep(10)
