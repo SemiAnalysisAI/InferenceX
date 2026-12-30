@@ -267,6 +267,58 @@ if stage == "f":
     res["bf16_arms"] = bf16_arms
 
 
+fp4_arms = {}
+if stage == "g":
+    # Same format, two dispatch widths. Stage f priced the bf16 path at 64 launches;
+    # this prices MXFP4 at one dense launch and at 64 launches, so the difference
+    # between the two formats is read with the launch count held fixed. A dense MXFP4
+    # GEMM needs arch fp4 support, so the arm reports the reason if it is absent.
+    from aiter.ops.triton.gemm.basic.gemm_a16wfp4 import gemm_a16wfp4
+
+    for kind in ("up", "down"):
+        try:
+            c = cases[kind]
+            per = ROWS // E_LOCAL
+            xs = x[kind].view(E_LOCAL, per, c["k"])
+            pack = []
+            for e in range(E_LOCAL):
+                wb = torch.randn((c["n"], c["k"]), dtype=torch.bfloat16, device="cuda")
+                wp, wsc = downcast_to_mxfp(wb, torch.uint8, axis=1)
+                pack.append((wp, wsc))
+                del wb
+            torch.cuda.empty_cache()
+
+            ms = timed(lambda: gemm_a16wfp4(x[kind], pack[0][0], pack[0][1]))
+            fp4_arms[kind] = {
+                "dense_one_launch_ms": ms,
+                "dense_tflops": tflops(ROWS, c["k"], c["n"], ms),
+            }
+            print(
+                f"fp4 dense x1  {kind:5s} {ms:8.3f} ms"
+                f" {fp4_arms[kind]['dense_tflops']:8.1f} TFLOPS"
+            )
+
+            def per_expert():
+                for e in range(E_LOCAL):
+                    gemm_a16wfp4(xs[e], pack[e][0], pack[e][1])
+
+            ms = timed(per_expert)
+            fp4_arms[kind]["per_expert_64_launches_ms"] = ms
+            fp4_arms[kind]["per_expert_tflops"] = tflops(ROWS, c["k"], c["n"], ms)
+            print(
+                f"fp4 64x       {kind:5s} {ms:8.3f} ms"
+                f" {fp4_arms[kind]['per_expert_tflops']:8.1f} TFLOPS"
+            )
+            del pack, xs
+            torch.cuda.empty_cache()
+        except Exception:  # noqa: BLE001
+            res["errors"].append({"case": f"fp4_dense_{kind}", "trace": traceback.format_exc()})
+            print(f"fp4 dense {kind} FAILED")
+    res["fp4_arms"] = fp4_arms
+
+
+if stage == "g":
+    grid = []
 if stage == "f":
     grid = [spec_of(256, 128, 1, 8, 2, 1, 16)]
 elif stage == "d":
