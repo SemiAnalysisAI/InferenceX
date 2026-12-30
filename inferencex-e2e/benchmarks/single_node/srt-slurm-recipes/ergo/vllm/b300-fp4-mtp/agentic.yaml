@@ -52,6 +52,11 @@ base:
         speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
         disable-uvicorn-access-log: true
       env:
+        # The shared /infx_compile_cache returned EFAULT on Triton files (run 52845421030, c32),
+        # so these jobs keep their own cache. Compile caches only; nothing here is a result.
+        TRITON_CACHE_DIR: /tmp/infx_cc/triton
+        TORCHINDUCTOR_CACHE_DIR: /tmp/infx_cc/inductor
+        VLLM_CACHE_ROOT: /tmp/infx_cc/vllm
         VLLM_USE_RUST_FRONTEND: '1'
         VLLM_ENABLE_GEMM_RS: '1'
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
