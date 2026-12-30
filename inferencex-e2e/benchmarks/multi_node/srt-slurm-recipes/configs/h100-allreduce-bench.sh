@@ -2,6 +2,8 @@
 # Kernel analysis only: where does the per-call cost of one collective on two H100 nodes
 # come from. v4 sweeps rank count inside one node, decomposes the 16-rank call into
 # reduce-scatter plus all-gather, and measures a hand-rolled ring over P2P links.
+# v5 adds four precision references on the same inputs, a direct peer copy, the node
+# topology, and the kernels the bench itself ran.
 # Not a benchmark result. Runs from the recipe's setup_script before the server starts.
 # It never fails the job: everything is written to /logs/bench.
 set -u
@@ -43,6 +45,7 @@ cat > /tmp/h100_allreduce_bench.py <<'PY'
 import json
 import os
 import statistics
+import subprocess
 import traceback
 
 import torch
@@ -223,6 +226,49 @@ def main():
             y3 = hier_fp32().to(torch.bfloat16)
             entry["err64_hier_fp32_wire"] = round((y3.double() - ref64).abs().max().item() / scale64, 6)
             entry["hier_fp32_equals_nccl"] = bool(torch.equal(y3, yb))
+            # Same inputs, four references: what NCCL returned, an fp32 sum rounded to
+            # bf16 once, an fp32 sum rounded after every ring step, and an fp32 sum
+            # rounded at every tree level. If NCCL tracks a multistep reference and not
+            # the single-rounding one, it rounds more than once per call.
+            gath = torch.empty(world * n, dtype=torch.bfloat16, device="cuda")
+            dist.all_gather_into_tensor(gath, x)
+            if rank == 0:
+                xi = gath.view(world, n)
+                true64 = xi.double().sum(0)
+                den = true64.abs().clamp_min(1e-30)
+                mag = true64.abs().max().item() or 1.0
+
+                def stats(cand):
+                    err = (cand.double() - true64).abs()
+                    rel = err / den
+                    return {
+                        "mean": round(float(rel.mean()), 8),
+                        "rms": round(float((rel * rel).mean().sqrt()), 8),
+                        "max": round(float(rel.max()), 6),
+                        "of_max": round(float(err.max().item() / mag), 6),
+                    }
+
+                refs = {
+                    "nccl_as_served": stats(yb),
+                    "fp32_sum_one_round": stats(true64.float().to(torch.bfloat16)),
+                }
+                acc = xi[0].clone()
+                for i in range(1, world):
+                    acc = (acc.double() + xi[i].double()).to(torch.bfloat16)
+                refs["fp32_round_each_ring_step"] = stats(acc)
+                cur = [xi[i] for i in range(world)]
+                while len(cur) > 1:
+                    cur = [
+                        (cur[j].double() + cur[j + 1].double()).to(torch.bfloat16)
+                        for j in range(0, len(cur), 2)
+                    ]
+                refs["fp32_round_each_tree_level"] = stats(cur[0])
+                entry["ref_errors"] = refs
+                if rows == 27:
+                    torch.save(
+                        gath.view(world, n).cpu(),
+                        "/logs/bench/ar_inputs_rows%d_%s.pt" % (rows, TAG),
+                    )
             entry["x128_world_bf16_us_per_call"] = batched(lambda: dist.all_reduce(buf, async_op=True))
         except Exception:
             entry["error"] = traceback.format_exc(limit=3)
@@ -259,6 +305,53 @@ def main():
         extra["p2p_inode_gb_per_s"] = round(64 / 1024 / (ms / 1e3), 1)
     except Exception:
         extra["p2p_error"] = traceback.format_exc(limit=2).splitlines()[-1][:300]
+    # Same 64 MB both ways with NCCL out of the path: a direct peer copy, so a slow
+    # number here is the node's link, not NCCL's chunking.
+    try:
+        peer = (rank + 1) % 8
+        extra["peer_access_%d" % peer] = bool(torch.cuda.can_device_access_peer(0, peer))
+        with torch.cuda.device(0):
+            src = torch.empty(32 * 1024 * 1024, dtype=torch.bfloat16, device="cuda")
+            dst = torch.empty_like(src)
+            src.normal_()
+            for _ in range(5):
+                dst.copy_(src, non_blocking=True)
+            torch.cuda.synchronize()
+            s2 = torch.cuda.Event(enable_timing=True)
+            e2 = torch.cuda.Event(enable_timing=True)
+            s2.record()
+            for _ in range(20):
+                dst.copy_(src, non_blocking=True)
+            e2.record()
+            torch.cuda.synchronize()
+            ms2 = s2.elapsed_time(e2) / 20
+        extra["local_copy_64mb_ms"] = round(ms2, 3)
+        extra["local_copy_gb_per_s"] = round(64 / 1024 / (ms2 / 1e3), 1)
+    except Exception:
+        extra["local_copy_error"] = traceback.format_exc(limit=2).splitlines()[-1][:300]
+    # Which kernels the bench itself ran, so the comparison with the served engine is
+    # like for like rather than assumed.
+    try:
+        from torch.profiler import ProfilerActivity, profile
+
+        with profile(activities=[ProfilerActivity.CUDA]) as prof:
+            for _ in range(5):
+                dist.all_reduce(buf)
+            torch.cuda.synchronize()
+        extra["bench_nccl_kernels"] = sorted(
+            {e.key.split("(")[0] for e in prof.key_averages() if "nccl" in e.key.lower()}
+        )
+    except Exception:
+        extra["bench_profile_error"] = traceback.format_exc(limit=2).splitlines()[-1][:200]
+    for cmd, key in (
+        (["nvidia-smi", "topo", "-m"], "topo"),
+        (["nvidia-smi", "nvlink", "-s"], "nvlink"),
+    ):
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            extra[key] = (out.stdout or out.stderr).strip()[:4000]
+        except Exception:
+            extra[key] = "unavailable"
     record["extra"] = extra
     print("BENCH_EXTRA " + TAG + " " + json.dumps(extra), flush=True)
 
