@@ -27,6 +27,10 @@ on: # zizmor: ignore[concurrency-limits]
         description: "Ref (branch/sha) to checkout"
         required: false
         type: string
+      duration:
+        description: "Benchmark duration in seconds (defaults to the config entry)"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -211,11 +215,18 @@ jobs:
       ) }}
     env:
       EXP_NAME: ${{ matrix.config.exp-name }}
+      SRT_RECIPE: ${{ matrix.config['srt-recipe'] }}
+      SCENARIO_TYPE: ${{ matrix.config['scenario-type'] }}
+      IS_AGENTIC: ${{ matrix.config['scenario-type'] == 'agentic-coding' && '1' || '0' }}
+      DURATION: ${{ inputs.duration || matrix.config.duration }}
+      KV_OFFLOADING: ${{ matrix.config['kv-offloading'] || 'none' }}
+      THINKING_MODE: thinking_on
+      AIPERF_EXPERIMENTAL_FAST: '0'
       MODEL: ${{ matrix.config.model }}
       MODEL_PREFIX: ${{ matrix.config.model-prefix }}
-      ISL: ${{ matrix.config.isl }}
-      OSL: ${{ matrix.config.osl }}
-      MAX_MODEL_LEN: ${{ matrix.config.max-model-len }}
+      ISL: ${{ matrix.config['scenario-type'] == 'agentic-coding' && '0' || matrix.config.isl }}
+      OSL: ${{ matrix.config['scenario-type'] == 'agentic-coding' && '0' || matrix.config.osl }}
+      MAX_MODEL_LEN: ${{ matrix.config['scenario-type'] == 'agentic-coding' && '0' || matrix.config.max-model-len }}
       IMAGE: ${{ matrix.config.image }}
       FRAMEWORK: ${{ matrix.config.framework }}
       PRECISION: ${{ matrix.config.precision }}
@@ -341,14 +352,79 @@ jobs:
           echo "RESULT_FILENAME=${res_name}" >> "$GITHUB_ENV"
 
           source benchmarks/runtime_settings.sh
+
+          if [ "${PROFILE:-0}" = "1" ]; then
+            # /infmax-workspace is the bind mount of this checkout inside the container, so a
+            # trace written there survives the job. The fixed-sequence harness writes its own
+            # profile_*.trace.json.gz; the agentic (AIPerf) replay has no profiler hook, so the
+            # Torch profiler is driven over the frontend while the replay is hot.
+            export VLLM_TORCH_PROFILER_DIR=/infmax-workspace/profiles
+            export SGLANG_TORCH_PROFILER_DIR=/infmax-workspace/profiles
+            rm -rf profiles
+            mkdir -p profiles
+            (
+              log=profiler_trigger.log
+              : > "$log"
+              jobid=""
+              for _ in $(seq 1 120); do
+                jobid=$(squeue --user="$UID" --noheader --format='%i %j' | awk -v r="inferencex-${RUNNER_NAME}-" 'index($2,r)==1{print $1; exit}')
+                [ -n "$jobid" ] && break
+                sleep 5
+              done
+              echo "jobid=${jobid}" >> "$log"
+              [ -n "$jobid" ] || exit 0
+              node=""
+              for _ in $(seq 1 120); do
+                node=$(sacct -X -j "$jobid" --noheader -P --format=NodeList 2>/dev/null | head -n1 | cut -d, -f1)
+                [ -n "$node" ] && [ "$node" != "None" ] && break
+                sleep 5
+              done
+              echo "node=${node}" >> "$log"
+              [ -n "$node" ] || exit 0
+              url="http://${node}:8000"
+              ready=0
+              for _ in $(seq 1 240); do
+                if curl -sf -m 5 "${url}/health" >/dev/null 2>&1; then ready=1; break; fi
+                sleep 10
+              done
+              echo "ready=${ready}" >> "$log"
+              [ "$ready" = "1" ] || exit 0
+              if ! curl -sf -m 10 "${url}/openapi.json" | grep -q start_profile; then
+                echo "start_profile endpoint missing" >> "$log"
+                exit 0
+              fi
+              hot=0
+              for _ in $(seq 1 60); do
+                running=$(curl -sf -m 5 "${url}/metrics" | awk '/^vllm:num_requests_running/{gsub(/[{].*/,"");s+=$2} END{printf "%d", s}')
+                if [ "${running:-0}" -gt 0 ]; then hot=$((hot+1)); else hot=0; fi
+                [ "$hot" -ge 3 ] && break
+                sleep 5
+              done
+              echo "hot=${hot}" >> "$log"
+              sleep 60
+              code=$(curl -s -m 120 -o start_profile.out -w '%{http_code}' -X POST "${url}/start_profile")
+              echo "start_profile=${code} $(head -c 200 start_profile.out)" >> "$log"
+              sleep 4
+              code=$(curl -s -m 300 -o stop_profile.out -w '%{http_code}' -X POST "${url}/stop_profile")
+              echo "stop_profile=${code} $(head -c 200 stop_profile.out)" >> "$log"
+              for _ in $(seq 1 30); do
+                if compgen -G "profiles/*.json.gz" >/dev/null; then break; fi
+                sleep 5
+              done
+              ls -l profiles >> "$log" 2>&1
+            ) > profiler_trigger.stdout 2>&1 &
+
+          fi
           "$INFERENCEX_LAUNCH_PYTHON" -m infx.launch run
 
           if [ ! -f "${res_name}.json" ]; then
-            echo "Run failed: Benchmark result ${res_name}.json not found." >&2
-            exit 1
+            echo "Warning: Benchmark result ${res_name}.json not found; continuing so the profile trace uploads." >&2
           fi
 
           trace_path="profile_${res_name}.trace.json.gz"
+          if [ ! -f "$trace_path" ] && compgen -G "profiles/*.json.gz" >/dev/null; then
+            trace_path=$(ls -S profiles/*.json.gz | tail -n1)
+          fi
           if [ -f "$trace_path" ]; then
             echo "trace=$PWD/$trace_path" >> "$GITHUB_OUTPUT"
             if [ "${FRAMEWORK}" = "sglang" ]; then
@@ -373,6 +449,10 @@ jobs:
           fi
 
       - name: Process result (json -> agg)
+        # Agentic runs publish their aggregate during the launch; fixed_sequence has no input
+        # for them and must not fail the job before the trace uploads.
+        if: ${{ env.IS_AGENTIC != '1' }}
+        continue-on-error: true
         env:
           RUNNER_TYPE: ${{ matrix.config.runner }}
           PYTHONPATH: ${{ github.workspace }}/.result-tooling/inferencex-e2e
@@ -399,7 +479,7 @@ jobs:
           "$INFERENCEX_RESULTS_PYTHON" -P -m infx.results.redact "${paths[@]}"
 
       - name: Upload profile as artifact
-        if: ${{ steps.run.outputs.trace != '' }}
+        if: ${{ always() && steps.run.outputs.trace != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: profile_${{ env.RESULT_FILENAME }}
@@ -407,7 +487,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload TP-0-DECODE trace as artifact
-        if: ${{ steps.run.outputs.tp0_decode != '' }}
+        if: ${{ always() && steps.run.outputs.tp0_decode != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: profile_${{ env.RESULT_FILENAME }}_TP0_DECODE
@@ -415,7 +495,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload TP-0-EXTEND trace as artifact
-        if: ${{ steps.run.outputs.tp0_extend != '' }}
+        if: ${{ always() && steps.run.outputs.tp0_extend != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: profile_${{ env.RESULT_FILENAME }}_TP0_EXTEND
@@ -423,9 +503,19 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload MoE debug log as artifact
-        if: ${{ env.MOE_DEBUG == '1' }}
+        if: ${{ always() && env.MOE_DEBUG == '1' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: moe_debug_${{ env.RESULT_FILENAME }}
           path: ${{ env.INFERENCEX_E2E_ROOT }}/moe_debug.tp0.log
+          if-no-files-found: ignore
+
+      - name: Upload profiler trigger diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: profiler_trigger_${{ env.RESULT_FILENAME }}
+          path: |
+            ${{ env.INFERENCEX_E2E_ROOT }}/profiler_trigger.log
+            ${{ env.INFERENCEX_E2E_ROOT }}/profiler_trigger.stdout
           if-no-files-found: ignore
