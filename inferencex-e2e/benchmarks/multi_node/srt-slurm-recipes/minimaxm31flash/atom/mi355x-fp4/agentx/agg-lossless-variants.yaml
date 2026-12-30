@@ -1,0 +1,184 @@
+base:
+  schema: 2
+  name: minimaxm31flash-fp4-mi355x-atom-agentx-agg-lossless
+  slurm:
+    time_limit: "08:00:00"
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  frontend:
+    type: atomesh
+    enable_multiple_frontends: false
+    args:
+      log-level: info
+      disable-health-check: true
+      disable-circuit-breaker: true
+      prometheus-port: 29100
+  engine: atom
+  roles:
+    agg:
+      nodes: 1
+      env:
+        PYTHONUNBUFFERED: "1"
+        PYTHONHASHSEED: "0"
+        PYTHONNOUSERSITE: "1"
+        # srtctl's pre-download sees only HF_HOME, so the shared hub cache is mounted at $HF_HOME/hub.
+        HF_HOME: /hf_hub_cache
+        HF_HUB_CACHE: /hf_hub_cache/hub
+        ATOM_TOKENIZE_CACHE_MB: "2048"
+        ATOM_EXTENSIONS: plugin_poc
+        # Lossless sampling: the server draws its DSpark drafts, accepts a prefix of them by block verification, and draws
+        # the next token from the residual distribution (the golden curve's draft_sample and verify). Requests keep
+        # temperature 1.0 and top_p 0.95 (benchmark.env below).
+        ATOM_SPEC_LOSSLESS_SAMPLING: "1"
+        # The one-launch layer kernels need legacy IPC in a host-network container.
+        HSA_ENABLE_IPC_MODE_LEGACY: "1"
+        NCCL_IB_DISABLE: "1"
+        RCCL_IB_DISABLE: "1"
+        NCCL_NET_PLUGIN: none
+        AITER_LOG_LEVEL: WARNING
+        # The pull all-reduce + norm writes the draft's next MXFP8 input.
+        AITER_FLY_AR_PULL_MXFP8: "1"
+      args:
+        served-model-name: amd/MiniMax-M3.1-Flash-Quark-MXFP4
+        trust-remote-code: true
+        # The checkpoint is QAT-trained for an NVFP4 KV cache; the index cache is NVFP4 too.
+        kv_cache_dtype: nvfp4
+        index-cache-dtype: nvfp4
+        # MSA sparse/index cache and DSpark need 128-token blocks.
+        block-size: 128
+        enable-prefix-caching: true
+        max-model-len: 1048576
+        method: dspark
+        # ATOM needs the draft as a local directory; MiniMaxAI@2f33a8b9 dspark/ and this checkpoint's dspark/ have identical blob oids.
+        draft-model: /hf_hub_cache/hub/models--MiniMaxAI--MiniMax-M3.1-Flash/snapshots/2f33a8b9ae49ce7b51c994df97166a7fd059bc2e/dspark
+        num-speculative-tokens: 7
+        spec-decode-kv-cache-dtype: fp8
+        timeout-keep-alive: 1800
+  sbatch_directives:
+    cpus-per-task: "128"
+    mem: "0"
+  srun_options:
+    mem: "0"
+    container-writable: ""
+    container-remap-root: ""
+  health_check:
+    max_attempts: 1080
+    interval_seconds: 5
+  benchmark:
+    env:
+      # Long AgentX stalls exceed AIPerf's 30 s TCP_USER_TIMEOUT default.
+      AIPERF_HTTP_TCP_USER_TIMEOUT: "900000"
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "atom:"
+      AIPERF_APPLY_CHAT_TEMPLATE: "true"
+      # The checkpoint's generation_config top_p, which ATOM's chat route does not read.
+      AIPERF_EXTRA_INPUTS: '{"top_p":0.95}'
+      TOKENIZERS_PARALLELISM: "false"
+      TRANSFORMERS_VERBOSITY: error
+override_tp8:
+  roles:
+    agg:
+      env:
+        PLUGIN_POC_RECIPE: /opt/m31flash/recipes/tp8-c5
+      args:
+        gpu-memory-utilization: 0.85
+        # One request decodes at a time; the other sessions wait in the queue.
+        max-num-seqs: 1
+        max-num-batched-tokens: 8192
+        cudagraph-capture-sizes: '[1,2,3,4,5,6,7,8,9,10]'
+override_tp4_c24:
+  roles:
+    agg:
+      env: &tp4_env
+        PLUGIN_POC_RECIPE: /opt/m31flash/recipes/tp4-c24
+        # GEMM tables of this layout; they replace AITER's own.
+        AITER_CONFIG_GEMM_BF16: /opt/m31flash/gemm/tp4_bf16.csv
+        AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_MXSCALE_BPRESHUFFLE: /opt/m31flash/gemm/tp4_mxfp8.csv
+        # The tp4 plugin recipes' settings; the image does not apply them itself.
+        ATOM_AK_MXFP8_GEMM: "1"
+        ATOM_DG_LMHEAD_AK: "1"
+        ATOM_ENABLE_METRICS_DEVICE_TIMER: "1"
+        ATOM_FORCE_ATTN_TRITON: "1"
+        ATOM_FUSE_MXFP8_SHARED_INTO_MXFP4: "0"
+        ATOM_M3_AK_DECODE: "1"
+        ATOM_M3_AK_DECODE_QOUT: "1"
+        ATOM_M3_AK_INSERT: "1"
+        ATOM_M3_AK_MOE: "1"
+        ATOM_M3_DRAFT_AK_AR_NORM: "1"
+        ATOM_M3_DRAFT_FUSED_CTX_ROPE: "1"
+        ATOM_M3_DRAFT_MARKOV_WIDE: "1"
+        ATOM_M3_DRAFT_POS_MAJOR: "1"
+        ATOM_M3_FUSED_DECODE: "1"
+        ATOM_M3_PREFILL_ATTN: "ak16"
+        ATOM_M3_PREFILL_FAST: "1"
+        ATOM_M3_PREFILL_INSERT: "amdk"
+        ATOM_M3_PREFILL_TOKEN_GRAPH: "1"
+        ATOM_M3_SP_PREFILL: "1"
+        ATOM_M3_SP_PREFILL_COMM: "pull"
+        ATOM_M3_SP_PREFILL_MIN_TOKENS: "2048"
+        ATOM_M3_SP_PREFILL_OPROJ: "full"
+        ATOM_M3_SP_PREFILL_QGATHER: "1"
+        ATOM_M3_VERIFY_HEAD_CHUNK_TUNED: "1"
+        ATOM_MINIMAX_AK_AR_NORM: "1"
+        ATOM_MONO_ENABLE: "1"
+        ATOM_MONO_STATS_EVERY: "200"
+        ATOM_P1_AK_WIDE: "1"
+        ATOM_P1_AR_QKV_CODES: "1"
+        ATOM_P1_DRAFT_BS_LADDER: "1,2,3,4,5,6,7,8,10,12,14,16,20,24,28,32,40,48,56,64"
+        ATOM_P1_DRAFT_FC_AK: "1"
+        ATOM_P1_DRAFT_MARKOV_PERSIST: "1"
+        ATOM_P1_DSPARK_AUX_NEXT: "64"
+        ATOM_P1_FAST_CONCAT: "1"
+        ATOM_P1_FRONT_QKV_CHAIN: "1"
+        ATOM_P1_INDEXER_SPLIT4: "1"
+        ATOM_P1_INDEXER_SPLIT4_MIN8: "6"
+        ATOM_P1_INDEXER_SPLIT4_WIDE: "1"
+        ATOM_P1_K2_SCORER: "rot2_wr2_h1024"
+        ATOM_P1_L2_D2: "1"
+        ATOM_P1_L4_PULLQ: "1"
+        ATOM_P1_LMHEAD_RING: "1"
+        ATOM_P1_MBF_ASM: "1"
+        ATOM_P1_MBF_BACK: "1"
+        ATOM_P1_MOE_IDROWS: "1"
+        ATOM_P1_MOE_TILES: "1"
+        ATOM_P1_MONO_MAX_ROWS: "8"
+        ATOM_P1_PREFIX_DEMOTE_DECODE: "1"
+        ATOM_P1_SCHED_FINISH_HOLD_LEFT: "128"
+        ATOM_P1_SCHED_FINISH_HOLD_MAX_MS: "500"
+        ATOM_P1_SCHED_FINISH_HOLD_MAX_TOKENS: "400"
+        ATOM_P1_SCHED_IDLE_PREFILL_CAP: "16384"
+        ATOM_P1_SCHED_ITL_RISK_MAX_MS: "150"
+        ATOM_P1_SCHED_ITL_RISK_MS: "4.5"
+        ATOM_P1_SP_A2A_UNPACK: "1"
+        ATOM_P1_SP_HANDOFFS: "1"
+        ATOM_P1_SP_MOE_COMPACT: "1"
+        ATOM_P1_SP_MOE_COMPACT_MIN_TOKENS: "4096"
+        ATOM_P1_SP_MOE_SLOTS: "1"
+        ATOM_P1_SP_OPROJ_AK: "1"
+        ATOM_P1_SP_QG_AK: "1"
+        ATOM_P1_SP_SHARED_LOCAL: "1"
+        ATOM_P1_SP_SHARED_LOCAL_MIN_TOKENS: "2048"
+        ATOM_P1_SP_SHARED_LOCAL_SIDE_ROWS: "1"
+        ATOM_PREFILL_DECODE_INTERVAL: "1"
+        ATOM_PREFILL_DELAYER_TARGET_FILL: "0.225"
+        ATOM_SCHED_DECODE_PREFILL_CAP: "16384"
+        ATOM_STEP_KICK_S: "5"
+        ATOM_STEP_WATCHDOG_S: "5"
+        ATOM_TOKEN_GRAPH_SIZES: "256,512,1024"
+      args: &tp4_args
+        gpu-memory-utilization: 0.9
+        # Two requests decode at a time; the other sessions wait in the queue.
+        max-num-seqs: 2
+        max-num-batched-tokens: 32768
+        prefill-admit-policy: adaptive
+        cudagraph-capture-sizes: '[1,2,3,4,5,6,7,8]'
+override_tp4_c36:
+  roles:
+    agg:
+      env:
+        <<: *tp4_env
+        PLUGIN_POC_RECIPE: /opt/m31flash/recipes/tp4-c36
+      args:
+        <<: *tp4_args
+        # Three requests decode at a time; the other sessions wait in the queue.
+        max-num-seqs: 3

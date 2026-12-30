@@ -175,11 +175,10 @@ services:
     readiness:
       port: 26351
       timeout_seconds: 300
-  # Each pool has one owner per NUMA node, on that node's NIC of the pool: rdma<pool> on NUMA 0 and
-  # rdma<pool+4> on NUMA 1. Prefill node: 162 GiB per owner of pools 0-2 and 210 GiB of pool 3, 1392 GiB.
   - &owner
     <<: *master
     name: mc-owner-p-numa0-rdma0
+    # One owner per pool on each NUMA node, on that NUMA node's NIC of the pool: rdma<pool> or rdma<pool+4>.
     command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, --device_names=rdma0, --global_segment_size=173946175488, --local_buffer_size=0, --threads=4]
     env:
       <<: *store_env
@@ -216,7 +215,6 @@ services:
   - <<: *owner
     name: mc-owner-p-numa1-rdma7
     command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26059, --master_server_address=127.0.0.1:26351, --metadata_server=http://127.0.0.1:26380/metadata, --protocol=rdma, --device_names=rdma7, --global_segment_size=225485783040, --local_buffer_size=0, --threads=4]
-  # Decode node: 272 GiB per owner of pools 0-2 and 336 GiB of pool 3, 2304 GiB.
   - <<: *owner
     name: mc-owner-d-numa0-rdma0
     placement:
