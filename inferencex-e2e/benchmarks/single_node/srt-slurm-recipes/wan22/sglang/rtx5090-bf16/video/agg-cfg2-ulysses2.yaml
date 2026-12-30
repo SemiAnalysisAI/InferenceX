@@ -48,16 +48,18 @@ services:
       - '30283'
       - --enable-torch-compile
       - 'false'
-      - --dit-cpu-offload
-      - 'false'
-      - --use-fsdp-inference
-      - 'true'
       - --attention-backend
       - torch_sdpa
       - --warmup-num-frames
       - '21'
-      - --text-encoder-cpu-offload
-      - 'true'
+      - --layerwise-offload-components
+      - dit,text_encoder
+      - --dit-offload-prefetch-size
+      - '1'
+      - --dit-layerwise-resident-layers
+      - '20'
+      - --dit-layerwise-residency-policy
+      - strided
     env:
       VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
     readiness:
