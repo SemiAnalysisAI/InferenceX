@@ -61,7 +61,7 @@ _VR200_PREAMBLE = f"source /infmax-workspace/{_VR200_COMPILER}"
 # A server on one address does not answer at the node name srt-slurm probes, so its log shows the
 # start instead. The client then waits for /health.
 _SERVER_STARTED = "Application startup complete"
-_ANY_ADDRESS = frozenset({"0.0.0.0", "::"})
+_ANY_ADDRESS = frozenset({"0.0.0.0", "::"})  # noqa: S104 - compared, not bound
 # Every key a recipe may set. The config row, VIDEO_BLOCK and the binder supply the rest: the
 # image, the node pool, the client and every srun option.
 _RECIPE_KEYS = frozenset(
