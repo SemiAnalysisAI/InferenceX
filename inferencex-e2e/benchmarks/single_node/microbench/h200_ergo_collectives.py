@@ -1,0 +1,380 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Time Ergo prefill collectives on one 8-GPU node and check what they compute.
+
+The production gate only lets the MNNVL kernels run when one call fits a fixed
+byte cap, so prefill at 8,192 tokens per rank falls back to NCCL. This measures
+what the direct kernels would do at that size, as a single call and as chunks,
+against NCCL on the same inputs.
+
+Chunking changes which rows each rank keeps. A chunk of ``m`` rows keeps rows
+``r * rows_per_rank + c * m // world_size`` for rank ``r``, so the chunk output
+is contiguous and lands at offset ``c * m // world_size`` of the rank's shard.
+The gather into the chunk input and the scatter of the chunk output are inside
+the timed region.
+
+Rounding: every candidate output is compared against an FP64 sum rounded once,
+an FP32 sum rounded once, and a bf16 add per hop.
+
+Run on one node, 8 GPUs:
+
+    python -m torch.distributed.run --standalone --nproc-per-node=8 \
+        benchmarks/single_node/microbench/h200_ergo_collectives.py --rows 8192
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import statistics
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+import torch
+import torch.distributed as dist
+
+import vllm._custom_ops as ops
+from vllm.distributed.device_communicators.custom_all_reduce import CustomAllreduce
+
+_DTYPES = {"bf16": torch.bfloat16, "f16": torch.float16, "f32": torch.float32}
+
+
+@dataclass(slots=True)
+class Candidate:
+    """One reduce-scatter implementation and the buffer it writes."""
+
+    name: str
+    run: Callable[[], None]
+    output: torch.Tensor
+    notes: dict[str, object] = field(default_factory=dict)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--rows", type=int, default=8192)
+    parser.add_argument("--hidden", type=int, default=8192)
+    parser.add_argument("--dtype", choices=tuple(_DTYPES), default="bf16")
+    parser.add_argument(
+        "--chunk-rows",
+        type=int,
+        nargs="+",
+        default=[1024, 2048, 4096],
+        help="Rows per chunk for the chunked candidates.",
+    )
+    parser.add_argument("--blocks", type=int, default=8)
+    parser.add_argument("--samples", type=int, default=21)
+    parser.add_argument("--warmup", type=int, default=5)
+    parser.add_argument("--cold-l2", action="store_true")
+    parser.add_argument("--json-out", type=str, default="")
+    parser.add_argument("--skip-single-lamport", action="store_true")
+    return parser.parse_args()
+
+
+_REDUCE_SCATTER = getattr(dist, "reduce_scatter_single", None) or dist.reduce_scatter_tensor
+
+
+def nccl_reduce_scatter(
+    output: torch.Tensor, inp: torch.Tensor, group: dist.ProcessGroup
+) -> Callable[[], None]:
+    def run() -> None:
+        _REDUCE_SCATTER(output, inp, group=group)
+
+    return run
+
+
+def lamport_run(
+    comm: CustomAllreduce, inp: torch.Tensor, output: torch.Tensor
+) -> Callable[[], None]:
+    def run() -> None:
+        ops.mnnvl_lamport_reduce_scatter(
+            comm._ptr,
+            inp,
+            output,
+            comm.mnnvl_lamport_rs_local_ptr,
+            comm.mnnvl_lamport_rs_epoch_ptr,
+            comm.mnnvl_buffer_size,
+        )
+
+    return run
+
+
+def multimem_run(
+    comm: CustomAllreduce, inp: torch.Tensor, output: torch.Tensor, blocks: int
+) -> Callable[[], None]:
+    def run() -> None:
+        ops.mnnvl_multimem_reduce_scatter(
+            comm._ptr,
+            inp,
+            output,
+            comm.mnnvl_multimem_rs_local_ptr,
+            comm.mnnvl_multimem_rs_multicast_ptr,
+            comm.mnnvl_multimem_rs_buffer_size,
+            blocks,
+        )
+
+    return run
+
+
+def chunk_plan(rows: int, chunk_rows: int, world_size: int) -> tuple[int, int]:
+    """Return the chunk count and the rows each rank contributes per chunk."""
+    if rows % chunk_rows or chunk_rows % world_size:
+        raise ValueError(f"{chunk_rows} rows must divide {rows} and split {world_size} ways")
+    return rows // chunk_rows, chunk_rows // world_size
+
+
+def build_chunked(
+    comm: CustomAllreduce,
+    weight: torch.Tensor,
+    chunk_rows: int,
+    world_size: int,
+    dtype: torch.dtype,
+    kind: str,
+    blocks: int,
+) -> Candidate:
+    """A chunked reduce-scatter with the input gather and output scatter timed.
+
+    A reduce-scatter over ``m`` rows hands rank ``r`` rows ``[r * m / world,
+    (r + 1) * m / world)`` of that message, so a plain contiguous chunk sends
+    every rank the wrong rows. Chunk ``c`` is instead built from one slice of
+    every rank block of the full input, rows ``r * rows_per_rank + c * share``,
+    which makes each chunk result contiguous at shard offset ``c * share``.
+    """
+    rows, hidden = weight.shape
+    chunks, share = chunk_plan(rows, chunk_rows, world_size)
+    rows_per_rank = rows // world_size
+    chunk_in = torch.empty(chunk_rows, hidden, dtype=dtype, device=weight.device)
+    chunk_out = torch.empty(share, hidden, dtype=dtype, device=weight.device)
+    output = torch.empty(rows_per_rank, hidden, dtype=dtype, device=weight.device)
+    def run() -> None:
+        for chunk in range(chunks):
+            for peer in range(world_size):
+                start = peer * rows_per_rank + chunk * share
+                chunk_in[peer * share : (peer + 1) * share].copy_(
+                    weight[start : start + share]
+                )
+            if kind == "lamport":
+                lamport_run(comm, chunk_in, chunk_out)()
+            else:
+                multimem_run(comm, chunk_in, chunk_out, blocks)()
+            output[chunk * share : (chunk + 1) * share].copy_(chunk_out)
+
+    return Candidate(
+        name=f"{kind}_chunk{chunk_rows}",
+        run=run,
+        output=output,
+        notes={"chunks": chunks, "rows_per_chunk": chunk_rows, "share_per_chunk": share},
+    )
+
+
+def check_and_score(
+    candidate: Candidate,
+    device_group: dist.ProcessGroup,
+    expected: torch.Tensor,
+) -> dict[str, float | bool]:
+    """Return the output error against ``expected`` and flag any bad rank."""
+    diff = (candidate.output.float() - expected.float()).abs()
+    scale = expected.float().abs().clamp_min(1e-6)
+    result = {
+        "max_abs": float(diff.max().item()),
+        "max_rel": float((diff / scale).max().item()),
+        "exact": bool(torch.equal(candidate.output, expected)),
+    }
+    ok = torch.tensor(
+        float(result["max_rel"]) <= 1e-2, dtype=torch.int32, device=candidate.output.device
+    )
+    dist.all_reduce(ok, op=dist.ReduceOp.MIN, group=device_group)
+    result["within_1pct_every_rank"] = bool(ok.item())
+    return result
+
+
+def reference_sums(
+    weight: torch.Tensor, rank: int, world_size: int, device_group: dist.ProcessGroup
+) -> dict[str, torch.Tensor]:
+    """FP64-once, FP32-once and bf16-per-hop sums for this rank's shard rows."""
+    rows, _ = weight.shape
+    rows_per_rank = rows // world_size
+    mine = weight[rank * rows_per_rank : (rank + 1) * rows_per_rank].contiguous()
+    gathered = [torch.empty_like(mine) for _ in range(world_size)]
+    dist.all_gather(gathered, mine, group=device_group)
+    stack = torch.stack(gathered)  # [world, shard_rows, hidden]
+    sum64 = stack.double().sum(dim=0)
+    ref64 = sum64.to(weight.dtype)
+    ref32 = sum64.float().to(weight.dtype)
+    hop = stack[0].clone()
+    for index in range(1, world_size):
+        hop = (hop.float() + stack[index].float()).to(weight.dtype)
+    hop_ring = stack[0].clone()
+    for step in range(1, world_size):
+        hop_ring = (hop_ring.float() + stack[(rank + step) % world_size].float()).to(
+            weight.dtype
+        )
+    return {"fp64_once": ref64, "fp32_once": ref32, "bf16_per_hop": hop, "bf16_ring_hop": hop_ring}
+
+
+def time_candidates(
+    candidates: list[Candidate],
+    warmup: int,
+    samples: int,
+    device_group: dist.ProcessGroup,
+    flush: torch.Tensor | None,
+) -> dict[str, float]:
+    sync = torch.zeros(1, dtype=torch.float32, device=torch.accelerator.current_device_index())
+
+    def device_barrier() -> None:
+        dist.all_reduce(sync, group=device_group)
+
+    for index in range(warmup):
+        for candidate in candidates:
+            device_barrier()
+            candidate.run()
+    torch.accelerator.synchronize()
+
+    times: dict[str, list[float]] = {candidate.name: [] for candidate in candidates}
+    start = torch.cuda.Event(enable_timing=True)
+    end = torch.cuda.Event(enable_timing=True)
+    for sample in range(samples):
+        for offset, candidate in enumerate(candidates):
+            if flush is not None:
+                flush.zero_()
+            device_barrier()
+            start.record()
+            candidate.run()
+            end.record()
+            end.synchronize()
+            elapsed = torch.tensor(
+                start.elapsed_time(end) * 1000.0,
+                dtype=torch.float64,
+                device=torch.accelerator.current_device_index(),
+            )
+            dist.all_reduce(elapsed, op=dist.ReduceOp.MAX, group=device_group)
+            times[candidate.name].append(float(elapsed.item()))
+    return {name: statistics.median(values) for name, values in times.items()}
+
+
+def main() -> int:
+    args = parse_args()
+    local_rank = int(os.environ["LOCAL_RANK"])
+    torch.accelerator.set_device_index(local_rank)
+    dist.init_process_group("nccl")
+    device_group = dist.group.WORLD
+    cpu_group = dist.new_group(backend="gloo")
+    rank = dist.get_rank(device_group)
+    world_size = dist.get_world_size(device_group)
+    device = torch.device("cuda", local_rank)
+    capability = torch.cuda.get_device_capability(device)
+    if capability not in ((9, 0), (10, 0), (10, 3)):
+        raise RuntimeError(f"Needs SM90, SM100 or SM103, got SM{capability}")
+    if args.rows % world_size:
+        raise ValueError("rows must divide into TP shards")
+
+    dtype = _DTYPES[args.dtype]
+    message_bytes = args.rows * args.hidden * dtype.itemsize
+    max_chunk_bytes = max(args.chunk_rows) * args.hidden * dtype.itemsize
+    comm = CustomAllreduce(
+        group=cpu_group,
+        device=device,
+        max_mnnvl_reduce_scatter_size=max(message_bytes, max_chunk_bytes),
+        max_mnnvl_multimem_reduce_scatter_size=max(message_bytes, max_chunk_bytes),
+    )
+    if comm.disabled:
+        return fail("custom all-reduce is unavailable")
+    comm._init_mnnvl_multimem_reduce_scatter_buffer()
+    if not comm.mnnvl_multimem_rs_multicast_ptr:
+        return fail("MNNVL multimem reduce-scatter is unavailable")
+
+    generator = torch.Generator(device=device)
+    # Distinct per rank: identical inputs on every rank make the sum an exact
+    # multiple and hide every rounding difference.
+    generator.manual_seed(20261230 + rank * 7919)
+    weight = torch.empty(args.rows, args.hidden, dtype=dtype, device=device)
+    weight.uniform_(-1.0, 1.0, generator=generator)
+    torch.accelerator.synchronize()
+    dist.barrier(group=cpu_group)
+
+    rows_per_rank = args.rows // world_size
+    references = reference_sums(weight, rank, world_size, device_group)
+    expected = references["fp64_once"]
+
+    nccl_out = torch.empty(rows_per_rank, args.hidden, dtype=dtype, device=device)
+    candidates = [
+        Candidate("nccl", nccl_reduce_scatter(nccl_out, weight, device_group), nccl_out)
+    ]
+    if not args.skip_single_lamport:
+        out = torch.empty_like(nccl_out)
+        candidates.append(Candidate("lamport_single", lamport_run(comm, weight, out), out))
+        out = torch.empty_like(nccl_out)
+        candidates.append(
+            Candidate(
+                "multimem_single",
+                multimem_run(comm, weight, out, args.blocks),
+                out,
+                {"blocks": args.blocks},
+            )
+        )
+    for chunk_rows in args.chunk_rows:
+        candidates.append(
+            build_chunked(comm, weight, chunk_rows, world_size, dtype, "lamport", args.blocks)
+        )
+        candidates.append(
+            build_chunked(comm, weight, chunk_rows, world_size, dtype, "multimem", args.blocks)
+        )
+
+    correctness: dict[str, dict[str, object]] = {}
+    for candidate in candidates:
+        dist.barrier(group=cpu_group)
+        candidate.run()
+        torch.accelerator.synchronize()
+        dist.barrier(group=cpu_group)
+        correctness[candidate.name] = {
+            "vs_fp64_once": check_and_score(
+                candidate, device_group, references["fp64_once"]
+            ),
+            "vs_fp32_once": check_and_score(
+                candidate, device_group, references["fp32_once"]
+            ),
+            "vs_bf16_per_hop": check_and_score(
+                candidate, device_group, references["bf16_per_hop"]
+            ),
+        }
+
+    flush = None
+    if args.cold_l2:
+        l2_bytes = torch.cuda.get_device_properties(device).L2_cache_size
+        flush = torch.empty(2 * l2_bytes, dtype=torch.uint8, device=device)
+    latency_us = time_candidates(candidates, args.warmup, args.samples, device_group, flush)
+
+    bus_bytes = message_bytes * (world_size - 1) / world_size
+    summary = {
+        "gpu": torch.cuda.get_device_name(device),
+        "sm": f"{capability[0]}{capability[1]}",
+        "world_size": world_size,
+        "rows": args.rows,
+        "hidden": args.hidden,
+        "dtype": args.dtype,
+        "message_bytes": message_bytes,
+        "shard_bytes": message_bytes // world_size,
+        "torch": torch.__version__,
+        "latency_us": latency_us,
+        "bus_gbps": {
+            name: bus_bytes / (value * 1e3) for name, value in latency_us.items()
+        },
+        "correctness": correctness,
+    }
+    if rank == 0:
+        print(json.dumps(summary, indent=2, sort_keys=True), flush=True)
+        if args.json_out:
+            with open(args.json_out, "w") as handle:
+                json.dump(summary, handle, indent=2, sort_keys=True)
+    dist.barrier(group=cpu_group)
+    dist.destroy_process_group()
+    return 0
+
+
+def fail(reason: str) -> int:
+    print(f"ERROR: {reason}", file=sys.stderr, flush=True)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

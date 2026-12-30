@@ -1,0 +1,198 @@
+name: Microbench
+
+# One kernel microbenchmark script on one GPU node, no server and no recipe. Same
+# scheduling, cleanup and artifact plumbing as speedbench-al.yml; the script path
+# is an input and it writes whatever it likes under speedbench_results/.
+on: # zizmor: ignore[concurrency-limits]
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Self-hosted GPU runner label"
+        required: false
+        type: string
+        default: 'h200'
+      script:
+        description: "Script to run, relative to the inferencex-e2e checkout"
+        required: true
+        type: string
+      model:
+        description: "Model whose checkpoint is mounted (any staged model on the cluster)"
+        required: false
+        type: string
+        default: 'GLM-5.3-Flash'
+      image:
+        description: "Container image (must carry the kernels under test)"
+        required: true
+        type: string
+      gpu-count:
+        description: "GPUs on the single node"
+        required: false
+        type: string
+        default: '8'
+      salloc-time:
+        description: "Slurm allocation minutes"
+        required: false
+        type: string
+        default: '60'
+      ref:
+        description: "Git ref (branch/sha) to checkout"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  PYTHONPATH: ${{ github.workspace }}/inferencex-e2e
+  INFERENCEX_E2E_ROOT: ${{ github.workspace }}
+  INFMAX_CONTAINER_WORKSPACE: '/workspace'
+  ENROOT_IMPORT_TIME_LIMIT: '120'
+  IS_MULTINODE: 'false'
+  IS_AGENTIC: '0'
+  MODEL: ${{ inputs.model }}
+  MODEL_PREFIX: microbench
+  PRECISION: fp4
+  FRAMEWORK: vllm
+  IMAGE: ${{ inputs.image }}
+  GPU_COUNT: ${{ inputs.gpu-count }}
+  SALLOC_TIME_LIMIT: ${{ inputs.salloc-time }}
+  PYTHONDONTWRITEBYTECODE: '1'
+  PYTHONPYCACHEPREFIX: /tmp/inferencex-pycache
+
+jobs:
+  setup:
+    name: setup
+    runs-on: ubuntu-latest
+    outputs:
+      queue-token: ${{ steps.queue.outputs.queue-token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { clean: true, persist-credentials: false }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - id: queue
+        env:
+          RUNNER: ${{ inputs.runner }}
+        run: |
+          entry=$(jq -cn \
+            --arg runner "$RUNNER" \
+            '[{
+              runner: $runner,
+              framework: "vllm",
+              "model-prefix": "microbench",
+              precision: "fp4",
+              "spec-decoding": "none"
+            }]')
+          annotated=$(printf '%s' "$entry" |
+            uv run --no-project --exclude-newer PT12H --python 3.12 --with pyyaml \
+              python -m infx.workflows.scheduler_facts \
+              --queue-namespace "${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}" \
+              --facts-file "${RUNNER_TEMP}/scheduling-facts.json")
+          echo "queue-token=$(jq -r '.[0]["queue-token"]' <<<"$annotated")" >> "$GITHUB_OUTPUT"
+      - name: Upload scheduling facts
+        if: vars.PRIORITY_SCHEDULER_ENABLED == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/scheduling-facts.json
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+
+  microbench:
+    needs: setup
+    runs-on: >- # zizmor: ignore[self-hosted-runner] GPU Slurm runners by design; workflow_dispatch only
+      ${{ fromJSON(
+        vars.PRIORITY_SCHEDULER_ENABLED == 'true' &&
+        format(
+          '["self-hosted",{0},{1},{2},{3}]',
+          toJSON(inputs.runner),
+          '"nodes:1"',
+          toJSON(format('ci-job-{0}', needs.setup.outputs.queue-token)),
+          toJSON(format('ci-attempt-{0}', github.run_attempt))
+        ) ||
+        format('[{0}]', toJSON(inputs.runner))
+      ) }}
+    timeout-minutes: 300
+    name: "Microbench | ${{ inputs.script }}"
+    steps:
+      - id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: &checkout-inputs
+          fetch-depth: 1
+          ref: ${{ inputs.ref || github.sha }}
+          clean: true
+          submodules: true
+          persist-credentials: false
+
+      - name: Wipe workspace after failed checkout
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      - name: Retry checkout
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *checkout-inputs
+
+      - name: Checkout launch tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .launch-tooling
+          sparse-checkout: inferencex-e2e
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Prepare launcher Python
+        env:
+          UV_CACHE_DIR: ${{ github.workspace }}/../.infx-uv-cache
+          UV_PYTHON_INSTALL_DIR: ${{ github.workspace }}/../.infx-uv-python
+        run: |
+          launch_venv="$RUNNER_TEMP/infx-launch-venv"
+          uv venv --quiet --python 3.12 "$launch_venv"
+          uv pip install --quiet --exclude-newer PT12H --python "$launch_venv/bin/python" \
+            -r "$GITHUB_WORKSPACE/.launch-tooling/inferencex-e2e/pyproject.toml"
+          echo "INFERENCEX_LAUNCH_PYTHON=$launch_venv/bin/python" >> "$GITHUB_ENV"
+
+      - name: Launcher cleanup (pre-run)
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.launch-tooling/inferencex-e2e
+        run: |
+          "$INFERENCEX_LAUNCH_PYTHON" -P -m infx.launch cleanup
+
+      - name: Run the microbenchmark
+        env:
+          RUNNER_NAME: ${{ runner.name }}
+          SCRIPT: ${{ inputs.script }}
+        run: |
+          if [[ -f inferencex-e2e/configs/runners.yaml ]]; then cd inferencex-e2e; fi
+          if [[ "$SCRIPT" == /* || "$SCRIPT" == *..* || ! -f "$SCRIPT" ]]; then
+            echo "::error::No microbench script at $SCRIPT" >&2
+            exit 1
+          fi
+          echo "BENCH_SCRIPT_OVERRIDE=$SCRIPT" >> "$GITHUB_ENV"
+          export GITHUB_WORKSPACE="$PWD"
+          echo "INFERENCEX_E2E_ROOT=$PWD" >> "$GITHUB_ENV"
+          set -eo pipefail
+          "$INFERENCEX_LAUNCH_PYTHON" -m infx.launch run
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: microbench-${{ github.run_id }}
+          path: |
+            ${{ env.INFERENCEX_E2E_ROOT }}/speedbench_results/
+            ${{ env.INFERENCEX_E2E_ROOT }}/job_event.json
+          if-no-files-found: warn
+
+      - name: Launcher cleanup (post-run)
+        if: ${{ always() && env.INFERENCEX_LAUNCH_PYTHON != '' }}
+        env:
+          INFX_CLEANUP_PHASE: post
+          PYTHONPATH: ${{ github.workspace }}/.launch-tooling/inferencex-e2e
+        run: |
+          "$INFERENCEX_LAUNCH_PYTHON" -P -m infx.launch cleanup
