@@ -8,6 +8,8 @@ import importlib.metadata
 import os
 import shlex
 import sys
+import urllib.error
+import urllib.request
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -166,8 +168,12 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
     packages = {f"{dist.name}=={dist.version}" for dist in importlib.metadata.distributions()}
     (plan.result_dir / "client_packages.txt").write_text("\n".join(sorted(packages)) + "\n")
     log = plan.result_dir / "benchmark.log"
-    with proc.RelaySignals() as signals:
-        replay_rc = 0 if signals.received else proc.tee(argv, log, env)
+    _post_profile(env, "/start_profile")
+    try:
+        with proc.RelaySignals() as signals:
+            replay_rc = 0 if signals.received else proc.tee(argv, log, env)
+    finally:
+        _post_profile(env, "/stop_profile")
     if signals.received:
         return 128 + signals.received
     return _score(plan, python, env, replay_rc)
@@ -180,6 +186,45 @@ def _download_traces(cfg: ReplayConfig, runtime: Runtime, env: Mapping[str, str]
     if rc:
         print(f"ERROR: downloading {cfg.dataset} failed with code {rc}", file=sys.stderr)
     return rc
+
+
+def _profile_endpoints(env: Mapping[str, str]) -> tuple[str, ...]:
+    """Aggregated worker endpoints that own the engine's profiler control route.
+
+    Empty unless the recipe enables a profiler: ``PROFILE_TYPE`` reaches every
+    benchmark, but only the ones that call ``/start_profile`` capture anything.
+    """
+    if env.get("PROFILE_TYPE", "none") in ("", "none"):
+        return ()
+    raw = env.get("PROFILE_AGG_ENDPOINTS") or env.get("PROFILE_AGG_IPS") or ""
+    port = env.get("PROFILE_WORKER_PORT") or "8000"
+    out = []
+    for endpoint in raw.split(","):
+        endpoint = endpoint.strip()
+        if not endpoint:
+            continue
+        out.append(endpoint if ":" in endpoint else f"{endpoint}:{port}")
+    return tuple(out)
+
+
+def _post_profile(env: Mapping[str, str], path: str) -> None:
+    """POST one profiler control request to every aggregated worker.
+
+    A failed call is reported and ignored: the benchmark result stays valid,
+    and only the capture is lost.
+    """
+    for endpoint in _profile_endpoints(env):
+        url = f"http://{endpoint}{path}"
+        request = urllib.request.Request(
+            url, data=b"{}", method="POST", headers={"Content-Type": "application/json"}
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                response.read()
+        except (urllib.error.URLError, OSError) as exc:
+            print(f"WARNING: profiler {path} on {endpoint} failed: {exc}", file=sys.stderr)
+        else:
+            print(f"Profiler {path} sent to {endpoint}", flush=True)
 
 
 def _open_power_window(plan: Plan, python: str, env: Mapping[str, str]) -> int:
