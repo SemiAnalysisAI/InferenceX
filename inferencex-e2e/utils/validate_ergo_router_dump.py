@@ -76,6 +76,11 @@ def check(
     accept_tol: float,
     log_mean_al: float | None = None,
     first_moe_layer: int | None = None,
+    expect_layers: int = 63,
+    top_k_expected: int = 8,
+    max_expert_id: int = 255,
+    pad_id: int | None = None,
+    layer_note: str = "",
 ) -> int:
     failures: list[str] = []
     data = np.load(path)
@@ -85,19 +90,26 @@ def check(
     conc = int(data["meta_conc"])
     steps = int(data["meta_num_steps"])
 
-    if layers != 63:
-        failures.append(f"layers {layers} != 63")
-    if top_k != 8:
-        failures.append(f"top_k {top_k} != 8")
+    if layers != expect_layers:
+        failures.append(f"layers {layers} != {expect_layers}")
+    if top_k != top_k_expected:
+        failures.append(f"top_k {top_k} != {top_k_expected}")
     expert_ids = data["expert_ids"]
     mask = data["row_mask"]
     if expert_ids.shape != (steps, layers, block * conc, top_k):
         failures.append(f"expert_ids shape {expert_ids.shape}")
 
+    if pad_id is None:
+        pad_id = int(data["meta_pad_expert_id"]) if "meta_pad_expert_id" in data else 255
     real = expert_ids.transpose(2, 0, 1, 3)[mask.transpose(1, 0)]
+    padded = expert_ids.transpose(2, 0, 1, 3)[~mask.transpose(1, 0)]
+    # Padding rows repeat the dtype's pad value and are masked out, so a pad value that is
+    # also a valid expert id (255 for a 256-expert model) costs nothing.
+    if padded.size and (padded != pad_id).any():
+        failures.append(f"masked rows hold an id other than the pad value {pad_id}")
     if real.size:
-        if int(real.max()) > 255:
-            failures.append(f"expert id {int(real.max())} above 255")
+        if int(real.max()) > max_expert_id:
+            failures.append(f"expert id {int(real.max())} above {max_expert_id}")
         rows = real.reshape(-1, top_k)
         sorted_rows = np.sort(rows, axis=1)
         duplicated = (np.diff(sorted_rows, axis=1) == 0).any(axis=1)
@@ -187,6 +199,8 @@ def check(
                 f"mean acceptance {mean_accept:.2f} is {delta:+.2f}% from the run log's "
                 f"{log_mean_al:.2f} (3% allowed)"
             )
+    if layer_note:
+        print(f"  layer axis: {layer_note}")
     if first_moe_layer is not None:
         last = first_moe_layer + layers - 1
         print(f"  layer axis 0..{layers - 1} = model layers {first_moe_layer}..{last} "
@@ -207,6 +221,25 @@ def main() -> int:
     parser.add_argument("paths", nargs="+")
     parser.add_argument("--expect-accept", type=float, default=None)
     parser.add_argument("--accept-tol", type=float, default=1.0)
+    parser.add_argument("--expect-layers", type=int, default=63)
+    parser.add_argument("--top-k", type=int, default=8)
+    parser.add_argument(
+        "--max-expert-id",
+        type=int,
+        default=255,
+        help="Highest valid logical expert id, 255 for 256 experts.",
+    )
+    parser.add_argument(
+        "--pad-id",
+        type=int,
+        default=None,
+        help="Padding value in expert_ids; defaults to the file's meta_pad_expert_id.",
+    )
+    parser.add_argument(
+        "--layer-note",
+        default="",
+        help="How to read the layer axis, printed with the report.",
+    )
     parser.add_argument(
         "--log-mean-al",
         type=float,
@@ -223,7 +256,16 @@ def main() -> int:
     status = 0
     for path in args.paths:
         status |= check(
-            path, args.expect_accept, args.accept_tol, args.log_mean_al, args.first_moe_layer
+            path,
+            args.expect_accept,
+            args.accept_tol,
+            args.log_mean_al,
+            args.first_moe_layer,
+            args.expect_layers,
+            args.top_k,
+            args.max_expert_id,
+            args.pad_id,
+            args.layer_note,
         )
     return status
 

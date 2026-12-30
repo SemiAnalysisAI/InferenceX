@@ -38,7 +38,9 @@ The module imports only numpy so the capture can be unit tested on CPU; see
 Step layout, per case file ``ergo-router-dump-<case>.npz``:
 
 - ``expert_ids`` uint8 [step, layer, row, 8]: top-8 expert ids of the 63 MoE
-  layers. Padding rows hold 255 and are masked out; real ids are 0..255.
+  layers. Padding rows hold 255 and are masked out; real ids are 0..255. Models
+  with more than 256 experts store uint16 with padding 65535
+  (``INFX_ERGO_DUMP_DTYPE``), the layout vLLM itself documents.
 - ``row_mask`` bool [step, row]: true where the row is real.
 - ``draft_position`` int8 [step, row]: position inside the draft block, 0 = the
   last accepted token, -1 on padding rows.
@@ -75,8 +77,9 @@ from typing import Any
 
 import numpy as np
 
-PAD_EXPERT_ID = 255
 PAD_INDEX = -1
+# Padding value per storage dtype: 255 for at most 256 experts, 65535 above.
+PAD_BY_DTYPE = {"uint8": 255, "uint16": 65535}
 
 
 def _env_int(name: str, default: int) -> int:
@@ -116,6 +119,8 @@ class ErgoRouterDump:
         conc: int = 8,
         block: int = 9,
         write_every: int = 25,
+        dtype: str = "uint8",
+        expect_layers: int = 0,
         metadata: dict[str, str] | None = None,
         log: Any = None,
     ) -> None:
@@ -126,6 +131,13 @@ class ErgoRouterDump:
         self.conc = conc
         self.block = block
         self.write_every = write_every
+        if dtype not in PAD_BY_DTYPE:
+            raise ValueError(f"unsupported expert id dtype {dtype!r}")
+        self.dtype = dtype
+        self.pad_expert_id = PAD_BY_DTYPE[dtype]
+        # Checked against the rows the engine returns; 0 disables the check.
+        self.expect_layers = expect_layers
+        self._layer_warning_sent = False
         self.metadata = dict(metadata or {})
         self._log = log
         # Reentrant: a capture thread closes a step and writes from inside observe.
@@ -175,6 +187,18 @@ class ErgoRouterDump:
         array = np.array(rows, copy=True)
         if array.ndim != 3:
             return
+        if self.expect_layers and array.shape[1] != self.expect_layers:
+            if not self._layer_warning_sent:
+                self._layer_warning_sent = True
+                self._log_line(
+                    f"ergo router dump: engine returns {array.shape[1]} layer rows, "
+                    f"expected {self.expect_layers}"
+                )
+        if array.size and int(array.max()) > self.pad_expert_id:
+            raise ValueError(
+                f"expert id {int(array.max())} does not fit {self.dtype}; "
+                "set INFX_ERGO_DUMP_DTYPE=uint16"
+            )
         if accepted is None:
             accepted = -1
         self._current.append(
@@ -264,7 +288,7 @@ class ErgoRouterDump:
         num_requests = len(request_ids)
 
         expert_ids = np.full(
-            (num_steps, num_layers, width, top_k), PAD_EXPERT_ID, dtype=np.uint8
+            (num_steps, num_layers, width, top_k), self.pad_expert_id, dtype=self.dtype
         )
         row_mask = np.zeros((num_steps, width), dtype=bool)
         draft_position = np.full((num_steps, width), PAD_INDEX, dtype=np.int8)
@@ -286,7 +310,7 @@ class ErgoRouterDump:
                 rows = record["rows"]
                 count = rows.shape[0]
                 expert_ids[step_index, :, offset : offset + count, :] = rows.astype(
-                    np.uint8, copy=False
+                    self.dtype, copy=False
                 ).transpose(1, 0, 2)
                 row_mask[step_index, offset : offset + count] = True
                 draft_position[step_index, offset : offset + count] = np.arange(
@@ -315,7 +339,9 @@ class ErgoRouterDump:
             "candidate_steps": self._candidate_steps,
             "rejected_steps": self._rejected_steps,
             "full_steps": int(step_full.sum()),
-            "pad_expert_id": PAD_EXPERT_ID,
+            "pad_expert_id": self.pad_expert_id,
+            "expert_dtype": self.dtype,
+            "expect_layers": self.expect_layers,
             "vllm_version": _vllm_version(),
         }
         meta.update(self.metadata)
@@ -380,6 +406,8 @@ def get_dump() -> ErgoRouterDump | None:
             conc=_env_int("INFX_ERGO_DUMP_CONC", 8),
             block=_env_int("INFX_ERGO_DUMP_BLOCK", 9),
             write_every=_env_int("INFX_ERGO_DUMP_WRITE_EVERY", 25),
+            dtype=_env_str("INFX_ERGO_DUMP_DTYPE", "uint8"),
+            expect_layers=_env_int("INFX_ERGO_DUMP_EXPECT_LAYERS", 0),
             metadata={
                 "image": _env_str("INFX_ERGO_DUMP_IMAGE", ""),
                 "engine_commit": _env_str("INFX_ERGO_DUMP_ENGINE_COMMIT", ""),
@@ -444,5 +472,5 @@ fi
 
 # A patched file that does not compile must fail setup, not the first request.
 python3 -m py_compile "$CONNECTOR" "$TARGET"
-python3 -c "import vllm.distributed.aux_output_connector.ergo_router_dump as m; print('ergo router dump module ready', m.PAD_EXPERT_ID)"
+python3 -c "import vllm.distributed.aux_output_connector.ergo_router_dump as m; print('ergo router dump module ready', m.PAD_BY_DTYPE)"
 grep -n "ergo_router_dump\|_ergo_router_observe" "$CONNECTOR"

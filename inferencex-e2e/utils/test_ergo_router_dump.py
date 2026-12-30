@@ -27,7 +27,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from ergo_router_dump import PAD_EXPERT_ID, ErgoRouterDump  # noqa: E402
+from ergo_router_dump import PAD_BY_DTYPE, ErgoRouterDump  # noqa: E402
 
 LAYERS = 63
 TOP_K = 8
@@ -96,7 +96,7 @@ def test_short_step() -> None:
             mask = data["row_mask"][0]
             assert int(mask.sum()) == 7 * BLOCK + 4
             padded = data["expert_ids"][0][:, ~mask]
-            assert (padded == PAD_EXPERT_ID).all(), "padding must be masked sentinel"
+            assert (padded == PAD_BY_DTYPE['uint8']).all(), "padding must be masked sentinel"
             assert (data["draft_position"][0][~mask] == -1).all()
             assert (data["row_request"][0][~mask] == -1).all()
             short_index = data["request_ids"].tolist().index(reqs[3])
@@ -208,6 +208,56 @@ def test_disabled_by_env() -> None:
     print("disabled without env: ok")
 
 
+def test_uint16_ids_and_pad() -> None:
+    """Above 256 experts the file is uint16 with pad 65535, the layout vLLM documents."""
+    reqs = [f"sess-{i}" for i in range(2)]
+    with tempfile.TemporaryDirectory() as tmp:
+        dump = ErgoRouterDump(
+            tmp, case="c2", target_steps=2, warmup_steps=0, conc=2, block=3, dtype="uint16"
+        )
+        for _ in range(2):
+            for req in reqs:
+                rows = np.full((3, LAYERS, TOP_K), 700, dtype=np.int32)
+                dump.observe(req, rows, 2, 0)
+            dump.flush_step()
+        dump.write()
+        data = np.load(dump.path())
+        assert data["expert_ids"].dtype == np.uint16
+        assert int(data["meta_pad_expert_id"]) == 65535
+        masked = data["expert_ids"].transpose(2, 0, 1, 3)[~data["row_mask"].transpose(1, 0)]
+        assert masked.size == 0
+        assert int(data["expert_ids"].max()) == 700
+
+
+def test_too_large_id_disables_dump() -> None:
+    """A uint8 file cannot hold id 300, so the dump stops instead of truncating."""
+    with tempfile.TemporaryDirectory() as tmp:
+        messages: list[str] = []
+        dump = ErgoRouterDump(
+            tmp, case="c2", target_steps=1, warmup_steps=0, conc=1, block=3, log=messages.append
+        )
+        rows = np.full((3, LAYERS, TOP_K), 300, dtype=np.int32)
+        dump.observe("sess-0", rows, 2, 0)
+        assert dump._failed
+        assert any("uint16" in message for message in messages)
+
+
+def test_layer_count_mismatch_warns_once() -> None:
+    """The engine's layer count is checked against the expectation, and only logged."""
+    with tempfile.TemporaryDirectory() as tmp:
+        messages: list[str] = []
+        dump = ErgoRouterDump(
+            tmp, case="c8", target_steps=1, warmup_steps=0, conc=1, block=3,
+            expect_layers=103, log=messages.append,
+        )
+        rows = np.zeros((3, LAYERS, TOP_K), dtype=np.uint8)
+        dump.observe("sess-0", rows, 2, 0)
+        dump.observe("sess-0", rows, 2, 0)
+        dump.observe("sess-0", rows, 2, 0)
+        warnings = [m for m in messages if "expected 103" in m]
+        assert len(warnings) == 1, warnings
+
+
 def test_installer_embeds_module() -> None:
     """The setup script ships its own copy of the module; the two must match."""
     here = os.path.dirname(os.path.abspath(__file__))
@@ -229,5 +279,8 @@ if __name__ == "__main__":
     test_async_scheduling_order()
     test_request_to_row_mapping()
     test_disabled_by_env()
+    test_uint16_ids_and_pad()
+    test_too_large_id_disables_dump()
+    test_layer_count_mismatch_warns_once()
     test_installer_embeds_module()
     print("all ergo router dump hook tests passed")
