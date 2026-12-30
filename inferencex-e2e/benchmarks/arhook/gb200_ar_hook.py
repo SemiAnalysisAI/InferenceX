@@ -96,49 +96,33 @@ def ar_ours(x, world, block_bytes=0):
     return out.view_as(x)
 
 
-def ring_bf16_hops(x, world):
-    """Ring all-reduce that rounds to bf16 after every hop, like the H100 run.
+def ring_bf16_hops_sim(x, world):
+    """Per-hop bf16 rounding, emulated with collectives only.
 
-    Reduce-scatter: each step adds the incoming partial sum to the local one and
-    casts the result back to bf16, so world-1 roundings happen per element. The
-    all-gather carries bf16 slices and adds nothing.
+    A real ring was tried first: unbatched P2P on a lazy NCCL group creates a
+    2-rank communicator per pair and deadlocked, which aborted the server. This
+    version gathers one chunk at a time and folds the ranks in ring order with a
+    bf16 cast after every add, so the arithmetic is the same and no P2P is used.
+    Error only, no timing.
     """
     import torch
     import torch.distributed as dist
 
     xf = x.reshape(-1).contiguous()
     m = xf.numel()
-    if m % world != 0:
-        raise ValueError(f"{m} elements is not divisible by {world} ranks")
     slice_len = m // world
     rank = dist.get_rank()
-    nxt = (rank + 1) % world
-    prv = (rank - 1) % world
-    buf = xf.clone()
+    recv = torch.empty(world, slice_len, dtype=xf.dtype, device=xf.device)
     out = torch.empty_like(xf)
-    send = torch.empty(slice_len, dtype=xf.dtype, device=xf.device)
-    recv = torch.empty(slice_len, dtype=xf.dtype, device=xf.device)
-
-    def exchange(send_i, recv_i):
-        send.copy_(buf[send_i * slice_len : (send_i + 1) * slice_len])
-        reqs = [dist.isend(send, dst=nxt), dist.irecv(recv, src=prv)]
-        for r in reqs:
-            r.wait()
-        return recv
-
-    for s in range(world - 1):
-        got = exchange((rank - s) % world, (rank - s - 1) % world)
-        dst_i = (rank - s - 1) % world
-        cur = buf[dst_i * slice_len : (dst_i + 1) * slice_len]
-        cur.copy_((cur.float() + got.float()).to(xf.dtype))
-    for i in range(world):
-        out[i * slice_len : (i + 1) * slice_len].copy_(
-            buf[i * slice_len : (i + 1) * slice_len]
-        )
-    for s in range(world - 1):
-        got = exchange((rank - s + 1) % world, (rank - s) % world)
-        dst_i = (rank - s) % world
-        out[dst_i * slice_len : (dst_i + 1) * slice_len].copy_(got)
+    for c in range(world):
+        chunk = xf[c * slice_len : (c + 1) * slice_len].contiguous()
+        dist.all_gather_into_tensor(recv.view(-1), chunk)
+        acc = recv[c].clone()
+        for k in range(1, world):
+            src = recv[(c - k) % world]
+            acc = (acc.float() + src.float()).to(xf.dtype)
+        out[c * slice_len : (c + 1) * slice_len].copy_(acc)
+    del rank
     return out.view_as(x)
 
 
@@ -196,7 +180,16 @@ def bench_allreduce(world, reps) -> dict:
         entry = {"ms": ms, "gbps": nbytes / (ms * 1e6)}
         entry.update(stats(out, ref, ref64))
         res["arms"][name] = entry
-        log(f"{name}: {ms:.3f} ms {entry['gbps']:.1f} GB/s")
+        log(
+            "%s: %.3f ms %.1f GB/s bias %+.3e rel_rms %.3e"
+            % (
+                name,
+                ms,
+                entry["gbps"],
+                entry["vs_fp64_mean_bias"],
+                entry["vs_fp64_rel_rms"],
+            )
+        )
 
     def arm(name, fn, nbytes):
         try:
@@ -227,12 +220,27 @@ def bench_allreduce(world, reps) -> dict:
         entry = {"ms": ms, "gbps": payload * 4 * 2 * (world - 1) / world / (ms * 1e6)}
         entry.update(stats(out, ref, ref64))
         res["arms"]["fp32_roundtrip"] = entry
+        log(
+            "fp32_roundtrip: %.3f ms bias %+.3e rel_rms %.3e"
+            % (ms, entry["vs_fp64_mean_bias"], entry["vs_fp64_rel_rms"])
+        )
     except BaseException as exc:  # noqa: BLE001
         res["arms"]["fp32_roundtrip"] = {"error": f"{type(exc).__name__}: {exc}"}
     arm("ours_full", lambda: ar_ours(x, world, 0), ring_bytes)
     arm("ours_16mb_blocks", lambda: ar_ours(x, world, 16 << 20), ring_bytes)
-    # floor for the rounding question: bf16 add and cast on every hop
-    arm("ring_bf16_hops", lambda: ring_bf16_hops(x, world), ring_bytes)
+    # floor for the rounding question: bf16 add and cast on every hop, error only
+    try:
+        out = ring_bf16_hops_sim(x, world).clone()
+        entry = {"error_only_arm": True, "ms": None}
+        entry.update(stats(out, ref, ref64))
+        res["arms"]["ring_bf16_hops"] = entry
+        log(
+            "ring_bf16_hops (error only): bias %+.3e rel_rms %.3e"
+            % (entry["vs_fp64_mean_bias"], entry["vs_fp64_rel_rms"])
+        )
+    except BaseException as exc:  # noqa: BLE001
+        res["arms"]["ring_bf16_hops"] = {"error": f"{type(exc).__name__}: {exc}"}
+        log("ring_bf16_hops failed:", repr(exc))
     res["input_head"] = [float(x[0, 0]), float(x[0, 1])]
     res["input_sum"] = float(x.float().sum().item())
     return res
@@ -251,8 +259,8 @@ def bench_exchange(world, reps) -> dict:
     q_rows_out, o_rows_out = Q_ROWS // world, Q_HEADS * world
     q_dst = torch.empty(Q_ROWS // world * Q_HEADS * world, Q_DIM, dtype=q.dtype, device=dev)
     o_dst = torch.empty(Q_ROWS, O_DIM, dtype=o.dtype, device=dev)
-    q_send = [q.numel() // Q_DIM // world] * world
-    o_send = [o.numel() // O_DIM // world] * world
+    q_send = [q.numel() // world] * world
+    o_send = [o.numel() // world] * world
 
     def q_exchange():
         dist.all_to_all_single(
