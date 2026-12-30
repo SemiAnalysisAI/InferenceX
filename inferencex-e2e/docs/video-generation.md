@@ -11,6 +11,10 @@ assembler support Rubin's `sm_107a` target.
 
 Wan uses FlashInfer attention on vLLM-Omni because the default TensorRT-LLM
 backend lacks a Rubin kernel for this model.
+The [Omni fix](https://github.com/vllm-project/vllm-omni/pull/10856)
+packs the value tensor into contiguous memory before calling FlashInfer.
+Without that copy, the one- and two-GPU deployments can return striped
+frames even when encoding and decoding succeed.
 
 For MiniMax-H3, SGLang selects C1 deployments on 1, 2, 4 and 8 B200, H200 or MI355X GPUs (Ulysses
 across all GPUs) and on 2, 4 and 8 H100 or A100 GPUs (TP2, since the model does
