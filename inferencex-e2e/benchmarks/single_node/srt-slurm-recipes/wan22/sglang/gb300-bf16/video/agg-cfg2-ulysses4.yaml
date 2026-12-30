@@ -60,6 +60,7 @@ services:
       - --dit-cpu-offload
       - "false"
     env:
+      NCCL_DEBUG: INFO
       VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
     readiness:
       timeout_seconds: 3600
