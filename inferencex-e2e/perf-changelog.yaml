@@ -15630,4 +15630,4 @@
   scenario-type: [video-generation]
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2 and 4 GB300 GPUs with SGLang and vLLM-Omni in BF16."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
