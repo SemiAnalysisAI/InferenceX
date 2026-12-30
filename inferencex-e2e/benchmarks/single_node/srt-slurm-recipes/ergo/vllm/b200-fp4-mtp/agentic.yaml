@@ -80,6 +80,11 @@ override_tp8_c16:
       CONC: '16'
 
 override_tp8_c32:
+  setup_script: b200-torch-profile.sh
+  roles:
+    agg:
+      args:
+        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
   benchmark:
     env:
       CONC: '32'
