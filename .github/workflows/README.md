@@ -181,10 +181,11 @@ and eval settings canonical; `evals-last` holds the eval jobs until every
 throughput job has finished with any result, where by default they start
 alongside throughput. `evals-last` applies to same-repository sweeps only and
 its runs stay reusable. `low-priority` runs a same-repository sweep as
-background work, like Klaud Cold runs. Its jobs carry the `klaud | ` name
+background work. Its jobs carry the `background | ` name
 prefix and queue behind all other work with no aging bonus. The priority
 scheduler may cancel and rerun them when other work has waited. The matrix and
-results are unchanged. `all-evals`/`evals-only` reject changelog additions
+results are unchanged. The `background` input of `e2e-tests.yml` does the same
+for a manual dispatch and also turns on fail-fast. `all-evals`/`evals-only` reject changelog additions
 with `append-only: true` or `no-evals: true`. Do not reuse an `evals-only` or
 `agentx-fast` run. For lowest-concurrency smoke, dispatch `e2e-tests.yml` with
 `trim-conc: true`; no PR label trims concurrency.
@@ -209,7 +210,7 @@ when the sweep starts, so later edits count from the next sweep. Trusted
 external sweeps classify the approved PR diff the same way. Manual
 `e2e-tests.yml` and `profile.yml` dispatches of a revision not yet on `main`
 classify its diff from the merge base only for patchwork, so engine-patching
-branches are still flagged. Klaud runs and revisions already on `main` stay
+branches are still flagged. Dispatches with `background: true` and revisions already on `main` stay
 unclassified and report every fact of each job.
 
 Patchwork classification requires concrete evidence of engine/runtime source
@@ -459,7 +460,7 @@ them against the same vectors. The `h3-results` video bundle is not redacted, be
 
 ## Repository Scope
 
-Scheduled and run-completion jobs (Klaud, `close-inactive`,
+Scheduled and run-completion jobs (`close-inactive`,
 scheduled AL gate prompt warming, video quality scoring) and
 the pull request bots (recipe reminder and infx diff comment) run only in `SemiAnalysisAI/InferenceX`.
 Sweeps, CI, staging, ingest, and manual dispatches run in any repository,
@@ -478,7 +479,7 @@ configured by these repository variables:
 Protect the `butter-perf` environment with a main-only deployment policy.
 The publish step checks both GitHub account ID `256449835` and login
 `butter-robot-infx` before posting with the `AGENT_PAT` repository
-secret, the same token the Klaud workflows use.
+secret.
 The worker never receives the publishing credential.
 
 Pass six workflow inputs: `mode`, `pr`, `run`, `stage`, `workflow`, and `body`.
