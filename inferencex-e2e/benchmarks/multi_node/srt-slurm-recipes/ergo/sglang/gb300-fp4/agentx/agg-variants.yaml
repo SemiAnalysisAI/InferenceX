@@ -155,6 +155,7 @@ override_tp8_c1:
         cuda-graph-max-bs-decode: 8
 
 override_tep4_c1:
+  setup_script: sglang-prefill-graph-agentx.sh
   roles:
     agg:
       nodes: 1
