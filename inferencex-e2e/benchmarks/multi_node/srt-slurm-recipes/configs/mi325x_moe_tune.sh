@@ -319,7 +319,7 @@ if stage == "g":
 
 if stage == "g":
     grid = []
-if stage == "f":
+elif stage == "f":
     grid = [spec_of(256, 128, 1, 8, 2, 1, 16)]
 elif stage == "d":
     # incumbent only: run the whole script at several ROWS to separate the part of
