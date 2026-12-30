@@ -103,7 +103,13 @@ override_tp8_c20:
         max-running-requests: 16
 
 override_tp8_c24:
+  setup_script: hicache-copy-bench.sh
   roles:
     agg:
+      nodes: 1
       args:
+        tensor-parallel-size: 4
         max-running-requests: 16
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '764GB'
