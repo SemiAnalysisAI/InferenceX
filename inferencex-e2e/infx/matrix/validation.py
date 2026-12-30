@@ -960,14 +960,6 @@ def _references(config: BaseModel) -> list[str]:
     ]
 
 
-def srt_recipe_references(master_configs: dict) -> dict[str, list[str]]:
-    """Return the srt recipe paths each master config key references.
-
-    Raise ValueError when a master config entry fails validation.
-    """
-    return {key: _references(config) for key, config in _master_entries(master_configs).items()}
-
-
 def _worker_labels(worker: BaseModel) -> dict[str, Any]:
     """Return the TP, EP and DP-attention labels of a parsed worker."""
     return {"tp": worker.tp, "ep": worker.ep, "dp-attn": worker.dp_attn}

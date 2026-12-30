@@ -15563,3 +15563,63 @@
     - "TP8 with KV in GPU memory at concurrency 1 to 6, where the pool of about 1.3M tokens holds the sessions."
     - "TP8 with HiCache at concurrency 8, 10, 12, 14, 16, 18, 20 and 24: write-back and direct I/O with 180 GB of host KV per rank, about 764 GB pinned per tray including the DSA indexer."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6015
+
+- config-keys:
+    - h3-bf16-vr200-sglang-video
+    - h3-bf16-vr200-vllm-omni-video
+    - wan22-bf16-vr200-sglang-video
+    - wan22-bf16-vr200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 and Wan2.2-T2V-A14B on 1, 2 and 4 VR200 GPUs with SGLang and vLLM-Omni."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6050
+
+- config-keys:
+    - h3-bf16-vr200-sglang-video
+    - h3-bf16-vr200-vllm-omni-video
+    - wan22-bf16-vr200-sglang-video
+    - wan22-bf16-vr200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 and Wan2.2-T2V-A14B on 1, 2 and 4 VR200 GPUs with SGLang and vLLM-Omni."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6053
+
+- config-keys:
+    - h3-bf16-vr200-sglang-video
+    - h3-bf16-vr200-vllm-omni-video
+    - wan22-bf16-vr200-sglang-video
+    - wan22-bf16-vr200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 and Wan2.2-T2V-A14B on 1, 2 and 4 VR200 GPUs with SGLang and vLLM-Omni."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6054
+
+- config-keys:
+    - wan22-bf16-vr200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Update vLLM-Omni for Wan2.2 on VR200 to prevent striped outputs on one and two GPUs."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6059
+
+- config-keys:
+    - wan22-bf16-vr200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Update vLLM-Omni for Wan2.2 on VR200 to prevent striped outputs on one and two GPUs."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6067
+
+- config-keys:
+    - wan22-bf16-vr200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Update vLLM-Omni for Wan2.2 on VR200 to prevent striped outputs on one and two GPUs."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6068
+
+- config-keys:
+    - glm5.4-fp8-mi355x-tokenspeed-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add GLM-5.4 TokenSpeed AgentX on MI355X with the checkpoint's native MTP head (three greedy drafts, --speculative-greedy-drafts), on the 20261229 nightly wheels built from lightseekorg/tokenspeed@34850fb0eaafccbea7b048f4a1d6aaf47493cd52 and the digest-pinned ROCm 7.2.4 runner image. One aggregated TP8 worker with EP1, prefix caching, a 1,048,576-token context and 8192-token prefill chunks."
+    - "Concurrency 1 and 4 keep a full KV copy on every GPU and run small decode steps as fused launches (--decode-monokernel). Concurrency 4 also runs at least one decode round between two prefill chunks (--prefill-decode-min-interval 1). Concurrency 16, 24, 32 and 48 shard the KV cache over the eight GPUs (--kv-parallel-size 8 --decode-context-parallel-size 8). At most 32 requests run at a time, 48 at concurrency 48, which also has a Host L2 of 128 GB per GPU."
+    - "MXFP8 weights as released, BF16 KV including the loop window and the draft, BF16 attention query, FP8 indexer K cache (one FP32 scale per 128 values), and no quantized all-reduce."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6058
