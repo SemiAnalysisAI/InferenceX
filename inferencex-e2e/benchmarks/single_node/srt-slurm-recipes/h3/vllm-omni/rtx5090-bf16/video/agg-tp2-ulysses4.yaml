@@ -43,7 +43,7 @@ services:
       - --enable-distributed-layerwise-offload
       - --dlo-no-use-allgather
       - --dlo-resident-layers
-      - '36'
+      - '8'
       - --enforce-eager
     env:
       VIDEO_RUNTIME_REVISION: 6793dedca04686cc093ba21f1c5f362df0ba08c9
