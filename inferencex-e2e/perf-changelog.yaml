@@ -15629,4 +15629,5 @@
   scenario-type: [agentic-coding]
   description:
     - "Capture prefill CUDA graphs up to 8,704 tokens for GLM-5.4 vLLM TP8 on B300, with decode graphs for up to 16 requests."
+    - "Raise the TP8 host KV pool from 2,400 GB to 3,000 GB, 375 GB per rank."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6078

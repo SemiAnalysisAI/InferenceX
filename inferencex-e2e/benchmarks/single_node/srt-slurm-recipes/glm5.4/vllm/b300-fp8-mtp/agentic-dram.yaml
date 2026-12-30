@@ -43,12 +43,15 @@ zip_override_tp8:
     agg:
       args:
         tensor-parallel-size: 8
+        # The server's full 3 TB offload allowance, 375 GB per rank.
+        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use_per_rank":375000000000,"lazy_offload":false}}'
         additional-config: '{"decode_backend":"latency_specialized"}'
         # Four verification rows per sequence fit the 64-row fused boundary.
         max-num-seqs: 16
         compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_prefill_cudagraph_capture_tokens":8704,"max_decode_cudagraph_capture_requests":16}'
   benchmark:
     env:
+      KV_OFFLOAD_DRAM_SIZE: '3000GB'
       CONC: ['8', '12', '16', '24', '32']
 
 zip_override_dep8:
