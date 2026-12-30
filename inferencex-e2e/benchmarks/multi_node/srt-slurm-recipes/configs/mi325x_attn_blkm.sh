@@ -16,6 +16,7 @@ PORT="${PORT:-8000}"
 PROMPT_TOKENS="${PROMPT_TOKENS:-190000}"
 REQUESTS="${REQUESTS:-4}"
 PROFILE_SECONDS="${PROFILE_SECONDS:-6}"
+OUTPUT_TOKENS="${OUTPUT_TOKENS:-4096}"
 rm -rf "$OUT"; mkdir -p "$OUT"
 PROFDIR="/logs/attn_blkm_profile_${BLOCK_M}"
 rm -rf "$PROFDIR"
@@ -56,36 +57,46 @@ done
 # denominator instead of a datasheet one. BF16 and, where the build allows, FP8 matmul.
 python3 - "$OUT" <<'PY'
 import json
+import subprocess
 import sys
 import time
 
 import torch
 
 out = sys.argv[1]
-torch.cuda.set_device(0)
+device = sys.argv[2] if len(sys.argv) > 2 else "0"
+torch.cuda.set_device(int(device))
 result = {"device": torch.cuda.get_device_name(0)}
+try:
+    result["clock_smi"] = subprocess.run(
+        ["rocm-smi", "--showclocks", "--showtemp", "--showpower"], capture_output=True, text=True, timeout=60
+    ).stdout[-4000:]
+except Exception as error:  # noqa: BLE001
+    result["clock_smi"] = repr(error)
 for name, dtype in (("bf16", torch.bfloat16), ("fp8", getattr(torch, "float8_e4m3fn", None))):
     if dtype is None:
+        result[name] = {"error": "no fp8 dtype in this torch"}
         continue
-    try:
-        n = 16384
-        a = torch.randn(n, n, dtype=dtype, device="cuda")
-        b = torch.randn(n, n, dtype=dtype, device="cuda")
-        for _ in range(3):
-            c = a @ b
-        torch.cuda.synchronize()
-        started = time.time()
-        runs = 10
-        for _ in range(runs):
-            c = a @ b
-        torch.cuda.synchronize()
-        seconds = time.time() - started
-        result[name] = {"n": n, "seconds": seconds, "tflops": 2 * n**3 * runs / seconds / 1e12}
-    except Exception as error:  # noqa: BLE001
-        result[name] = {"error": repr(error)}
+    for n in (16384, 8192):
+        try:
+            # randn has no FP8 kernel, so build in bf16 and cast.
+            a = torch.randn(n, n, dtype=torch.bfloat16, device="cuda").to(dtype)
+            b = torch.randn(n, n, dtype=torch.bfloat16, device="cuda").to(dtype)
+            for _ in range(3):
+                c = a @ b
+            torch.cuda.synchronize()
+            started = time.time()
+            runs = 10
+            for _ in range(runs):
+                c = a @ b
+            torch.cuda.synchronize()
+            seconds = time.time() - started
+            result[f"{name}_{n}"] = {"n": n, "seconds": seconds, "tflops": 2 * n**3 * runs / seconds / 1e12}
+        except Exception as error:  # noqa: BLE001
+            result[f"{name}_{n}"] = {"error": repr(error)}
 with open(f"{out}/gemm_peak.json", "w") as handle:
     json.dump(result, handle, indent=2)
-print("gemm peak", json.dumps(result))
+print("gemm peak", json.dumps({k: v for k, v in result.items() if isinstance(v, dict) and "tflops" in v}))
 PY
 
 export VLLM_USE_RUST_FRONTEND="${VLLM_USE_RUST_FRONTEND:-1}"
@@ -125,7 +136,7 @@ for _ in $(seq 1 240); do
 done
 curl -sf "http://127.0.0.1:${PORT}/health" > /dev/null || { echo "server never became healthy" >&2; exit 1; }
 
-python3 - "$PORT" "$PROMPT_TOKENS" "$REQUESTS" "$PROFILE_SECONDS" "$OUT" <<'PY'
+python3 - "$PORT" "$PROMPT_TOKENS" "$REQUESTS" "$PROFILE_SECONDS" "$OUT" "${OUTPUT_TOKENS:-4096}" <<'PY'
 import json
 import sys
 import threading
@@ -133,9 +144,10 @@ import time
 import urllib.request
 
 port, prompt_tokens, requests, profile_seconds, out = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4]), sys.argv[5]
+output_tokens = int(sys.argv[6])
 base = f"http://127.0.0.1:{port}"
+model = "Amazon-FMR/Ergo"
 token = "the quick brown fox jumps over the lazy dog "
-prompt = (token * (prompt_tokens * 6 // len(token) // 6 + 1))[: prompt_tokens * 6]
 
 
 def call(route, payload=None, timeout=3600):
@@ -144,22 +156,37 @@ def call(route, payload=None, timeout=3600):
     return urllib.request.urlopen(request, timeout=timeout).read()
 
 
+# Count tokens with the server's own tokenizer. Slicing characters gave 39k tokens
+# instead of 190k in the first attempt.
+per_repeat = json.loads(call("/tokenize", {"model": model, "prompt": token}))["count"]
+repeats = max(1, prompt_tokens // per_repeat)
+prompt = token * repeats
+actual = json.loads(call("/tokenize", {"model": model, "prompt": prompt}))["count"]
+print(f"prompt {actual} tokens from {repeats} repeats of {per_repeat} tokens, target {prompt_tokens}")
+if abs(actual - prompt_tokens) > 0.1 * prompt_tokens:
+    sys.exit(f"prompt is {actual} tokens, target {prompt_tokens}, refusing to profile the wrong shape")
+
 errors = []
+done = {}
 
 
 def worker(index):
     try:
-        call("/v1/completions", {"model": "Amazon-FMR/Ergo", "prompt": prompt, "max_tokens": 256, "ignore_eos": True})
+        body = json.loads(call("/v1/completions", {"model": model, "prompt": prompt, "max_tokens": output_tokens, "ignore_eos": True}))
+        done[index] = body["usage"]["completion_tokens"]
     except Exception as error:  # noqa: BLE001
         errors.append(repr(error))
 
 
+started = time.time()
 threads = [threading.Thread(target=worker, args=(i,)) for i in range(requests)]
 for thread in threads:
     thread.start()
 
-# Wait for every request to be decoding, then profile: prefill of 190k tokens takes a while.
-deadline = time.time() + 1800
+# Poll for a full decode batch. If it never forms, fail instead of profiling an idle server.
+want = min(requests, 3)
+deadline = time.time() + 900
+running, waiting = 0, 0
 while time.time() < deadline:
     running, waiting = 0, 0
     text = urllib.request.urlopen(f"{base}/metrics", timeout=10).read().decode()
@@ -168,22 +195,27 @@ while time.time() < deadline:
             running = max(running, int(float(line.split()[-1])))
         if line.startswith("vllm:num_requests_waiting"):
             waiting = max(waiting, int(float(line.split()[-1])))
-    if running >= min(requests, 3) and waiting == 0:
+    if done and running + len(done) < want:
+        sys.exit(f"requests finished before a {want}-request window formed, {len(done)} done, {running} running")
+    if running >= want and waiting == 0:
         break
-    time.sleep(5)
+    time.sleep(0.5)
 else:
-    print(f"only {running} running, {waiting} waiting when giving up", file=sys.stderr)
+    sys.exit(f"no window with {want} running requests before the deadline, {running} running, {waiting} waiting, {len(done)} done")
 
-print(f"profiling with {running} running, {waiting} waiting, BLOCK_M arm")
-call("/start_profile")
+print(f"profiling with {running} running, {waiting} waiting, {len(done)} finished")
+response = call("/start_profile").decode()
+print("start_profile", response[:200])
 time.sleep(profile_seconds)
-call("/stop_profile")
+print("stop_profile", call("/stop_profile").decode()[:200])
 time.sleep(3)
 for thread in threads:
-    thread.join(timeout=1200)
+    thread.join(timeout=1800)
+elapsed = time.time() - started
 with open(f"{out}/client.json", "w") as handle:
-    json.dump({"running": running, "waiting": waiting, "prompt_tokens": prompt_tokens, "errors": errors}, handle)
-print(f"errors {errors[:2]}, clients done")
+    json.dump({"running": running, "waiting": waiting, "prompt_tokens": actual, "output_tokens": output_tokens,
+               "requests": requests, "finished": len(done), "seconds": elapsed, "errors": errors}, handle)
+print(f"errors {errors[:2]}, completion tokens {sorted(done.values())[:4]}, {elapsed:.1f} s, clients done")
 PY
 
 sleep 5
