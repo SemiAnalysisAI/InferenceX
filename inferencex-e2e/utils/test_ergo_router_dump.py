@@ -258,6 +258,65 @@ def test_layer_count_mismatch_warns_once() -> None:
         assert len(warnings) == 1, warnings
 
 
+def test_glm54_loop_visits_kept_separate_and_in_order() -> None:
+    """A loop model's visits stay the engine's axis: 103 MoE visits, two per looped layer."""
+    visits, top_k, block, conc = 103, 8, 4, 8
+    # Every visit carries its own ids, so a merge or reordering of visits cannot pass.
+    pattern = (np.arange(visits)[:, None] * top_k + np.arange(top_k)) % 256
+
+    def rows_for(num_rows: int) -> np.ndarray:
+        return np.broadcast_to(pattern[None], (num_rows, visits, top_k)).astype(np.uint8)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        dump = ErgoRouterDump(
+            tmp, case="c8", target_steps=2, warmup_steps=0, conc=conc, block=block,
+            expect_layers=visits,
+        )
+        for _ in range(2):
+            for i in range(conc):
+                dump.observe(f"sess-{i}", rows_for(block), block, 0)
+            dump.flush_step()
+        dump.write()
+        data = np.load(dump.path())
+        ids = data["expert_ids"]
+        assert ids.shape == (2, visits, block * conc, top_k), ids.shape
+        for step in range(2):
+            for row in range(block * conc):
+                assert np.array_equal(ids[step, :, row, :], pattern), "visit axis changed"
+
+
+def test_glm54_installer_patches_an_unknown_connector() -> None:
+    """The GLM installer finds the trim line by shape, not by the Ergo image's anchor."""
+    import subprocess
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = os.path.dirname(here)
+    script = os.path.join(root, "benchmarks/multi_node/srt-slurm-recipes/configs",
+                          "glm54-router-dump-b300.sh")
+    with tempfile.TemporaryDirectory() as tmp:
+        package = os.path.join(tmp, "vllm")
+        connector_dir = os.path.join(package, "distributed/aux_output_connector")
+        os.makedirs(connector_dir)
+        open(os.path.join(package, "__init__.py"), "w").write('__version__ = "0"\n')
+        open(os.path.join(package, "distributed/__init__.py"), "w").write("")
+        open(os.path.join(connector_dir, "__init__.py"), "w").write("")
+        connector = os.path.join(connector_dir, "connector.py")
+        open(connector, "w").write(
+            "class C:\n"
+            "    def take_output(self, request, request_output):\n"
+            "        local_end = request.num_tokens - 1 - request_output.token_start\n"
+            "        return request_output.rows[:local_end]\n"
+        )
+        env = {**os.environ, "PYTHONPATH": tmp}
+        first = subprocess.run(["bash", script], env=env, capture_output=True, text=True)
+        assert first.returncode == 0, first.stderr
+        patched = open(connector).read()
+        assert patched.index("_ergo_router_observe(") < patched.index("rows[:local_end]")
+        second = subprocess.run(["bash", script], env=env, capture_output=True, text=True)
+        assert second.returncode == 0, second.stderr
+        assert open(connector).read() == patched, "installer is not idempotent"
+
+
 def test_installer_embeds_module() -> None:
     """The setup script ships its own copy of the module; the two must match."""
     here = os.path.dirname(os.path.abspath(__file__))
@@ -282,5 +341,7 @@ if __name__ == "__main__":
     test_uint16_ids_and_pad()
     test_too_large_id_disables_dump()
     test_layer_count_mismatch_warns_once()
+    test_glm54_loop_visits_kept_separate_and_in_order()
+    test_glm54_installer_patches_an_unknown_connector()
     test_installer_embeds_module()
     print("all ergo router dump hook tests passed")

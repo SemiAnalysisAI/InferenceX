@@ -1,0 +1,95 @@
+base:
+  schema: 2
+  name: glm5.4-fp8-b300-vllm-router-dump
+  identity:
+    model:
+      revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+  resources:
+    gpu_type: b300
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  engine:
+    type: vllm
+    connector: null
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: zai-org/GLM-5.4
+        tensor-parallel-size: 8
+        revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+        language-model-only: true
+        attention-backend: FLASHINFER_MLA_SPARSE
+        kv-cache-dtype: fp8
+        attention-config: '{"indexer_kv_dtype":"fp8"}'
+        kernel-config: '{"sparse_indexer_topk_backend":"flashinfer_gvr2"}'
+        speculative-config: '{"method":"mtp","num_speculative_tokens":3}'
+        gpu-memory-utilization: 0.92
+        enable-prefix-caching: true
+        max-num-batched-tokens: 16384
+        long-prefill-token-threshold: 8192
+      env:
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        VLLM_USE_RUST_FRONTEND: '1'
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '900'
+        PYTHONUNBUFFERED: '1'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+override_tp8_c8:
+  setup_script: glm54-router-dump-b300.sh
+  roles:
+    agg:
+      args:
+        enable-return-routed-experts: true
+        aux-output-config: '{"enable_return_routed_experts":true,"compact_layers":true}'
+        max-num-seqs: 32
+      env:
+        INFX_ERGO_DUMP_DIR: /logs/router
+        INFX_ERGO_DUMP_CASE: c8
+        INFX_ERGO_DUMP_STEPS: '200'
+        INFX_ERGO_DUMP_WARMUP: '200'
+        INFX_ERGO_DUMP_CONC: '8'
+        INFX_ERGO_DUMP_BLOCK: '4'
+        INFX_ERGO_DUMP_EXPECT_LAYERS: '103'
+        INFX_ERGO_DUMP_IMAGE: vllm/vllm-openai:glm54@sha256:bde579c2994540ae6b205f1fa139b0323893f207f5499236687dd7e4652e4238
+        INFX_ERGO_DUMP_ENGINE_COMMIT: glm54 image tag, commit not disclosed in the package
+        INFX_ERGO_DUMP_CKPT: zai-org/GLM-5.4@cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+        INFX_ERGO_DUMP_BACKEND: vllm stock decode, TP8, no EP, MTP 3 draft tokens
+        INFX_ERGO_DUMP_ACCEPTANCE: real, mtp
+  benchmark:
+    env:
+      CONC: '8'
+override_tp8_c16:
+  setup_script: glm54-router-dump-b300.sh
+  roles:
+    agg:
+      args:
+        enable-return-routed-experts: true
+        aux-output-config: '{"enable_return_routed_experts":true,"compact_layers":true}'
+        max-num-seqs: 32
+      env:
+        INFX_ERGO_DUMP_DIR: /logs/router
+        INFX_ERGO_DUMP_CASE: c16
+        INFX_ERGO_DUMP_STEPS: '200'
+        INFX_ERGO_DUMP_WARMUP: '200'
+        INFX_ERGO_DUMP_CONC: '16'
+        INFX_ERGO_DUMP_BLOCK: '4'
+        INFX_ERGO_DUMP_EXPECT_LAYERS: '103'
+        INFX_ERGO_DUMP_IMAGE: vllm/vllm-openai:glm54@sha256:bde579c2994540ae6b205f1fa139b0323893f207f5499236687dd7e4652e4238
+        INFX_ERGO_DUMP_ENGINE_COMMIT: glm54 image tag, commit not disclosed in the package
+        INFX_ERGO_DUMP_CKPT: zai-org/GLM-5.4@cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+        INFX_ERGO_DUMP_BACKEND: vllm stock decode, TP8, no EP, MTP 3 draft tokens
+        INFX_ERGO_DUMP_ACCEPTANCE: real, mtp
+  benchmark:
+    env:
+      CONC: '16'

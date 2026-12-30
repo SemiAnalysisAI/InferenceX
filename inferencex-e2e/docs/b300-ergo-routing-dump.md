@@ -129,3 +129,43 @@ nodes and no other team's B300 job queued:
       -f ref=dnm/b300-ergo-routing-dump \
       -f background=true -f duration-override=900 \
       -f generate-cli-command="test-config --config-keys ergo-fp4-b300-vllm-agentic-dspark --config-files configs/nvidia-master.yaml --runner-config configs/runners.yaml --conc 8 --no-evals"
+
+## GLM-5.4 on B300, same capture
+
+Key `glm5.4-fp8-b300-vllm-router-dump`, recipe
+`benchmarks/single_node/srt-slurm-recipes/glm5.4/vllm/b300-fp8-mtp/agentic-dump.yaml`, install script
+`benchmarks/multi_node/srt-slurm-recipes/configs/glm54-router-dump-b300.sh`. It starts from the
+published `agentic.yaml` (MTP with three speculative tokens, sparse MLA, fp8 KV cache, prefix caching)
+and adds what routing capture needs: `tensor-parallel-size: 8`,
+`aux-output-config: {"enable_return_routed_experts": true, "compact_layers": true}`,
+`max-num-seqs: 32`, and the dump environment. Both keys sit in the config object, which is the form
+the routed-experts page shows; the separate `--enable-return-routed-experts` flag sets the same field. It does
+not enable `latency_specialized` decode; the capture runs the stock decode path.
+
+The model loops. `zai-org/GLM-5.4` config: 78 layers as 26 prelude + 28 looped (run twice) + 24 coda,
+`first_k_dense_replace: 3`, 256 routed experts, 8 per token, one shared expert. With `compact_layers`
+the routing axis is one row per MoE layer visit, at 103 visits: 23 in the prelude after the three dense
+layers, 56 for the looped block across both passes, 24 in the coda. The two passes of a looped layer are
+separate rows in visit order, which the layer axis keeps as the engine reports it
+(`layer_visit_ids`, prelude, core pass 0, core pass 1, coda). Expert ids stay in 0..255, so the array
+stays `uint8` with pad 255; if a future checkpoint exceeds 256 experts the module switches to `uint16`
+with pad 65535 and the validator takes `--max-expert-id`.
+
+`INFX_ERGO_DUMP_EXPECT_LAYERS=103` makes the hook warn once if the engine visits a different number
+of MoE layers. The engine logs the visits it captures at startup (`capturing layer visits [...]`); the
+run log line should list 103 moe visits, and the capture refuses a configuration it cannot serve (it
+needs the generate runner, parallel size 1, prefix caching on, and no adaptive speculative
+verification; regular MTP is supported).
+
+    PYTHONPATH=$PWD uv run -q --no-project --python 3.12 --with pydantic --with pyyaml \
+      python -P -m infx.matrix.revision generate "$PWD" test-config \
+      --config-keys glm5.4-fp8-b300-vllm-router-dump \
+      --config-files configs/nvidia-master.yaml --runner-config configs/runners.yaml \
+      --conc 8 --no-evals
+
+Then `--conc 16`. Both cases take 200 steady decode steps, 200 warmup steps discarded, block 4.
+Validate with:
+
+    python3 utils/validate_ergo_router_dump.py <file.npz> --expect-layers 103 --top-k 8 \
+      --max-expert-id 255 --pad-id 255 --log-mean-al <AL from the same run's SpecDecoding lines> \
+      --layer-note "prelude 0..25, loop 26..53 pass 0, loop 26..53 pass 1, coda 54..77, MoE visits only"
