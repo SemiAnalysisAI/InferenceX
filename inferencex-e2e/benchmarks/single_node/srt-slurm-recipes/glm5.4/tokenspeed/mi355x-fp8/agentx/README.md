@@ -22,7 +22,7 @@ The target still samples with each request's own parameters, so the output
 distribution does not change.
 
 The recipe installs the `20261229` nightly wheels by release URL and SHA256, all
-built from `lightseekorg/tokenspeed@22aea40b49aff151ecb5075c8a0eed15500432aa`,
+built from `lightseekorg/tokenspeed@34850fb0eaafccbea7b048f4a1d6aaf47493cd52`,
 and `tokenspeed-smg` `1.18.0.post20261224`, the gateway that revision pins. The
 runner image, pinned by digest in the master config, provides ROCm torch.
 

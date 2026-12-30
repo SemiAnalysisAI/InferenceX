@@ -15628,5 +15628,5 @@
     - glm5.4-fp8-mi355x-tokenspeed-agentic-mtp
   scenario-type: [agentic-coding]
   description:
-    - "Re-pin the TokenSpeed wheels to the rebuilt 20261229 nightly, built from lightseekorg/tokenspeed@22aea40b49aff151ecb5075c8a0eed15500432aa. The wheels pinned before, built from 34850fb0eaafccbea7b048f4a1d6aaf47493cd52, were replaced upstream and no longer install. No other setting changes."
+    - "Install the same four 20261229 TokenSpeed wheels, built from lightseekorg/tokenspeed@34850fb0eaafccbea7b048f4a1d6aaf47493cd52, from a fixed release, because the nightly release replaced its files. The SHA256 pins and every other setting are unchanged."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6077
