@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from infx.bench import env
+from infx.bench import env, server
 
 JOB_STATUS = "native-job-status.json"
 CREDENTIAL_ENV = re.compile(
@@ -16,6 +16,7 @@ CREDENTIAL_ENV = re.compile(
     r"API_KEY|ACCESS_KEY|PRIVATE_KEY|SSH_KEY)(?:_|$)",
     re.IGNORECASE,
 )
+SERVER_WARMUP_SECONDS = 1800
 _BOOLEAN = {"true": True, "false": False}
 DEPLOYMENT_FLAGS: dict[str, dict[str, tuple[str, Any]]] = {
     "sglang": {
@@ -159,6 +160,8 @@ def main(argv: list[str]) -> int:
         output.mkdir(parents=True, exist_ok=True)
         window_dir.mkdir(parents=True, exist_ok=True)
         url = endpoint()
+        # A launcher probe on the server log passes before SGLang finishes its warmup.
+        server.wait_ready(f"{url}/health", timeout_s=SERVER_WARMUP_SECONDS)
         runs = srt_selected.run_matrix(
             plan,
             runtime=native["VIDEO_RUNTIME"],
