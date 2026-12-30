@@ -46,7 +46,7 @@ For non-grandfathered models, `ROCM_QUICK_REDUCE_QUANTIZATION`, `VLLM_ROCM_QUICK
 |---|---|---|
 | Agentic coding | Long Context, Multi Turn Realistic traffic trace replay with sub agents | Active. This is the trace-replay agentic-coding benchmark (see the srt-slurm recipes under [`benchmarks/single_node/srt-slurm-recipes/`](../benchmarks/single_node/srt-slurm-recipes) and the shared client [`benchmarks/srt_agentic.sh`](../benchmarks/srt_agentic.sh)). Going forward, new models will likely be onboarded with agentic coding only. Speculative decoding may be enabled or disabled to produce the best Pareto points; a separate non-spec-decode A/B baseline is not required (see [Deprecation policy](#deprecation-policy)). |
 | Single-turn 8k1k | 8192 / 1024 | Active. This is the primary fixed-sequence-length scenario. |
-| Video generation | H3: 124 frames at 24 fps, 1344x768, C1 | MiniMax-H3 uses native srt-slurm: SGLang selects 20-clip `h3-v2.yaml` `release-v2` C1 points on 1, 2, 4 and 8 B200, H200 or MI355X GPUs (also in FP8 on B200) and 2, 4 and 8 H100 or A100 GPUs, and vLLM-Omni the same B200, H200, H100, A100 and MI355X points. Wan2.2-T2V-A14B (`wan22-v2.yaml` `release-v1`: the same prompts and seeds, 81 frames at 16 fps, 1280x720, 20 clips) runs on vLLM-Omni on 1, 2, 4 and 8 B200 or B300 GPUs and 2, 4 and 8 H100 or H200 GPUs, also in FP8 on B200 and B300, and on SGLang on 1, 2, 4 and 8 B200 or B300 GPUs (BF16 and FP8), 2, 4 and 8 H200 GPUs, and 4 and 8 H100 GPUs. The client and server live in [`video-generation`](../../video-generation); energy is reported per valid clip. Config presence does not qualify execution, power, or quality. See [video delivery](video-generation.md). |
+| Video generation | H3: 124 frames at 24 fps, 1344x768, C1 | VR200 configs select MiniMax-H3 and Wan2.2-T2V-A14B on both engines in BF16 with 1, 2 or 4 GPUs. MiniMax-H3 uses native srt-slurm: SGLang selects 20-clip `h3-v2.yaml` `release-v2` C1 points on 1, 2, 4 and 8 B200, H200 or MI355X GPUs (also in FP8 on B200) and 2, 4 and 8 H100 or A100 GPUs, and vLLM-Omni the same B200, H200, H100, A100 and MI355X points. Wan2.2-T2V-A14B (`wan22-v2.yaml` `release-v1`: the same prompts and seeds, 81 frames at 16 fps, 1280x720, 20 clips) runs on vLLM-Omni on 1, 2, 4 and 8 B200 or B300 GPUs and 2, 4 and 8 H100 or H200 GPUs, also in FP8 on B200 and B300, and on SGLang on 1, 2, 4 and 8 B200 or B300 GPUs (BF16 and FP8), 2, 4 and 8 H200 GPUs, and 4 and 8 H100 GPUs. The client and server live in [`video-generation`](../../video-generation); energy is reported per valid clip. Config presence does not qualify execution, power, or quality. See [video delivery](video-generation.md). |
 | Single-turn 1k1k | 1024 / 1024 | Deprecated since 2026-07-17 ([#2263](https://github.com/SemiAnalysisAI/InferenceX/pull/2263)), to save GPU cluster time for higher-priority real-world agentic-coding benchmarks and new frontier models. Archived configs lived in `configs/deprecated/` until it was deleted (#3463); see git history. The GLM-5.1 B200 TileRT point added later in [#2533](https://github.com/SemiAnalysisAI/InferenceX/pull/2533) was the last 1k1k config; it was retired on 2026-10-01 ([#3638](https://github.com/SemiAnalysisAI/InferenceX/pull/3638)). |
 | Single-turn 1k8k | 1024 / 8192 | **Deprecated for all models** since 2026-03-27 ([#911](https://github.com/SemiAnalysisAI/InferenceX/pull/911)), to save GPU cluster time for higher-priority real-world agentic-coding benchmarks and new frontier models. Configs were removed, not archived. |
 
@@ -109,6 +109,7 @@ The table also records both the agreed plan-of-record (PoR) draft-model mapping 
 |---|---|---|---|---|
 | GLM-5.2 (`glm5.2`) | native/upstream SGLang engine | native MTP | None | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
 | GLM-5.3-Flash (`glm5.3flash`) | native/upstream SGLang engine | native MTP | None | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
+| GLM-5.4 (`glm5.4`) | native/upstream vLLM engine | native MTP | None | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
 | Qwen3.8-Flash-Next (`qwen3.8next`) | native/upstream SGLang engine | TBD | native MTP (built-in 4B multi-step module; golden AL collector: [`qwen3.8next_fp4_b300_vllm.sh`](../benchmarks/single_node/speedbench/qwen3.8next_fp4_b300_vllm.sh)) | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
 
 ### Framework key policy
@@ -140,9 +141,13 @@ The 3 TB limit prevents an unrealistic memory-capacity race in which hardware ve
 
 Other offloading tiers, including NVMe KV cache offloading, are outside the initial scope and may be introduced after the InferenceX v3 release. NVMe KV cache offloading is tentatively targeted as a fast follow-up in InferenceX v3.5 or as part of InferenceX v4.
 
+### Lossless NF12 counts as BF16
+
+Wherever a precision policy on this page says BF16, lossless NF12 with an escape index is also allowed. [NF12](https://github.com/dphnAI/nf12/blob/master/docs/SPEC.md) stores BF16 values in 12 bits. Groups that do not fit are kept as their original BF16 values and found through the escape index, so every value must decode to exactly the same BF16 bits. NF12 without an escape index, or any version that rounds or clips values, does not count as BF16.
+
 ### Kimi K3.1 Pro week-1 precision policy
 
-Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "Native" means the precision of the original released checkpoint.
+Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "Native" means the precision of the original released checkpoint. BF16 includes [lossless NF12](#lossless-nf12-counts-as-bf16).
 
 | Component | Rule |
 |---|---|
@@ -166,7 +171,7 @@ Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "N
 
 ### Amazon Ergo precision policy
 
-Applies to every submitter of official AgentX results on Amazon Ergo (vLLM, SGLang, NVIDIA, AMD, Amazon and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [Amazon-FMR/Ergo](https://huggingface.co/Amazon-FMR/Ergo) (MXFP4 routed experts).
+Applies to every submitter of official AgentX results on Amazon Ergo (vLLM, SGLang, NVIDIA, AMD, Amazon and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [Amazon-FMR/Ergo](https://huggingface.co/Amazon-FMR/Ergo) (MXFP4 routed experts). BF16 includes [lossless NF12](#lossless-nf12-counts-as-bf16).
 
 InferenceX is an accelerator benchmark. Official submissions from both vLLM and SGLang are supported on this model, but vLLM and SGLang results on the same accelerator SKU are not shown side by side on the same dashboard.
 
@@ -199,10 +204,51 @@ InferenceX is an accelerator benchmark. Official submissions from both vLLM and 
 - Golden AL: SemiAnalysis collected the curve with the standard SPEED-Bench coding collector ([#5344](https://github.com/SemiAnalysisAI/InferenceX/pull/5344), [curve](../infx/golden_al_distribution/ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml)).
 - Any rule may be revisited with a passing hard SOTA evals result. Passing requires public reproduction scripts and full logs.
 
+### GLM-5.4 precision policy
+
+Applies to every submitter of official AgentX results on GLM-5.4 (vLLM, SGLang, TokenSpeed, NVIDIA, AMD, Z.ai and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [zai-org/GLM-5.4](https://huggingface.co/zai-org/GLM-5.4/tree/cd20088dd857fdd2f08cf7a040e7d82a1133e32c) (MXFP8: E4M3 weights with one UE8M0 scale per 32 values; embedding, LM head, router, norms, loop gates and vision tower in BF16). The full-precision release is [zai-org/GLM-5.4-BF16](https://huggingface.co/zai-org/GLM-5.4-BF16). BF16 includes [lossless NF12](#lossless-nf12-counts-as-bf16).
+
+| Component | Rule |
+|---|---|
+| Linear ops (MLA q_a, q_b, kv_a, kv_b and o projections; dense FFN in layers 0-2) weights | Must match native MXFP8, or BF16 |
+| Linear ops activations | MXFP8 or BF16. FP8 is allowed but not recommended |
+| Shared expert weights | Must match native MXFP8, or BF16 |
+| Shared expert activations | MXFP8 or BF16 |
+| MoE weights | Must match native MXFP8 (official zai-org/GLM-5.4 checkpoint), or BF16. FP4 (NVFP4, MXFP4) MoE weights are disallowed until DeepSWE accuracy is proven through InferenceX CI |
+| MoE activations | MXFP8 or BF16. W4A8 and W4A4 not allowed |
+| MoE EP dispatch communication | MX-style quantization allowed |
+| MoE EP combine communication | Native: BF16 input, FP32 accumulation |
+| Chip-to-chip communication reductions (AllReduce, ReduceScatter, MoE EP combine, etc.) | Native: BF16 input, FP32 accumulation |
+| KV cache storage (main model) | BF16 or FP8 allowed. FP4 KV cache is not allowed |
+| KV cache (128-token loop-window bank) | Same dtype as the main MLA KV cache |
+| Attention query (Q) | BF16 or FP8 |
+| DSA indexer wq_b and wk weights | Must match native MXFP8, or BF16 |
+| DSA indexer weights_proj and k_norm | Must match native (BF16) |
+| Indexer K cache | BF16 or FP8 allowed. FP4 indexer cache is not allowed |
+| Loop damp gates | Must match native (BF16) |
+| Loop layers (run twice with shared weights) | Both passes use the same stored weights and scales |
+| Embedding | Must match native (BF16) |
+| LM head weights | Must match native (BF16) |
+| Router / gating weights | Must match native (BF16 gate, FP32 bias) |
+| Norms and residual scales | BF16 or FP32 (native BF16) |
+| Draft model (native MTP) | Native MTP only, served as it ships |
+| Draft KV cache | Same dtype rule as the main KV cache |
+
+- EPLB: none or dynamic; static EPLB not allowed.
+- No FP4 of any kind: no FP4 weights or activations, no FP4 KV cache (for example `nvfp4_ds_mla`) and no FP4 indexer cache. FP4 MoE may be reconsidered once DeepSWE accuracy is proven through InferenceX CI, with public reproduction scripts and full logs.
+- Requantized checkpoints (NVFP4, MXFP4, INT8 or block FP8 conversions of the official weights) are not allowed.
+- Speculative decoding: every submission uses the native GLM-5.4 MTP head. External drafters are not allowed.
+- Each submission states its KV cache, indexer cache and attention query dtypes explicitly.
+- FP8 attention queries are allowed with FlashInfer sparse MLA on Blackwell and AITER sparse MLA on AMD. Both use `--kv-cache-dtype fp8`.
+- For each run, record the FP8 activation group size (DeepGEMM 1x128 or MXFP8 1x32), the selected attention and MoE backends and the sliding-window KV dtype from the server log. Weight scales alone do not identify the activation group size.
+- Integer-quantized all-reduce is prohibited.
+- Any rule may be revisited with a passing hard SOTA evals result. Passing requires public reproduction scripts and full logs.
+
 ## Model support matrix
 
 | Model architecture class | Prefix | Date added | Active scenarios | Deprecated scenarios |
 |---|---|---|---|---|
+| GLM-5.4 | `glm5.4` | 2026-12-23 | Agentic coding (vLLM native MTP on B300 and MI355X; TokenSpeed native MTP on MI355X; [precision policy](#glm-54-precision-policy)) | |
 | Amazon Ergo | `ergo` | 2026-12-11 | Agentic coding (vLLM DSpark configs for B200, B300, H200 and two-node H100; golden AL curve `ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml`; [precision policy](#amazon-ergo-precision-policy)) | |
 | GLM-5.3-Flash | `glm5.3flash` | 2026-11-05 ([#4708](https://github.com/SemiAnalysisAI/InferenceX/pull/4708)) | Agentic coding (SGLang MTP and vLLM MTP on RTX PRO 6000; golden AL curve `glm-5.3-flash__mtp__native__default-default.yaml`) | |
 | Kimi-K3.1-Pro | `kimik3.1` | 2026-11-04 ([#4795](https://github.com/SemiAnalysisAI/InferenceX/pull/4795)) | Agentic coding (vLLM and SGLang DSpark; golden AL curve `kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block.yaml`; B200 and B300 vLLM with the DFlash2 draft `Celeris-AI/Kimi-K3.1-Pro-CSplash`, golden AL curve `kimi-k3.1-pro__dflash__kimi-k3.1-pro-csplash__probabilistic-block.yaml`; [week-1 precision policy](#kimi-k31-pro-week-1-precision-policy)) | |
@@ -233,6 +279,5 @@ InferenceX is an accelerator benchmark. Official submissions from both vLLM and 
 - Kimi-K3 retirement removes all serving benchmark configs. Its SPEED-Bench collectors, golden AL curves, B300 checkpoint mapping, and vendor-eval tooling remain available for research and historical result interpretation. OperatorX retains Kimi-K3 operator shapes, but no longer inherits their retired serving recipes. Those cases use the current hardware/backend default image without recipe-specific env or engine args. Removing the entries also changes the vLLM default images for other unmatched cases on MI355X and B300; [`operatorx/perf-changelog.yaml`](../../operatorx/perf-changelog.yaml) records the runtime changes.
 - Qwen3.5 retirement removes all serving benchmark configs and recipes. Its SPEED-Bench collector, golden AL curve, B300 checkpoint mappings, eval thresholds, and OperatorX shapes remain available for research and historical result interpretation.
 - Deprecating a precision (e.g. Qwen3.5 bf16) or one arm of an A/B pair (e.g. non-MTP) narrows a model's recipe coverage without retiring the model. The model stays listed as active as long as one scenario still runs.
-- Klaud Cold reads the Scenarios table and this page's Model support matrix when it freezes an image-refresh baseline. A published single-turn point is exempt from re-measurement only if the family no longer runs any point with its ISL/OSL; the only Scenarios row for that ISL/OSL starts with `Deprecated since YYYY-MM-DD ([#N](PR link))` or `**Deprecated for all models** since YYYY-MM-DD ([#N](PR link))`, dated after the baseline and linking a PR of this repository; and the model's row lists that scenario under deprecated and not under active scenarios. Removing only some topologies or concurrencies exempts nothing. Keep that wording, one row per ISL/OSL and per model, and one cell per column when editing these tables; see [Klaud Cold reporting instructions](../../.github/klaud-candidate-prompt.md).
 - `dsr1` began as the DeepSeek-V3 workflow templates in the initial repo import and was switched to DeepSeek-R1 benchmarking on 2025-08-13 (renamed `dsv3` → `dsr1` on 2025-08-20).
 - Adding a model? Use the [config reference](../configs/CONFIGS.md) and add a row here in the same PR.

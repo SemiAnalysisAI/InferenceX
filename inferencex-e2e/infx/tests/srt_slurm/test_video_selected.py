@@ -141,6 +141,22 @@ def _as_vllm(raw):
 
 
 @pytest.mark.repo_data
+def test_omni_compiler_preamble_only_binds_on_vr200(native_fragment):
+    raw, write = native_fragment
+    _as_vllm(raw)
+    [server] = raw["services"]
+    server["env"]["OMNI_DIFFUSION_PROMPT_EMBED_CACHE"] = "0"
+    server["preamble"] = "source /infmax-workspace/benchmarks/single_node/vr200-omni.sh"
+    raw["resources"]["gpu_type"] = "vr200"
+    with pytest.raises(ValueError, match="cluster:vr200-nv"):
+        video.prepare(write(raw), {**ENV, "RUNNER_TYPE": "cluster:b200-nscale"}, root=ROOT)
+
+    selected = {**ENV, "RUNNER_TYPE": "cluster:vr200-nv"}
+    [bound] = video.prepare(write(raw), selected, root=ROOT)["services"]
+    assert bound["preamble"].endswith(server["preamble"])
+
+
+@pytest.mark.repo_data
 @pytest.mark.parametrize(("fault", "refusal"), [
     ({"args": ["--cache-backend", "tea_cache"]}, "argument '--cache-backend'"),
     ({"args": ["--quantization", "fp8"]}, "argument '--quantization'"),
