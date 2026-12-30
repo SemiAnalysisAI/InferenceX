@@ -42,12 +42,13 @@ Moving gray bands can satisfy both the picture and motion checks. Starting with
 media analyzer 1.4.0, `video.diagonal_stripes` rejects a clip when at least 80%
 of its decoded frames show the low-contrast diagonal pattern seen in failed Wan runs.
 
-The test uses a frame's largest spatial RGB channel standard deviation, normalized
-to full scale. Only values above 1/64 and at most 0.05 enter the stripe test.
-It compares mean absolute RGB differences along the two diagonals at offsets of
-3 and 16 pixels on each axis. An offset must fit eight times along both axes.
-At either offset, the larger difference must reach 1.5 times the other and
-0.8 times the frame's standard deviation on the same scale.
+- Measure each RGB channel's standard deviation over the frame on a 0 to 1 scale.
+  Test for stripes only when the largest value is above 1/64 and at most 0.05.
+- Compare mean absolute RGB differences along the two diagonals at offsets of
+  3, 8 and 16 pixels on each axis. Skip offsets that fit fewer than eight times
+  on either axis.
+- Count the frame if, at any one offset, the larger difference reaches both
+  1.5 times the other and 0.8 times the largest channel standard deviation.
 
 The limits target a specific corruption pattern. Intentional faint stripes can
 also trigger them. Inspect `video.diagonal_stripe_fraction` and the sealed original

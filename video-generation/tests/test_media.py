@@ -402,7 +402,11 @@ def test_moving_diagonal_bands_can_pass_motion_and_flatness_without_a_picture(tm
     # One diagonal step can span a full period and make the bands look uniform.
     narrow = bands(x + y, 4)
     wide = bands(x - y, 32)
-    for name, frames in (("narrow.mkv", narrow), ("wide.mp4", wide)):
+    for name, frames in (
+        ("narrow.mkv", narrow),
+        ("medium.mp4", bands(x - y, 18)),
+        ("wide.mp4", wide),
+    ):
         path = encode(name, frames)
         assert analyze_media(path)["valid"]
         report = analyze_media(path, expected)

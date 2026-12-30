@@ -26,7 +26,7 @@ REPEATED_MAE = 1.0 / 32768.0
 FLAT_STDDEV = 1.0 / 64.0
 # Moving, low-contrast diagonal bands can fill the frame without being flat or frozen.
 STRIPE_STDDEV = 0.05
-STRIPE_OFFSETS = (3, 16)
+STRIPE_OFFSETS = (3, 8, 16)
 STRIPE_DIRECTION_RATIO = 1.5
 STRIPE_MIN_CHANGE = 0.8
 STRIPE_FRACTION = 0.8
