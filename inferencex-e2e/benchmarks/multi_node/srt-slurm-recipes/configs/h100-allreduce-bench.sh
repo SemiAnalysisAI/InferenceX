@@ -287,10 +287,16 @@ def main():
                     ]
                 refs["fp32_round_each_tree_level"] = stats(cur[0])
                 entry["ref_errors"] = refs
-                if rows == 27:
+                if rows in (27, 128):
                     torch.save(
                         gath.view(world, n).cpu(),
                         "/logs/bench/ar_inputs_rows%d_%s.pt" % (rows, TAG),
+                    )
+                    # The served result and the fp64 reference, so the precision
+                    # columns can be recomputed by someone reading the artifact.
+                    torch.save(
+                        {"served": yb.cpu(), "ref_fp64": true64.float().cpu()},
+                        "/logs/bench/ar_served_rows%d_%s.pt" % (rows, TAG),
                     )
             entry["x128_world_bf16_us_per_call"] = batched(lambda: dist.all_reduce(buf, async_op=True))
         except Exception:
