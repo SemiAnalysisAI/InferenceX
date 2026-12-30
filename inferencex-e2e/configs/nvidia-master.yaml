@@ -9228,15 +9228,6 @@ wan22-bf16-rtx4090-vllm-omni-video:
       - spec: wan22-v2.yaml
         set: release-v1
         search-space:
-          - gpus: 1
-            srt-recipe: video/agg-tp1.yaml
-            conc-list: [1]
-          - gpus: 2
-            srt-recipe: video/agg-cfg2.yaml
-            conc-list: [1]
-          - gpus: 4
-            srt-recipe: video/agg-cfg2-ulysses2.yaml
-            conc-list: [1]
           - gpus: 8
             srt-recipe: video/agg-cfg2-ulysses4.yaml
             conc-list: [1]
