@@ -73,7 +73,8 @@ override_tp8_c1:
         # One compressed .npz per case, written on the node by the patched aux-output connector.
         INFX_ERGO_DUMP_DIR: /logs/router
         INFX_ERGO_DUMP_CASE: 'c1'
-        INFX_ERGO_DUMP_STEPS: '200'
+        # One block per step at c1, so 1,000 steps for the same amount of evidence.
+        INFX_ERGO_DUMP_STEPS: '1000'
         INFX_ERGO_DUMP_WARMUP: '200'
         INFX_ERGO_DUMP_CONC: '1'
         INFX_ERGO_DUMP_BLOCK: '9'

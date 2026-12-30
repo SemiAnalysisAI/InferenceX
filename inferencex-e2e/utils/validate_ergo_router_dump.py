@@ -27,7 +27,56 @@ import sys
 import numpy as np
 
 
-def check(path: str, expect_accept: float | None, accept_tol: float) -> int:
+def _block_checks(data, failures: list[str]) -> None:
+    """Row layout and step grouping: one contiguous block per request per step."""
+    mask = data["row_mask"]
+    row_request = data["row_request"]
+    draft_position = data["draft_position"]
+    for step in range(mask.shape[0]):
+        valid = mask[step]
+        indices = row_request[step][valid]
+        # Each request's rows are one contiguous run starting at draft position 0.
+        if indices.size == 0:
+            continue
+        boundaries = np.flatnonzero(np.diff(indices) != 0) + 1
+        starts = np.concatenate(([0], boundaries))
+        ends = np.concatenate((boundaries, [indices.size]))
+        if len(np.unique(indices[starts])) != len(starts):
+            failures.append(f"step {step} has a request in two blocks")
+            return
+        for start, end in zip(starts, ends):
+            if draft_position[step][valid][start:end].tolist() != list(range(end - start)):
+                failures.append(f"step {step} block {start} draft positions broken")
+                return
+
+
+def _token_start_checks(data, failures: list[str]) -> None:
+    """token_start must advance by exactly the rows accepted in the previous step."""
+    present = data["request_present"]
+    token_start = data["token_start"]
+    accepted = data["accepted_rows"]
+    tokens = len(data["request_ids"])
+    for request in range(tokens):
+        steps = np.flatnonzero(present[:, request])
+        for first, second in zip(steps[:-1], steps[1:], strict=True):
+            if second != first + 1:
+                continue
+            expected = int(token_start[first, request]) + int(accepted[first, request])
+            if int(token_start[second, request]) != expected:
+                failures.append(
+                    f"request {request} step {first}->{second}: token_start "
+                    f"{int(token_start[second, request])} != {expected}"
+                )
+                return
+
+
+def check(
+    path: str,
+    expect_accept: float | None,
+    accept_tol: float,
+    log_mean_al: float | None = None,
+    first_moe_layer: int | None = None,
+) -> int:
     failures: list[str] = []
     data = np.load(path)
     layers = int(data["meta_num_layers"])
@@ -92,6 +141,9 @@ def check(path: str, expect_accept: float | None, accept_tol: float) -> int:
                 failures.append(f"step {step} request {index} draft positions are not 0..n")
                 break
 
+    _block_checks(data, failures)
+    _token_start_checks(data, failures)
+
     mean_accept = float(accepted.mean()) if accepted.size else float("nan")
     mean_drafts = float(drafts.mean()) if drafts.size else float("nan")
     if expect_accept is not None and not (
@@ -126,6 +178,19 @@ def check(path: str, expect_accept: float | None, accept_tol: float) -> int:
     print(f"  rows per step {int(step_rows.min())}..{int(step_rows.max())}, "
           f"rows per request {int(rows_per_request.min())}..{int(rows_per_request.max())}")
     print(f"  accepted rows mean {mean_accept:.2f}, accepted drafts mean {mean_drafts:.2f}")
+    if log_mean_al is not None:
+        delta = (mean_accept - log_mean_al) / log_mean_al * 100 if log_mean_al else float("inf")
+        print(f"  server log mean acceptance length {log_mean_al:.2f}, dump {mean_accept:.2f}, "
+              f"delta {delta:+.2f}%")
+        if abs(delta) > 3.0:
+            failures.append(
+                f"mean acceptance {mean_accept:.2f} is {delta:+.2f}% from the run log's "
+                f"{log_mean_al:.2f} (3% allowed)"
+            )
+    if first_moe_layer is not None:
+        last = first_moe_layer + layers - 1
+        print(f"  layer axis 0..{layers - 1} = model layers {first_moe_layer}..{last} "
+              f"(is_moe_layer: layer_id >= num_dense_blocks, configs.py:71-72)")
     for key, value in meta.items():
         print(f"  {key}: {value}")
     if failures:
@@ -142,10 +207,24 @@ def main() -> int:
     parser.add_argument("paths", nargs="+")
     parser.add_argument("--expect-accept", type=float, default=None)
     parser.add_argument("--accept-tol", type=float, default=1.0)
+    parser.add_argument(
+        "--log-mean-al",
+        type=float,
+        default=None,
+        help="Mean acceptance length from the same run's SpecDecoding metrics lines.",
+    )
+    parser.add_argument(
+        "--first-moe-layer",
+        type=int,
+        default=None,
+        help="First MoE layer id (num_dense_blocks); prints the layer-axis mapping.",
+    )
     args = parser.parse_args()
     status = 0
     for path in args.paths:
-        status |= check(path, args.expect_accept, args.accept_tol)
+        status |= check(
+            path, args.expect_accept, args.accept_tol, args.log_mean_al, args.first_moe_layer
+        )
     return status
 
 

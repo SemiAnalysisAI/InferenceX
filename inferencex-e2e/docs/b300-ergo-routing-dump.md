@@ -91,7 +91,14 @@ that proves it either binds 63 layers or raises
 ## CPU checks before any launch
 
     python3 utils/test_ergo_router_dump.py
-    python3 utils/validate_ergo_router_dump.py <file.npz> --expect-accept 4.2 --accept-tol 1.0
+    python3 utils/validate_ergo_router_dump.py <file.npz> --log-mean-al 4.20 --first-moe-layer 1
+
+`--log-mean-al` takes the mean acceptance length from the same run's own `SpecDecoding metrics:`
+server lines inside the capture window (`vllm/v1/metrics/spec_decode.py`, the `Mean acceptance
+length` field), and fails beyond 3%. `--first-moe-layer` prints the layer-axis mapping: the visit
+list is the model's MoE layers, `layer_id >= num_dense_blocks`
+(`vllm/models/ergo/configs.py:71-72`), which for a 64-layer checkpoint with one dense block is
+1..63.
 
 The unit test covers full steps, a short step, a request that ends inside a step, async scheduling
 order, and the request-to-row mapping compared against the engine's token counts; it also runs the
@@ -104,7 +111,8 @@ mean acceptance against the expected real-acceptance value.
 
 ## Cases and generator dry-run
 
-c8 first, then c1 and c32, one 8-GPU node per case, 900 s:
+c8 first, then c1 and c32, one 8-GPU node per case, 900 s. c1 captures 1,000 steps
+(`INFX_ERGO_DUMP_STEPS`), because a step there holds one block.
 
     PYTHONPATH=$PWD uv run -q --no-project --python 3.12 --with pydantic --with pyyaml \
       python -P -m infx.matrix.revision generate "$PWD" test-config \
