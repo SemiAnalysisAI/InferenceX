@@ -11541,7 +11541,7 @@ h3-bf16-gb300-vllm-omni-video:
         search-space:
           - gpus: 8
             node-count: 2
-            srt-recipe: video/agg-ulysses4-ring2.yaml
+            srt-recipe: video/agg-ulysses8.yaml
             conc-list: [1]
 
 wan22-bf16-gb300-vllm-omni-video:

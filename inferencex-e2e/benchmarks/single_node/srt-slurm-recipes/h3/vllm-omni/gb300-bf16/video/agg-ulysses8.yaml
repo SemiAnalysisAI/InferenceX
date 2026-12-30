@@ -1,5 +1,5 @@
 schema: 2
-name: h3-vllm-omni-agg-ulysses4-ring2
+name: h3-vllm-omni-agg-ulysses8
 
 resources:
   gpu_type: gb300
@@ -29,11 +29,11 @@ services:
       - ray
       - --tensor-parallel-size
       - "1"
-      # Ulysses inside each node, Ring across the two.
+      # Ulysses across both nodes: Ring has no FlashInfer kernel and runs slower attention.
       - --usp
-      - "4"
+      - "8"
       - --ring
-      - "2"
+      - "1"
       # H3 accepts one GPU or the whole DiT group here; B200 also uses all eight.
       - --text-encoder-tp-size
       - "8"
