@@ -43,10 +43,10 @@ base:
   engine: tokenspeed
   setup_script: tokenspeed-nightly-rocm.sh
   environment:
-    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/inferencex-glm-5.4-mi355x-34850fb0/tokenspeed-0.1.1.post20261229-py3-none-any.whl#sha256=169c96d3c97a3c5c391cff0ebecefaa5eff1bec75d72b3018d9a4f103899bcf7
-    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/inferencex-glm-5.4-mi355x-34850fb0/tokenspeed_kernel-0.1.5.post20261229-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=6de3403a8fdbadf72cf2c376dc6d8d0dbfa0531dd454f796a13d45dc7bec7838
-    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/inferencex-glm-5.4-mi355x-34850fb0/tokenspeed_kernel_amd-0.1.4.post20261229-py3-none-any.whl#sha256=cf2dd5bda0b76eaa2d6d170804c36c114715be152119177414c07ceadc95916b
-    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/inferencex-glm-5.4-mi355x-34850fb0/tokenspeed_engine-0.1.1.post20261229-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=16c7d61def73c5ee2cbac0caa2e42777323dfc797593c6dbf553c9172f72207c
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-v0.1.1.post20261229-01/tokenspeed-0.1.1.post20261229-py3-none-any.whl#sha256=169c96d3c97a3c5c391cff0ebecefaa5eff1bec75d72b3018d9a4f103899bcf7
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-v0.1.1.post20261229-01/tokenspeed_kernel-0.1.5.post20261229-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=6de3403a8fdbadf72cf2c376dc6d8d0dbfa0531dd454f796a13d45dc7bec7838
+    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-v0.1.1.post20261229-01/tokenspeed_kernel_amd-0.1.4.post20261229-py3-none-any.whl#sha256=cf2dd5bda0b76eaa2d6d170804c36c114715be152119177414c07ceadc95916b
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-v0.1.1.post20261229-01/tokenspeed_engine-0.1.1.post20261229-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=16c7d61def73c5ee2cbac0caa2e42777323dfc797593c6dbf553c9172f72207c
     TOKENSPEED_SCHEDULER_VERSION: 0.1.58
   roles:
     agg:
