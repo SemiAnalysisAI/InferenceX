@@ -22,8 +22,8 @@ base:
         tensor-parallel-size: 8
         expert-parallel-size: 1
         kv-cache-dtype: fp8_e4m3
-        # 94 GB of weights per 182 GB GPU leaves about 60 GB of KV, 1.3M tokens.
-        mem-fraction-static: 0.85
+        # 94 GB of weights per 182 GB GPU leaves about 69 GB of KV.
+        mem-fraction-static: 0.90
         # At 0.86 and 32768 FlashInfer's MoE autotune ran out of GPU memory at startup.
         chunked-prefill-size: 8192
         enable-hierarchical-cache: true
