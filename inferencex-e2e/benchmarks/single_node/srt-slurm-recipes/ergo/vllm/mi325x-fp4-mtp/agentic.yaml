@@ -123,3 +123,29 @@ override_tp4_c8:
   benchmark:
     env:
       CONC: '8'
+
+# MoE A16W4 tile-row A/B on gfx942, kernel-config measurement only: one aiter dispatch row
+# apart, same image, same script. MOE_ROW selects whether the row is written.
+override_tp8_c16_row_fallback:
+  setup_script: mi325x_moe_row.sh
+  environment:
+    MOE_ROW: fallback
+  roles:
+    agg:
+      args:
+        max-num-seqs: 32
+  benchmark:
+    env:
+      CONC: '16'
+
+override_tp8_c16_row_tuned:
+  setup_script: mi325x_moe_row.sh
+  environment:
+    MOE_ROW: tuned
+  roles:
+    agg:
+      args:
+        max-num-seqs: 32
+  benchmark:
+    env:
+      CONC: '16'

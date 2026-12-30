@@ -1147,6 +1147,36 @@ ergo-fp4-mi325x-vllm-agentic-dspark:
       # TP4/EP4 uses 4 GPUs and was measured with the other half of the node idle.
       - { gpus-per-worker: 4, tp: 4, ep: 4, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: 'agentic.yaml:override_tp4_c8' }
 
+# MoE A16W4 tile-row A/B, fallback arm: kernel-config measurement on MI325X gfx942, not for results.
+ergo-fp4-mi325x-vllm-row-fallback:
+  image: vllm/vllm-openai-rocm:nightly-fc6955592016cc3ab267446c9613936ef35e7823@sha256:6d6e99247ff7741154c3234a06701196bed215aa778b3b94429f95b2f04b0b44
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:mi325x-amd
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/mi325x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: 'agentic.yaml:override_tp8_c16_row_fallback' }
+
+# MoE A16W4 tile-row A/B, tuned arm: kernel-config measurement on MI325X gfx942, not for results.
+ergo-fp4-mi325x-vllm-row-tuned:
+  image: vllm/vllm-openai-rocm:nightly-fc6955592016cc3ab267446c9613936ef35e7823@sha256:6d6e99247ff7741154c3234a06701196bed215aa778b3b94429f95b2f04b0b44
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:mi325x-amd
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/mi325x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: 'agentic.yaml:override_tp8_c16_row_tuned' }
+
 # MiniMax-M3.1-Flash AgentX on MI355X with SGLang: day-zero image from the SGLang
 # cookbook (https://docs.sglang.io/cookbook/autoregressive/MiniMax/MiniMax-M3.1),
 # manifest digest verified 2026-10-24. Serve flags follow the cookbook's
