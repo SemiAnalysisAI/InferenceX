@@ -340,7 +340,7 @@ command, remove and re-add the primary sweep label.
 When staging fails, the staging comment gives the `/stage-results <run_id>` command
 that stages the run again and lists any names the app could not map.
 
-`uv run --extra workflows python -m infx.workflows.merge_with_reuse <pr-number>` is the supported merge path for reuse.
+`uv run --extra workflows python -m infx.workflows.merge_with_reuse <pr-number>` can automate the merge.
 It merges `main`, preserves changelog bytes, fixes an appended `XXX` PR link,
 pushes a synchronization commit, waits for checks, then squash-merges. The sync commit
 records `Sweep-Request: <run_id>/<attempt>`. The reuse gate checks the selection against
@@ -356,7 +356,7 @@ original `/use`. The helper also checks staging:
   but cannot end the wait early.
 - `--skip-staging-check` skips both.
 
-The squash commit keeps GitHub's default message and ends with three trailers that pin
+The helper’s squash commit keeps GitHub's default message and ends with three trailers that pin
 the source:
 
 ```
@@ -366,21 +366,29 @@ Reuse-Head-Sha: <PR head SHA>
 ```
 
 They name the run and attempt the PR's reuse request selected when its checks passed,
-and the head the PR merged at. Merge Ingest publishes only this pin:
+and the head the PR merged at. Explicit trailers take precedence. Partial, duplicate or mismatched pins fail.
+
+For GitHub **Squash and merge** with the default message, post `/use <run_id>` on
+the final PR head. Wait for Acknowledge Sweep Reuse to succeed for that request,
+verify staging and required checks, then merge. Repeat after a push or rerun.
+The trusted issue-comment workflow saves the PR number, head, run and attempt
+in a `reuse-pin-pr-<number>` artifact. Without trailers, Merge Ingest uses the
+latest such trusted record created by merge time. It checks the issuing workflow
+before downloading the record. Both paths enforce the following rules:
 
 - Reuse comments and write-access changes after the merge have no effect.
 - The run must still be completed at the pinned attempt, and video results are checked
   again after download. The app ingests LLM and AgentX uploads only through the pinned
   attempt, which Merge Ingest sends with the run ID.
-- A squash commit without the trailers publishes nothing and fails at "Require sweep reuse".
+- Without trailers or a valid saved approval, Merge Ingest publishes nothing.
 
 Recover from these failures with the
 [ingest recovery command](../../.claude/commands/recover-failed-ingest.md).
 
 `merge_with_reuse` refuses fork PRs, pins only a successful `run-sweep.yml` run of the
 PR's own branch, and posts its own `/use`, which replaces any other reuse request.
-Once the reuse request is accepted, squash-merge these PRs by hand with the three
-trailers as the commit body:
+The default squash path also supports the following cases. To pin explicitly,
+use the three trailers as the commit body:
 
 - an external (fork) PR;
 - a PR that reuses another PR's run or a failed run with usable results;
@@ -412,7 +420,7 @@ At merge, `merge-ingest.yml` ("Merge Ingest") publishes the reused sweep. It
 runs on pushes to `main` that change `inferencex-e2e/perf-changelog.yaml`. Its
 single `ingest` job first computes the changelog delta with `infx.matrix.plan`.
 For entries with results, `infx.workflows.reuse` reads the pin from the merged PR's
-squash commit and fails before uploading or dispatching anything unless the pinned
+squash commit or saved approval and fails before uploading or dispatching anything unless the pinned
 run validates. It then uploads merge-time `changelog-metadata`
 and sends one `repository_dispatch` to the app repository (`APP_REPO`, below): `ingest-agentic-results`
 (with `database-target: production`) when the delta has agentic entries,

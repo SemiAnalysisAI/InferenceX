@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+from pathlib import Path
 from typing import Any
 
 from infx import github
@@ -53,8 +54,8 @@ def warn_outside_pr(
 
 def requested_run(
     repo: str, pr_number: int, comment: dict[str, Any], comment_id: int, token: str
-) -> dict[str, Any]:
-    """Return the validated source run a reuse request comment asks for.
+) -> tuple[dict[str, Any], str]:
+    """Return the validated source run and the PR head it was approved for.
 
     Raises RuntimeError naming why the request is rejected.
     """
@@ -70,7 +71,8 @@ def requested_run(
     pr = github.api(repo, f"/pulls/{pr_number}", token)
     if pr.get("state") != "open":
         raise RuntimeError(f"PR #{pr_number} is not open.")
-    return reuse.resolve_reusable_run(repo, "run-sweep.yml", pr_number, pr, token, pinned_run_id)
+    run = reuse.resolve_reusable_run(repo, "run-sweep.yml", pr_number, pr, token, pinned_run_id)
+    return run, pr["head"]["sha"]
 
 
 def acknowledge(repo: str, event: dict[str, Any], token: str) -> int:
@@ -104,7 +106,7 @@ def acknowledge(repo: str, event: dict[str, Any], token: str) -> int:
         return 0
 
     try:
-        run = requested_run(repo, pr_number, comment, comment_id, token)
+        run, approved_head = requested_run(repo, pr_number, comment, comment_id, token)
         head_sha = sweep_runs.source_head_sha(repo, run, token)
         outside_pr = head_sha not in sweep_runs.pr_commit_shas(repo, pr_number, token)
 
@@ -118,7 +120,15 @@ def acknowledge(repo: str, event: dict[str, Any], token: str) -> int:
         ):
             react(None)
             return 0
-        react("+1")
+        if output := os.environ.get("GITHUB_OUTPUT"):
+            pin = reuse.ReusePin.of(run)
+            message = reuse.pin_message(f"PR #{pr_number}", pin, approved_head)
+            (Path(os.environ["RUNNER_TEMP"]) / "reuse-pin.txt").write_text(
+                message, encoding="utf-8"
+            )
+            actions.write_outputs(output, {"approved": "true"})
+        else:
+            react("+1")
         message = f"Reuse accepted / 复用请求已接受: PR #{pr_number}, run {run['id']} ({run['conclusion']})."
         if outside_pr:
             try:

@@ -1,5 +1,5 @@
 name: Acknowledge Sweep Reuse
-run-name: Check sweep reuse for PR #${{ github.event.issue.number }}
+run-name: "Check sweep reuse for PR #${{ github.event.issue.number }}"
 
 on:
   issue_comment: # zizmor: ignore[dangerous-triggers] runs trusted default-branch code; reuse_comment.py authorizes the commenter and reacts to the comment
@@ -35,7 +35,26 @@ jobs:
           persist-credentials: false
 
       - name: Validate request and update reaction
+        id: request
         working-directory: inferencex-e2e
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m infx.workflows.reuse_comment
+
+      - name: Save the approved run and PR head for Merge Ingest
+        if: steps.request.outputs.approved == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reuse-pin-pr-${{ github.event.issue.number }}
+          path: ${{ runner.temp }}/reuse-pin.txt
+          if-no-files-found: error
+
+      - name: Confirm reuse after saving the approval
+        if: steps.request.outputs.approved == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+        run: |
+          source "$GITHUB_WORKSPACE/inferencex-e2e/benchmarks/check_env.sh"
+          check_env_vars GH_TOKEN GITHUB_REPOSITORY COMMENT_ID
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID/reactions" -f content='+1'
