@@ -92,6 +92,52 @@ def ar_ours(x, world, block_bytes=0):
     return out.view_as(x)
 
 
+def ring_bf16_hops(x, world):
+    """Ring all-reduce that rounds to bf16 after every hop, like the H100 run.
+
+    Reduce-scatter: each step adds the incoming partial sum to the local one and
+    casts the result back to bf16, so world-1 roundings happen per element. The
+    all-gather carries bf16 slices and adds nothing.
+    """
+    import torch
+    import torch.distributed as dist
+
+    xf = x.reshape(-1).contiguous()
+    m = xf.numel()
+    if m % world != 0:
+        raise ValueError(f"{m} elements is not divisible by {world} ranks")
+    slice_len = m // world
+    rank = dist.get_rank()
+    nxt = (rank + 1) % world
+    prv = (rank - 1) % world
+    buf = xf.clone()
+    out = torch.empty_like(xf)
+    send = torch.empty(slice_len, dtype=xf.dtype, device=xf.device)
+    recv = torch.empty(slice_len, dtype=xf.dtype, device=xf.device)
+
+    def exchange(send_i, recv_i):
+        send.copy_(buf[send_i * slice_len : (send_i + 1) * slice_len])
+        reqs = [dist.isend(send, dst=nxt), dist.irecv(recv, src=prv)]
+        for r in reqs:
+            r.wait()
+        return recv
+
+    for s in range(world - 1):
+        got = exchange((rank - s) % world, (rank - s - 1) % world)
+        dst_i = (rank - s - 1) % world
+        cur = buf[dst_i * slice_len : (dst_i + 1) * slice_len]
+        cur.copy_((cur.float() + got.float()).to(xf.dtype))
+    for i in range(world):
+        out[i * slice_len : (i + 1) * slice_len].copy_(
+            buf[i * slice_len : (i + 1) * slice_len]
+        )
+    for s in range(world - 1):
+        got = exchange((rank - s + 1) % world, (rank - s) % world)
+        dst_i = (rank - s) % world
+        out[dst_i * slice_len : (dst_i + 1) * slice_len].copy_(got)
+    return out.view_as(x)
+
+
 def time_arm(fn, reps, warmup=3) -> float:
     import torch
     import torch.distributed as dist
@@ -117,7 +163,10 @@ def bench_allreduce(world, reps) -> dict:
     import torch.distributed as dist
 
     dev = torch.device("cuda", torch.cuda.current_device())
-    gen = torch.Generator(device=dev).manual_seed(1234)
+    # Per-rank seed: identical inputs on every rank would make the sum an exact
+    # power-of-two multiple of each element, so every arm's rounding error would
+    # read as zero and the precision comparison would be void.
+    gen = torch.Generator(device=dev).manual_seed(1234 + dist.get_rank())
     x = torch.randn(ROWS, HIDDEN, generator=gen, device=dev, dtype=torch.float32).to(
         torch.bfloat16
     )
@@ -178,6 +227,10 @@ def bench_allreduce(world, reps) -> dict:
         res["arms"]["fp32_roundtrip"] = {"error": f"{type(exc).__name__}: {exc}"}
     arm("ours_full", lambda: ar_ours(x, world, 0), ring_bytes)
     arm("ours_16mb_blocks", lambda: ar_ours(x, world, 16 << 20), ring_bytes)
+    # floor for the rounding question: bf16 add and cast on every hop
+    arm("ring_bf16_hops", lambda: ring_bf16_hops(x, world), ring_bytes)
+    res["input_head"] = [float(x[0, 0]), float(x[0, 1])]
+    res["input_sum"] = float(x.float().sum().item())
     return res
 
 
