@@ -109,6 +109,22 @@ The validator checks 63 layers, 8 distinct ids per unmasked row, ids in 0..255, 
 on full steps, acceptance consistent with the rows forwarded, draft positions per request, and the
 mean acceptance against the expected real-acceptance value.
 
+## Run configuration that the first c8 attempt needed
+
+Two launch-side settings failed on run 52846447747 (c8, 21:49-23:49 UTC), neither of them the hook:
+
+- The server never became healthy. Weights loaded in 36 minutes, then FlashInfer's autotune
+  (`vllm/kernel_warmup.py:572`) profiled 21 `trtllm_fp4_block_scale_moe` tactics across the token
+  buckets at about 100 s each, so the 7200 s health check expired at 8 of 21. The dump variants now
+  pass `kernel-config: {"enable_flashinfer_autotune": false}`: these are data dumps, so the
+  heuristic tactic is enough.
+- The launched command carried `rejection_sample_method: synthetic, synthetic_acceptance_length:
+  4.28`. `INFX_REAL_ACCEPTANCE=1` was set at workflow level in `e2e-tests.yml`, but the benchmark
+  runs in the called `benchmark-tmpl.yml`, and a called workflow does not inherit the caller's
+  `env`. The template now sets it, which takes the launch driver down the
+  `srtctl apply` branch (`infx/launch/drivers/srt/submit.py:233`) instead of the golden-acceptance
+  planner.
+
 ## Cases and generator dry-run
 
 c8 first, then c1 and c32, one 8-GPU node per case, 900 s. c1 captures 1,000 steps

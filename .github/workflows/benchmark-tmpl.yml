@@ -92,6 +92,8 @@ on:
         default: ""
 env:
   PYTHONPATH: ${{ github.workspace }}/inferencex-e2e
+  # Called workflows do not inherit e2e-tests.yml's env; dump runs verify drafts for real.
+  INFX_REAL_ACCEPTANCE: '1'
   INFERENCEX_E2E_ROOT: ${{ github.workspace }}
   PORT: '8888'
   INFMAX_CONTAINER_WORKSPACE: '/workspace'

@@ -67,6 +67,10 @@ override_tp8_c1:
     agg:
       args:
         # Routed-expert capture for the dump only; decode stays stock and unprofiled.
+        # FlashInfer autotune profiles 21 MoE tactics per token bucket at about 100 s each
+        # (kernel_warmup.py:572), which ran past the 7200 s health timeout on the first c8 attempt.
+        # These runs are data dumps, so the heuristic tactic is fine.
+        kernel-config: '{"enable_flashinfer_autotune":false}'
         enable-return-routed-experts: true
         aux-output-config: '{"compact_layers":true}'
       env:
@@ -98,6 +102,10 @@ override_tp8_c8:
     agg:
       args:
         # Routed-expert capture for the dump only; decode stays stock and unprofiled.
+        # FlashInfer autotune profiles 21 MoE tactics per token bucket at about 100 s each
+        # (kernel_warmup.py:572), which ran past the 7200 s health timeout on the first c8 attempt.
+        # These runs are data dumps, so the heuristic tactic is fine.
+        kernel-config: '{"enable_flashinfer_autotune":false}'
         enable-return-routed-experts: true
         aux-output-config: '{"compact_layers":true}'
       env:
@@ -128,6 +136,10 @@ override_tp8_c32:
     agg:
       args:
         # Routed-expert capture for the dump only; decode stays stock and unprofiled.
+        # FlashInfer autotune profiles 21 MoE tactics per token bucket at about 100 s each
+        # (kernel_warmup.py:572), which ran past the 7200 s health timeout on the first c8 attempt.
+        # These runs are data dumps, so the heuristic tactic is fine.
+        kernel-config: '{"enable_flashinfer_autotune":false}'
         enable-return-routed-experts: true
         aux-output-config: '{"compact_layers":true}'
       env:
