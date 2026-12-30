@@ -186,9 +186,11 @@ override_tp4_c16:
       CONC: '16'
 
 override_tp4_c32:
+  setup_script: vllm-torch-profile.sh
   roles:
     agg:
       args:
+        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
         tensor-parallel-size: 4
         engram-config: '{"cpu_offload":true}'
         monokernel: true
