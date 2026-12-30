@@ -15632,4 +15632,4 @@
   scenario-type: [video-generation]
   description:
     - "Add BF16 MiniMax-H3 and Wan2.2 video benchmarks on eight RTX 5090 GPUs with SGLang and vLLM-Omni."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6091
