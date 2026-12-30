@@ -129,8 +129,9 @@ matrix. `full-sweep-fail-fast` retains the repository's matrix-scoped fail-fast.
 Video's scheduler allocation and workflow timeout, including preparation and
 cleanup, are set in
 [`benchmark-tmpl.yml`](../../.github/workflows/benchmark-tmpl.yml); the caller's
-video limit overrides cluster profile defaults. Each request retains its explicit
-timeout. No automatic retry is added.
+video limit overrides cluster profile defaults. The allocation is 300 minutes, and
+720 minutes on `rtx4090-exo8` and `rtx5090-exo8`; the job timeout adds 15 minutes.
+Each request may take 1,800 seconds. No automatic retry is added.
 
 Artifact names are `h3-results-<run>-<attempt>-<recipe-fingerprint>`; the full
 fingerprint separates hardware, engines and deployments. `manifest.artifact_name`
