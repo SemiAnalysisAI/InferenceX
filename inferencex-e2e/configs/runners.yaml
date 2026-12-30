@@ -503,6 +503,7 @@ clusters:
       exclusive: false
       gres: "gpu:{gpus}"
       volumes:
+        hf-home: {path: /models/gharunners/hf-hub-cache}
         hf-hub-cache: {path: /models/gharunners/hf-hub-cache}
         aiperf-cache: {path: /home/sa-shared/gharunners/ai-perf-cache}
         models: {path: /models}
