@@ -23,6 +23,12 @@ export PYTHONUNBUFFERED=1
   python3 -c 'import flashinfer;print("flashinfer", flashinfer.__version__)' 2>&1 | tail -1
 } | tee /logs/bench_env.log
 
+# the hook may have written into the shared workspace instead of this /logs
+for f in ar_bench.json shardq_exchange.json; do
+  if [ ! -s "/logs/$f" ] && [ -s "/infmax-workspace/$f" ]; then
+    cp "/infmax-workspace/$f" "/logs/$f" && echo "copied $f from the workspace"
+  fi
+done | tee -a /logs/bench_env.log
 ls -la /logs/ar_bench.json /logs/shardq_exchange.json 2>/dev/null | tee -a /logs/bench_env.log
 
 # 1. the attention microbench, one GPU

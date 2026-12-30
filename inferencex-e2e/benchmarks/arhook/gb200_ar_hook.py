@@ -22,6 +22,10 @@ ROWS = 8192
 TAG = "hook"
 OUT = "/logs/ar_bench.json"
 EXCH_OUT = "/logs/shardq_exchange.json"
+# The server container's /logs is not the directory the benchmark step collects,
+# but both containers mount the harness workspace, so a copy goes there too and
+# srt_agentic.sh picks it up.
+WS_DIR = "/infmax-workspace"
 
 # row-shard exchange geometry: 8,192 rows x 8 heads -> 1,024 rows x 64 heads
 Q_ROWS, Q_HEADS, Q_DIM = 8192, 8, 576
@@ -314,6 +318,12 @@ def write_json(path, obj) -> None:
     prior.setdefault("runs", []).append(obj)
     with open(path, "w") as fh:
         json.dump(prior, fh, indent=1)
+    try:
+        _ensure(WS_DIR + "/x")
+        with open(WS_DIR + "/" + os.path.basename(path), "w") as fh:
+            json.dump(prior, fh, indent=1)
+    except Exception as exc:  # noqa: BLE001
+        log("workspace copy failed:", repr(exc))
 
 
 def run() -> None:
