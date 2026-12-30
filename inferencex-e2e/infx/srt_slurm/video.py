@@ -421,7 +421,10 @@ _REVIEWED = {
             ),
             "--cache-config": None,
             "--diffusion-offload-config": frozenset(
-                {'{"mode":"layer","components":["dit","text_encoder"]}'}
+                {
+                    '{"mode":"layer","components":["dit","text_encoder"]}',
+                    '{"mode":"module","components":["text_encoder"]}',
+                }
             ),
             "--dlo-resident-layers": frozenset({"12", "20", "24", "40"}),
         },
