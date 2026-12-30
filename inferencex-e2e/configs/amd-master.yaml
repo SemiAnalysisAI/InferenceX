@@ -675,6 +675,26 @@ dsv41flash-fp4-mi300x-vllm-agentic-dspark:
       # -13.51 GiB" and refused to start. A 192 GB card cannot hold this
       # checkpoint at TP2 with a usable KV pool; MI325X does it on 256 GB.
 
+# vLLM #64857 kernel replay on MI300X. Not a curve point: one c32 point, the
+# engine runs decode eagerly so the module-level sparse-MLA wrapper is called
+# once per step, and a setup script dumps 64 real decode calls from it. Four
+# replays of those calls (today's kernel, the PR's, the PR's, today's) then run
+# on the four dies TP4 leaves free. See mi300x-attn-64857-bench.sh.
+dsv41flash-fp4-mi300x-vllm-attn64857:
+  image: vllm/vllm-openai-rocm:nightly-rocm101-f07ca06331e194be6b7ef56504f38a0f258535ee@sha256:9568bcda8769922d290d1f7430213e2cccf9dcd0f7cabc7c9e72135ca4d0656a
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:mi300x-amd
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: dsv41flash/vllm/mi300x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      # TP4 so half the node's dies stay free for the replay.
+      - { gpus-per-worker: 4, tp: 4, kv-offloading: none, spec-decoding: mtp, conc-list: [32], srt-recipe: agentic-attn64857.yaml }
+
 # GLM-5.2 FP8 full-context AgentX refresh on MI325X. This preserves the TP8
 # GPU-resident-KV c1/c2/c3/c4/c5/c6/c8 curve from Actions run 29657732517
 # and enables EAGLE MTP with the committed thinking-on golden AL.

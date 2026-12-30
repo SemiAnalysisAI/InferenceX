@@ -1,0 +1,81 @@
+base:
+  schema: 2
+  name: dsv41flash-fp4-mi300x-vllm-agentic
+  resources:
+    gpu_type: mi300x
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine:
+    type: vllm
+    connector: null
+  # The engine may take the full VLLM_ENGINE_READY_TIMEOUT_S to become ready.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 360
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+        language-model-only: true
+        tokenizer-mode: deepseek_v41
+        tool-call-parser: deepseek_v41
+        enable-auto-tool-choice: true
+        reasoning-parser: deepseek_v41
+        # The upstream recipe's name resolves to the Triton MXFP4 W4A16 kernel
+        # on gfx942.
+        moe-backend: aiter
+        gpu-memory-utilization: 0.9
+        # Five-token DSpark with probabilistic drafting. Throughput runs replace
+        # block rejection with the golden acceptance length.
+        speculative-config: '{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":false}'
+        max-model-len: 1048576
+        # Upstream picks 1024 on GPUs with >= 160 GiB, and 2x CONC starves
+        # subagent fan-out at low CONC. Graph capture covers 128 x (1 + 5 drafts).
+        max-num-seqs: 128
+        max-cudagraph-capture-size: 1024
+        # The sparse-attention indexer allocates a [batched-tokens, 1M] fp8
+        # logits buffer at startup.
+        max-num-batched-tokens: 8192
+        # Decode runs eagerly in this arm so the attention wrapper is called
+        # once per step and the hook can dump real calls; the graph sizes the
+        # serving recipe captures are padded, the eager rows are the real ones.
+        compilation-config: '{"cudagraph_mode":"NONE"}'
+        disable-uvicorn-access-log: true
+      env:
+        VLLM_ROCM_USE_AITER: '1'
+        VLLM_ROCM_USE_AITER_MOE: '1'
+        AITER_TRITON_LOG_LEVEL: ERROR
+        VLLM_USE_BREAKABLE_CUDAGRAPH: '0'
+        OMP_NUM_THREADS: '1'
+        VLLM_USE_RUST_FRONTEND: '1'
+        PYTHONUNBUFFERED: '1'
+        FLYDSL_RUNTIME_CACHE_DIR: /root/.cache/flydsl
+        # The setup script drops a sitecustomize here; it imports the call
+        # hook at interpreter start in the engine process only.
+        PYTHONPATH: /logs/attn-bench/py
+        MI300X_ATTN_CALLS: '64'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+
+# One point, and only its decode calls matter: the setup script dumps 64 real
+# sparse-MLA decode calls at c32, then four replays of those calls run on the
+# engine's spare dies (TP4 leaves 4 of 8 free). See mi300x-attn-64857-bench.sh.
+override_tp4_c32:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        engram-config: '{"cpu_offload":true}'
+        monokernel: true
+  setup_script: mi300x-attn-64857-bench.sh
+  benchmark:
+    env:
+      CONC: '32'
