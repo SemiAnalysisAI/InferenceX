@@ -6901,8 +6901,12 @@ dsv41flash-fp4-b200-vllm-agentic-dspark:
       - { gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [66], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [224, 256, 384, 512, 544, 576], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
 
+# 2026-12-30 profile branch: the Dec 1 amazon-fmr-ergo image (ce9a16ef) predates
+# vllm#78632 (ba7111d19), whose TP8 specialized decode covers 324 rows, so this arm
+# pins the nightly that contains it. TP-sharded experts (ep: 1, no
+# enable-expert-parallel) are the 324-token tier; EP8 caps it at 64 tokens.
 ergo-fp4-b200-vllm-agentic-dspark:
-  image: vllm/vllm-openai:amazon-fmr-ergo@sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b
+  image: vllm/vllm-openai:nightly-17d1fbeb2cf4119e04ab42efcc29406341dee1e8@sha256:1edba771363734a1cd9a5f17cd974605f863accfa675bc7f956e25a272e20f7d
   model: Amazon-FMR/Ergo
   model-prefix: ergo
   runner: cluster:b200-nscale
@@ -6913,13 +6917,7 @@ ergo-fp4-b200-vllm-agentic-dspark:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: 'agentic.yaml:override_tp8_c1' }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [4], srt-recipe: 'agentic.yaml:override_tp8_c4' }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: 'agentic.yaml:override_tp8_c8' }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: 'agentic.yaml:override_tp8_c16' }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp8_c32' }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [64], srt-recipe: 'agentic.yaml:override_tp8_c64' }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [128], srt-recipe: 'agentic.yaml:override_tp8_c128' }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp8_c32' }
 
 dsv41flash-fp4-b200-sglang-agentic-dspark:
   image: lmsysorg/sglang:nightly-dev-cu13-20261114-8c7ec052@sha256:c750ed3307e9d5388b8af2c41e8db08d8065f2a9bf30385bda5e84ddc580aba5
