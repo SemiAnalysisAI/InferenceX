@@ -15,7 +15,8 @@ export FI_PROVIDER=efa
 export NCCL_NET=Libfabric
 export NCCL_IB_DISABLE=1
 export LD_LIBRARY_PATH=/opt/host-efa/lib:/opt/host-efa/libdir/libibverbs:/opt/amazon/efa/lib:/opt/amazon/ofi-nccl/lib:/usr/local/nvidia/lib64:/usr/local/cuda/lib64:/usr/local/nvidia/lib
-export NCCL_DEBUG=WARN
+export NCCL_DEBUG=INFO
+export NCCL_DEBUG_SUBSYS=INIT,NET
 
 echo "== env"
 env | grep -E '^(HEAD_NODE_IP|SLURM_|FI_|NCCL_)=' | sort
@@ -148,6 +149,20 @@ def main():
         for work in dist.batch_isend_irecv(ops):
             work.wait()
 
+    def hier_bf16(y):
+        dist.all_reduce(y, group=node_group)
+        if rank in roots:
+            dist.all_reduce(y, group=cross_group)
+        dist.broadcast(y, src=8 * node_of(rank), group=node_group)
+
+    def hier_fp32():
+        yf = xf.clone()
+        dist.all_reduce(yf, group=node_group)
+        if rank in roots:
+            dist.all_reduce(yf, group=cross_group)
+        dist.broadcast(yf, src=8 * node_of(rank), group=node_group)
+        return yf
+
     for rows in ROWS:
         n = rows * HIDDEN
         entry = {"rows": rows, "kb": round(n * 2 / 1024, 1)}
@@ -158,6 +173,7 @@ def main():
             rs = torch.empty(n // world, dtype=torch.bfloat16, device="cuda")
             rs_out = torch.empty_like(x)
             tiny = torch.zeros(4, dtype=torch.bfloat16, device="cuda")
+            xf = x.float()
 
             arm(entry, "nccl_allreduce_world_bf16", dist.all_reduce, buf)
             arm(entry, "nccl_allreduce_node8_bf16", dist.all_reduce, buf, node_group)
@@ -175,6 +191,38 @@ def main():
 
             arm(entry, "nccl_rs_plus_ag_bf16", rs_ag)
             arm(entry, "p2p_hop_bf16", hop, x, y)
+            # Queued calls, no host sync between them: this is what a server on CUDA
+            # graphs pays, and it is the number a new kernel has to beat.
+            entry["x128_node8_bf16_us_per_call"] = batched(
+                lambda: dist.all_reduce(buf, group=node_group, async_op=True)
+            )
+            entry["x128_node2_bf16_us_per_call"] = batched(
+                lambda: dist.all_reduce(buf, group=group2, async_op=True)
+            )
+            entry["x128_tiny_node8_us_per_call"] = batched(
+                lambda: dist.all_reduce(tiny, group=node_group, async_op=True)
+            )
+            entry["x128_tiny_node2_us_per_call"] = batched(
+                lambda: dist.all_reduce(tiny, group=group2, async_op=True)
+            )
+            entry["x128_tiny_world_us_per_call"] = batched(
+                lambda: dist.all_reduce(tiny, async_op=True)
+            )
+
+            # One rounding is worth at most 0.39 percent of the max magnitude, so the
+            # reference has to be the fp64 sum, not NCCL's bf16 result.
+            ref64 = x.double().clone()
+            dist.all_reduce(ref64)
+            scale64 = ref64.abs().max().item() or 1.0
+            yb = x.clone()
+            dist.all_reduce(yb)
+            entry["err64_nccl_bf16"] = round((yb.double() - ref64).abs().max().item() / scale64, 6)
+            y2 = x.clone()
+            hier_bf16(y2)
+            entry["err64_hier_bf16_wire"] = round((y2.double() - ref64).abs().max().item() / scale64, 6)
+            y3 = hier_fp32().to(torch.bfloat16)
+            entry["err64_hier_fp32_wire"] = round((y3.double() - ref64).abs().max().item() / scale64, 6)
+            entry["hier_fp32_equals_nccl"] = bool(torch.equal(y3, yb))
             entry["x128_world_bf16_us_per_call"] = batched(lambda: dist.all_reduce(buf, async_op=True))
         except Exception:
             entry["error"] = traceback.format_exc(limit=3)
