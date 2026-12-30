@@ -50,6 +50,42 @@ for cache in "$HOME/.cache/aiter" "$HOME/.aiter" /tmp/aiter; do
     [ -d "$cache" ] && rm -rf "$cache" && echo "cleared $cache"
 done
 
+# Peak measurement for the same node, so every MoE or attention number has a measured
+# denominator instead of a datasheet one. BF16 and, where the build allows, FP8 matmul.
+python3 - "$OUT" <<'PY'
+import json
+import sys
+import time
+
+import torch
+
+out = sys.argv[1]
+torch.cuda.set_device(0)
+result = {"device": torch.cuda.get_device_name(0)}
+for name, dtype in (("bf16", torch.bfloat16), ("fp8", getattr(torch, "float8_e4m3fn", None))):
+    if dtype is None:
+        continue
+    try:
+        n = 16384
+        a = torch.randn(n, n, dtype=dtype, device="cuda")
+        b = torch.randn(n, n, dtype=dtype, device="cuda")
+        for _ in range(3):
+            c = a @ b
+        torch.cuda.synchronize()
+        started = time.time()
+        runs = 10
+        for _ in range(runs):
+            c = a @ b
+        torch.cuda.synchronize()
+        seconds = time.time() - started
+        result[name] = {"n": n, "seconds": seconds, "tflops": 2 * n**3 * runs / seconds / 1e12}
+    except Exception as error:  # noqa: BLE001
+        result[name] = {"error": repr(error)}
+with open(f"{out}/gemm_peak.json", "w") as handle:
+    json.dump(result, handle, indent=2)
+print("gemm peak", json.dumps(result))
+PY
+
 export VLLM_USE_RUST_FRONTEND="${VLLM_USE_RUST_FRONTEND:-1}"
 export VLLM_ROCM_USE_AITER=1
 export VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=NONE
