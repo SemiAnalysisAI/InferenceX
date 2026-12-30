@@ -49,6 +49,8 @@ zip_override_tp8:
         # config, which the setup script links.
         hf-overrides: '{"quantization_config":{"quant_method":"mxfp8","activation_scheme":"dynamic","fmt":"e4m3","scale_fmt":"ue8m0","modules_to_not_convert":["visual","embed_tokens","loop_damp_gates","*.mlp.gate","*.indexer.weights_proj","eh_proj"]}}'
         speculative-config: '{"method":"mtp","model":"/tmp/models--zai-org--GLM-5.4/mxfp8-1x32","num_speculative_tokens":3}'
+        # The server's full 3 TB offload allowance, 375 GB per rank.
+        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use_per_rank":375000000000,"lazy_offload":false}}'
         tensor-parallel-size: 8
         additional-config: '{"decode_backend":"latency_specialized"}'
         # Four verification rows per sequence fit the 64-row fused boundary.
@@ -56,6 +58,7 @@ zip_override_tp8:
         compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_prefill_cudagraph_capture_tokens":8704,"max_decode_cudagraph_capture_requests":16}'
   benchmark:
     env:
+      KV_OFFLOAD_DRAM_SIZE: '3000GB'
       CONC: ['8', '12', '16', '24', '32']
 
 zip_override_dep8:
