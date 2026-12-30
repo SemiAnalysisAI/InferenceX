@@ -393,6 +393,7 @@ override_tep4_hicache_c36:
         speculative-dspark-block-size: 6
         max-running-requests: 24
         cuda-graph-max-bs-decode: 24
+        schedule-policy: shortest-prefill-first
         prefill-decode-interval: 32
         prefill-decode-interval-min-bs: 4
         enable-hierarchical-cache: true
@@ -443,6 +444,7 @@ override_tep4_hicache_c56:
         speculative-dspark-block-size: 6
         max-running-requests: 48
         cuda-graph-max-bs-decode: 48
+        schedule-policy: shortest-prefill-first
         prefill-decode-interval: 12
         prefill-decode-interval-min-bs: 8
         enable-hierarchical-cache: true
