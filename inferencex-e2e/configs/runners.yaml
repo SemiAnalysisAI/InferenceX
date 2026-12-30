@@ -641,6 +641,7 @@ clusters:
         hf-hub-cache: {path: ~/.cache/huggingface/hub}
         scratch: {path: /scratch/models, visibility: node-local}
         aiperf-cache: {path: /data/home/sa-gha-runner/aiperf-cache}
+        compile-cache: {path: /data/home/sa-gha-runner/compile-cache}
         data-models: {path: /data/models}
         writable-models: {path: /data/home/sa-gha-runner/models}
       squash:
@@ -664,6 +665,7 @@ clusters:
         single-node-models: staged
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
+        compile-cache: compile-cache
         container-aliases: [dynamo-trtllm, dynamo-sglang, dynamo-vllm]
         nginx-aliases: [nginx-sqsh]
         power-exporter-port: 9401
