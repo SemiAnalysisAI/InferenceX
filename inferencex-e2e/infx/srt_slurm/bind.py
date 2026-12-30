@@ -76,6 +76,7 @@ def point_environment(point: Mapping[str, Any]) -> dict[str, str]:
             "RUN_EVAL": "false",
             "EVAL_ONLY": "false",
             "REQUIRE_POWER": "0",
+            "RUNNER_TYPE": point["runner"],
             "VIDEO_SPEC": point["spec"],
             "VIDEO_SET": point["set"],
             "GPU_COUNT": str(point["gpus"]),
