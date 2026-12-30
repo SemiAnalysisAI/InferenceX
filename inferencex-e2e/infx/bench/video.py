@@ -171,7 +171,7 @@ def main(argv: list[str]) -> int:
             concurrencies=concurrencies,
             gpus=gpus,
             window_dir=window_dir,
-            request_seconds=args.request_seconds,
+            request_seconds=600.0,
         )
         for concurrency, run in runs.items():
             print(
