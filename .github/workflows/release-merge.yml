@@ -41,15 +41,16 @@ env:
 
 jobs:
   inspect:
+    name: Inspect exact candidate
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-      pull-requests: read
+      contents: read # Read trusted code and candidate commits.
+      pull-requests: read # Read exact pull request metadata.
     outputs:
       candidate: ${{ steps.inspect.outputs.candidate }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -63,17 +64,18 @@ jobs:
             --run "$SOURCE_RUN_ID" --attempt "$SOURCE_RUN_ATTEMPT"
 
   plan:
+    name: Plan candidate publication
     needs: inspect
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: read # Read trusted code and candidate commits.
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.inspect.outputs.candidate }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Build the exact candidate plan
         env:
           CANDIDATE_SHA: ${{ needs.inspect.outputs.candidate }}
@@ -95,7 +97,7 @@ jobs:
             uv run --no-project --exclude-newer PT12H --python 3.12 --with pyyaml \
               python video-generation/specs/released_sets.py
           fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: controlled-merge-plan-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -104,28 +106,29 @@ jobs:
           if-no-files-found: error
 
   validate:
+    name: Validate and stage publication
     needs: [inspect, plan]
     runs-on: ubuntu-latest
     permissions:
-      actions: read
-      checks: read
-      contents: read
-      issues: read
-      pull-requests: read
-      statuses: read
+      actions: read # Read sweep artifact metadata and download bundles.
+      checks: read # Read checks on the reviewed head.
+      contents: read # Read trusted code and candidate commits.
+      issues: read # Read the current use request and bot reaction.
+      pull-requests: read # Read exact pull request metadata.
+      statuses: read # Read combined statuses on the reviewed head.
     outputs:
       release: ${{ steps.validate.outputs.release }}
       video: ${{ steps.validate.outputs.video }}
       source-sha: ${{ steps.validate.outputs.source-sha }}
       request-id: ${{ steps.validate.outputs.request-id }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: controlled-merge-plan-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/candidate-plan
@@ -150,7 +153,7 @@ jobs:
             --changelog-changed "$(cat "$RUNNER_TEMP/candidate-plan/changelog-changed")"
       - name: Download the selected video bundles
         if: steps.validate.outputs.video == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.run }}
@@ -182,6 +185,7 @@ jobs:
             --source-sha "$EXPECTED_SOURCE" --request-id "$EXPECTED_REQUEST"
 
   merge:
+    name: Protected squash merge
     needs: [inspect, validate]
     if: >-
       github.ref == 'refs/heads/main' && inputs.merge &&
@@ -189,19 +193,19 @@ jobs:
     runs-on: ubuntu-latest
     environment: release-merge
     permissions:
-      actions: read
-      checks: read
-      contents: read
-      issues: read
-      pull-requests: read
-      statuses: read
+      actions: read # Read sweep artifact metadata and download bundles.
+      checks: read # Read checks on the reviewed head.
+      contents: read # Read trusted code and candidate commits.
+      issues: read # Read the current use request and bot reaction.
+      pull-requests: read # Read exact pull request metadata.
+      statuses: read # Read combined statuses on the reviewed head.
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Fetch candidate objects without checking out candidate code
         env:
           CANDIDATE_SHA: ${{ needs.inspect.outputs.candidate }}
@@ -211,7 +215,7 @@ jobs:
       - name: Install trusted merge dependencies
         working-directory: inferencex-e2e
         run: uv sync --locked --extra workflows --no-dev
-      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         id: app
         with:
           app-id: ${{ vars.RELEASE_MERGE_APP_ID }}
