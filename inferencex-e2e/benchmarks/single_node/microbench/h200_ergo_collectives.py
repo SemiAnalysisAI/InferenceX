@@ -280,8 +280,15 @@ def main() -> int:
     if comm.disabled:
         return fail("custom all-reduce is unavailable")
     comm._init_mnnvl_multimem_reduce_scatter_buffer()
-    if not comm.mnnvl_multimem_rs_multicast_ptr:
-        return fail("MNNVL multimem reduce-scatter is unavailable")
+    # Multicast needs an NVL72 fabric; on H200 the multimem path has no buffer. That is a
+    # hardware answer, not a failed run, so record it and time the paths that do exist.
+    multimem = bool(comm.mnnvl_multimem_rs_multicast_ptr)
+    if not multimem:
+        print(
+            "NOTE: MNNVL multimem reduce-scatter is unavailable on this device; "
+            "skipping the multimem candidates",
+            flush=True,
+        )
 
     generator = torch.Generator(device=device)
     # Distinct per rank: identical inputs on every rank make the sum an exact
@@ -303,22 +310,24 @@ def main() -> int:
     if not args.skip_single_lamport:
         out = torch.empty_like(nccl_out)
         candidates.append(Candidate("lamport_single", lamport_run(comm, weight, out), out))
-        out = torch.empty_like(nccl_out)
-        candidates.append(
-            Candidate(
-                "multimem_single",
-                multimem_run(comm, weight, out, args.blocks),
-                out,
-                {"blocks": args.blocks},
+        if multimem:
+            out = torch.empty_like(nccl_out)
+            candidates.append(
+                Candidate(
+                    "multimem_single",
+                    multimem_run(comm, weight, out, args.blocks),
+                    out,
+                    {"blocks": args.blocks},
+                )
             )
-        )
     for chunk_rows in args.chunk_rows:
         candidates.append(
             build_chunked(comm, weight, chunk_rows, world_size, dtype, "lamport", args.blocks)
         )
-        candidates.append(
-            build_chunked(comm, weight, chunk_rows, world_size, dtype, "multimem", args.blocks)
-        )
+        if multimem:
+            candidates.append(
+                build_chunked(comm, weight, chunk_rows, world_size, dtype, "multimem", args.blocks)
+            )
 
     correctness: dict[str, dict[str, object]] = {}
     for candidate in candidates:
@@ -360,6 +369,17 @@ def main() -> int:
             name: bus_bytes / (value * 1e3) for name, value in latency_us.items()
         },
         "correctness": correctness,
+        "notes": {
+            "multimem_available": multimem,
+            **(
+                {}
+                if multimem
+                else {
+                    "multimem": "no multimem scatter buffer on this device; multicast needs an "
+                    "NVL72 fabric, so the multimem candidates are absent by hardware, not by failure"
+                }
+            ),
+        },
     }
     if rank == 0:
         print(json.dumps(summary, indent=2, sort_keys=True), flush=True)

@@ -24,8 +24,15 @@ The 0.39% bound comes from one rounding of a 32-bit sum to bf16; anything above 
 more than one rounding. Inputs differ per rank (seed from the global rank) because identical
 inputs across ranks hide every rounding error.
 
+Two guards make the reading trustworthy:
+
+* A control call goes through torch.distributed on the same inputs, so a mismatch that shows
+  up in both paths points at the reference rather than at pynccl.
+* The reference gather and the arithmetic run on CPU in FP64 over gloo, away from the NCCL
+  stream under test, and a probe checks which argument pynccl writes before any case runs.
+
 pynccl only attaches to a non-NCCL process group, so the control group is gloo and the
-NCCL groups carry the reference gathers and the rank-to-rank timing sync.
+NCCL groups carry the measured calls and the rank-to-rank timing sync.
 
 Run through microbench_fp4_b300_vllm_ncclround.sh, which the speedbench-al.yml script
 driver calls on one H200 node.
@@ -90,16 +97,17 @@ def make_input(rows: int, hidden: int, rank: int, tag: str) -> torch.Tensor:
 
 
 def refs_from_stack(stack: torch.Tensor, rank: int, world_size: int) -> dict[str, torch.Tensor]:
-    """Return the four reference sums for one output, given every rank's contribution."""
-    sum64 = stack.double().sum(dim=0)
-    ref64 = sum64.to(DTYPE)
-    ref32 = sum64.float().to(DTYPE)
-    hop = stack[0].float()
+    """Return the four reference sums for one output, from CPU chunks, in FP64 then bf16."""
+    stack = stack.double()
+    total = stack.sum(dim=0)
+    ref64 = total.to(DTYPE)
+    ref32 = total.float().to(DTYPE)
+    hop = stack[0]
     for index in range(1, world_size):
-        hop = (hop + stack[index].float()).to(DTYPE).float()
-    hop_ring = stack[rank % world_size].float()
+        hop = (hop + stack[index]).to(DTYPE).double()
+    hop_ring = stack[rank % world_size]
     for step in range(1, world_size):
-        hop_ring = (hop_ring + stack[(rank + step) % world_size].float()).to(DTYPE).float()
+        hop_ring = (hop_ring + stack[(rank + step) % world_size]).to(DTYPE).double()
     return {
         "fp64_once": ref64,
         "fp32_once": ref32,
@@ -109,18 +117,26 @@ def refs_from_stack(stack: torch.Tensor, rank: int, world_size: int) -> dict[str
 
 
 def compare(actual: torch.Tensor, refs: dict[str, torch.Tensor]) -> dict[str, object]:
-    """Return error against each reference plus the per-reference exact-match fraction."""
+    """Return error against each reference plus the per-reference exact-match fraction.
+
+    All arguments are CPU tensors. The bound uses the worst error relative to the largest
+    reference magnitude in the tensor, because a per-element ratio is dominated by the
+    elements that cancel to near zero and says nothing about rounding.
+    """
+    actual = actual.float()
     out: dict[str, object] = {}
-    scale = refs["fp64_once"].float().abs().clamp_min(1e-6)
+    scale = float(refs["fp64_once"].float().abs().max().item()) or 1.0
     for name, ref in refs.items():
-        diff = (actual.float() - ref.float()).abs()
+        diff = (actual - ref.float()).abs()
         out[name] = {
             "max_abs": float(diff.max().item()),
-            "max_rel": float((diff / scale).max().item()),
-            "exact": bool(torch.equal(actual, ref)),
-            "match_frac": float((actual == ref).float().mean().item()),
+            "max_rel_to_peak": float(diff.max().item()) / scale,
+            "exact": bool(torch.equal(actual, ref.float())),
+            "match_frac": float((actual == ref.float()).float().mean().item()),
+            "mean_abs": float(diff.mean().item()),
         }
-    out["vs_fp64_once_within_bound"] = bool(out["fp64_once"]["max_rel"] <= ONCE_ROUNDING_BOUND)
+    out["scale_peak"] = scale
+    out["vs_fp64_once_within_bound"] = bool(out["fp64_once"]["max_rel_to_peak"] <= ONCE_ROUNDING_BOUND)
     return out
 
 
@@ -153,7 +169,7 @@ class Backend:
         self.torch_group = torch_group
         self.label = label
 
-    def _pynccl_all_reduce(self, inp: torch.Tensor) -> torch.Tensor:
+    def pynccl_all_reduce(self, inp: torch.Tensor) -> torch.Tensor:
         out = torch.empty_like(inp)
         try:
             result = self.pynccl.all_reduce(inp, out)
@@ -166,11 +182,14 @@ class Backend:
             torch.cuda.synchronize()
             return out
 
+    def pynccl_reduce_scatter(self, output: torch.Tensor, inp: torch.Tensor) -> None:
+        self.pynccl.reduce_scatter(output, inp)
+        torch.cuda.synchronize()
+
     def reduce_scatter(self, output: torch.Tensor, inp: torch.Tensor) -> str:
         if self.pynccl is not None:
             try:
-                self.pynccl.reduce_scatter(output, inp)
-                torch.cuda.synchronize()
+                self.pynccl_reduce_scatter(output, inp)
                 return f"pynccl/{self.label}"
             except Exception as error:  # noqa: BLE001 - older images may not expose it
                 log(f"  pynccl reduce_scatter unavailable ({error!r}); using torch.distributed")
@@ -180,7 +199,7 @@ class Backend:
     def all_reduce(self, inp: torch.Tensor) -> tuple[torch.Tensor, str]:
         if self.pynccl is not None:
             try:
-                return self._pynccl_all_reduce(inp), f"pynccl/{self.label}"
+                return self.pynccl_all_reduce(inp), f"pynccl/{self.label}"
             except Exception as error:  # noqa: BLE001 - older images may not expose it
                 log(f"  pynccl all_reduce unavailable ({error!r}); using torch.distributed")
         out = inp.clone()
@@ -218,71 +237,125 @@ def agree(pynccl, label: str):
     return None
 
 
+def probe_argument_order(pynccl, group: dist.ProcessGroup, rank: int, device) -> dict[str, object]:
+    """Check which argument pynccl's reduce_scatter writes, before trusting any case.
+
+    Ones on every rank make the answer exact: rank r's chunk of the sum is world_size.
+    """
+    world = dist.get_world_size()
+    rows = 8
+    inp = torch.ones((rows * world, 64), dtype=DTYPE, device=device)
+    out = torch.zeros((rows, 64), dtype=DTYPE, device=device)
+    saved = inp.clone()
+    try:
+        pynccl.reduce_scatter(out, inp)
+        torch.cuda.synchronize()
+    except Exception as error:  # noqa: BLE001 - report, do not fail the run
+        return {"error": repr(error)}
+    out_holds_sum = bool(torch.allclose(out, torch.full_like(out, float(world))))
+    inp_changed = bool(not torch.equal(inp, saved))
+    return {
+        "called": "reduce_scatter(out, inp)",
+        "out_holds_sum": out_holds_sum,
+        "inp_modified": inp_changed,
+        "out_absmax": float(out.abs().max().item()),
+    }
+
+
 def run_reduce_scatter(
     backend: Backend,
-    torch_group: dist.ProcessGroup,
+    control_group: dist.ProcessGroup,
+    control_cpu_group: dist.ProcessGroup,
     world_size: int,
     rank: int,
     input_rows: int,
     hidden: int,
     args: argparse.Namespace,
 ) -> dict[str, object]:
-    """Run one 8-rank reduce-scatter case and score it."""
+    """Run one 8-rank reduce-scatter case and score it against a torch control."""
     rows_per_rank = input_rows // world_size
     inp = make_input(input_rows, hidden, rank, f"rs{input_rows}")
     output = torch.empty((rows_per_rank, hidden), dtype=DTYPE, device=inp.device)
     how = backend.reduce_scatter(output, inp)
 
-    mine = inp[rank * rows_per_rank : (rank + 1) * rows_per_rank].contiguous()
+    control = torch.empty_like(output)
+    dist.reduce_scatter_tensor(control, inp, group=control_group)
+    torch.cuda.synchronize()
+
+    # Reference on CPU: each rank's own chunk, gathered over gloo, summed in FP64.
+    mine = inp[rank * rows_per_rank : (rank + 1) * rows_per_rank].contiguous().cpu()
     gathered = [torch.empty_like(mine) for _ in range(world_size)]
-    dist.all_gather(gathered, mine, group=torch_group)
+    dist.all_gather(gathered, mine, group=control_cpu_group)
     refs = refs_from_stack(torch.stack(gathered), rank, world_size)
+    actual = output.cpu()
+    control_cpu = control.cpu()
     result = {
         "kind": "reduce_scatter",
         "input_rows_per_rank": input_rows,
         "output_rows_per_rank": rows_per_rank,
         "input_mib_per_rank": input_rows * hidden * 2 / 2**20,
         "path": how,
-        "error": compare(output, refs),
+        "error": compare(actual, refs),
+        "control_error": compare(control_cpu, refs),
+        "pynccl_vs_control": {
+            "max_abs": float((actual.float() - control_cpu.float()).abs().max().item()),
+            "exact": bool(torch.equal(actual, control_cpu)),
+            "match_frac": float((actual == control_cpu).float().mean().item()),
+        },
+        "out_absmax": float(actual.float().abs().max().item()),
     }
     result["latency_ms"] = time_op(
         lambda: backend.reduce_scatter(output, inp),
         args.warmup,
         args.samples,
-        torch_group,
+        control_group,
     )
-    del inp, output, gathered, refs
+    del inp, output, control, gathered, refs, actual, control_cpu, mine
     torch.cuda.empty_cache()
     return result
 
 
 def run_all_reduce(
     backend: Backend,
-    torch_group: dist.ProcessGroup,
+    control_group: dist.ProcessGroup,
+    control_cpu_group: dist.ProcessGroup,
     sub_rank: int,
     world_size: int,
     rows: int,
     hidden: int,
     args: argparse.Namespace,
 ) -> dict[str, object]:
-    """Run one 4-rank all-reduce case and score it."""
+    """Run one 4-rank all-reduce case and score it against a torch control."""
     inp = make_input(rows, hidden, sub_rank, f"ar{rows}")
     out, how = backend.all_reduce(inp)
 
-    gathered = [torch.empty_like(inp) for _ in range(world_size)]
-    dist.all_gather(gathered, inp, group=torch_group)
+    control = inp.clone()
+    dist.all_reduce(control, group=control_group)
+    torch.cuda.synchronize()
+
+    local = inp.cpu()
+    gathered = [torch.empty_like(local) for _ in range(world_size)]
+    dist.all_gather(gathered, local, group=control_cpu_group)
     refs = refs_from_stack(torch.stack(gathered), sub_rank, world_size)
+    actual = out.cpu()
+    control_cpu = control.cpu()
     result = {
         "kind": "all_reduce",
         "rows_per_rank": rows,
         "mib_per_rank": rows * hidden * 2 / 2**20,
         "path": how,
-        "error": compare(out, refs),
+        "error": compare(actual, refs),
+        "control_error": compare(control_cpu, refs),
+        "pynccl_vs_control": {
+            "max_abs": float((actual.float() - control_cpu.float()).abs().max().item()),
+            "exact": bool(torch.equal(actual, control_cpu)),
+            "match_frac": float((actual == control_cpu).float().mean().item()),
+        },
     }
     result["latency_ms"] = time_op(
-        lambda: backend.all_reduce(inp), args.warmup, args.samples, torch_group
+        lambda: backend.all_reduce(inp), args.warmup, args.samples, control_group
     )
-    del inp, out, gathered, refs
+    del inp, out, control, gathered, refs, actual, control_cpu, local
     torch.cuda.empty_cache()
     return result
 
@@ -290,8 +363,9 @@ def run_all_reduce(
 def main() -> int:
     args = parse_args()
     rank = int(os.environ["RANK"])
-    torch.cuda.set_device(int(os.environ["LOCAL_RANK"]))
-    # gloo for control and for anything pynccl attaches to; NCCL groups carry tensors.
+    device = torch.device("cuda", int(os.environ["LOCAL_RANK"]))
+    torch.cuda.set_device(device)
+    # gloo for control and for anything pynccl attaches to; NCCL groups carry the calls.
     dist.init_process_group("gloo")
     world_size = dist.get_world_size()
     world_ranks = list(range(world_size))
@@ -321,12 +395,12 @@ def main() -> int:
 
     pynccl_world = agree(build_pynccl(dist.group.WORLD), "world8")
     rs_backend = Backend(pynccl_world, nccl_world, "world8")
-    if pynccl_world is not None and rank == 0:
-        version = getattr(pynccl_world, "nccl_version", None)
-        report["rank0"]["pynccl_nccl_version"] = (
-            list(version) if isinstance(version, tuple) else version
-        )
-        report["rank0"]["pynccl_path"] = type(pynccl_world).__module__
+    if pynccl_world is not None:
+        report["rank0"]["pynccl_nccl_version"] = getattr(pynccl_world, "nccl_version", None)
+        probe = probe_argument_order(pynccl_world, dist.group.WORLD, rank, device)
+        report["rank0"]["reduce_scatter_probe"] = probe
+        if rank == 0:
+            log(f"pynccl reduce_scatter probe: {probe}")
 
     # 4-rank subgroup for the TP all-reduce, mirroring TP4 inside one DP replica.
     subgroup_lists = ([0, 1, 2, 3], [4, 5, 6, 7])
@@ -346,7 +420,14 @@ def main() -> int:
             log(f"reduce-scatter world={world_size} input_rows={input_rows}")
         try:
             result = run_reduce_scatter(
-                rs_backend, nccl_world, world_size, rank, input_rows, args.hidden, args
+                rs_backend,
+                nccl_world,
+                dist.group.WORLD,
+                world_size,
+                rank,
+                input_rows,
+                args.hidden,
+                args,
             )
             result["group_world"] = world_size
             report["cases"].append(result)
@@ -361,7 +442,7 @@ def main() -> int:
             log(f"all-reduce world={sub_world} rows={rows}")
         try:
             result = run_all_reduce(
-                ar_backend, torch_sub, sub_rank, sub_world, rows, args.hidden, args
+                ar_backend, torch_sub, control_sub, sub_rank, sub_world, rows, args.hidden, args
             )
             result["group_world"] = sub_world
             report["cases"].append(result)
