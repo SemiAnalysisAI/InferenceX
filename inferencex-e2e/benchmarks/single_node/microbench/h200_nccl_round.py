@@ -96,47 +96,73 @@ def make_input(rows: int, hidden: int, rank: int, tag: str) -> torch.Tensor:
     return (wide * 0.125).to(DTYPE)
 
 
-def refs_from_stack(stack: torch.Tensor, rank: int, world_size: int) -> dict[str, torch.Tensor]:
-    """Return the four reference sums for one output, from CPU chunks, in FP64 then bf16."""
+def refs_from_stack(
+    stack: torch.Tensor, rank: int, world_size: int, shard_rows: int | None = None
+) -> dict[str, torch.Tensor]:
+    """Return the four reference sums, from CPU chunks, in FP64 then bf16.
+
+    ``stack`` holds every rank's whole block, gathered over gloo, so the FP64 arithmetic
+    happens away from the NCCL stream under test. When ``shard_rows`` is given the result is
+    rank's slice of the total, which is what a reduce-scatter returns: a reduce-scatter keeps
+    chunk r of the sum, and chunk r is built from row r of every rank's block, not from rank
+    r's block alone.
+    """
     stack = stack.double()
-    total = stack.sum(dim=0)
-    ref64 = total.to(DTYPE)
-    ref32 = total.float().to(DTYPE)
+    total = torch.zeros_like(stack[0])
+    for index in range(world_size):
+        total += stack[index]
     hop = stack[0]
     for index in range(1, world_size):
         hop = (hop + stack[index]).to(DTYPE).double()
     hop_ring = stack[rank % world_size]
     for step in range(1, world_size):
         hop_ring = (hop_ring + stack[(rank + step) % world_size]).to(DTYPE).double()
-    return {
-        "fp64_once": ref64,
-        "fp32_once": ref32,
+    refs = {
+        "fp64_once": total.to(DTYPE),
+        "fp32_once": total.float().to(DTYPE),
         "bf16_per_hop": hop.to(DTYPE),
         "bf16_ring_hop": hop_ring.to(DTYPE),
     }
+    if shard_rows is None:
+        return refs
+    low = rank * shard_rows
+    high = low + shard_rows
+    return {name: value[low:high] for name, value in refs.items()}
 
 
 def compare(actual: torch.Tensor, refs: dict[str, torch.Tensor]) -> dict[str, object]:
-    """Return error against each reference plus the per-reference exact-match fraction.
+    """Return error against each reference, in absolute terms and in bf16 units.
 
-    All arguments are CPU tensors. The bound uses the worst error relative to the largest
-    reference magnitude in the tensor, because a per-element ratio is dominated by the
-    elements that cancel to near zero and says nothing about rounding.
+    All arguments are CPU tensors. Two bounds matter. Relative to the element's own value, a
+    single rounding of an exact sum lands within half a bf16 unit (2**-9 of the value, at most
+    2**-8 = 0.39%), so an element beyond one unit proves more than one rounding. Relative to
+    the tensor's peak, the working bound the lead set is 0.39% as well. A per-element ratio
+    against a clamp is not used: elements that cancel to near zero make it meaningless.
     """
     actual = actual.float()
     out: dict[str, object] = {}
     scale = float(refs["fp64_once"].float().abs().max().item()) or 1.0
+    half_unit = 2.0**-9
     for name, ref in refs.items():
-        diff = (actual - ref.float()).abs()
+        ref_f = ref.float()
+        diff = (actual - ref_f).abs()
+        own = ref_f.abs().clamp_min(2.0**-126)
+        rel_own = diff / own
         out[name] = {
             "max_abs": float(diff.max().item()),
             "max_rel_to_peak": float(diff.max().item()) / scale,
-            "exact": bool(torch.equal(actual, ref.float())),
-            "match_frac": float((actual == ref.float()).float().mean().item()),
+            "max_rel_own": float(rel_own.max().item()),
+            "frac_gt_half_unit": float((rel_own > half_unit).float().mean().item()),
+            "frac_gt_one_unit": float((rel_own > 2 * half_unit).float().mean().item()),
+            "exact": bool(torch.equal(actual, ref_f)),
+            "match_frac": float((actual == ref_f).float().mean().item()),
             "mean_abs": float(diff.mean().item()),
         }
     out["scale_peak"] = scale
-    out["vs_fp64_once_within_bound"] = bool(out["fp64_once"]["max_rel_to_peak"] <= ONCE_ROUNDING_BOUND)
+    out["one_rounding_ok"] = bool(
+        out["fp64_once"]["max_rel_own"] <= 2 * half_unit
+        and out["fp64_once"]["max_rel_to_peak"] <= ONCE_ROUNDING_BOUND
+    )
     return out
 
 
@@ -282,11 +308,13 @@ def run_reduce_scatter(
     dist.reduce_scatter_tensor(control, inp, group=control_group)
     torch.cuda.synchronize()
 
-    # Reference on CPU: each rank's own chunk, gathered over gloo, summed in FP64.
-    mine = inp[rank * rows_per_rank : (rank + 1) * rows_per_rank].contiguous().cpu()
+    # Reference on CPU: every rank's whole input, gathered over gloo, summed in FP64, then
+    # cut to this rank's chunk. Gathering only the chunk numbered after the rank would build
+    # a diagonal and compare against the wrong rows.
+    mine = inp.cpu()
     gathered = [torch.empty_like(mine) for _ in range(world_size)]
     dist.all_gather(gathered, mine, group=control_cpu_group)
-    refs = refs_from_stack(torch.stack(gathered), rank, world_size)
+    refs = refs_from_stack(torch.stack(gathered), rank, world_size, rows_per_rank)
     actual = output.cpu()
     control_cpu = control.cpu()
     result = {

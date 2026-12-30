@@ -174,14 +174,20 @@ def check_and_score(
 ) -> dict[str, float | bool]:
     """Return the output error against ``expected`` and flag any bad rank."""
     diff = (candidate.output.float() - expected.float()).abs()
-    scale = expected.float().abs().clamp_min(1e-6)
+    # Each element against its own value, with the bf16 unit at 2**-9 to 2**-8 of it: a
+    # single rounding of an exact sum stays inside half a unit, so one unit is the bound.
+    own = expected.float().abs().clamp_min(2.0**-126)
+    rel_own = diff / own
+    peak = float(expected.float().abs().max().item()) or 1.0
     result = {
         "max_abs": float(diff.max().item()),
-        "max_rel": float((diff / scale).max().item()),
+        "max_rel_own": float(rel_own.max().item()),
+        "max_rel_to_peak": float(diff.max().item()) / peak,
+        "frac_gt_one_unit": float((rel_own > 2.0**-8).float().mean().item()),
         "exact": bool(torch.equal(candidate.output, expected)),
     }
     ok = torch.tensor(
-        float(result["max_rel"]) <= 1e-2, dtype=torch.int32, device=candidate.output.device
+        int(result["max_rel_own"] <= 2.0**-8), dtype=torch.int32, device=candidate.output.device
     )
     dist.all_reduce(ok, op=dist.ReduceOp.MIN, group=device_group)
     result["within_1pct_every_rank"] = bool(ok.item())
@@ -191,25 +197,37 @@ def check_and_score(
 def reference_sums(
     weight: torch.Tensor, rank: int, world_size: int, device_group: dist.ProcessGroup
 ) -> dict[str, torch.Tensor]:
-    """FP64-once, FP32-once and bf16-per-hop sums for this rank's shard rows."""
+    """FP64-once, FP32-once and bf16-per-hop sums for this rank's shard rows.
+
+    Every rank's whole block is gathered, summed in FP64, and then cut to this rank's shard,
+    because a reduce-scatter keeps chunk ``rank`` of the total and that chunk is built from
+    row ``rank`` of every rank's block. Gathering only this rank's own chunk from each peer
+    would compare the right answer against the wrong rows.
+    """
     rows, _ = weight.shape
     rows_per_rank = rows // world_size
-    mine = weight[rank * rows_per_rank : (rank + 1) * rows_per_rank].contiguous()
-    gathered = [torch.empty_like(mine) for _ in range(world_size)]
-    dist.all_gather(gathered, mine, group=device_group)
-    stack = torch.stack(gathered)  # [world, shard_rows, hidden]
-    sum64 = stack.double().sum(dim=0)
-    ref64 = sum64.to(weight.dtype)
-    ref32 = sum64.float().to(weight.dtype)
-    hop = stack[0].clone()
+    gathered = [torch.empty_like(weight) for _ in range(world_size)]
+    dist.all_gather(gathered, weight, group=device_group)
+    stack = torch.stack(gathered)  # [world, rows, hidden]
+    sum64 = torch.zeros_like(stack[0], dtype=torch.float64)
+    for index in range(world_size):
+        sum64 += stack[index].double()
+    hop = stack[0]
     for index in range(1, world_size):
         hop = (hop.float() + stack[index].float()).to(weight.dtype)
-    hop_ring = stack[0].clone()
+    hop_ring = stack[rank % world_size]
     for step in range(1, world_size):
         hop_ring = (hop_ring.float() + stack[(rank + step) % world_size].float()).to(
             weight.dtype
         )
-    return {"fp64_once": ref64, "fp32_once": ref32, "bf16_per_hop": hop, "bf16_ring_hop": hop_ring}
+    low = rank * rows_per_rank
+    high = low + rows_per_rank
+    return {
+        "fp64_once": sum64[low:high].to(weight.dtype),
+        "fp32_once": sum64[low:high].float().to(weight.dtype),
+        "bf16_per_hop": hop[low:high],
+        "bf16_ring_hop": hop_ring[low:high],
+    }
 
 
 def time_candidates(
