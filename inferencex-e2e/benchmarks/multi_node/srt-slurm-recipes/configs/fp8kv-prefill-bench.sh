@@ -211,13 +211,20 @@ def main():
         for kv in (0, 8192, 32768, 65536, 131072, 262144):
             run_shape(f"q{q_len}_kv{kv}_s1", [q_len], [kv], kernel,
                       check=kv in (0, 8192, 32768), ref=kv <= 32768)
+    # Known-answer ladder: the six single-sequence steps look like one request taking 8,192-token
+    # chunks, so their cached lengths are 0, 8192, 16384, 24576 tokens and the traced launches
+    # were 0.248, 0.469, 0.692, 0.914 ms.
+    for kv in (16384, 24576):
+        run_shape(f"q8192_kv{kv}_s1", [8192], [kv], kernel)
     # Batch shapes from the trace: 8,192 new tokens, request counts 20, 32 and 4, at the
     # context levels the run's own request log reports (median 102K, p90 232K tokens).
+    # Traced batch shapes: every step prefills 8,192 new tokens, and the request counts run 1 to 5.
+    # Step 0 is 5 requests with one of them holding 3,584 new tokens (14 query tiles).
     for prefix in (100 * 1024, 200 * 1024, 300 * 1024):
-        run_shape(f"s20_p{prefix // 1024}k", [410] * 19 + [402], [prefix] * 20, kernel,
+        run_shape(f"s5_p{prefix // 1024}k", [3584, 1536, 1280, 1024, 768], [prefix] * 5, kernel,
                   check=prefix == 100 * 1024, ref=prefix == 100 * 1024)
-    run_shape("s32_p200k", [256] * 32, [200 * 1024] * 32, kernel)
     run_shape("s4_p200k", [2048] * 4, [200 * 1024] * 4, kernel)
+    run_shape("s20_p100k_wide", [410] * 19 + [402], [100 * 1024] * 20, kernel)
 
     results["rows"] = rows
     results["notes"] = notes
