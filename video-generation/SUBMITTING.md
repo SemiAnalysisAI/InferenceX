@@ -192,17 +192,18 @@ as blocked and name the failing step.
 ## Reference quality (PSNR)
 
 [Video Quality](../.github/workflows/video-quality.yml) runs after a same-repository
-Run Sweep. For a trusted external PR, [End-to-End Tests](../.github/workflows/e2e-tests.yml)
-dispatches it on `main` after the video jobs finish, even if some failed.
+Run Sweep. [End-to-End Tests](../.github/workflows/e2e-tests.yml) dispatched on `main`
+requests scores after the video jobs finish, even if some failed. Direct dispatches
+use the run ID and attempt. Trusted external PRs also require a video sweep manifest.
 
 The workflow compares measured clips with the public Diffusers references for
 their workload and, for Wan2.2, GPU family. The [descriptor list](reference/README.md#descriptors)
 names the score artifacts.
 
 If dispatch or scoring failed, retry only Video Quality. Do not rerun End-to-End Tests
-or its dispatch job. A new attempt can leave the validated sweep manifest out
-of date and prevent reuse. Set `run_id` and `run_attempt` from `run-id` and
-`run-attempt` in `video-sweep-manifest`, then run
+or its dispatch job. A new attempt can invalidate the sweep manifest and prevent
+reuse. For a direct dispatch, use the original End-to-End Tests run ID and attempt.
+For a PR sweep, use `run-id` and `run-attempt` from `video-sweep-manifest`.
 
 ```bash
 gh workflow run video-quality.yml --repo SemiAnalysisAI/InferenceX --ref main \
