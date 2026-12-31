@@ -265,6 +265,30 @@ def test_video_refuses_a_cluster_label_for_another_runner(harness):
     assert not srtctl_calls(harness.logs)
 
 
+def test_video_refuses_more_than_two_nodes(harness):
+    env = video_env(harness, "gb300-nv", GPU_COUNT="12", NODE_COUNT="3")
+    result = launch(env, harness.config, harness.workspace)
+    assert result.returncode == 1
+    assert "NODE_COUNT" in result.stderr
+    assert not srtctl_calls(harness.logs)
+
+
+def test_two_node_video_point_asks_slurm_for_each_nodes_share(harness):
+    env = video_env(harness, "gb300-nv", GPU_COUNT="8", NODE_COUNT="2", CONC_LIST="1")
+    mirror = harness.workspace / VIDEO_ENV["SRT_RECIPE"]
+    recipe = yaml.safe_load(mirror.read_text().replace("{gpus_per_node}", "8"))
+    [service] = recipe["services"]
+    service["args"] += ["--nnodes", "2", "--node-rank", "{index}", "--dist-init-addr", "{pool_ip}:20000"]
+    mirror.write_text(yaml.safe_dump(recipe))
+    launch(env, harness.config, harness.workspace)
+
+    [call] = srtctl_calls(harness.logs)
+    argv = call["argv"]
+    bound = yaml.safe_load(Path(argv[argv.index("--file") + 1]).read_text())
+    assert (bound["services"][0]["nodes"], bound["resources"]["gpus_per_node"]) == (2, 4)
+    assert 'srun_options.gpus-per-node="4"' in argv
+
+
 def test_video_point_stages_every_concurrency_and_fails_without_valid_power(harness):
     workspace = harness.workspace
     allocation = "cpu=16,gres/gpu=8,mem=128G,node=1"
