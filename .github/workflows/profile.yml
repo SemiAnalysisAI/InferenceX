@@ -394,6 +394,16 @@ jobs:
             echo "Profile trace not found: $trace_path" >&2
           fi
 
+      - name: Upload kernel bench results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kbench_${{ env.RESULT_FILENAME }}
+          path: |
+            inferencex-e2e/fp8kv-bench.json
+            **/fp8kv-bench.json
+          if-no-files-found: ignore
+
       - name: Process result (json -> agg)
         # Agentic runs publish their aggregate during the launch; fixed_sequence has no input
         # for them and must not fail the job before the trace uploads.

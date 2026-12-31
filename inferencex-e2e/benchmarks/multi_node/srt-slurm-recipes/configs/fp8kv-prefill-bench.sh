@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+# Kernel microbenchmark of the global-layer prefill attention route (`attn_prefill_fp8kv`):
+# the amd-kernels paged FP8-KV prefill kernel against a bf16 reference over the same cache.
+# Runs inside the job container before the server starts, prints one row per shape and writes
+# fp8kv-bench.json next to the job workspace. Kernel analysis only, not a benchmark result.
+set -eo pipefail
+mkdir -p /logs/bench
+cat > /tmp/fp8kv_bench.py <<'PY'
+"""Per-shape microbenchmark: amd-kernels paged FP8-KV prefill attention against a bf16 reference.
+
+Geometry is the served one on MI355X with TP8: 8 query heads per rank, 1 KV head, d=128,
+page 32, e4m3 KV cache, bf16 queries and output.
+"""
+import importlib.metadata as md
+import json
+import os
+import statistics
+import traceback
+
+import torch
+
+OUT = "fp8kv-bench.json"
+H, HKV, D, PAGE = 8, 1, 128, 32
+DEV = torch.device("cuda", 0)
+REPS, WARM = 5, 2
+REF_CHUNK = 1024
+rows, notes = [], []
+
+
+def dist(fn, reps=REPS, warm=WARM):
+    for _ in range(warm):
+        fn()
+    torch.cuda.synchronize(DEV)
+    times = []
+    for _ in range(reps):
+        start = torch.cuda.Event(enable_timing=True)
+        end = torch.cuda.Event(enable_timing=True)
+        start.record()
+        fn()
+        end.record()
+        end.synchronize()
+        times.append(start.elapsed_time(end))
+    return statistics.median(times)
+
+
+def fp8_values(count):
+    """Values inside e4m3's range, stored as the uint8 view the kernel expects."""
+    src = (torch.randn(count, device=DEV, dtype=torch.float32) * 0.5).clamp(-6, 6)
+    return src.to(torch.float8_e4m3fn).view(torch.uint8)
+
+
+def make_batch(new_tokens, prefixes):
+    """Packed q/k_new/v_new plus a paged cache holding each sequence's prefix."""
+    seqs = len(prefixes)
+    assert len(new_tokens) == seqs
+    q = torch.randn(sum(new_tokens), H, D, device=DEV, dtype=torch.bfloat16) * 0.2
+    k_new = torch.randn(sum(new_tokens), HKV, D, device=DEV, dtype=torch.bfloat16) * 0.2
+    v_new = torch.randn(sum(new_tokens), HKV, D, device=DEV, dtype=torch.bfloat16) * 0.2
+    cu = torch.zeros(seqs + 1, dtype=torch.int32, device=DEV)
+    for i, n in enumerate(new_tokens):
+        cu[i + 1] = cu[i] + n
+    seq_lens = torch.tensor([p + n for p, n in zip(prefixes, new_tokens)], dtype=torch.int32, device=DEV)
+    pages_per = [max(1, -(-int(kv) // PAGE)) for kv in seq_lens.tolist()]
+    total_pages = sum(pages_per)
+    cache = fp8_values(total_pages * HKV * PAGE * 2 * D).view(total_pages, HKV, PAGE, 2 * D)
+    table = torch.zeros(seqs, max(pages_per), dtype=torch.int32, device=DEV)
+    nxt = 0
+    for i, npages in enumerate(pages_per):
+        ids = torch.arange(nxt, nxt + npages, dtype=torch.int32, device=DEV)
+        table[i, :npages] = ids
+        if npages < table.shape[1]:
+            table[i, npages:] = ids[-1]  # unused columns still point at a real page
+        nxt += npages
+    return dict(q=q, k_new=k_new, v_new=v_new, cu=cu, seq_lens=seq_lens, table=table, cache=cache,
+                max_q=max(new_tokens), max_kv=int(seq_lens.max()), seqs=seqs, prefixes=list(prefixes))
+
+
+def reference(batch):
+    """bf16 attention over the same fp8 cache: read the pages back, dequantize, mask, multiply."""
+    q = batch["q"]
+    out = torch.empty_like(q)
+    scale = D ** -0.5
+    cache = batch["cache"]
+    offset = 0
+    for i, prefix in enumerate(batch["prefixes"]):
+        n = int(batch["cu"][i + 1] - batch["cu"][i])
+        npages = -(-(prefix + n) // PAGE)
+        ids = batch["table"][i, :npages].tolist()
+        page = cache[torch.tensor(ids, device=DEV)].reshape(-1, 2 * D).to(torch.float32)
+        k = torch.cat([page[:prefix, :D].to(torch.bfloat16), batch["k_new"][offset:offset + n, 0]], 0)
+        v = torch.cat([page[:prefix, D:].to(torch.bfloat16), batch["v_new"][offset:offset + n, 0]], 0)
+        kf, vf = k.float().transpose(0, 1), v.float()
+        cols = torch.arange(prefix + n, device=DEV)
+        for start in range(0, n, REF_CHUNK):
+            stop = min(n, start + REF_CHUNK)
+            qi = q[offset + start:offset + stop].transpose(0, 1).float()  # [H, chunk, D]
+            scores = torch.matmul(qi, kf) * scale  # [H, chunk, prefix + chunk]
+            stop_rows = torch.arange(start, stop, device=DEV) + prefix
+            scores = scores.masked_fill(cols[None, :] > stop_rows[:, None], float("-inf"))
+            probs = torch.softmax(scores, dim=-1)
+            out[offset + start:offset + stop] = torch.matmul(probs, vf).transpose(0, 1).to(torch.bfloat16)
+        offset += n
+    return out
+
+
+def attention_flops(new_tokens, prefixes):
+    """Causal FLOPs: each new token reads its prefix and the new tokens up to itself, twice (QK, PV)."""
+    per_seq = sum(n * p + n * (n + 1) / 2 for n, p in zip(new_tokens, prefixes))
+    return 4 * D * H * per_seq
+
+
+def kv_bytes(prefixes):
+    """fp8 K and V read once per sequence: 2 bytes per element, d elements per token."""
+    return 2 * D * sum(prefixes)
+
+
+def run_shape(label, new_tokens, prefixes, kernel, check=False):
+    batch = make_batch(new_tokens, prefixes)
+    scale = D ** -0.5
+    one = torch.ones(1, dtype=torch.float32, device=DEV)
+    out = torch.empty_like(batch["q"])
+    args = (batch["q"], batch["cache"], batch["table"], batch["cu"], batch["seq_lens"], batch["max_q"],
+            batch["max_kv"], out, None, one, one, scale)
+    kw = dict(k_new=batch["k_new"], v_new=batch["v_new"])
+    reason = kernel["blocker"](*args, **kw)
+    if reason:
+        notes.append(f"{label}: coverage blocked: {reason}")
+        print(f"NOTE {label}: blocked {reason}", flush=True)
+        return
+    attempt = kernel["plan"](batch["seqs"], batch["max_q"], batch["max_kv"])
+    t_kernel = dist(lambda: kernel["fn"](*args, **kw))
+    t_ref = dist(lambda: reference(batch))
+    err = None
+    if check:
+        kernel["fn"](*args, **kw)
+        want = reference(batch)
+        err = float((out.float() - want.float()).abs().max())
+    flops = attention_flops(new_tokens, prefixes)
+    row = dict(label=label, seqs=batch["seqs"], max_q=batch["max_q"], max_kv=batch["max_kv"],
+               new_tokens=sum(new_tokens), kernel_ms=round(t_kernel, 4),
+               tflops=round(flops / t_kernel / 1e9, 2), kv_gbs=round(kv_bytes(prefixes) / t_kernel / 1e6, 1),
+               splits=attempt, ref_ms=round(t_ref, 4), ref_ratio=round(t_ref / t_kernel, 2),
+               max_abs_err=None if err is None else round(err, 4))
+    rows.append(row)
+    print("ROW " + json.dumps(row), flush=True)
+
+
+def peaks():
+    """Measured ceilings on this device, so every percentage below has a same-session floor."""
+    out = {}
+    n = 8192
+    a = torch.randn(n, n, device=DEV, dtype=torch.bfloat16)
+    out["bf16_ms"] = round(dist(lambda: torch.matmul(a, a)), 4)
+    out["bf16_tflops"] = round(2 * n ** 3 / out["bf16_ms"] / 1e9, 2)
+    try:
+        af = torch.randn(n, n, device=DEV, dtype=torch.bfloat16).to(torch.float8_e4m3fn)
+        bf = torch.randn(n, n, device=DEV, dtype=torch.bfloat16).to(torch.float8_e4m3fn).t()
+        s = torch.ones(1, device=DEV)
+        out["fp8_ms"] = round(dist(lambda: torch._scaled_mm(af, bf, s, s, out_dtype=torch.bfloat16)), 4)
+        out["fp8_tflops"] = round(2 * n ** 3 / out["fp8_ms"] / 1e9, 2)
+    except Exception as error:
+        out["fp8_error"] = repr(error)
+    big = torch.empty(1 << 28, dtype=torch.uint8, device=DEV)
+    dst = torch.empty_like(big)
+    out["copy_ms"] = round(dist(lambda: dst.copy_(big)), 4)
+    out["copy_gbs"] = round(2 * big.numel() / out["copy_ms"] / 1e6, 1)
+    del a, big, dst
+    torch.cuda.empty_cache()
+    return out
+
+
+def main():
+    info = dict(torch=torch.__version__, gpu=torch.cuda.get_device_name(DEV),
+                cus=torch.cuda.get_device_properties(DEV).multi_processor_count)
+    for pkg in ("amd-kernels", "amd_kernels", "aiter", "vllm"):
+        try:
+            info[pkg] = md.version(pkg)
+        except Exception:
+            info[pkg] = None
+    try:
+        import amd_kernels
+        info["amd_kernels_file"] = os.path.dirname(os.path.abspath(amd_kernels.__file__))
+    except Exception as error:
+        info["amd_kernels_error"] = repr(error)
+    print("INFO " + json.dumps(info), flush=True)
+    torch.cuda.set_device(DEV)
+
+    from amd_kernels.attention import fp8kv_prefill, fp8kv_prefill_blocker
+    from amd_kernels.attention.fp8kv_prefill_common import host as common
+    print("SHAPES " + json.dumps(sorted([list(s) for s in common.fp8kv_prefill_shapes()])), flush=True)
+    try:
+        from amd_kernels.attention.fp8kv_prefill_bf16mfma_gqa8_d128_p32 import host as pkg
+        plan = pkg.plan_splits
+    except Exception as error:
+        notes.append(f"plan_splits unavailable: {error!r}")
+        plan = lambda seqs, q, kv, cus=256: -1
+    kernel = dict(fn=fp8kv_prefill, blocker=fp8kv_prefill_blocker, plan=plan)
+
+    results = dict(info=info, peaks=peaks())
+    print("PEAKS " + json.dumps(results["peaks"]), flush=True)
+
+    # One sequence: the served shapes plus the long-context tail the traced steps reach.
+    for q_len in (2048, 8192):
+        for kv in (0, 8192, 32768, 65536, 131072):
+            run_shape(f"q{q_len}_kv{kv}_s1", [q_len], [kv], kernel,
+                      check=kv in (0, 8192, 32768))
+    # Batch shapes: totals match the traced 8192-token prefill steps.
+    run_shape("s20_step", [410] * 19 + [402],
+              [15360, 12000, 9000, 7000, 5000, 4000, 3000, 2000, 1500, 1000,
+               800, 600, 500, 400, 300, 200, 100, 50, 20, 0], kernel, check=True)
+    run_shape("s8_step", [1024] * 8, [32768, 16384, 8192, 4096, 2048, 1024, 512, 0], kernel, check=True)
+    run_shape("s32_step", [256] * 32,
+              [32 * 1024, 24 * 1024, 20 * 1024, 16 * 1024, 12 * 1024, 8 * 1024, 6 * 1024, 4 * 1024]
+              + [3072] * 4 + [2048] * 4 + [1024] * 8 + [512] * 4 + [0] * 4, kernel)
+
+    results["rows"] = rows
+    results["notes"] = notes
+    with open(OUT, "w") as handle:
+        json.dump(results, handle, indent=1)
+    print("WROTE " + OUT, flush=True)
+
+
+try:
+    main()
+except Exception:
+    traceback.print_exc()
+    with open(OUT, "w") as handle:
+        json.dump(dict(rows=rows, notes=notes, error=traceback.format_exc()), handle, indent=1)
+PY
+timeout 900 python3 /tmp/fp8kv_bench.py 2>&1 | tee /logs/bench/fp8kv-bench.log || echo "kernel bench exited nonzero"
+test -s fp8kv-bench.json || echo "kernel bench produced no fp8kv-bench.json" >&2
