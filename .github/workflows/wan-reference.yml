@@ -90,9 +90,11 @@ jobs:
           venv="$RUNNER_TEMP/wan-venv"
           uv venv --python 3.12.14 "$venv"
           uv pip install --python "$venv/bin/python" setuptools==80.9.0 wheel==0.45.1
-          uv pip sync --python "$venv/bin/python" --require-hashes --no-build-isolation "reference/$LOCK"
-          uv pip check --python "$venv/bin/python"
-          uv run --no-project --python 3.12 --with-requirements ../inferencex-e2e/pyproject.toml \
+          # Resolve the entire pinned graph. NVIDIA's aarch64 cuSPARSELt wheel has an
+          # internal "sbsa" tag, so check the native import instead of rechecking tags.
+          uv pip install --python "$venv/bin/python" --require-hashes --no-build-isolation -r "reference/$LOCK"
+          "$venv/bin/python" -c 'import torch, torchvision'
+          UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/wan-launcher" uv run --project ../inferencex-e2e --locked \
             python -m evaluator.wan_reference "$FAMILY" "$SELECTION" "$venv/bin/python" "$RUNNER_TEMP/wan-output"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
