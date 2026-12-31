@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -401,3 +402,71 @@ def test_server_prefetches_the_snapshot_only_when_the_recipe_asks(tmp_path, monk
         model_view="snapshot",
     )
     assert order == ([("prefetch", model)] if enabled else []) + [("exec", "python3")]
+
+
+def test_two_nodes_join_one_server_and_only_node_0_records_it(tmp_path, monkeypatch):
+    plan = video_spec.plan_for(video_spec.load_spec(PACKAGE / "specs/h3.yaml"), "release-v1")
+    model = _snapshot(tmp_path / "model")
+    output = tmp_path / "server"
+    output.mkdir()
+    executed = []
+    monkeypatch.setattr(srt_selected, "NODE_JOIN_SECONDS", 10)
+    monkeypatch.setattr(srt_selected, "KFD", tmp_path / "no-kfd")
+    monkeypatch.setattr(
+        srt_selected,
+        "gpu_hardware",
+        lambda uuids: {"source": "x", "gpus": [{"uuid": u} for u in uuids]},
+    )
+
+    def execute(file, argv, env):
+        executed.append((argv, env))
+        raise SystemExit
+
+    monkeypatch.setattr(srt_selected.os, "execvpe", execute)
+    command = ["engine", str(model), "--ulysses-degree", "2", "--ring-degree", "2"]
+
+    def serve(index, uuids):
+        monkeypatch.setattr(srt_selected, "cuda_devices", lambda: uuids)
+        for name, value in {
+            "VIDEO_NODE_INDEX": str(index),
+            "SLURMD_NODENAME": f"node-{index}",
+            "VIDEO_RECIPE_ENV_KEYS": "[]",
+            "VIDEO_CONTAINER_IMAGE": "example/engine:v1@sha256:" + "b" * 64,
+        }.items():
+            monkeypatch.setenv(name, value)
+        with pytest.raises(SystemExit):
+            srt_selected.serve(
+                plan,
+                runtime="sglang",
+                runtime_revision="a" * 40,
+                model_path=model,
+                gpus=4,
+                nodes=2,
+                output=output,
+                command=command,
+                model_view="snapshot",
+            )
+
+    worker = {"hostname": "node-1", "gpu_uuids": ["GPU-3", "GPU-4"]}
+    record = {**worker, "gpu_hardware": srt_selected.gpu_hardware(worker["gpu_uuids"])}
+    with ThreadPoolExecutor(1) as pool:
+        joined = pool.submit(srt_selected.join_nodes, output, record, index=1, nodes=2)
+        serve(0, ["GPU-1", "GPU-2"])
+        assert [node["hostname"] for node in joined.result()] == ["node-0", "node-1"]
+    recorded = {name: (output / name).read_bytes() for name in ("spec.json", "launch.json")}
+    spec, launch = (json.loads(text) for text in recorded.values())
+    every = ["GPU-1", "GPU-2", "GPU-3", "GPU-4"]
+    assert spec["gpu_uuids"] == launch["gpu_uuids"] == every
+    assert [gpu["uuid"] for gpu in spec["gpu_hardware"]["gpus"]] == every
+    assert launch["nodes"] == [{"hostname": "node-0", "gpu_uuids": every[:2]}, worker]
+    assert spec["deployment"]["gpu_factors"]["ring_degree"] == 2
+
+    serve(1, ["GPU-3", "GPU-4"])
+    assert recorded == {name: (output / name).read_bytes() for name in recorded}
+    assert [argv for argv, _env in executed] == [command, command]
+
+
+def test_a_node_that_never_joins_fails_the_server(tmp_path, monkeypatch):
+    monkeypatch.setattr(srt_selected, "NODE_JOIN_SECONDS", 0)
+    with pytest.raises(RuntimeError, match="node-1.json"):
+        srt_selected.join_nodes(tmp_path, {"hostname": "node-0"}, index=0, nodes=2)

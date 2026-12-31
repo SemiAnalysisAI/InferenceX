@@ -58,6 +58,8 @@ VIDEO_ENV = (
 _SERVER = "video-server"
 _VR200_COMPILER = "benchmarks/single_node/vr200-omni.sh"
 _VR200_PREAMBLE = f"source /infmax-workspace/{_VR200_COMPILER}"
+# srt-slurm reads each node's own log; the client waits for /health, which only node 0 serves.
+_NODE_READY = r"Application startup complete|no local HTTP surface"
 # Every key a recipe may set. The config row, VIDEO_BLOCK and the binder supply the rest: the
 # image, the node pool, the client and every srun option.
 _RECIPE_KEYS = frozenset(
@@ -92,6 +94,8 @@ _RESERVED_ENV = (
         "CUDA_VISIBLE_DEVICES",
         "VGBENCH_GPU_UUIDS",
         "SRT_MEASUREMENT_WINDOW_DIR",
+        "NODE_COUNT",
+        "VIDEO_NODE_INDEX",
     }
 ) - {"VIDEO_RUNTIME_REVISION"}
 
@@ -249,6 +253,7 @@ def _bind_command(
     revision: str,
     port: str,
     gpus: int,
+    nodes: int,
 ) -> list[str]:
     """Render the engine command, check the values the binder owns and return the engine's own
     arguments."""
@@ -256,7 +261,7 @@ def _bind_command(
         "model_path": model_path,
         "model_id": model,
         "model_revision": revision,
-        "gpus_per_node": str(gpus),
+        "gpus_per_node": str(gpus // nodes),
     }
 
     def render(value: str) -> str:
@@ -333,6 +338,7 @@ _REVIEWED = {
             "--port": None,
             "--tp-size": None,
             "--ulysses-degree": None,
+            "--ring-degree": frozenset({"2"}),
             "--cfg-parallel-size": None,
             "--encoder-parallel": None,
             "--warmup-resolutions": None,
@@ -448,6 +454,19 @@ _PRECISION_FLAGS: dict[str, dict[str, dict[str, str]]] = {
 }
 
 
+def _node_flags(runtime: str, nodes: int) -> dict[str, str]:
+    """The exact flags a row on several nodes must pass; srt-slurm fills them in on each node."""
+    if nodes == 1:
+        return {}
+    if runtime != "sglang":
+        raise ValueError(f"{runtime} video rows have no reviewed way to span {nodes} nodes")
+    return {
+        "--nnodes": str(nodes),
+        "--node-rank": "{index}",
+        "--dist-init-addr": "{pool_ip}:20000",
+    }
+
+
 def _refuse_value(
     engine: str, kind: str, name: str, value: str, allowed: frozenset[str] | None
 ) -> None:
@@ -520,6 +539,7 @@ def _check_engine_settings(
     bound: Mapping[str, Any],
     service: Mapping[str, Any],
     arguments: list[str],
+    nodes: int,
 ) -> str:
     """Refuse an unfair workload or an engine setting outside the reviewed registries; return
     the runtime revision the server pins."""
@@ -540,6 +560,7 @@ def _check_engine_settings(
     precision_flags = _PRECISION_FLAGS[runtime].get(precision)
     if precision_flags is None:
         raise ValueError(f"{reviewed.engine} video rows have no reviewed {precision} precision")
+    exact_flags = {**precision_flags, **_node_flags(runtime, nodes)}
     # Only the row's precision grants a precision flag, even if a registry above lists it.
     owned = {flag for spec in _PRECISION_FLAGS[runtime].values() for flag in spec}
     allowed = {**reviewed.flags, **additions.flags[runtime]}
@@ -548,9 +569,9 @@ def _check_engine_settings(
             reviewed,
             flags={
                 **{flag: values for flag, values in allowed.items() if flag not in owned},
-                **{flag: frozenset({value}) for flag, value in precision_flags.items()},
+                **{flag: frozenset({value}) for flag, value in exact_flags.items()},
             },
-            required=reviewed.required | frozenset(precision_flags),
+            required=reviewed.required | frozenset(exact_flags),
         ),
         arguments,
         env,
@@ -561,12 +582,20 @@ def _check_engine_settings(
     return revision
 
 
+def _gpus_and_nodes(environment: Mapping[str, str]) -> tuple[int, int]:
+    gpus = _positive(_required(environment, "GPU_COUNT"), "GPU_COUNT")
+    nodes = _positive(environment.get("NODE_COUNT") or "1", "NODE_COUNT")
+    if gpus % nodes:
+        raise ValueError(f"GPU_COUNT {gpus} does not divide over {nodes} nodes")
+    return gpus, nodes
+
+
 def bind_video(
     recipe: Mapping[str, Any], environment: Mapping[str, str], *, root: Path
 ) -> dict[str, Any]:
     """Write the point's model, image, GPU count, concurrencies and video paths into ``recipe``."""
     image, model = _required(environment, "IMAGE"), _required(environment, "MODEL")
-    gpus = _positive(_required(environment, "GPU_COUNT"), "GPU_COUNT")
+    gpus, nodes = _gpus_and_nodes(environment)
     concurrencies = parse_concurrencies(_required(environment, "CONC_LIST"))
     spec_name, set_id = _required(environment, "VIDEO_SPEC"), _required(environment, "VIDEO_SET")
     spec = load_spec(spec_name, root=root, set_id=set_id)
@@ -582,7 +611,7 @@ def bind_video(
         "precision": _required(environment, "PRECISION"),
     }
     bound.update((key, deepcopy(value)) for key, value in recipe.items() if key not in bound)
-    bound["resources"] = {**bound.get("resources", {}), "gpus_per_node": gpus}
+    bound["resources"] = {**bound.get("resources", {}), "gpus_per_node": gpus // nodes}
     [service] = bound["services"]
     recipe_env_keys = _declared_server_env_keys(bound, service)
     benchmark = bound.setdefault("benchmark", {})
@@ -596,8 +625,9 @@ def bind_video(
         revision=spec["plan"]["model_revision"],
         port=workload["VIDEO_SERVER_PORT"],
         gpus=gpus,
+        nodes=nodes,
     )
-    revision = _check_engine_settings(runtime, model, bound, service, arguments)
+    revision = _check_engine_settings(runtime, model, bound, service, arguments, nodes)
     if service.get("preamble") == _VR200_PREAMBLE:
         if environment.get("RUNNER_TYPE") != "cluster:vr200-nv":
             raise ValueError("The VR200 compiler requires cluster:vr200-nv")
@@ -630,6 +660,15 @@ def bind_video(
         **{k: values[k] for k in _SERVICE_ENV},
         _RECIPE_ENV_KEYS: json.dumps(recipe_env_keys),
     }
+    if nodes > 1:
+        workload["NODE_COUNT"] = str(nodes)
+        service["nodes"] = nodes
+        service["env"] |= {
+            "NODE_COUNT": str(nodes),
+            "VIDEO_NODE_INDEX": "{index}",
+        }
+        del service["readiness"]["http"]
+        service["readiness"]["log"] = {"pattern": _NODE_READY}
     if (bound.get("telemetry") or {}).get("enabled") is True:
         benchmark["concurrencies"] = list(concurrencies)
         required = _required(environment, "REQUIRE_POWER") in POWER_FLAGS
@@ -640,10 +679,10 @@ def bind_video(
 
 def runtime_arguments(environment: Mapping[str, str]) -> list[str]:
     """Bind only runtime-owned srun values after the recipe is bound."""
-    gpus = _positive(_required(environment, "GPU_COUNT"), "GPU_COUNT")
+    gpus, nodes = _gpus_and_nodes(environment)
     return [
         "--set",
-        f"srun_options.gpus-per-node={json.dumps(str(gpus))}",
+        f"srun_options.gpus-per-node={json.dumps(str(gpus // nodes))}",
         *srun_overrides(environment),
     ]
 
