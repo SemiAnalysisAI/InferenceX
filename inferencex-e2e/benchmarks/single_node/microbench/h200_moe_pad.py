@@ -68,21 +68,19 @@ def dg_math():
 
 def setup_env() -> dict:
     """Distributed and vLLM globals the experts module needs, world 1."""
+    from vllm.config import VllmConfig, set_current_vllm_config
     from vllm.distributed import (
         init_distributed_environment,
         initialize_model_parallel,
     )
     from vllm.platforms import current_platform
 
-    repo_root = Path(__file__).resolve().parents[3]
-    if str(repo_root) not in sys.path:
-        sys.path.insert(0, str(repo_root))
     fd, store = tempfile.mkstemp()
     os.close(fd)
-    from tests.utils import ensure_current_vllm_config
-
-    ctx = ensure_current_vllm_config()
-    ctx.__enter__()
+    # Same globals the MegaMoE tests set up: a default VllmConfig for the
+    # duration, then a world-1 process group with TP 1 and EP 1.
+    config_cm = set_current_vllm_config(VllmConfig())
+    config_cm.__enter__()
     init_distributed_environment(
         world_size=1,
         rank=0,
