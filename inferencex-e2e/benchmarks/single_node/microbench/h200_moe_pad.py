@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import inspect
 import json
 import os
 import statistics
@@ -208,25 +209,23 @@ def load_weights(experts, seed: int) -> dict:
     return kept
 
 
-def routing(name: str, seed: int = 7) -> tuple[torch.Tensor, torch.Tensor]:
-    """Routing weights and ids for ROWS rows, top 8 of EXPERTS."""
+def routing(name: str, rows: int, seed: int = 7) -> tuple[torch.Tensor, torch.Tensor]:
+    """Routing weights and ids for `rows` rows, top 8 of EXPERTS."""
     generator = torch.Generator().manual_seed(seed)
     if name == "even":
-        flat = (torch.arange(ROWS * TOP_K) % EXPERTS).view(ROWS, TOP_K)
-        ids = flat
+        ids = (torch.arange(rows * TOP_K) % EXPERTS).view(rows, TOP_K)
     elif name == "random":
-        ids = torch.randint(0, EXPERTS, (ROWS, TOP_K), generator=generator)
+        ids = torch.randint(0, EXPERTS, (rows, TOP_K), generator=generator)
     elif name == "one":
-        ids = torch.zeros(ROWS, TOP_K, dtype=torch.long)
+        ids = torch.zeros(rows, TOP_K, dtype=torch.long)
     elif name == "four":
-        ids = torch.randint(0, 4, (ROWS, TOP_K), generator=generator)
+        ids = torch.randint(0, 4, (rows, TOP_K), generator=generator)
     elif name == "eight":
-        ids = torch.randint(0, 8, (ROWS, TOP_K), generator=generator)
+        ids = torch.randint(0, 8, (rows, TOP_K), generator=generator)
     else:
         raise ValueError(name)
-    ids = ids.to(torch.long)
-    weights = torch.full((ROWS, TOP_K), 1.0 / TOP_K)
-    return weights.cuda(), ids.cuda()
+    weights = torch.full((rows, TOP_K), 1.0 / TOP_K)
+    return weights.cuda(), ids.to(torch.long).cuda()
 
 
 def expert_rows(ids: torch.Tensor) -> torch.Tensor:
@@ -238,11 +237,13 @@ def reference(
     ids: torch.Tensor,
     weights: torch.Tensor,
     cpu_weights: dict,
+    rows: int | None = None,
 ) -> torch.Tensor:
     """FP64 routed output: the same quantized weights and inputs, exact math."""
     math_dtype = torch.float64
     x = fp8_round_trip(hidden.cuda()).to(math_dtype)
-    out = torch.zeros(ROWS, HIDDEN, dtype=math_dtype, device="cuda")
+    rows = hidden.shape[0] if rows is None else rows
+    out = torch.zeros(rows, HIDDEN, dtype=math_dtype, device="cuda")
     ids_cpu = ids.cpu()
     w_cpu = weights.cpu()
     for expert_id in range(EXPERTS):
@@ -361,70 +362,111 @@ def main() -> int:
         "hidden_quant": str(chosen.hidden_quant),
     }
     log(f"experts chose: {report['weight_format']}")
-    report["block_m_from_mean_tokens"] = bool(experts._block_m_from_mean_tokens)
+    report["block_m_from_mean_tokens"] = bool(
+        getattr(experts, "_block_m_from_mean_tokens", False)
+    )
     report["block_m_table"] = {}
-    for hint in HINTS:
-        with contextlib.suppress(Exception):
-            report["block_m_table"][str(hint)] = int(experts.get_block_m(hint))
-    log(f"block-m hint honoured: {report['block_m_from_mean_tokens']}")
-    log(f"block_m table: {report['block_m_table']}")
+    report["forward_src"] = ""
+    with contextlib.suppress(Exception):
+        report["forward_src"] = inspect.getsource(type(experts).forward)
+    log(f"block-m hint honoured by the wrapper: {report['block_m_from_mean_tokens']}")
 
     log("loading random MXFP4 experts through the weight loader")
     cpu_weights = load_weights(experts, args.seed)
     report["l2_activation_scale"] = float(experts.l2_activation_scale)
 
-    routes = {name: routing(name) for name in ROUTINGS}
+    # Take over the kernel call so the block-size hint is set at the boundary the
+    # engine uses, whatever plumbing this build has inside forward().
+    dg = deep_gemm_module()
+    kernel_name = chosen.kernel
+    kernel = getattr(dg, kernel_name)
+    try:
+        params = inspect.signature(kernel).parameters
+    except (TypeError, ValueError):
+        params = {}
+    accepts_hint = "num_tokens_for_block_m" in params or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
+    report["kernel_accepts_hint"] = bool(accepts_hint)
+    report["kernel_signature"] = str(params)[:2000]
+    state = {"hint": None, "seen": []}
+
+    def kernel_proxy(*kargs, **kwargs):
+        if accepts_hint and state["hint"] is not None:
+            kwargs["num_tokens_for_block_m"] = state["hint"]
+        state["seen"].append(kwargs.get("num_tokens_for_block_m"))
+        return kernel(*kargs, **kwargs)
+
+    setattr(dg, kernel_name, kernel_proxy)
+    for hint in HINTS:
+        with contextlib.suppress(Exception):
+            report["block_m_table"][str(hint)] = int(experts.get_block_m(hint))
+    log(f"kernel {kernel_name} accepts hint: {accepts_hint}")
+    log(f"block_m table: {report['block_m_table']}")
+
+    hidden = torch.randn(ROWS, HIDDEN).bfloat16().cuda()
+    cases = []
+
+    def run_case(label: str, rows: int, route_name: str, hint, ref=None):  # noqa: C901
+        weights, ids = routes[(rows, route_name)]
+        hidden_rows = hidden[:rows]
+        state["hint"] = hint
+        state["seen"].clear()
+        out = experts(hidden_rows, weights, ids)
+        torch.cuda.synchronize()
+        stats = time_calls(
+            lambda: experts(hidden_rows, weights, ids), iters=args.repeats
+        )
+        seen = sorted({h for h in state["seen"] if h is not None})
+        record = {
+            "case": label,
+            "rows": rows,
+            "routing": route_name,
+            "hint_requested": hint,
+            "hint_seen_by_kernel": seen,
+            "rows_per_expert_mean": float(expert_rows(ids).float().mean()),
+            "rows_per_expert_max": int(expert_rows(ids).max()),
+            **stats,
+        }
+        if ref is not None:
+            record["numerics"] = compare(out, ref)
+        cases.append(record)
+        log(
+            f"{label}: {stats['median_ms']:.3f} ms (min {stats['min_ms']:.3f}) "
+            f"hint seen {seen} rows/expert {record['rows_per_expert_mean']:.0f}"
+        )
+        return out
+
+    # A: the hint sweep at the production row count.
+    for route_name in ROUTINGS:
+        routes[(ROWS, route_name)] = routing(route_name, ROWS)
+        weights, ids = routes[(ROWS, route_name)]
+        ref = reference(hidden, ids, weights, cpu_weights)
+        for hint in HINTS:
+            run_case(f"hint-sweep/{route_name}/hint{hint}", ROWS, route_name, hint)
+        report.setdefault("numerics", {})[route_name] = compare(
+            run_case(f"hint-sweep/{route_name}/fp64", ROWS, route_name, None), ref
+        )
+
+    # B: real rows per expert at one hint, from 256 down to 32. If the clock is
+    # flat across this, the kernel is paying for the block, not for the rows.
+    for rows in (ROWS, ROWS // 2, ROWS // 4, ROWS // 8):
+        route_name = "even"
+        routes[(rows, route_name)] = routing(route_name, rows)
+        weights, ids = routes[(rows, route_name)]
+        ref = reference(hidden[:rows], ids, weights, cpu_weights)
+        out = run_case(f"row-sweep/{rows}", rows, route_name, None)
+        report.setdefault("row_sweep_numerics", {})[str(rows)] = compare(out, ref)
+
     report["rows_per_expert"] = {
-        name: {
+        f"{rows}/{name}": {
             "mean": float(expert_rows(ids).float().mean()),
             "max": int(expert_rows(ids).max()),
             "min": int(expert_rows(ids).min()),
             "empty": int((expert_rows(ids) == 0).sum()),
         }
-        for name, (_, ids) in routes.items()
+        for (rows, name), (_, ids) in routes.items()
     }
-    for name, stats in report["rows_per_expert"].items():
-        log(f"routing {name}: rows per expert {stats}")
-
-    hidden = torch.randn(ROWS, HIDDEN).bfloat16().cuda()
-    cases = []
-    for name in ROUTINGS:
-        weights, ids = routes[name]
-        ref = reference(hidden, ids, weights, cpu_weights)
-        first_out = None
-        for hint in HINTS:
-            experts._mean_num_tokens = lambda _n, hint=hint: hint
-            out = experts(hidden, weights, ids)
-            torch.cuda.synchronize()
-            stats = time_calls(
-                lambda: experts(hidden, weights, ids), iters=args.repeats
-            )
-            record = {
-                "routing": name,
-                "hint": hint,
-                "block_m": report["block_m_table"].get(str(hint)),
-                **stats,
-            }
-            if first_out is None:
-                # One FP64 comparison per routing; later hints are compared to
-                # the first output, so a hint that changes the answer shows up.
-                record["numerics"] = compare(out, ref)
-                first_out = out.clone()
-            else:
-                record["identical_to_first_hint"] = bool(torch.equal(out, first_out))
-            cases.append(record)
-            log(
-                f"{name} hint {hint}: median {stats['median_ms']:.3f} ms "
-                f"min {stats['min_ms']:.3f} max {stats['max_ms']:.3f}"
-            )
-        report.setdefault("numerics", {})[name] = {
-            "max_abs": cases[-len(HINTS)]["numerics"]["max_abs"],
-            "max_rel_against_max": cases[-len(HINTS)]["numerics"][
-                "max_rel_against_max"
-            ],
-            "ref_max": cases[-len(HINTS)]["numerics"]["ref_max"],
-            "cosine": cases[-len(HINTS)]["numerics"]["cosine"],
-        }
 
     report["cases"] = cases
     RESULT.mkdir(parents=True, exist_ok=True)
