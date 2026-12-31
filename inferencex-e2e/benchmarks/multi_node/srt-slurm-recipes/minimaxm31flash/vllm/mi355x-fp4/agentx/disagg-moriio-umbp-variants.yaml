@@ -133,6 +133,8 @@ base:
         <<: *common_env
         # Each index page on one TP rank instead of all four leaves room for 29% more KV.
         VLLM_M31_INDEX_RANK_OWNED: '1'
+        # Prefill and decode only connect NICs of the same index.
+        MORI_IO_RAIL_AFFINITY: '1'
   services:
     - &umbp_master
       name: umbp-master
@@ -199,8 +201,10 @@ base:
           MORI_IO_QP_TIMEOUT: '20'
           # Card firmware 1.117.5-a-196 can lose data on repeated reads with more than one in flight.
           MORI_IO_QP_MAX_RD_ATOMIC: '1'
-        # The NICs on the NUMA node that the prefill's GPUs aren't on, so pool traffic and the hand-off share no NIC.
-        MORI_RDMA_DEVICES: rdma4,rdma5,rdma6,rdma7
+          # The NICs on the NUMA node that the prefill's GPUs aren't on, so pool traffic and the hand-off share no NIC.
+          MORI_RDMA_DEVICES: rdma4,rdma5,rdma6,rdma7
+          # The pools only connect NICs at the same place in this list.
+          MORI_IO_RAIL_AFFINITY: '1'
         MORI_IB_GID_INDEX: '@fabric.rdma-gid-index'
         MORI_IO_QP_PER_TRANSFER: '16'
       readiness: &pool_ready
@@ -256,8 +260,6 @@ override_1p3d_c40:
     decode:
       nodes: colocate
       env: &decode_1p3d_env
-        # The decode beside the prefill can only connect NICs of the same index.
-        MORI_IO_RAIL_AFFINITY: '1'
         # The KV cache is far from full at 2 to 4 running requests, and whole index pages on every GPU decode faster.
         VLLM_M31_INDEX_RANK_OWNED: '0'
       args:
