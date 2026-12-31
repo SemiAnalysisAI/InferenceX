@@ -107,45 +107,49 @@ def fp8_round_trip(x: torch.Tensor) -> torch.Tensor:
     return math.cast_back_from_fp8(q, sf, gran_k=128)
 
 
-def pick_format() -> tuple[object, dict]:
-    """The image's own SM90 MXFP4 format that allows ReLU^2 experts.
+def prepare_format() -> tuple[object, dict]:
+    """Allow ReLU^2 on the image's MXFP4 format and report what it holds.
 
-    Formats differ between vLLM builds: the ReLU^2 entry point is not always the
-    one the model names, so take the format the kernel set allows and report it.
+    The engine's own path reaches ReLU^2 through the plain MXFP4 format: the
+    experts constructor swaps in the SM90 variant when the GPU is H200. Builds
+    differ in whether that variant's activation set already lists relu2, so add
+    it to the module constants (which is all the constructor reads) instead of
+    passing a hand-made format that would skip the swap.
     """
     import inspect
+    from dataclasses import replace
 
     import vllm.model_executor.layers.fused_moe.deep_gemm_mega_moe as mega
 
-    table = {}
     formats = [
-        value
-        for value in vars(mega).values()
+        (name, value)
+        for name, value in vars(mega).items()
         if isinstance(value, mega.MegaMoEWeightFormat)
     ]
-    for fmt in formats:
-        table[f"{fmt.name}"] = {
+    table = {}
+    for name, fmt in formats:
+        table[name] = {
+            "format_name": fmt.name,
             "kernel": fmt.kernel,
             "mma_type": fmt.mma_type,
             "sm90": bool(getattr(fmt, "sm90", False)),
             "activations": sorted(fmt.activations),
         }
-    relu = [
-        f
-        for f in formats
-        if "relu2" in f.activations and f.kernel == "fp8_fp4_mega_moe"
-    ]
-    sm90 = [f for f in relu if getattr(f, "sm90", False)]
-    picked = (sm90 or relu or [None])[0]
-    extra = {}
+    for name, fmt in formats:
+        if "relu2" not in fmt.activations:
+            setattr(
+                mega,
+                name,
+                replace(fmt, activations=frozenset(set(fmt.activations) | {"relu2"})),
+            )
+    target = getattr(mega, "MEGA_MOE_MXFP4", None)
+    probe = {"formats": table}
     with contextlib.suppress(Exception):
         from vllm.models.ergo.nvidia import mega_moe as ergo
 
-        extra["ergo_weight_format_src"] = inspect.getsource(ergo._weight_format)
-        extra["ergo_experts"] = [
-            n for n in dir(ergo) if "Experts" in n or "MegaMoE" in n
-        ]
-    return picked, {"formats": table, "probe": extra}
+        probe["ergo_weight_format_src"] = inspect.getsource(ergo._weight_format)
+        probe["ergo_experts"] = [n for n in dir(ergo) if "Experts" in n]
+    return target, probe
 
 
 def build_experts(vllm_config, activation, weight_format):
@@ -337,7 +341,7 @@ def main() -> int:
         compilation_config=SimpleNamespace(static_forward_context={}),
     )
     activation = MegaMoEActivation("relu2")
-    weight_format, probe = pick_format()
+    weight_format, probe = prepare_format()
     report["format_probe"] = probe
     if weight_format is None:
         log("no fp8_fp4_mega_moe format in this image accepts relu2")
@@ -345,9 +349,18 @@ def main() -> int:
         RESULT.mkdir(parents=True, exist_ok=True)
         Path(args.json_out).write_text(json.dumps(report, indent=1))
         return 2
-    report["weight_format"] = f"{weight_format.name}/{weight_format.mma_type}"
-    log(f"weight format: {report['weight_format']}")
+    log(f"format passed in: {weight_format.name}")
     experts = build_experts(vllm_config, activation, weight_format)
+    chosen = experts.weight_format
+    report["weight_format"] = {
+        "name": chosen.name,
+        "kernel": chosen.kernel,
+        "mma_type": chosen.mma_type,
+        "sm90": bool(getattr(chosen, "sm90", False)),
+        "activations": sorted(chosen.activations),
+        "hidden_quant": str(chosen.hidden_quant),
+    }
+    log(f"experts chose: {report['weight_format']}")
     report["block_m_from_mean_tokens"] = bool(experts._block_m_from_mean_tokens)
     report["block_m_table"] = {}
     for hint in HINTS:
