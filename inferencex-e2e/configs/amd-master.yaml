@@ -695,6 +695,27 @@ dsv41flash-fp4-mi300x-vllm-attn64857:
       # TP4 so half the node's dies stay free for the replay.
       - { gpus-per-worker: 4, tp: 4, kv-offloading: none, spec-decoding: mtp, conc-list: [32], srt-recipe: agentic-attn64857.yaml }
 
+# aiter #10151 prebuilt sparse-MLA decode vs the image's own Triton kernel on
+# MI300X. Not a curve point: TP8, one c32 point, decode eager so the module-level
+# sparse-MLA wrapper is called once per step, and a setup script dumps 64 real
+# decode calls plus two real rows of each KV cache. The engine is then stopped and
+# both kernels replay those calls over a row and key grid. The selector is named
+# explicitly: a bare recipe path expands to base, which carries no setup script.
+# See mi300x-attn-10151-bench.sh.
+dsv41flash-fp4-mi300x-vllm-attn10151:
+  image: vllm/vllm-openai-rocm:nightly-rocm101-f07ca06331e194be6b7ef56504f38a0f258535ee@sha256:9568bcda8769922d290d1f7430213e2cccf9dcd0f7cabc7c9e72135ca4d0656a
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:mi300x-amd
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: dsv41flash/vllm/mi300x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [32], srt-recipe: 'agentic-attn10151.yaml:override_tp8_c32' }
+
 # GLM-5.2 FP8 full-context AgentX refresh on MI325X. This preserves the TP8
 # GPU-resident-KV c1/c2/c3/c4/c5/c6/c8 curve from Actions run 29657732517
 # and enables EAGLE MTP with the committed thinking-on golden AL.
