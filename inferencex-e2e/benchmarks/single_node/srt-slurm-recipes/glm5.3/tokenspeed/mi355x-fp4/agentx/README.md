@@ -7,19 +7,19 @@ layers, FP8 128x128 block-scale attention projections) on four or eight
 MI355X GPUs, with attention and MoE tensor-parallel and EP1. Each concurrency
 selects its own override:
 
-| GPUs | KV parallel | Concurrency | `max-num-seqs` | MTP drafts per step | Prefill graphs up to | Prefill all-reduce |
-| ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 4 | 1 | 4 | 8 | 3 | 2048 tokens | INT8 |
-| 4 | 1 | 8 | 16 | 3 | 2048 tokens | INT8 |
-| 4 | 1 | 10 | 20 | 3 | 2048 tokens | INT8 |
-| 4 | 4 | 16 | 32 | 3 | 2048 tokens | INT8 |
-| 4 | 4 | 24 | 48 | 3 | 2048 tokens | INT8 |
-| 4 | 4 | 32 | 64 | 3 | 2048 tokens | INT8 |
-| 4 | 4 | 40 | 80 | 3 | 2048 tokens | INT8 |
-| 4 | 4 | 48 | 96 | 3 | 2048 tokens | INT8 |
-| 8 | 1 | 1 | 2 | 5 | 8192 tokens | exact |
-| 8 | 1 | 2 | 4 | 5 | 8192 tokens | exact |
-| 8 | 1 | 4 | 8 | 5 | 8192 tokens | exact |
+| GPUs | KV parallel | Concurrency | `max-num-seqs` | MTP drafts per step | Decode monokernel | Prefill graphs up to | Prefill all-reduce |
+| ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| 4 | 1 | 4 | 8 | 3 | on | 2048 tokens | INT8 |
+| 4 | 1 | 8 | 16 | 3 | on | 2048 tokens | INT8 |
+| 4 | 1 | 10 | 20 | 3 | on | 2048 tokens | INT8 |
+| 4 | 4 | 16 | 32 | 3 | off | 2048 tokens | INT8 |
+| 4 | 4 | 24 | 48 | 3 | off | 2048 tokens | INT8 |
+| 4 | 4 | 32 | 64 | 3 | off | 2048 tokens | INT8 |
+| 4 | 4 | 40 | 80 | 3 | off | 2048 tokens | INT8 |
+| 4 | 4 | 48 | 96 | 3 | off | 2048 tokens | INT8 |
+| 8 | 1 | 1 | 2 | 5 | on | 8192 tokens | exact |
+| 8 | 1 | 2 | 4 | 3 | on | 8192 tokens | exact |
+| 8 | 1 | 4 | 8 | 3 | on | 8192 tokens | exact |
 
 The running cap is twice the concurrency, because AgentX sub-agent branches
 put more requests in flight than the session count, and decode graphs are
@@ -32,6 +32,13 @@ From concurrency 16 the four GPUs shard the KV cache (`kv-parallel-size: 4`,
 request's KV pages and decode attends its own shard. Under plain TP4 every rank
 keeps a full copy of the latent KV, so sharding holds four times the tokens in
 the same memory, which the long AgentX sessions need at these concurrencies.
+
+Up to concurrency 10, `decode-monokernel` runs small decode steps as fused
+launches: one persistent launch per GPU covers what the regular path runs as
+several kernels and all-reduces, for each layer's attention and MoE FFN and for
+the draft's FFN. They serve steps of one or two requests, which are most steps
+at these concurrencies; larger steps use the regular kernels. The launches read
+the whole KV history on every GPU, so the KV-sharded points leave them off.
 
 The draft is the checkpoint's own NextN layer (`draft-model-path-use-base`),
 loaded as it ships: FP8 block-scale attention projections and MXFP4 experts,
@@ -59,11 +66,11 @@ chunk and exact all-reduces (`comm-fusion-max-num-tokens` 2048,
 among them, take the fused all-reduce + RMSNorm, and longer prefill chunks
 reduce through RCCL.
 
-The recipe installs the TokenSpeed `0.1.1.post20261218`, ROCm 7.2 kernel
-`0.1.5.post20261218`, kernel-amd `0.1.4.post20261218` and engine
-`0.1.1.post20261218` wheels by release URL and SHA256, all built from
-`lightseekorg/tokenspeed@3ff8631b03b7a18ba9aacaafbc623a34902ee66d`, with
-`tokenspeed-scheduler` `0.1.58` and `tokenspeed-smg` `1.17.1.post20261217`,
+The recipe installs the TokenSpeed `0.1.1.post20261231`, ROCm 7.2 kernel
+`0.1.5.post20261231`, kernel-amd `0.1.4.post20261231` and engine
+`0.1.1.post20261231` wheels by release URL and SHA256, all built from
+`lightseekorg/tokenspeed@8ff27d78cd66d76095108ed1cb8a2326f32082a5`, with
+`tokenspeed-scheduler` `0.1.58` and `tokenspeed-smg` `1.18.0.post20261224`,
 the gateway that revision pins. The runner image, pinned by digest in the
 master config, provides ROCm torch; `tokenspeed-nightly-rocm.sh` installs the
 pinned packages without replacing it. The worker pins the checkpoint revision

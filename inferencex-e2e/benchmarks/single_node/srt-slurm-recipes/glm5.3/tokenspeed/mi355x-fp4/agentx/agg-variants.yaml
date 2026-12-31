@@ -7,11 +7,11 @@ base:
       revision: ff022d187ae21f34bee12b44a14f9155fcd1bba6
     container: {}
     frameworks:
-      tokenspeed: 0.1.1.post20261218
-      tokenspeed-kernel: 0.1.5.post20261218
-      tokenspeed-kernel-amd: 0.1.4.post20261218
+      tokenspeed: 0.1.1.post20261231
+      tokenspeed-kernel: 0.1.5.post20261231
+      tokenspeed-kernel-amd: 0.1.4.post20261231
       tokenspeed-scheduler: 0.1.58
-      tokenspeed-engine: 0.1.1.post20261218
+      tokenspeed-engine: 0.1.1.post20261231
   resources:
     gpu_type: mi355x
     gpus_per_node: 8
@@ -41,10 +41,10 @@ base:
   engine: tokenspeed
   setup_script: tokenspeed-nightly-rocm.sh
   environment:
-    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261218/tokenspeed-0.1.1.post20261218-py3-none-any.whl#sha256=f02dadd08d2c5df0a1c4acc123bb8316d19f021df336482e3c2181d414dc606b
-    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261218-rocm72/tokenspeed_kernel-0.1.5.post20261218-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=7e131d4b9cd997b61331c1d907acc64499a8491a4ccf2d407baae33f4e8f4593
-    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261218/tokenspeed_kernel_amd-0.1.4.post20261218-py3-none-any.whl#sha256=b17a6c4a16fccbddca99fb93c6320b48e1ab96448a46d9e715f8f5271ea9ae46
-    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261218/tokenspeed_engine-0.1.1.post20261218-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=86da476d22da101e0091a3697c138b48c2da897c25ba9bcf42fd5ecf7de8c7ae
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261231/tokenspeed-0.1.1.post20261231-py3-none-any.whl#sha256=938945004bf0a294b30f0116b5ac69bdb36e0890134a5e1d77aa4c133ebd90c3
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261231-rocm72/tokenspeed_kernel-0.1.5.post20261231-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=e5eb79c39682053d9522dff3a54fdb5a94053bf644efba382322dd5392475258
+    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261231/tokenspeed_kernel_amd-0.1.4.post20261231-py3-none-any.whl#sha256=6f8e7aba258f285e428b60f626992eff86b26f432d5ed03123ceba666d47ff2b
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261231/tokenspeed_engine-0.1.1.post20261231-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=d3d1cf3b05d5de30761f93b912d1d2b486284e010f6226a9f50580fc400c23df
     TOKENSPEED_SCHEDULER_VERSION: 0.1.58
   roles:
     agg:
@@ -105,6 +105,9 @@ override_tp4_c4:
         # FP32 scale per 32 elements; decode-sized forwards keep the exact fused all-reduce.
         allreduce-quantization: int8
         comm-fusion-max-num-tokens: 256
+        # Decode steps of one or two requests run as fused launches; larger steps use the
+        # regular kernels.
+        decode-monokernel: true
   benchmark:
     env:
       CONC: '4'
@@ -122,6 +125,7 @@ override_tp4_c8:
         prefill-graph-max-tokens: 2048
         allreduce-quantization: int8
         comm-fusion-max-num-tokens: 256
+        decode-monokernel: true
   benchmark:
     env:
       CONC: '8'
@@ -139,6 +143,7 @@ override_tp4_c10:
         prefill-graph-max-tokens: 2048
         allreduce-quantization: int8
         comm-fusion-max-num-tokens: 256
+        decode-monokernel: true
   benchmark:
     env:
       CONC: '10'
@@ -251,6 +256,7 @@ override_tp8_c1:
         cudagraph-capture-sizes: [1, 2]
         speculative-num-steps: 5
         speculative-num-draft-tokens: 6
+        decode-monokernel: true
   benchmark:
     env:
       CONC: '1'
@@ -263,8 +269,10 @@ override_tp8_c2:
         max-num-seqs: 4
         max-cudagraph-capture-size: 4
         cudagraph-capture-sizes: [1, 2, 4]
-        speculative-num-steps: 5
-        speculative-num-draft-tokens: 6
+        # With three drafts a step of two requests has 8 token rows instead of 12.
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        decode-monokernel: true
   benchmark:
     env:
       CONC: '2'
@@ -277,8 +285,9 @@ override_tp8_c4:
         max-num-seqs: 8
         max-cudagraph-capture-size: 8
         cudagraph-capture-sizes: [1, 2, 4, 8]
-        speculative-num-steps: 5
-        speculative-num-draft-tokens: 6
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        decode-monokernel: true
   benchmark:
     env:
       CONC: '4'
