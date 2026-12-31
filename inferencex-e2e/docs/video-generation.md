@@ -55,12 +55,15 @@ original workloads.
 
 A row with `node-count: 2` runs one server over two nodes; `gpus` stays the total and must divide
 evenly. Its recipe passes `--num-gpus` as a literal, because `{gpus_per_node}` is one node's share,
-and SGLang's `--nnodes 2 --node-rank {index} --dist-init-addr {pool_ip}:20000`; the binder refuses
-two nodes for any other engine. Each node publishes its GPU UUIDs under `video/server/` and waits
-for the other. Node 0 alone serves HTTP and writes `spec.json` and `launch.json`, which list every
-GPU; `launch.json` `nodes` maps them to hosts. The launcher's probe reads each node's log, and the
-client then waits for `/health` before its first request. The aggregate records `is_multinode` and
-`num_nodes`.
+and the flags `_node_flags` in [`video.py`](../infx/srt_slurm/video.py) requires: SGLang's
+`--nnodes 2 --node-rank {index} --dist-init-addr {pool_ip}:20000`, or vLLM-Omni's
+`--distributed-executor-backend ray`. The vLLM-Omni images ship no Ray, so
+[`ray-omni.sh`](../benchmarks/single_node/ray-omni.sh) installs a hash-pinned arm64 wheel on each
+node, and node 0 starts vLLM-Omni once Ray lists both nodes with all GPUs, or fails after 900 s.
+Each node publishes its GPU UUIDs under `video/server/` and waits for the other. Node 0 alone
+serves HTTP and writes `spec.json` and `launch.json`, which list every GPU; `launch.json` `nodes`
+maps them to hosts. The launcher's probe reads each node's log, and the client then waits for
+`/health` before its first request. The aggregate records `is_multinode` and `num_nodes`.
 
 Each video service uses `command: [python3, -m, infx.bench, video, serve]`.
 Its `args` select `--model-view snapshot` or `--model-view h3-fl2va`, followed

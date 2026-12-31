@@ -5,6 +5,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -404,12 +405,30 @@ def test_server_prefetches_the_snapshot_only_when_the_recipe_asks(tmp_path, monk
     assert order == ([("prefetch", model)] if enabled else []) + [("exec", "python3")]
 
 
-def test_two_nodes_join_one_server_and_only_node_0_records_it(tmp_path, monkeypatch):
+HEAD = {"Alive": True, "Resources": {"CPU": 1.0, "GPU": 2.0}}
+LATE = {"Alive": True, "Resources": {"CPU": 1.0, "GPU": 2.0}}
+
+
+def _fake_ray(monkeypatch, *polls):
+    """Serve each poll once, then repeat the last one."""
+    left = list(polls)
+    ray = SimpleNamespace(
+        init=lambda **_: None,
+        shutdown=lambda: None,
+        nodes=lambda: left.pop(0) if left else polls[-1],
+    )
+    monkeypatch.setitem(sys.modules, "ray", ray)
+    monkeypatch.setattr(srt_selected.time, "sleep", lambda _: None)
+    return left
+
+
+@pytest.mark.parametrize("runtime", ["sglang", "vllm-omni"])
+def test_two_nodes_join_one_server_and_only_node_0_records_it(tmp_path, monkeypatch, runtime):
     plan = video_spec.plan_for(video_spec.load_spec(PACKAGE / "specs/h3.yaml"), "release-v1")
     model = _snapshot(tmp_path / "model")
     output = tmp_path / "server"
     output.mkdir()
-    executed = []
+    ran, executed = [], []
     monkeypatch.setattr(srt_selected, "NODE_JOIN_SECONDS", 10)
     monkeypatch.setattr(srt_selected, "KFD", tmp_path / "no-kfd")
     monkeypatch.setattr(
@@ -417,18 +436,23 @@ def test_two_nodes_join_one_server_and_only_node_0_records_it(tmp_path, monkeypa
         "gpu_hardware",
         lambda uuids: {"source": "x", "gpus": [{"uuid": u} for u in uuids]},
     )
+    monkeypatch.setattr(srt_selected.subprocess, "run", lambda argv, **_: ran.append(argv))
 
     def execute(file, argv, env):
         executed.append((argv, env))
         raise SystemExit
 
     monkeypatch.setattr(srt_selected.os, "execvpe", execute)
-    command = ["engine", str(model), "--ulysses-degree", "2", "--ring-degree", "2"]
+    polls = _fake_ray(monkeypatch, [HEAD], [HEAD, {**LATE, "Alive": False}], [HEAD, LATE])
+    split = ["--ulysses-degree", "2"] if runtime == "sglang" else ["--usp", "2"]
+    ring = ["--ring-degree", "2"] if runtime == "sglang" else ["--ring", "2"]
+    command = ["engine", str(model), *split, *ring]
 
     def serve(index, uuids):
         monkeypatch.setattr(srt_selected, "cuda_devices", lambda: uuids)
         for name, value in {
             "VIDEO_NODE_INDEX": str(index),
+            "VIDEO_HEAD_IP": "10.0.0.1",
             "SLURMD_NODENAME": f"node-{index}",
             "VIDEO_RECIPE_ENV_KEYS": "[]",
             "VIDEO_CONTAINER_IMAGE": "example/engine:v1@sha256:" + "b" * 64,
@@ -437,7 +461,7 @@ def test_two_nodes_join_one_server_and_only_node_0_records_it(tmp_path, monkeypa
         with pytest.raises(SystemExit):
             srt_selected.serve(
                 plan,
-                runtime="sglang",
+                runtime=runtime,
                 runtime_revision="a" * 40,
                 model_path=model,
                 gpus=4,
@@ -463,10 +487,26 @@ def test_two_nodes_join_one_server_and_only_node_0_records_it(tmp_path, monkeypa
 
     serve(1, ["GPU-3", "GPU-4"])
     assert recorded == {name: (output / name).read_bytes() for name in recorded}
-    assert [argv for argv, _env in executed] == [command, command]
+    if runtime == "sglang":
+        assert ran == [] and executed[1][0] == command
+        assert len(polls) == 3
+    else:
+        assert polls == [], "vLLM started before Ray listed the late node"
+        assert "--head" in ran[0] and executed[0][1]["RAY_ADDRESS"] == "10.0.0.1:6379"
+        assert {"--address=10.0.0.1:6379", "--num-gpus=2", "--block"} < set(executed[1][0])
 
 
 def test_a_node_that_never_joins_fails_the_server(tmp_path, monkeypatch):
     monkeypatch.setattr(srt_selected, "NODE_JOIN_SECONDS", 0)
     with pytest.raises(RuntimeError, match="node-1.json"):
         srt_selected.join_nodes(tmp_path, {"hostname": "node-0"}, index=0, nodes=2)
+
+
+@pytest.mark.parametrize(
+    "worker", [[], [{**LATE, "Alive": False}], [{**LATE, "Resources": {"GPU": 1.0}}]]
+)
+def test_a_failed_ray_worker_fails_the_server(monkeypatch, worker):
+    _fake_ray(monkeypatch, [HEAD, *worker])
+    monkeypatch.setattr(srt_selected, "NODE_JOIN_SECONDS", 0)
+    with pytest.raises(RuntimeError, match=r"not \[2, 2\], after 0 s"):
+        srt_selected.wait_for_ray("10.0.0.1:6379", nodes=2, gpus=4)
