@@ -11,6 +11,11 @@ merge.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only; torch is imported where it is used
+    import torch
+
 import json
 import math
 import os
@@ -163,7 +168,6 @@ def pynccl_comm():
     all ranks; version is reported so the number can be tied to a NCCL build.
     """
     import torch
-    import torch.distributed as dist
 
     state = globals().setdefault("_STATE", {})
     g = gloo_group()
@@ -205,8 +209,6 @@ def time_arm(fn, reps, warmup=3) -> float:
 
 
 def err_vs_fp64(out, ref64) -> dict:
-    import torch
-
     e = (out.double() - ref64).abs()
     scale = float(ref64.abs().max().item())
     return {
@@ -221,6 +223,7 @@ def err_vs_fp64(out, ref64) -> dict:
 
 def _torch_nccl_version():
     """torch.cuda.nccl.version() without the tensors argument is_available needs."""
+    import torch
     try:
         return list(torch.cuda.nccl.version())
     except BaseException as exc:  # noqa: BLE001
@@ -444,6 +447,12 @@ def bench_exchange(world, reps) -> dict:
 
     q_ms = time_arm(q_exchange, reps)
     o_ms = time_arm(o_exchange, reps)
+    # every rank times its own part of the same all_to_all, so the slowest rank
+    # is what a step actually waits for. Gather all of them, not one per node.
+    t = torch.tensor([q_ms, o_ms], dtype=torch.float64, device=dev)
+    g = [torch.zeros(2, dtype=torch.float64, device=dev) for _ in range(world)]
+    dist.all_gather(g, t)
+    per_rank = [[float(x) for x in row.tolist()] for row in g]
     q_bytes = q.numel() * (world - 1) / world
     o_bytes = o.numel() * o.element_size() * (world - 1) / world
     both = 0.0
@@ -456,10 +465,19 @@ def bench_exchange(world, reps) -> dict:
         e.record()
         torch.cuda.synchronize()
         both = max(both, s.elapsed_time(e))
+    q_max = max(r[0] for r in per_rank)
+    o_max = max(r[1] for r in per_rank)
+    slowest = max(range(world), key=lambda i: per_rank[i][0] + per_rank[i][1])
     return {
         "host": os.uname().nodename,
         "world": world,
         "method": "NCCL all_to_all (pessimistic bound for the exchange)",
+        "per_rank_ms": per_rank,
+        "q_exchange_ms_max": q_max,
+        "out_exchange_ms_max": o_max,
+        "slowest_rank": slowest,
+        "slowest_rank_q_ms": per_rank[slowest][0],
+        "slowest_rank_out_ms": per_rank[slowest][1],
         "q_shape": [Q_ROWS, Q_HEADS, Q_DIM],
         "q_out_shape": [q_rows_out, o_rows_out, Q_DIM],
         "out_shape": [O_ROWS, O_HEADS, O_DIM],
