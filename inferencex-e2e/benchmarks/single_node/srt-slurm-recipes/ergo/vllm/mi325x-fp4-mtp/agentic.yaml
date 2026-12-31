@@ -214,3 +214,17 @@ override_tp4_c32_rs_chunk:
   benchmark:
     env:
       CONC: '32'
+
+# Tile sweep for the gfx942 A16W4 MoE GEMM at decode block_m, measurement only:
+# the setup script measures today's hardcoded tile against a pruned candidate grid
+# on both real shapes with 32 local experts and writes /logs/profile/moe_sweep.json.
+# The benchmark below is a short formality; the setup script output is the deliverable.
+override_tp8_moe_sweep:
+  setup_script: mi325x_moe_sweep.sh
+  roles:
+    agg:
+      args:
+        max-num-seqs: 32
+  benchmark:
+    env:
+      CONC: '16'
