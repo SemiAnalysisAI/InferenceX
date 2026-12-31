@@ -46,7 +46,7 @@ base:
         # plus upstream 0e7df0222. gb200 shard-q arm.
         PYTHONPATH: /infmax-workspace/benchmarks/arhook:/n/benchmarks/arhook  # overlay
         GB200_SGLANG_OVERLAY: '1'
-        GB200_SGLANG_OVERLAY_SET: plain
+        GB200_SGLANG_OVERLAY_SET: shardq
         GB200_SGLANG_OVERLAY_SRC: /infmax-workspace/benchmarks/sglang_overlay
         HF_HUB_CACHE: /hf_hub_cache
         HUGGINGFACE_HUB_CACHE: /hf_hub_cache
