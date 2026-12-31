@@ -58,6 +58,6 @@ services:
       - --dit-cpu-offload
       - "false"
     env:
-      VIDEO_RUNTIME_REVISION: 6af44a321b9abc1199461f1805ef71d3927eb194
+      VIDEO_RUNTIME_REVISION: 53c6433b0412b5fca7e63bb97c88b408ba8b4bb3
     readiness:
       timeout_seconds: 3600
