@@ -191,17 +191,27 @@ def load_weights(experts, seed: int) -> dict:
             pairs[name] = (q, sf)
             kept[name].append(deq)
         for name, shard_id in (("w13", "w1"), ("w2", "w2")):
-            q, sf, _ = pairs[name]
+            q, sf = pairs[name]
             for suffix, tensor in (("weight", q), ("weight_scale", sf)):
                 param = f"{name}_{suffix}"
-                ok = experts.weight_loader(
-                    getattr(experts, param),
-                    tensor,
-                    f"experts.{param}",
-                    shard_id=shard_id,
-                    expert_id=expert_id,
-                    return_success=True,
-                )
+                try:
+                    ok = experts.weight_loader(
+                        getattr(experts, param),
+                        tensor,
+                        f"experts.{param}",
+                        shard_id=shard_id,
+                        expert_id=expert_id,
+                        return_success=True,
+                    )
+                except TypeError:
+                    experts.weight_loader(
+                        getattr(experts, param),
+                        tensor,
+                        f"experts.{param}",
+                        shard_id=shard_id,
+                        expert_id=expert_id,
+                    )
+                    ok = True
                 if not ok:
                     raise RuntimeError(f"weight_loader refused {param} expert {expert_id}")
         del pairs
