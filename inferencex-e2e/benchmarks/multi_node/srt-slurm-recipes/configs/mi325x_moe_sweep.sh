@@ -142,6 +142,28 @@ def weight_bytes(kind):
     return int(E_LOCAL * k * n * MXFP4_BYTES_PER_ELEM)
 
 
+def read_test_gbps():
+    """What the card really reads in a plain streaming test, for the 80% rule.
+
+    Two passes, a device-to-device copy (read plus write) and a full reduction
+    (read only). The larger is the reference, since both understate peak by
+    different amounts and the rule only needs an upper bound on achievable read.
+    """
+    n = 512 * 1024 * 1024                       # 512M bf16 elements, 1 GiB a buffer
+    src = torch.ones(n, dtype=torch.bfloat16, device="cuda")
+    dst = torch.empty_like(src)
+    out = {}
+    t = timed(lambda: dst.copy_(src), iters=5, warmup=1)
+    out["copy_gbps"] = 2.0 * src.numel() * src.element_size() / (t["median_ms"] * 1e-3) / 1e9
+    t = timed(lambda: src.sum(dtype=torch.float32), iters=5, warmup=1)
+    out["sum_gbps"] = src.numel() * src.element_size() / (t["median_ms"] * 1e-3) / 1e9
+    out["reference_gbps"] = max(out["copy_gbps"], out["sum_gbps"])
+    out["stop_threshold_gbps"] = 0.8 * out["reference_gbps"]
+    del src, dst
+    torch.cuda.empty_cache()
+    return out
+
+
 def read_side(ms, kind):
     """Achieved read bandwidth for one launch, against nominal HBM."""
     gbps = weight_bytes(kind) / (ms * 1e-3) / 1e9 if ms else None
@@ -448,6 +470,12 @@ def sweep(args, deadline, res):
     with open(target) as fh:
         original = fh.read()
     h = Harness(target, original, moe_mod)
+    res["read_test"] = read_test_gbps()
+    res["stop_rule"] = ("if an arm's eff_gbps is at or above 80% of read_test.reference_gbps, "
+                        "reading expert weights is the limit and no tile fixes it")
+    log(f"read test {res['read_test']['copy_gbps']:.0f} GB/s copy, "
+        f"{res['read_test']['sum_gbps']:.0f} GB/s sum, stop at "
+        f"{res['read_test']['stop_threshold_gbps']:.0f} GB/s")
     try:
         return measure(args, deadline, res, h, moe_mod)
     finally:
@@ -628,6 +656,8 @@ import json
 d = json.load(open("/logs/profile/moe_sweep.json"))
 print("device", d.get("device"), "aiter", d.get("aiter"), "seconds", d.get("seconds"))
 print("nibble", d.get("nibble"), "rule", d.get("block_m_rule"))
+print("read_test", d.get("read_test"))
+STOP = (d.get("read_test") or {}).get("stop_threshold_gbps")
 for label, c in (d.get("cells") or {}).items():
     print(label, c.get("tokens"), "tokens -> engine bm", c.get("engine_block_m"),
           "aiter bm", c.get("resolved_block_m"), "today", c.get("today_tile"),
@@ -642,8 +672,11 @@ for label, c in (d.get("cells") or {}).items():
                           for k, v in cell["ref_err_vs_exact"].items()})
         for arm in cell.get("arms", []):
             err = arm.get("err_vs_exact") or {}
+            gb = arm.get("arm_eff_gbps")
             print("     ", arm["cfg"], "->", round(arm["arm_median_ms"], 4),
                   "ms", round(arm["delta_pct"], 2), "% differing", arm["differing"],
+                  "GB/s", round(gb) if gb else None,
+                  "OVER_STOP" if (gb and STOP and gb >= STOP) else "",
                   "err", {k: (round(v, 8) if isinstance(v, float) else v)
                           for k, v in err.items()})
 print("notes", d.get("notes"))
