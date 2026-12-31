@@ -56,29 +56,40 @@ def check_run(recorded: dict[str, Any], wanted: dict[str, Any]) -> Finding:
     return {"status": "FAIL" if differing else "PASS", "evidence": "; ".join(differing) or matched}
 
 
-def _failed_records(path: Path) -> int:
-    """Measured requests that ended in an error, by the per-request records."""
-    failed = 0
+def _count_records(path: Path) -> tuple[int, int]:
+    """Measured requests that succeeded and that ended in an error, by the per-request records."""
+    succeeded = failed = 0
     with path.open(encoding="utf-8") as stream:
         for line in filter(str.strip, stream):
             row = json.loads(line)
             metadata = row.get("metadata", {})
-            # AIPerf counts neither a cancelled request nor a skipped overflow as an error.
-            uncounted = metadata.get("was_cancelled") or metadata.get("context_overflow_skip")
-            if metadata.get("benchmark_phase", "profiling") == "profiling" and not uncounted:
-                failed += bool(row.get("error") or metadata.get("error"))
-    return failed
+            if metadata.get("benchmark_phase", "profiling") != "profiling":
+                continue
+            if metadata.get("context_overflow_skip"):
+                continue  # AIPerf leaves a skipped overflow out of both counts
+            if row.get("error") or metadata.get("error"):
+                failed += 1
+            elif not metadata.get("was_cancelled"):
+                succeeded += 1
+    return succeeded, failed
 
 
 def check_errors(artifacts: Path, aggregate: dict[str, Any]) -> Finding:
     """Apply the error limit of InferenceX's own AgentX runs to the measured requests.
 
-    The limit reads the aggregate, so records that show more failures than it counts fail.
+    The limit reads the aggregate's counts, so the per-request records must agree with them.
     """
-    counted = (aggregate.get("error_request_count") or {}).get("avg") or 0
-    if (failed := _failed_records(artifacts / RECORDS)) > counted:
-        evidence = f"{failed} failed requests in {RECORDS}, {counted:g} in {AGGREGATE}"
-        return {"status": "FAIL", "evidence": evidence}
+    succeeded, failed = _count_records(artifacts / RECORDS)
+    for name, recorded in (
+        ("error_request_count", failed),
+        ("completed_request_count", succeeded + failed),
+    ):
+        reported = (aggregate.get(name) or {}).get("avg")
+        if reported is None and (name == "completed_request_count" or not failed):
+            continue
+        if reported != recorded:
+            evidence = f"{recorded} by {RECORDS}, {name} {reported} in {AGGREGATE}"
+            return {"status": "FAIL", "evidence": evidence}
     passed = io.StringIO()
     with contextlib.redirect_stdout(passed):
         errors = validate_result(artifacts, float(FAILED_REQUEST_THRESHOLD))

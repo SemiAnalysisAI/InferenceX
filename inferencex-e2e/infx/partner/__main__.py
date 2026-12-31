@@ -178,11 +178,11 @@ def review(root: Path, policy: Policy) -> dict[str, Any]:
                 if not (artifacts / file).resolve().is_relative_to(root.resolve())
             ]:
                 raise ValueError(f"{', '.join(linked)} links outside the sweep folder")
-            if not (artifacts / RECORDS).is_file():
-                raise ValueError(f"no {RECORDS} file")
             aggregate = load_aggregate(artifacts / AGGREGATE)
             if aggregate["input_config"].get("scenario") != "agentx":
                 continue  # another AIPerf run in the folder, such as an acceptance replay
+            if not (artifacts / RECORDS).is_file():
+                raise ValueError(f"no {RECORDS} file")
             concurrency, checks, row = _point(artifacts, aggregate, root, policy, constraint)
         except UNREADABLE as error:
             unreadable = f"unreadable AIPerf artifacts: {type(error).__name__}: {error}"

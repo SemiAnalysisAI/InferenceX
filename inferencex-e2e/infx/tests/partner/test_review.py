@@ -77,6 +77,7 @@ def test_untouched_sweep_passes_with_cited_lines(tmp_path: Path) -> None:
     _point(tmp_path / "sweep")
     # An acceptance replay is an AIPerf run too, but not a point of the sweep.
     write_artifacts(tmp_path / "sweep" / "al_gate" / "aiperf_artifacts", 8, _version(), scenario="")
+    (tmp_path / "sweep" / "al_gate" / "aiperf_artifacts" / "profile_export.jsonl").unlink()
     code, report = _review(tmp_path, _policy())
     assert (code, report["verdict"]) == (0, "PASS")
     rows = {row["field"]: row["evidence"] for row in report["rows"]}
@@ -130,15 +131,26 @@ def test_failures_the_aggregate_leaves_out_fail_the_point(tmp_path: Path) -> Non
     point = _point(tmp_path / "sweep", records=RECORDS * 10)
     rows = [
         {"metadata": {"benchmark_phase": "warmup"}, "error": {"message": "timeout"}},
+        {"metadata": {"benchmark_phase": "profiling", "context_overflow_skip": True}, "error": "x"},
         {"metadata": {"benchmark_phase": "profiling", "was_cancelled": True}, "error": "cancelled"},
-        {"metadata": {"benchmark_phase": "profiling"}, "error": {"message": "timeout"}},
     ]
     with (point / "output" / "aiperf_artifacts" / "profile_export.jsonl").open("a") as stream:
         stream.writelines(json.dumps(row) + "\n" for row in rows)
     code, report = _review(tmp_path, _policy())
     assert (code, report["curve"]) == (1, [])
     evidence = {row["field"]: row["evidence"] for row in report["rows"]}["error_limit"]
-    assert evidence.startswith("1 failed requests in profile_export.jsonl, 0 in ")
+    assert evidence.startswith("1 by profile_export.jsonl, error_request_count 0 in ")
+
+
+def test_inflated_completed_count_does_not_dilute_failures(tmp_path: Path) -> None:
+    point = _point(tmp_path / "sweep", failed=1)
+    path = point / "output" / "aiperf_artifacts" / "profile_export_aiperf.json"
+    aggregate = json.loads(path.read_text()) | {"completed_request_count": {"avg": 100}}
+    path.write_text(json.dumps(aggregate))
+    code, report = _review(tmp_path, _policy())
+    assert (code, report["curve"]) == (1, [])
+    evidence = {row["field"]: row["evidence"] for row in report["rows"]}["error_limit"]
+    assert evidence.startswith("3 by profile_export.jsonl, completed_request_count 100 in ")
 
 
 @pytest.mark.parametrize(

@@ -62,7 +62,7 @@ evidence:
 | `acceptance` | Recomputes `AL = 1 + accepted draft tokens / verification steps` and requires it within 5% of `golden`, the limit of the [CI gate](../infx/bench/al_gate.py). Each point's AL comes from the counters in its `server_metrics_export.csv`; each `validation` entry is one real-acceptance run, whose `before` and `after` globs pair up in sorted order and are pooled over its endpoints. `engine` selects the counter names: `vllm`, `sglang`, `tokenspeed`, `trtllm` or `atom`. |
 | `evidence` | Checks one fact per entry in the partner's own files, as described below. |
 
-Every point is also held to the 10% failed-request limit of InferenceX's own AgentX runs. A point at or under it stays on the curve, and warmup requests do not count. A point whose `profile_export.jsonl` shows more failed requests than its aggregate counts fails.
+Every point is also held to the 10% failed-request limit of InferenceX's own AgentX runs. A point at or under it stays on the curve, and warmup requests do not count. A point fails when its `profile_export.jsonl` and its aggregate disagree on how many requests failed or completed.
 
 ## Evidence
 
