@@ -389,8 +389,12 @@ def calibrate_nibble():
     return best, best_err
 
 
-def fp64_reference(cell, n_experts, high_first):
-    """Exact fp64 product per expert for a single-route cell."""
+def fp64_reference(cell, n_experts, high_first, max_rows=None):
+    """Exact fp64 product per expert for a single-route cell.
+
+    max_rows caps the rows per expert that get an exact product, so a large
+    prefill cell can be compared without paying three hours of FP64.
+    """
     rows = cell["x"].shape[0]
     hist = cell["rdata"].expt_data.hist.to(torch.int64)
     offs = torch.zeros_like(hist)
@@ -403,6 +407,8 @@ def fp64_reference(cell, n_experts, high_first):
     for e in range(min(n_experts, E_LOCAL)):
         sl = g[offs[e]:offs[e] + hist[e]]
         idx = sl[sl < rows]
+        if max_rows:
+            idx = idx[:max_rows]
         if idx.numel() == 0:
             continue
         exact = a[idx] @ expert_weights(cell, e, high_first)
@@ -433,7 +439,9 @@ def main():
     ap.add_argument("--out", default="/logs/profile/moe_sweep.json")
     ap.add_argument("--minutes", type=float, default=38.0)
     ap.add_argument("--exact-experts", type=int, default=4)
-    ap.add_argument("--plan", choices=["sweep", "fp64", "smallrow"], default="sweep")
+    ap.add_argument("--exact-rows", type=int, default=1024,
+                    help="rows per expert that get an exact FP64 product")
+    ap.add_argument("--plan", choices=["sweep", "fp64", "smallrow", "fp64rows"], default="sweep")
     ap.add_argument("--fp64-only", action="store_true",
                     help="skip every timing arm; report fp64 error for today's tile, "
                          "aiter #10343's row and our row, per cell and shape")
@@ -445,7 +453,9 @@ def main():
            "cells": {}, "notes": []}
     code = 0
     try:
-        if args.plan == "smallrow":
+        if args.plan == "fp64rows":
+            code = fp64rows(args, started + args.minutes * 60, res)
+        elif args.plan == "smallrow":
             code = smallrow(args, started + args.minutes * 60, res)
         elif args.fp64_only or args.plan == "fp64":
             code = fp64_pass(args, started + args.minutes * 60, res)
@@ -701,6 +711,85 @@ def smallrow(args, deadline, res):
                     per_launch = base - r["median_ms"]
                     r["ms_saved_per_step"] = per_launch * 126
                     r["pct_of_step"] = 100 * per_launch * 126 / 55.17
+        return 0
+    finally:
+        h.restore()
+
+
+# The matched-row-count error check the lead asked for: the same comparison at
+# 65,536 rows, which is where #10343's bm128 row differed in 2,626 and 2,705
+# elements. Bitwise against today on the whole output, FP64 on a capped row
+# subset so the exact reference stays minutes rather than hours.
+FP64ROWS_CELLS = [(4096, "prefill 4096tok bm128"), (65536, "prefill 65536tok bm128")]
+
+
+def fp64rows(args, deadline, res):
+    """FP64 error and bitwise difference at 4,096 and 65,536 rows."""
+    import aiter
+    import aiter.ops.triton.moe.moe_op_gemm_a16w4 as moe_mod
+    from aiter.ops.triton.utils._triton.arch_info import get_arch
+
+    if get_arch() != "gfx942":
+        raise RuntimeError(f"arch is {get_arch()}, gfx942 only")
+    target = os.path.join(os.path.dirname(aiter.__file__),
+                          "ops/triton/configs/gfx942/triton/moe/a16w4/DEFAULT.json")
+    with open(target) as fh:
+        original = fh.read()
+    h = Harness(target, original, moe_mod)
+    res.update(device=torch.cuda.get_device_name(0), torch=torch.__version__,
+               aiter=getattr(aiter, "__version__", "unknown"), table=target,
+               mode="fp64rows", exact_rows=args.exact_rows)
+    res["read_test"] = read_test_gbps()
+    high_first, nibble_err = calibrate_nibble()
+    res["nibble"] = {"high_first": high_first, "max_abs_err": nibble_err}
+    res["cells"] = {}
+    log(f"fp64rows on {res['device']}, exact rows per expert {args.exact_rows}")
+    try:
+        for tokens, label in FP64ROWS_CELLS:
+            if time.time() > deadline:
+                res["notes"].append(f"deadline before {label}")
+                break
+            block_m = engine_block_m(tokens)
+            info = {"tokens": tokens, "engine_block_m": block_m, "shapes": {}}
+            for kind in SHAPES:
+                if time.time() > deadline:
+                    res["notes"].append(f"deadline before {label} {kind}")
+                    break
+                cell = build(tokens, kind, block_m, single=True)
+                if cell["rows"] != cell["x"].shape[0]:
+                    res["notes"].append(f"{label} {kind}: control cell has {cell['rows']} rows")
+                    continue
+                cell["exact_reference"] = fp64_reference(cell, args.exact_experts,
+                                                         high_first, args.exact_rows)
+                h.use(block_m, None)
+                ref_out = run(moe_mod, cell, kind).clone()
+                rows = {"today": {"cfg": None, "resolved": h.resolved(cell["rows"], kind, cell["rdata"]),
+                                  "differing": 0, "elements": int(ref_out.numel()),
+                                  "err_vs_exact": err_vs_exact(cell, ref_out)}}
+                for name, cfg in (("upstream", UPSTREAM.get(block_m)), ("our_row", OUR_ROW)):
+                    if cfg is None or not valid(cfg, block_m):
+                        rows[name] = {"skipped": "no row for this block_m or invalid"}
+                        continue
+                    h.use(block_m, cfg)
+                    got = h.resolved(cell["rows"], kind, cell["rdata"])
+                    out = run(moe_mod, cell, kind)
+                    rows[name] = {"cfg": cfg,
+                                  "resolved": {f: got.get(f) for f in
+                                               ("block_n", "block_k", "num_warps", "num_stages",
+                                                "waves_per_eu", "kpack", "matrix_instr_nonkdim")},
+                                  "differing": int((out != ref_out).sum()),
+                                  "elements": int(ref_out.numel()),
+                                  "err_vs_exact": err_vs_exact(cell, out)}
+                    del out
+                h.use(block_m, None)
+                info["shapes"][kind] = rows
+                log(f"{label} {kind}: {cell['rows']} rows, " + ", ".join(
+                    f"{k} differs {v.get('differing')} max_abs {v.get('err_vs_exact', {}).get('max_abs')}"
+                    for k, v in rows.items() if isinstance(v, dict) and "differing" in v))
+                del cell, ref_out
+                gc.collect()
+                torch.cuda.empty_cache()
+            res["cells"][label] = info
         return 0
     finally:
         h.restore()

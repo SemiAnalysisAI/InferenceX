@@ -1236,6 +1236,21 @@ ergo-fp4-mi325x-vllm-moe-fp64:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: 'agentic.yaml:override_tp8_moe_fp64' }
 
+# Matched-row-count FP64 and bitwise check at 4,096 and 65,536 rows, one node.
+ergo-fp4-mi325x-vllm-moe-fp64rows:
+  image: vllm/vllm-openai-rocm:nightly-fc6955592016cc3ab267446c9613936ef35e7823@sha256:6d6e99247ff7741154c3234a06701196bed215aa778b3b94429f95b2f04b0b44
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:mi325x-amd
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/mi325x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: 'agentic.yaml:override_tp8_moe_fp64rows' }
+
 # Small-row MoE GEMM plan, step 1 and 2 of the kernel order: reproduce today's
 # kernel at the traced decode rows, then block_n 64 with block_k 128 at block_m 16
 # at one, two and three stages, prefill measured as a guard.
