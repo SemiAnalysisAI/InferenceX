@@ -338,6 +338,17 @@ ARM_TABLE = {
 ARM_EXTENT = {"a1": 2048, "a2": 8192, "a3": POOL_ROWS,
               "b1": 8192, "b2": 8192,
               "c1": 2048, "c2": 8192, "c3": POOL_ROWS}
+
+# Size ladder: the same total attention run unsplit (rows, 8 heads) and split
+# across 8 attention ranks (rows/8, 64 heads), at every chunk size the real
+# prefill sees. Saving(s) = plain_s - split_s is then measured, not scaled from
+# the 8,192-row point, and the c14 to c24 mix weights it.
+for _n in (512, 1024, 2048, 4096, 8192):
+    ARM_TABLE[f"plain{_n}"] = (_n, 8, 2048, "same")
+    ARM_EXTENT[f"plain{_n}"] = 2048
+    ARM_TABLE[f"split{_n}"] = (max(_n // 8, 1), 64, 2048, "same")
+    ARM_EXTENT[f"split{_n}"] = 2048
+
 ARM_NOTE = {
     "a1": "decode-geometry, one shared index block: pure reuse",
     "a2": "decode-geometry, scattered over 8k rows (in-L2 pool)",
@@ -348,6 +359,9 @@ ARM_NOTE = {
     "c2": "after-shard geometry, scattered over 8k rows",
     "c3": "after-shard geometry, scattered over 100k rows",
 }
+ARM_NOTE.update({f"plain{n}": f"size ladder, {n} rows unsplit" for n in (512, 1024, 2048, 4096, 8192)})
+ARM_NOTE.update({f"split{n}": f"size ladder, {n} rows split across 8 ranks"
+                 for n in (512, 1024, 2048, 4096, 8192)})
 
 
 def keys_of(slots: int) -> int:
