@@ -184,8 +184,17 @@ def pynccl_all_reduce(t: "torch.Tensor") -> "torch.Tensor":
     from torch.distributed import ReduceOp
 
     comm = globals()["_STATE"]["comm"]
+    state = globals()["_STATE"]
     with comm.change_state(enable=True):
-        comm.all_reduce(t, op=ReduceOp.SUM, stream=torch.cuda.current_stream())
+        # The installed pynccl takes no stream argument (TypeError before anything
+        # is launched), so try the stream first and drop it if refused. Recorded so
+        # the number is tied to which call was used.
+        try:
+            comm.all_reduce(t, op=ReduceOp.SUM, stream=torch.cuda.current_stream())
+            state["pynccl_stream_arg"] = True
+        except TypeError:
+            comm.all_reduce(t, op=ReduceOp.SUM)
+            state["pynccl_stream_arg"] = False
     return t
 
 
@@ -279,6 +288,7 @@ def bench_allreduce(world, reps) -> dict:
     ref64 = x.double()
     if comm is not None:
         pynccl_all_reduce(ref64)
+        res["pynccl_stream_arg"] = globals()["_STATE"].get("pynccl_stream_arg")
     else:
         dist.all_reduce(ref64)
     log("reference sum computed")
