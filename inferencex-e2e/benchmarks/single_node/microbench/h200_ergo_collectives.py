@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import statistics
 import sys
@@ -222,14 +223,36 @@ def check_and_score(
         result["near_peak_frac_gt_one_unit"] = float((units > 1.0).float().mean().item())
     else:
         result["near_peak_max_units"] = 0.0
+    # Where the largest difference sits, in the units of that element's own spacing, so a
+    # difference on a small element can be told apart from a difference near the peak.
+    flat = diff.view(-1)
+    worst_index = int(flat.argmax().item())
+    worst_abs = float(expected.float().abs().view(-1)[worst_index].item())
+    result["worst_element_abs"] = worst_abs
+    result["worst_element_units"] = float(flat[worst_index].item()) / (
+        2.0 ** (math.floor(math.log2(max(worst_abs, 2.0**-126))) - 8)
+    )
+    result["differing_elements_local"] = int((flat > 0).sum().item())
     worst = torch.tensor(
-        [result["max_abs"], result["near_peak_max_units"]],
+        [
+            result["max_abs"],
+            result["near_peak_max_units"],
+            result["worst_element_units"],
+            result["worst_element_abs"],
+            float(result["differing_elements_local"]),
+        ],
         dtype=torch.float64,
         device=candidate.output.device,
     )
     dist.all_reduce(worst, op=dist.ReduceOp.MAX, group=device_group)
+    locals_ = [torch.zeros(1, dtype=torch.float64, device=candidate.output.device) for _ in range(1)]
+    locals_[0].fill_(float(result["differing_elements_local"]))
+    dist.all_reduce(locals_[0], op=dist.ReduceOp.SUM, group=device_group)
     result["worst_rank_max_abs"] = float(worst[0].item())
     result["worst_rank_near_peak_max_units"] = float(worst[1].item())
+    result["worst_rank_worst_element_units"] = float(worst[2].item())
+    result["worst_rank_worst_element_abs"] = float(worst[3].item())
+    result["differing_elements_all_ranks"] = int(locals_[0].item())
     result["one_rounding_ok"] = bool(result["worst_rank_near_peak_max_units"] <= 0.5)
     return result
 
