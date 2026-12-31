@@ -41,9 +41,10 @@ SERVER_WAIT = 2700  # the server took 23 min to become healthy on the first run
 # before dropping it, so a bad port costs two minutes and not another boot.
 SIGNATURE_WAIT = 120
 ONLY_PORTS = os.environ.get("GLM54_PROFILE_ONLY_PORTS", "")
-LOAD_SECONDS = 30  # running requests at the point's concurrency for this long first
-LOAD_GIVE_UP = 600  # trace anyway after this long, recording the load seen
+LOAD_SECONDS = 45  # one or more requests running for this long first
+LOAD_GIVE_UP = 180  # trace anyway after this long, recording the load seen
 TRACE_SECONDS = 15
+TRACE_WAIT = 300  # the profiler writes after the stop; keep the process alive for it
 CONC = int(os.environ.get("CONC", "6"))
 LOAD_TARGET = max(1, CONC - 1)
 
@@ -288,7 +289,10 @@ def wait_loaded():
         log(f"running={value} {error or ''}")
         if value:
             metric_seen = True
-        if value is not None and value >= LOAD_TARGET:
+        # Any real load is enough: the point's agentic turns are bursty, and a
+        # concurrency of LOAD_TARGET held for 30 s never happened in the first
+        # three boots, which pushed the window to the point's own time limit.
+        if value:
             loaded_since = loaded_since or time.time()
             if time.time() - loaded_since >= LOAD_SECONDS:
                 break
@@ -307,12 +311,15 @@ def wait_loaded():
 
 
 def start_profile():
+    # No profile_by_stage: this build initializes profiler_prefill_ct only when
+    # num_steps is also sent, so a stage profile without num_steps leaves the
+    # counter None and the next scheduler step dies in _profile_batch_predicate
+    # (profiler_manager.py line 602, TypeError on None += 1). Run 51369 crashed
+    # all 16 ranks 6 s into the window that way. A plain start/stop window is
+    # enough here: the whole point is one request shape at a time.
     full = {
         "output_dir": TRACES,
         "profile_prefix": f"agentx-c{CONC}",
-        "merge_profiles": True,
-        "profile_by_stage": True,
-        "activities": ["CPU", "GPU"],
     }
     try:
         text, seconds = post(BASE + "/start_profile", full)
@@ -350,6 +357,10 @@ def main():
     log(f"start_profile {response['body'][:200]}")
 
     time.sleep(TRACE_SECONDS)
+    alive, alive_body = status(BASE, "/health", timeout=10)
+    RECORD["alive_after_window"] = {"http": alive, "body": alive_body[:200]}
+    log(f"alive after window: {alive}")
+    started_stop = time.time()
     try:
         text, seconds = post(BASE + "/stop_profile", {})
         RECORD["stop_profile"] = {"body": text[:2000], "seconds": seconds}
@@ -358,12 +369,32 @@ def main():
         RECORD["stop_profile"] = {"error": str(error)}
         log(f"stop_profile failed: {error}")
 
-    time.sleep(30)  # let every rank flush
+    # The profiler writes after the stop, one file per rank and a merged file on
+    # top. Wait for the sizes to stop growing instead of guessing one sleep: a
+    # merged multi-rank trace takes a while, and the job dies when the point's
+    # own 600 s window ends.
+    deadline = time.time() + TRACE_WAIT
     files = []
-    for root, _, names in os.walk(TRACES):
-        for name in sorted(names):
-            path = os.path.join(root, name)
-            files.append({"path": path, "bytes": os.path.getsize(path)})
+    last_total = -1
+    quiet_since = None
+    while time.time() < deadline:
+        files = []
+        for root, _, names in os.walk(TRACES):
+            for name in sorted(names):
+                path = os.path.join(root, name)
+                try:
+                    files.append({"path": path, "bytes": os.path.getsize(path)})
+                except OSError:
+                    continue
+        total = sum(item["bytes"] for item in files)
+        if files and total == last_total:
+            quiet_since = quiet_since or time.time()
+            if time.time() - quiet_since >= 20:
+                break
+        else:
+            quiet_since = None
+        last_total = total
+        time.sleep(10)
     RECORD["files"] = files
     RECORD["stage_prefixes"] = sorted({os.path.basename(f["path"]).split("-")[0] for f in files})
     RECORD["outcome"] = "traced" if files else "profiler wrote nothing"
