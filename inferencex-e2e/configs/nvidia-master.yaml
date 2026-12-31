@@ -9204,15 +9204,6 @@ wan22-bf16-rtx5090-sglang-video:
           - gpus: 1
             srt-recipe: video/agg-tp1.yaml
             conc-list: [1]
-          - gpus: 2
-            srt-recipe: video/agg-cfg2.yaml
-            conc-list: [1]
-          - gpus: 4
-            srt-recipe: video/agg-cfg2-ulysses2.yaml
-            conc-list: [1]
-          - gpus: 8
-            srt-recipe: video/agg-tp2-cfg2-ulysses2.yaml
-            conc-list: [1]
 
 wan22-bf16-rtx5090-vllm-omni-video:
   image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
