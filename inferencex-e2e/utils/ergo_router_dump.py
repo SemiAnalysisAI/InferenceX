@@ -29,9 +29,18 @@ Step layout, per case file ``ergo-router-dump-<case>.npz``:
   with more than 256 experts store uint16 with padding 65535
   (``INFX_ERGO_DUMP_DTYPE``), the layout vLLM itself documents.
 - ``row_mask`` bool [step, row]: true where the row is real.
-- ``draft_position`` int8 [step, row]: position inside the draft block, 0 = the
-  last accepted token, -1 on padding rows.
+- ``draft_position`` int8 [step, row]: the row's index inside its draft block,
+  0 = the block's first row, -1 on padding rows. The rows a request kept are the
+  leading ``accepted_rows`` rows of its slice, so the last accepted token is row
+  ``accepted_rows - 1`` and higher positions are rejected drafts, which still
+  load experts.
+- ``row_accepted`` bool [step, row]: true where the row's token was kept, i.e.
+  ``draft_position < accepted_rows`` for its request; false on rejected drafts
+  and on padding.
 - ``row_request`` int32 [step, row]: index into ``request_ids``, -1 on padding.
+- ``row_offset`` int32 [step, requests]: first row of the request's slice in the
+  step, -1 where the request is not in the step. Steps hold
+  ``block * active requests`` rows, so a reader slices with it.
 - ``request_ids`` <U64 [requests]: every request that appears in the window.
 - ``request_present`` bool [step, requests], ``rows_per_request`` int8,
   ``accepted_rows`` int8, ``accepted_draft_tokens`` int8: per step per request,
@@ -40,24 +49,35 @@ Step layout, per case file ``ergo-router-dump-<case>.npz``:
   ``accepted_draft_tokens = accepted_rows - 1``.
 - ``token_start`` int32 [step, requests]: absolute position of the block's first
   row, -1 where absent.
-- ``step_rows`` int32 [step], ``step_full`` bool [step], ``step_time_unix``
-  float64 [step].
+- ``step_rows`` int32 [step], ``step_active`` int16 [step] (requests in the
+  step), ``step_full`` bool [step] (``conc`` requests, ``block`` rows each),
+  ``step_time_unix`` float64 [step].
 - Scalar metadata: ``case``, ``block`` (9 = 1 + 8 draft tokens), ``conc``,
   ``num_steps``, ``num_layers``, ``top_k``, ``warmup_steps_skipped``,
-  ``candidate_steps``, ``rejected_steps``, ``image``, ``engine_commit``,
+  ``candidate_steps``, ``rejected_steps``, ``prefill_steps``, ``min_active``,
+  ``max_active``, ``active_histogram``, ``image``, ``engine_commit``,
   ``checkpoint_revision``, ``backend``, ``compact_layers``, ``vllm_version``.
 
-A step is captured when it is a pure decode step with exactly ``conc`` requests
-and every request forwarded between 1 and ``block`` rows, so a chunked-prefill
-step (thousands of rows for one request) never lands in the file. The first
-``INFX_ERGO_DUMP_WARMUP`` qualifying steps are skipped so the window starts after
-warmup and after prefix caches have filled.
+A step is captured when every request in it forwarded between 1 and ``block``
+rows, so a chunked-prefill step (thousands of rows for one request) never lands
+in the file and is counted in ``prefill_steps`` instead. Real AgentX traffic
+rarely has all ``conc`` sessions decoding in the same step, so a step holds any
+1..``conc`` requests and records how many; ``step_full`` marks the rare ones
+that hold every session. The first ``INFX_ERGO_DUMP_WARMUP`` qualifying steps are
+skipped so the window starts after warmup and after prefix caches have filled.
+
+Steps are closed by ``observe_step()``, which the installer calls at the top of
+``Scheduler.update_from_output``: one model output is one step, which holds even
+with async scheduling, where ``build_connector_meta`` for the next step runs
+before the previous step's outputs are processed.
 """
 
 from __future__ import annotations
 
 import atexit
+import json
 import os
+import sys
 import threading
 import time
 from typing import Any
@@ -105,7 +125,8 @@ class ErgoRouterDump:
         warmup_steps: int = 200,
         conc: int = 8,
         block: int = 9,
-        write_every: int = 25,
+        write_every: int = 100,
+        idle_timeout: int = 300,
         dtype: str = "uint8",
         expect_layers: int = 0,
         metadata: dict[str, str] | None = None,
@@ -118,6 +139,8 @@ class ErgoRouterDump:
         self.conc = conc
         self.block = block
         self.write_every = write_every
+        # Seconds of traffic with no captured step before the engine is stopped.
+        self.idle_timeout = idle_timeout
         if dtype not in PAD_BY_DTYPE:
             raise ValueError(f"unsupported expert id dtype {dtype!r}")
         self.dtype = dtype
@@ -135,6 +158,10 @@ class ErgoRouterDump:
         self._request_index: dict[str, int] = {}
         self._candidate_steps = 0
         self._rejected_steps = 0
+        self._prefill_steps = 0
+        self._active_histogram: dict[int, int] = {}
+        self._logged_first_rows = False
+        self._watchdog: threading.Thread | None = None
         self._warmup_skipped = 0
         self._writes = 0
         self._done = False
@@ -162,6 +189,17 @@ class ErgoRouterDump:
                 self._current.clear()
                 self._current_ids.clear()
                 self._log_line(f"ergo router dump disabled after error: {exc!r}")
+            if not self._logged_first_rows:
+                self._logged_first_rows = True
+                width = getattr(rows, "shape", (0,))[0] if rows is not None else 0
+                self._log_line(
+                    f"ergo router dump: first rows observed ({width} rows for one "
+                    f"request), case {self.case}, capturing 1..{self.conc} requests "
+                    f"per step, writing every {self.write_every} steps to "
+                    f"{self.out_dir}"
+                )
+            if self._watchdog is None:
+                self._arm_watchdog()
 
     def _observe_locked(
         self, request_id: str, rows: Any, accepted: int, token_start: int | None
@@ -194,6 +232,7 @@ class ErgoRouterDump:
                 "rows": array,
                 "accepted": int(accepted),
                 "token_start": -1 if token_start is None else int(token_start),
+                "time": time.time(),
             }
         )
         self._current_ids.add(request_id)
@@ -210,10 +249,16 @@ class ErgoRouterDump:
         if not records:
             return
         widths = [record["rows"].shape[0] for record in records]
-        pure_decode = len(records) == self.conc and all(
-            1 <= width <= self.block for width in widths
-        )
-        if not pure_decode:
+        # A chunked-prefill step forwards far more than one draft block for a
+        # request, so it is counted and dropped rather than mixed into the file.
+        if any(width > self.block for width in widths):
+            self._prefill_steps += 1
+            self._rejected_steps += 1
+            return
+        # Real AgentX traffic rarely has every session decoding at once, and the
+        # rows of whatever does decode still load experts, so 1..conc requests
+        # per step are kept and step_active records how many.
+        if not 1 <= len(records) <= self.conc or any(width < 1 for width in widths):
             self._rejected_steps += 1
             return
         self._candidate_steps += 1
@@ -223,10 +268,21 @@ class ErgoRouterDump:
         self._steps.append(
             {
                 "records": records,
-                "time": time.time(),
-                "full": all(width == self.block for width in widths),
+                "time": records[-1]["time"],
+                "active": len(records),
+                "full": len(records) == self.conc
+                and all(width == self.block for width in widths),
             }
         )
+        self._active_histogram[len(records)] = (
+            self._active_histogram.get(len(records), 0) + 1
+        )
+        if len(self._steps) % 50 == 0:
+            self._log_line(
+                f"ergo router dump: {len(self._steps)}/{self.target_steps} steps "
+                f"captured, last step {len(records)} requests, "
+                f"{self._rejected_steps} steps dropped ({self._prefill_steps} prefill)"
+            )
         if len(self._steps) >= self.target_steps:
             self._done = True
             self.write()
@@ -236,6 +292,28 @@ class ErgoRouterDump:
             )
         elif self.write_every and len(self._steps) % self.write_every == 0:
             self.write()
+
+    def _arm_watchdog(self) -> None:
+        """Stop the engine when traffic runs but no step qualifies, instead of idling."""
+
+        def _check() -> None:
+            time.sleep(self.idle_timeout)
+            with self._lock:
+                if self._steps or self._candidate_steps or self._done or self._failed:
+                    return
+            self._log_line(
+                f"ergo router dump ERROR: rows arrived but no decode step qualified "
+                f"in the {self.idle_timeout} s after traffic started; dropped "
+                f"{self._rejected_steps} steps ({self._prefill_steps} prefill). "
+                "Stopping the engine so the job does not idle."
+            )
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(1)
+
+        thread = threading.Thread(target=_check, name="ergo-dump-watchdog", daemon=True)
+        thread.start()
+        self._watchdog = thread
 
     # -- output ----------------------------------------------------------
 
@@ -286,8 +364,11 @@ class ErgoRouterDump:
         accepted_draft = np.full((num_steps, num_requests), PAD_INDEX, dtype=np.int8)
         token_start = np.full((num_steps, num_requests), PAD_INDEX, dtype=np.int32)
         step_rows = np.zeros(num_steps, dtype=np.int32)
+        step_active = np.zeros(num_steps, dtype=np.int16)
         step_full = np.zeros(num_steps, dtype=bool)
         step_time = np.zeros(num_steps, dtype=np.float64)
+        row_offset = np.full((num_steps, num_requests), PAD_INDEX, dtype=np.int32)
+        row_accepted = np.zeros((num_steps, width), dtype=bool)
 
         for step_index, step in enumerate(steps):
             offset = 0
@@ -304,14 +385,18 @@ class ErgoRouterDump:
                     count, dtype=np.int8
                 )
                 row_request[step_index, offset : offset + count] = index
+                row_offset[step_index, index] = offset
                 request_present[step_index, index] = True
                 rows_per_request[step_index, index] = count
                 accepted = record["accepted"]
-                accepted_rows[step_index, index] = max(accepted, 0)
-                accepted_draft[step_index, index] = max(accepted - 1, 0)
+                kept = min(max(accepted, 0), count)
+                accepted_rows[step_index, index] = kept
+                accepted_draft[step_index, index] = max(kept - 1, 0)
+                row_accepted[step_index, offset : offset + kept] = True
                 token_start[step_index, index] = record["token_start"]
                 offset += count
             step_rows[step_index] = offset
+            step_active[step_index] = int(step["active"])
             step_full[step_index] = bool(step["full"])
             step_time[step_index] = step["time"]
 
@@ -325,7 +410,13 @@ class ErgoRouterDump:
             "warmup_steps_skipped": self._warmup_skipped,
             "candidate_steps": self._candidate_steps,
             "rejected_steps": self._rejected_steps,
+            "prefill_steps": self._prefill_steps,
             "full_steps": int(step_full.sum()),
+            "min_active": int(step_active.min()) if num_steps else 0,
+            "max_active": int(step_active.max()) if num_steps else 0,
+            "active_histogram": json.dumps(
+                {str(key): self._active_histogram[key] for key in sorted(self._active_histogram)}
+            ),
             "pad_expert_id": self.pad_expert_id,
             "expert_dtype": self.dtype,
             "expect_layers": self.expect_layers,
@@ -337,6 +428,8 @@ class ErgoRouterDump:
             "row_mask": row_mask,
             "draft_position": draft_position,
             "row_request": row_request,
+            "row_offset": row_offset,
+            "row_accepted": row_accepted,
             "request_ids": np.array(request_ids, dtype="<U64"),
             "request_present": request_present,
             "rows_per_request": rows_per_request,
@@ -344,6 +437,7 @@ class ErgoRouterDump:
             "accepted_draft_tokens": accepted_draft,
             "token_start": token_start,
             "step_rows": step_rows,
+            "step_active": step_active,
             "step_full": step_full,
             "step_time_unix": step_time,
             "layer_ids": np.arange(num_layers, dtype=np.int16),
@@ -351,6 +445,14 @@ class ErgoRouterDump:
         for key, value in meta.items():
             payload[f"meta_{key}"] = np.array(value)
         return payload
+
+    def log_config(self) -> None:
+        self._log_line(
+            f"ergo router dump armed: case={self.case} conc={self.conc} "
+            f"block={self.block} target_steps={self.target_steps} "
+            f"warmup_steps={self.warmup_steps} write_every={self.write_every} "
+            f"dtype={self.dtype} dir={self.out_dir}"
+        )
 
     def _log_line(self, message: str) -> None:
         if self._log is None:
@@ -392,7 +494,8 @@ def get_dump() -> ErgoRouterDump | None:
             warmup_steps=_env_int("INFX_ERGO_DUMP_WARMUP", 200),
             conc=_env_int("INFX_ERGO_DUMP_CONC", 8),
             block=_env_int("INFX_ERGO_DUMP_BLOCK", 9),
-            write_every=_env_int("INFX_ERGO_DUMP_WRITE_EVERY", 25),
+            write_every=_env_int("INFX_ERGO_DUMP_WRITE_EVERY", 100),
+            idle_timeout=_env_int("INFX_ERGO_DUMP_IDLE_TIMEOUT", 300),
             dtype=_env_str("INFX_ERGO_DUMP_DTYPE", "uint8"),
             expect_layers=_env_int("INFX_ERGO_DUMP_EXPECT_LAYERS", 0),
             metadata={
@@ -407,6 +510,7 @@ def get_dump() -> ErgoRouterDump | None:
         )
         atexit.register(dump.write)
         _STATE = dump
+        dump.log_config()
         return dump
 
 
@@ -420,6 +524,13 @@ def observe(
     dump = get_dump()
     if dump is not None:
         dump.observe(request_id, rows, accepted, token_start)
+
+
+def observe_step() -> None:
+    """Close the step in progress; the installer calls this once per step."""
+    dump = _STATE
+    if dump is not None:
+        dump.flush_step()
 
 
 def observe_enabled() -> bool:

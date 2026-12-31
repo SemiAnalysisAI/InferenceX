@@ -284,3 +284,112 @@ if __name__ == "__main__":
     test_layer_count_mismatch_warns_once()
     test_installer_embeds_module()
     print("all ergo router dump hook tests passed")
+
+
+def test_partial_concurrency_steps() -> None:
+    """Real traffic: one step with 1 request, one with 5, all captured."""
+    reqs = [f"sess-{i}" for i in range(8)]
+    with tempfile.TemporaryDirectory() as tmp:
+        dump = ErgoRouterDump(
+            tmp, case="c8", target_steps=3, warmup_steps=0, conc=8, block=BLOCK
+        )
+        outputs = {req: [0] * 4 for req in reqs}
+        run_step(dump, {reqs[0]: BLOCK}, outputs)
+        run_step(dump, {req: BLOCK for req in reqs[:5]}, outputs)
+        run_step(dump, {req: BLOCK for req in reqs}, outputs)
+
+        with np.load(os.path.join(tmp, "ergo-router-dump-c8.npz")) as data:
+            assert data["step_active"].tolist() == [1, 5, 8]
+            assert data["step_rows"].tolist() == [BLOCK, 5 * BLOCK, 8 * BLOCK]
+            assert data["step_full"].tolist() == [False, False, True]
+            assert int(data["meta_max_active"]) == 8
+            assert int(data["meta_min_active"]) == 1
+            assert data["row_mask"].sum() == BLOCK * 14
+            assert "{\"1\": 1, \"5\": 1, \"8\": 1}" == str(data["meta_active_histogram"])
+        print("partial concurrency: ok")
+
+
+def test_join_and_leave_mid_run() -> None:
+    """Requests join and leave; token_start rises by the accepted count."""
+    with tempfile.TemporaryDirectory() as tmp:
+        dump = ErgoRouterDump(
+            tmp, case="join", target_steps=4, warmup_steps=0, conc=4, block=BLOCK
+        )
+        token_start = {"a": 100, "b": 200, "c": 300}
+        accepted = {"a": 3, "b": 1, "c": 5}
+
+        def step(batch: list[str]) -> None:
+            for req in batch:
+                dump.observe(
+                    req,
+                    fake_rows(BLOCK, {}, req),
+                    accepted[req],
+                    token_start[req],
+                )
+                token_start[req] += accepted[req]
+            dump.flush_step()
+
+        step(["a", "b"])
+        step(["a", "b", "c"])  # c joins mid-run
+        step(["b", "c"])  # a leaves
+        step(["c"])
+
+        with np.load(os.path.join(tmp, "ergo-router-dump-join.npz")) as data:
+            assert data["step_active"].tolist() == [2, 3, 2, 1]
+            ids = data["request_ids"].tolist()
+            starts = data["token_start"]
+            for req, index in zip(ids, range(len(ids))):
+                present = data["request_present"][:, index]
+                seen = starts[present, index]
+                rows = data["accepted_rows"][present, index]
+                assert seen[0] == {"a": 100, "b": 200, "c": 300}[req]
+                assert (np.diff(seen) == rows[:-1]).all(), (req, seen, rows)
+            # row_offset points at the request's first row in its step slice.
+            for step_index in range(4):
+                offsets = data["row_offset"][step_index]
+                for index in range(len(ids)):
+                    if offsets[index] < 0:
+                        continue
+                    first = offsets[index]
+                    assert data["row_request"][step_index, first] == index
+                    assert (data["row_request"][step_index, first : first + BLOCK] == index).all()
+        print("join and leave: ok")
+
+
+def test_prefill_step_is_counted_not_captured() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        dump = ErgoRouterDump(
+            tmp, case="prefill", target_steps=1, warmup_steps=0, conc=4, block=BLOCK
+        )
+        outputs = {req: [0] * 2 for req in ("a", "b")}
+        run_step(dump, {"a": 512}, outputs)  # chunked prefill step
+        run_step(dump, {"a": BLOCK, "b": BLOCK}, outputs)
+
+        with np.load(os.path.join(tmp, "ergo-router-dump-prefill.npz")) as data:
+            assert int(data["meta_num_steps"]) == 1
+            assert int(data["meta_prefill_steps"]) == 1
+            assert int(data["meta_rejected_steps"]) == 1
+            assert data["step_active"].tolist() == [2]
+        print("prefill step: ok")
+
+
+def test_accepted_mask_and_offsets() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        dump = ErgoRouterDump(
+            tmp, case="acc", target_steps=1, warmup_steps=0, conc=2, block=BLOCK
+        )
+        outputs = {"a": [0] * 4, "b": [0] * 2}
+        run_step(dump, {"a": BLOCK, "b": BLOCK}, outputs)
+
+        with np.load(os.path.join(tmp, "ergo-router-dump-acc.npz")) as data:
+            accepted = data["row_accepted"][0]
+            mask = data["row_mask"][0]
+            assert accepted[:4].all() and not accepted[4:BLOCK].any()
+            assert accepted[BLOCK : BLOCK + 2].all()
+            assert not accepted[BLOCK + 2 :].any()
+            assert (accepted <= mask).all()
+            assert data["row_offset"][0].tolist() == [0, BLOCK]
+            # Rejected drafts still hold a draft position and load experts.
+            assert data["draft_position"][0, BLOCK - 1] == BLOCK - 1
+            assert mask[BLOCK - 1] and not data["row_accepted"][0, BLOCK - 1]
+        print("accepted mask: ok")

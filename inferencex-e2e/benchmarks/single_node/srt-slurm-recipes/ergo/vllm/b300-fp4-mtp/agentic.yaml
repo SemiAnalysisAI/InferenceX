@@ -121,6 +121,8 @@ override_tp8_c8:
         INFX_ERGO_DUMP_DIR: /logs/router
         INFX_ERGO_DUMP_CASE: 'c8'
         INFX_ERGO_DUMP_STEPS: '200'
+        INFX_ERGO_DUMP_WRITE_EVERY: '100'
+        INFX_ERGO_DUMP_IDLE_TIMEOUT: '300'
         INFX_ERGO_DUMP_WARMUP: '200'
         INFX_ERGO_DUMP_CONC: '8'
         INFX_ERGO_DUMP_BLOCK: '9'
@@ -155,6 +157,8 @@ override_tp8_c32:
         INFX_ERGO_DUMP_DIR: /logs/router
         INFX_ERGO_DUMP_CASE: 'c32'
         INFX_ERGO_DUMP_STEPS: '200'
+        INFX_ERGO_DUMP_WRITE_EVERY: '100'
+        INFX_ERGO_DUMP_IDLE_TIMEOUT: '300'
         INFX_ERGO_DUMP_WARMUP: '200'
         INFX_ERGO_DUMP_CONC: '32'
         INFX_ERGO_DUMP_BLOCK: '9'

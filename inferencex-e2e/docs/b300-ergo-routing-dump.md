@@ -34,28 +34,46 @@ belongs in a timing run.
 
 ## Step selection
 
-A step is captured when it holds exactly `INFX_ERGO_DUMP_CONC` requests and every request forwarded
-between 1 and 9 rows, so a chunked-prefill step (thousands of rows for one request) is rejected and
-counted. The first 200 qualifying steps are skipped as warmup, then 200 are captured, then the dump
-stops and writes. Steps are grouped by request id: a repeat inside the window opens the next step,
-which holds for async scheduling because the scheduler emits each request once per step.
+A step is captured when every request in it forwarded between 1 and 9 rows, and it holds any 1 to
+`INFX_ERGO_DUMP_CONC` requests, because real AgentX sessions rarely decode in the same step: the c8
+run 52872372940 peaked at "Running: 5 reqs" once and mostly held 1-2. A chunked-prefill step
+(thousands of rows for one request) is rejected and counted in `prefill_steps`. `step_active` records
+how many requests a step held, so kernel claims are made per rows per step, not per configured
+concurrency; the rows of a rejected draft still load experts, so all 9 rows of every request count.
+
+A step boundary is the scheduler's own: the setup script also inserts `observe_step()` at the top of
+`Scheduler.update_from_output`, one call per model output. That stays exact under async scheduling,
+where `build_connector_meta` for the next step runs before this step's outputs are processed; a repeat
+request id inside a step still closes it as a safety net.
+
+The first 200 qualifying steps are skipped as warmup, then 200 are captured (1,000 at c1), the file
+is rewritten every 100 captured steps, and a progress line lands in the server log every 50. If rows
+arrive but no step qualifies within `INFX_ERGO_DUMP_IDLE_TIMEOUT` (300 s), the hook logs an ERROR and
+stops the engine, so a silent miss cannot burn another hour of startup.
 
 ## Format, one compressed `.npz` per case
 
 - `expert_ids` uint8 `[step, layer, row, 8]`, 63 MoE layers of 256 experts, rows ordered by request
   then draft position. Padding rows hold 255 and are masked; every unmasked id is 0..255.
-- `row_mask` bool `[step, row]`: true on real rows, false on the padding of a short step.
-- `draft_position` int8 `[step, row]`: position in the draft block, 0 = last accepted token, -1 on
-  padding.
+- `row_mask` bool `[step, row]`: true on real rows, false on the padding of a short step. A step
+  holds `9 x step_active` real rows, so the rows of different steps have different counts.
+- `draft_position` int8 `[step, row]`: the row's index inside its draft block, 0 = the block's first
+  row, -1 on padding. The rows a request kept are its leading `accepted_rows` rows, so the last
+  accepted token is `accepted_rows - 1` and every higher position is a rejected draft.
+- `row_accepted` bool `[step, row]`: true where the row's token was kept, false on rejected drafts
+  and padding. Rejected rows stay in the file and count for kernel load.
 - `row_request` int32 `[step, row]`, index into `request_ids` (`<U64`), -1 on padding.
+- `row_offset` int32 `[step, request]`: first row of the request's slice in the step, -1 where absent,
+  so a reader slices steps whose row counts differ.
 - `request_present`, `rows_per_request`, `accepted_rows`, `accepted_draft_tokens`, `token_start`
   `[step, request]`: per step per request, -1 and false where absent.
   `accepted_draft_tokens = accepted_rows - 1`.
-- `step_rows` int32, `step_full` bool, `step_time_unix` float64, `layer_ids` int16 `[layer]`
-  (ascending visit order, inferred from `compact_layers`).
+- `step_rows` int32, `step_active` int16 (requests in the step), `step_full` bool (every session
+  present, 9 rows each), `step_time_unix` float64, `layer_ids` int16 `[layer]` (ascending visit
+  order, inferred from `compact_layers`).
 - `meta_*` scalars: case, block (9), conc, steps, layers, top_k, warmup skipped, candidate and
-  rejected steps, full steps, image, engine commit, checkpoint revision, backend, acceptance,
-  `vllm_version`.
+  rejected steps, prefill steps, min/max active, active histogram, full steps, image, engine
+  commit, checkpoint revision, backend, acceptance, `vllm_version`.
 
 ## Real acceptance (switch, file:line)
 
@@ -105,9 +123,11 @@ order, and the request-to-row mapping compared against the engine's token counts
 patched `take_output` body against stubs to check that the call fires in the right place with the
 right arguments, and that the setup script embeds the current module.
 
-The validator checks 63 layers, 8 distinct ids per unmasked row, ids in 0..255, `block * conc` rows
-on full steps, acceptance consistent with the rows forwarded, draft positions per request, and the
-mean acceptance against the expected real-acceptance value.
+The validator checks 63 layers, 8 distinct ids per unmasked row, ids in 0..255, `step_rows` equal to
+the rows its requests forwarded and `9 x step_active` at most, `step_active` equal to the requests
+marked present, the accepted-row mask and row offsets, acceptance consistent with the rows
+forwarded, and the mean acceptance against the same run's server log; it prints the active-request
+histogram and the prefill steps dropped.
 
 ## Run configuration that the first c8 attempt needed
 
@@ -127,8 +147,9 @@ Two launch-side settings failed on run 52846447747 (c8, 21:49-23:49 UTC), neithe
 
 ## Cases and generator dry-run
 
-c8 first, then c1 and c32, one 8-GPU node per case, 900 s. c1 captures 1,000 steps
-(`INFX_ERGO_DUMP_STEPS`), because a step there holds one block.
+c8 and c32 together, one 8-GPU node each, 600 s of traffic; c1 after c8 validates, 600 s, capturing
+1,000 steps (`INFX_ERGO_DUMP_STEPS`). Startup runs over 30 minutes, so sequential cases waste the
+evening.
 
     PYTHONPATH=$PWD uv run -q --no-project --python 3.12 --with pydantic --with pyyaml \
       python -P -m infx.matrix.revision generate "$PWD" test-config \

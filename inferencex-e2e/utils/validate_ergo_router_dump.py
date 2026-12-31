@@ -10,7 +10,7 @@ Checks, per case file:
 - ids are global expert ids, not a rank's local slice: they must not all fall
   inside one contiguous ``num_experts / ranks`` block, and the dump must touch
   a wide set of them;
-- full steps hold ``block * conc`` rows, i.e. 9 rows per request;
+- a step holds 9 rows per request and 1..conc requests, per real traffic;
 - ``accepted_rows - 1`` is the accepted draft-token count, never negative and
   never above the rows forwarded, so acceptance per step is real;
 - the step's row mask, draft positions and request index agree;
@@ -158,11 +158,17 @@ def check(
     if (step_rows[full] != block * conc).any():
         failures.append("a full step does not hold block*conc rows")
     if (step_rows[~full] > block * conc).any():
-        failures.append("a partial step holds more than block*conc rows")
+        failures.append("a step holds more than block*conc rows")
 
     present = data["request_present"]
-    if (present.sum(axis=1) != conc).any():
-        failures.append("a step does not hold conc requests")
+    active = data["step_active"]
+    if (present.sum(axis=1) != active).any():
+        failures.append("step_active disagrees with the requests marked present")
+    if (active < 1).any() or (active > conc).any():
+        failures.append("a step holds more than conc requests or none")
+    sum_rows = np.where(present, data["rows_per_request"], 0).sum(axis=1)
+    if (step_rows != sum_rows).any():
+        failures.append("step_rows is not the sum of the rows its requests forwarded")
     rows_per_request = data["rows_per_request"][present]
     accepted = data["accepted_rows"][present]
     drafts = data["accepted_draft_tokens"][present]
@@ -189,6 +195,29 @@ def check(
             if draft_position[step, rows].tolist() != list(range(len(rows))):
                 failures.append(f"step {step} request {index} draft positions are not 0..n")
                 break
+
+    if "row_accepted" in data and "row_offset" in data:
+        row_accepted = data["row_accepted"]
+        row_offset = data["row_offset"]
+        if (row_accepted & ~mask).any():
+            failures.append("a masked-out row is marked accepted")
+        for step in range(steps):
+            for index in np.unique(row_request[step][mask[step]]):
+                rows = np.flatnonzero(row_request[step] == index)
+                kept = int(data["accepted_rows"][step, index])
+                if int(row_offset[step, index]) != int(rows[0]):
+                    failures.append(f"step {step} request {index} row_offset is not its first row")
+                    break
+                if not row_accepted[step, rows[:kept]].all():
+                    failures.append(f"step {step} request {index} accepted rows are not marked")
+                    break
+                if row_accepted[step, rows[kept:]].any():
+                    failures.append(f"step {step} request {index} marks a rejected draft as accepted")
+                    break
+        if (row_offset[~present] != -1).any():
+            failures.append("a request absent from a step carries a row offset")
+    else:
+        failures.append("row_accepted or row_offset missing; regenerate with the current hook")
 
     _block_checks(data, failures)
     _token_start_checks(data, failures)
@@ -226,6 +255,13 @@ def check(
     )
     print(f"  rows per step {int(step_rows.min())}..{int(step_rows.max())}, "
           f"rows per request {int(rows_per_request.min())}..{int(rows_per_request.max())}")
+    if "step_active" in data:
+        counts = np.bincount(active, minlength=conc + 1)
+        histogram = ", ".join(f"{n} reqs: {int(counts[n])}" for n in range(1, conc + 1) if counts[n])
+        share = float((active <= 2).mean()) * 100
+        print(f"  requests per step: {histogram} ({share:.0f}% of steps hold 1-2)")
+    if "meta_prefill_steps" in data:
+        print(f"  prefill steps dropped: {int(data['meta_prefill_steps'])}")
     print(f"  accepted rows mean {mean_accept:.2f}, accepted drafts mean {mean_drafts:.2f}")
     if real.size:
         distinct = np.unique(real)
