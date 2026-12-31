@@ -455,3 +455,56 @@ override_tep4_hicache_c56:
   benchmark:
     env:
       KV_OFFLOAD_DRAM_SIZE: 460GB
+
+override_tep4_hicache_c36_route:
+  setup_script: sglang-eplb-route-record.sh
+  roles:
+    agg:
+      nodes: 1
+      env:
+        SGLANG_ERGO_MEGAMOE_IMPL: deepgemm
+        SGLANG_ERGO_MEGA_MOE_SEQ_PARALLEL: '1'
+        SGLANG_OPT_ERGO_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '3840'
+        NCCL_MIN_NCHANNELS: '64'
+        SGLANG_ERGO_TOKEN_CACHE_MAX_TOKENS: '24000000'
+        SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_SWA_BF16_SPLITS: auto
+        SGLANG_OPT_TRTLLM_MHA_PRIMS_TS_SWA_BF16_STAGES: '100000:0'
+        SGLANG_REDUCTION_FP32_STRICT: '1'
+        SGLANG_OPT_ERGO_AR_NORM_FUSION_MAX_TOKENS: '128'
+        SGLANG_OPT_ERGO_MEGA_MOE_ROUTE_SIDE_STREAM: '1'
+        SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS_GRAPH_ALIAS: '1'
+        SGLANG_OPT_LOGITS_NVLINK_GATHER_COLS: '168'
+        SGLANG_OPT_ERGO_TRITON_PDL: '1'
+        SGLANG_OPT_ERGO_QKV_GEMM_EPILOGUE_TP4: '1'
+        SGLANG_OPT_ERGO_UP_RELU2_TP4_TACTIC: '1'
+        SGLANG_OPT_ERGO_SHARED_AR_SPLIT_PHASE: '1'
+        SGLANG_OPT_ERGO_MEGA_MOE_SMALL_M: '19'
+        SGLANG_OPT_ERGO_GB_WIDE_ROWS: '1'
+        SGLANG_OPT_TRTLLM_MHA_FULL_ATTN_KV_SPLITS_TABLE: auto
+        DG_MEGA_MOE_SIMT_PULL: '1'
+        SGLANG_HICACHE_SWA_HOST_RATIO: '0.08'
+      args:
+        tensor-parallel-size: 4
+        expert-parallel-size: 4
+        expert-distribution-recorder-mode: stat
+        expert-distribution-recorder-buffer-size: 512
+        swa-kv-cache-dtype: bf16
+        moe-runner-backend: deep_gemm
+        moe-a2a-backend: megamoe
+        deepep-v2-mode: direct
+        mem-fraction-static: 0.92
+        swa-full-tokens-ratio: 0.015
+        enable-prefill-delayer: false
+        speculative-dspark-block-size: 6
+        max-running-requests: 24
+        cuda-graph-max-bs-decode: 24
+        prefill-decode-interval: 32
+        prefill-decode-interval-min-bs: 4
+        enable-hierarchical-cache: true
+        hicache-size: 120
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 480GB
