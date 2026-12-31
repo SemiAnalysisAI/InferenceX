@@ -123,6 +123,7 @@ override_tp8_c8: &o_tp8
         # and they race on the numactl wrapper. Explicit binding starts them one at a time.
         numa-bind: true
         numa-bind-nodes: [0, 0, 1, 1]
+override_tp8_c12: *o_tp8
 override_tp8_c16: *o_tp8
 override_tp8_c32:
   roles: {agg: {args: {<<: *tp8_args, max-num-seqs: 32}}}
@@ -158,3 +159,6 @@ override_dep8_c32: &o_dep8
         additional-config: '{"decode_backend":"stock"}'
         compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":160}'
 override_dep8_c64: *o_dep8
+override_dep8_c8: *o_dep8
+override_dep8_c96: *o_dep8
+override_dep8_c128: *o_dep8
