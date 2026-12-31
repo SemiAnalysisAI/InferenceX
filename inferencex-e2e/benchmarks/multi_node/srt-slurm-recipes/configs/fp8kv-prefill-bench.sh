@@ -62,8 +62,12 @@ def fp8_values(count):
     return out
 
 
-def make_batch(new_tokens, prefixes):
-    """Packed q/k_new/v_new plus a paged cache holding each sequence's prefix."""
+def make_batch(new_tokens, prefixes, scramble=False):
+    """Packed q/k_new/v_new plus a paged cache holding each sequence's prefix.
+
+    scramble puts every sequence's pages at random slots of the pool, interleaved with the other
+    sequences', which is what a shared cache with prefix reuse looks like to the kernel.
+    """
     seqs = len(prefixes)
     assert len(new_tokens) == seqs
     q = torch.randn(sum(new_tokens), H, D, device=DEV, dtype=torch.bfloat16) * 0.2
@@ -77,13 +81,23 @@ def make_batch(new_tokens, prefixes):
     total_pages = sum(pages_per)
     cache = fp8_values(total_pages * HKV * PAGE * 2 * D).view(total_pages, HKV, PAGE, 2 * D)
     table = torch.zeros(seqs, max(pages_per), dtype=torch.int32, device=DEV)
-    nxt = 0
-    for i, npages in enumerate(pages_per):
-        ids = torch.arange(nxt, nxt + npages, dtype=torch.int32, device=DEV)
-        table[i, :npages] = ids
-        if npages < table.shape[1]:
-            table[i, npages:] = ids[-1]  # unused columns still point at a real page
-        nxt += npages
+    if scramble:
+        pool = torch.randperm(total_pages, device=DEV).to(torch.int32)
+        nxt = 0
+        for i, npages in enumerate(pages_per):
+            ids = pool[nxt:nxt + npages]
+            table[i, :npages] = ids
+            if npages < table.shape[1]:
+                table[i, npages:] = ids[-1]
+            nxt += npages
+    else:
+        nxt = 0
+        for i, npages in enumerate(pages_per):
+            ids = torch.arange(nxt, nxt + npages, dtype=torch.int32, device=DEV)
+            table[i, :npages] = ids
+            if npages < table.shape[1]:
+                table[i, npages:] = ids[-1]  # unused columns still point at a real page
+            nxt += npages
     return dict(q=q, k_new=k_new, v_new=v_new, cu=cu, seq_lens=seq_lens, table=table, cache=cache,
                 max_q=max(new_tokens), max_kv=int(seq_lens.max()), seqs=seqs, prefixes=list(prefixes))
 
@@ -132,10 +146,11 @@ def kv_bytes(prefixes):
 ONLY = [x for x in os.environ.get("FP8KV_ONLY", "").split(",") if x]
 
 
-def run_shape(label, new_tokens, prefixes, kernel, check=False, ref=True, force_splits=None):
+def run_shape(label, new_tokens, prefixes, kernel, check=False, ref=True, force_splits=None,
+              scramble=False):
     if ONLY and label not in ONLY:
         return
-    batch = make_batch(new_tokens, prefixes)
+    batch = make_batch(new_tokens, prefixes, scramble=scramble)
     scale = D ** -0.5
     one = torch.ones(1, dtype=torch.float32, device=DEV)
     out = torch.empty_like(batch["q"])
@@ -277,7 +292,7 @@ def main():
     print("PEAKS " + json.dumps(results["peaks"]), flush=True)
 
     # One sequence: the served shapes plus the long-context tail the traced steps reach.
-    for q_len in (2048, 8192):
+    for q_len in (8192,):
         for kv in (0, 8192, 32768, 65536, 131072, 262144):
             run_shape(f"q{q_len}_kv{kv}_s1", [q_len], [kv], kernel,
                       check=kv in (0, 8192, 32768), ref=kv <= 32768)
@@ -298,8 +313,21 @@ def main():
         run_shape(f"s5_kv{kv // 1024}k_s1", [3584, 1152, 1152, 1152, 1152], [kv] * 5, kernel,
                   check=chk, force_splits=1)
     # Bracket the top: four requests at 300K, where the traced four-request step ran 19.05 ms.
-    run_shape("s4_p300k", [2048] * 4, [300 * 1024] * 4, kernel)
-    run_shape("s5_p300k", [3584, 1152, 1152, 1152, 1152], [300 * 1024] * 5, kernel)
+    run_shape("s4_p300k", [2048] * 4, [300 * 1024] * 4, kernel, ref=False)
+    # The traced batches themselves, so the bench's grid matches the engine's: step 17 is four
+    # requests whose longest is 4,096 new tokens (16 q-tiles, 512 blocks, two waves), step 0 is the
+    # five-request mix at 14 q-tiles. Each also runs with scrambled pages and with splits forced.
+    s4m = [4096, 1366, 1366, 1364]
+    s5m = [3584, 1152, 1152, 1152, 1152]
+    for kv in (200 * 1024, 262144):
+        run_shape(f"s4m_kv{kv // 1024}k", s4m, [kv] * 4, kernel, check=kv == 200 * 1024,
+                  ref=kv <= 200 * 1024)
+        run_shape(f"s4m_kv{kv // 1024}k_scram", s4m, [kv] * 4, kernel, scramble=True, ref=False)
+    run_shape("s4m_kv200k_s2", s4m, [200 * 1024] * 4, kernel, force_splits=2, ref=False)
+    run_shape("s4m_kv200k_s4", s4m, [200 * 1024] * 4, kernel, force_splits=4, ref=False)
+    run_shape("s5m_kv200k", s5m, [200 * 1024] * 5, kernel, check=True)
+    run_shape("s5m_kv200k_scram", s5m, [200 * 1024] * 5, kernel, scramble=True, ref=False)
+    run_shape("s5_p300k", [3584, 1152, 1152, 1152, 1152], [300 * 1024] * 5, kernel, ref=False)
 
     budget = 900 - int(_elapsed())
     results["occupancy"] = (occupancy(("s5_kv128k", "s4_kv128k"), budget) if not ONLY else {})
