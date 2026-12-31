@@ -15625,6 +15625,14 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6058
 
 - config-keys:
+    - qwen3.8next-fp4-gb300-tokenspeed-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Start the smg router with --parser symphony on throughput launches, so smg 1.13.0 accepts the plain parser table that turns reasoning and tool-call parsing off. Rerun the curve with parsers off."
+    - "Lower the Host L2 pool from 236 GB to 108 GB so it fits the 241 GB per-GPU worker memory limit from #4754 next to the offloaded PLE table."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6096
+
+- config-keys:
     - wan22-bf16-gb300-sglang-video
     - wan22-bf16-gb300-vllm-omni-video
   scenario-type: [video-generation]
