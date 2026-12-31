@@ -11562,3 +11562,22 @@ wan22-bf16-gb300-vllm-omni-video:
             node-count: 2
             srt-recipe: video/agg-cfg2-ulysses4.yaml
             conc-list: [1]
+
+h3-bf16-gb200-sglang-video:
+  image: lmsysorg/sglang:v1.0.1@sha256:f5dadc3465011967c98900d007ee02ae39e760fe1f79c788dfeebc9f4ca41af3
+  model: MiniMaxAI/MiniMax-H3
+  model-prefix: h3
+  runner: cluster:gb200-nv
+  precision: bf16
+  framework: sglang
+  multinode: false
+  srt-recipe-dir: h3/sglang/gb200-bf16
+  scenarios:
+    video-generation:
+      - spec: h3-v2.yaml
+        set: release-v2
+        search-space:
+          - gpus: 8
+            node-count: 2
+            srt-recipe: video/agg-ulysses8.yaml
+            conc-list: [1]
