@@ -343,8 +343,11 @@ def main():
     path = f"/logs/bench/gemm-replay-{HOST}.json"
     with open(path, "w") as fh:
         fh.write(blob)
+    # One record per line so a truncated tail of the service log still carries the numbers.
     print("GEMM_REPLAY_BEGIN")
-    print(blob)
+    for host in sorted(OUT):
+        for key in sorted(OUT[host]):
+            print("GEMM_REPLAY %s %s %s" % (host, key, json.dumps(OUT[host][key], sort_keys=True)))
     print("GEMM_REPLAY_END")
     print(f"written {path}", file=sys.stderr)
 
@@ -353,7 +356,9 @@ if __name__ == "__main__":
     main()
 PYEOF
 
-python3 /tmp/h100_gemm_replay.py || echo "bench: replay exited non-zero"
+# Bounded: a hung probe must not hold the service open until the health deadline.
+timeout 900 python3 /tmp/h100_gemm_replay.py 2>&1 | tee /logs/bench/gemm-replay-run-$$.log
+echo "bench: replay exit ${PIPESTATUS[0]}"
 echo "bench: done"
 
 set +e
