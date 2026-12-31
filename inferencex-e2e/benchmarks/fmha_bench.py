@@ -453,7 +453,8 @@ def run_trtllm_arm(name, args, pool, workspace, seed):
         "top_k_lens": bool(args.top_k_lens),
         "counter_buffer": counter_src,
         "dropped_kwargs": dropped,
-        "keys_per_row": keys_of(slots),
+        "keys_per_row": (ladder_mean(rows, slots) if args.seq_len_mode == "ladder"
+                         else keys_of(slots)),
         "flops_tflop": flops_of(rows, heads, keys_of(slots)) / 1e12,
         "kv_gb_touched": rows * keys_of(slots) * KV_ROW_BYTES / 1e9,
         "validation": validation,
@@ -524,7 +525,6 @@ def run_prims_ts_arm(name, source_arm, args, pool):
         "flops_tflop": flops_of(rows, heads, keys_of(slots)) / 1e12,
         "kv_gb_touched": rows * keys_of(slots) * KV_ROW_BYTES / 1e9,
         "validation": validation,
-        "validation_same_width": validation_same_width,
         "status": "ok",
     }
     record.update(timing)
@@ -595,8 +595,7 @@ def run_triton_arm(name, source_arm, union, args, pool):
         "key_pattern": pattern, "pool_extent_rows": extent,
         "flops_tflop": flops_of(rows, heads, topk) / 1e12,
         "kv_gb_touched": rows * topk * 2 * KV_ROW_BYTES / 1e9,  # bf16 rows
-        "validation": validation,
-        "validation_same_width": validation_same_width, "status": "ok",
+        "validation": validation, "status": "ok",
         "note": "bf16 Q/KV, so kv bytes are 2x the fp8 arms",
     }
     record.update(timing)
@@ -735,7 +734,6 @@ def main() -> int:
         "input_q_scale": args.q_scale,
         "skip_softmax_threshold_scale_factor": args.skip_softmax,
         "seq_len_mode": args.seq_len_mode,
-        "keys_per_row_mean": ladder_mean(rows, slots),
         "input_kv_scale": args.kv_scale,
         "geometry": {"qk": H_QK, "nope": H_NOPE, "rope": H_ROPE, "v": H_V},
         "args": {k: v for k, v in vars(args).items()},
