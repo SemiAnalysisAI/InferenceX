@@ -33,6 +33,10 @@ base:
         watchdog-timeout: 1800
         enable-cache-report: true
         enable-metrics: true
+        # Profile-only: lets the setup-script watcher drive /start_profile and
+        # /stop_profile, which are admin_force at this commit. Guards admin routes
+        # only, so the point's traffic is unchanged.
+        admin-api-key: glm54-profile-local
       env:
         PYTHONNOUSERSITE: '1'
         PYTHONUNBUFFERED: '1'
@@ -73,6 +77,7 @@ override_tp8_c4:
         max-running-requests: 32
 
 override_tp8_c6:
+  setup_script: sglang-glm54-profile.sh
   roles:
     agg:
       args:
