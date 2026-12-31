@@ -1,446 +1,366 @@
 #!/usr/bin/env python3
 """Does the SM90 MegaMoE kernel do work for the empty part of an expert block?
 
-The Ergo prefill step runs 63 MegaMoE launches of `deep_gemm.fp8_fp4_mega_moe`
-at 1,024 rows a rank over 32 local experts (256 experts on EP8, top-8 routing),
-so a typical expert owns 32 of those rows. The kernel picks a block size from
-`deep_gemm.get_block_m_for_mega_moe`, and the recipe multiplies that hint by
-`ERGO_MEGAMOE_BLOCK_M_MULT=4.0`, so the kernel plans 4,096-row blocks for
-1,024 rows of work.
+Runs the image's own `deep_gemm::sm90_fp8_fp4_mega_moe` through vLLM's
+`DeepGemmMegaMoEExperts` at the prefill shape the c32 capture shows: 1,024 rows a
+launch, 32 local experts, top 8, hidden 8,192, intermediate 4,096, MXFP4 weights,
+ReLU^2 (non-gated), block-FP8 activations. One process, one GPU, EP world 1, so
+every expert is local and the rows per expert are the production ones.
 
-This measures what that hint costs: same rows, same experts, same weights, only
-`num_tokens_for_block_m` changes, plus routing patterns that fill experts
-evenly or lopsidedly. Weights are random and identical across experts, so the
-FP64 reference for a row is one expert matmul, independent of which expert the
-row was routed to; that keeps the numeric check local to one rank while still
-exercising the masked, padded path.
+It changes one thing at a time: the block-size hint the engine passes to the
+kernel (`num_tokens_for_block_m`), from what the engine uses today (1,024 times
+ERGO_MEGAMOE_BLOCK_M_MULT) down to the row count itself, at five routing loads.
+If empty slots cost time, the hint moves the clock. If they don't, it won't.
 
-No server. Eight ranks, the image's own deep_gemm and vLLM staging kernel.
+Outputs are checked against an FP64 reference built from the same quantized
+weights and the same quantized inputs, so a rounding change shows up as a
+numerics change, not as speed.
+
+Results land in speedbench_results/ as JSON and as a log.
 """
 
 from __future__ import annotations
 
 import argparse
-import inspect
+import contextlib
 import json
 import os
-import re
+import statistics
 import sys
-import traceback
+import tempfile
 from pathlib import Path
 
-RESULT = Path(os.environ.get("RESULT_DIR", "/workspace/speedbench_results"))
+import torch
 
 HIDDEN = 8192
-INTERMEDIATE = 4096
-NUM_EXPERTS = 256
+INTER = 4096
+EXPERTS = 32
 TOP_K = 8
+ROWS = 1024
+HINTS = (1024, 1920, 2048, 4096)
+ROUTINGS = ("even", "random", "one", "four", "eight")
+RESULT = Path(os.environ.get("RESULT_DIR", "/workspace/speedbench_results"))
 
 
-def clean(text: object, limit: int = 400) -> str:
-    return re.sub(r"\s+", " ", str(text)).strip()[:limit]
+def set_rows(rows: int) -> None:
+    global ROWS
+    ROWS = rows
 
 
-def signature_of(fn: object) -> str:
-    try:
-        return clean(inspect.signature(fn), 900)
-    except (TypeError, ValueError) as exc:
-        return f"signature unavailable: {exc}"
+def log(msg: str) -> None:
+    print(f"[moepad] {msg}", flush=True)
 
 
 def deep_gemm_module():
-    """The image's DeepGEMM, however this tag exposes it."""
-    try:
-        import vllm.third_party.deep_gemm as vendored
+    from vllm.utils.deep_gemm import _import_deep_gemm
 
-        return vendored, "vllm.third_party.deep_gemm"
-    except Exception:  # noqa: BLE001
-        import deep_gemm as top
-
-        return top, "deep_gemm"
+    dg = _import_deep_gemm()
+    if dg is None:
+        raise RuntimeError("DeepGEMM is not importable in this image")
+    return dg
 
 
-def probe(dg: object, out: dict, world: int) -> None:
-    names = [n for n in dir(dg) if not n.startswith("_")]
-    out["deep_gemm_version"] = getattr(dg, "__version__", None)
-    out["deep_gemm_file"] = getattr(dg, "__file__", None)
-    out["callables"] = {
-        n: signature_of(getattr(dg, n))
-        for n in names
-        if any(t in n for t in ("moe", "gemm", "block_m", "sf", "symm"))
-        and callable(getattr(dg, n))
-    }
-    # The block-size table the engine asks for, at the shapes this recipe runs.
-    table = []
-    getter = getattr(dg, "get_block_m_for_mega_moe", None)
-    if getter is None:
-        out["notes"].append("get_block_m_for_mega_moe missing")
-        return
-    sig = inspect.signature(getter)
-    out["notes"].append(f"get_block_m_for_mega_moe{sig}")
-    params = list(sig.parameters)
-    for rows in (28, 128, 512, 1024, 4096, 8192):
-        for mult in (1, 2, 4):
-            argmap = {
-                "group_size": world,
-                "num_groups": world,
-                "ep_size": world,
-                "ep_world_size": world,
-                "world_size": world,
-                "num_experts": NUM_EXPERTS,
-                "num_max_tokens_per_rank": 8192,
-                "max_tokens_per_rank": 8192,
-                "num_tokens": int(rows * mult),
-                "top_k": TOP_K,
-                "num_topk": TOP_K,
-            }
-            args = []
-            for p in params:
-                if p not in argmap:
-                    args = None
-                    break
-                args.append(argmap[p])
-            if args is None:
-                out["notes"].append(f"unknown parameter in {params}")
-                break
-            try:
-                table.append(
-                    {"rows": rows, "mult": mult, "block_m": int(getter(*args))}
+def dg_math():
+    import importlib
+
+    return importlib.import_module(f"{deep_gemm_module().__name__}.utils.math")
+
+
+def setup_env() -> dict:
+    """Distributed and vLLM globals the experts module needs, world 1."""
+    from vllm.distributed import (
+        init_distributed_environment,
+        initialize_model_parallel,
+    )
+    from vllm.platforms import current_platform
+
+    repo_root = Path(__file__).resolve().parents[3]
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    fd, store = tempfile.mkstemp()
+    os.close(fd)
+    from tests.utils import ensure_current_vllm_config
+
+    ctx = ensure_current_vllm_config()
+    ctx.__enter__()
+    init_distributed_environment(
+        world_size=1,
+        rank=0,
+        distributed_init_method=f"file://{store}",
+        local_rank=0,
+        backend=current_platform.dist_backend,
+    )
+    initialize_model_parallel(1, 1)
+    return {"store": store}
+
+
+def quantize_weight(w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """MXFP4 checkpoint (codes, UE8M0 scale bytes) and the dequantized weight."""
+    math = dg_math()
+    q, sf = math.per_token_cast_to_fp4(w, use_ue8m0=True, gran_k=32)
+    deq = math.cast_back_from_fp4(q, sf, gran_k=32)
+    return q, (sf.view(torch.int32) >> 23).to(torch.uint8), deq
+
+
+def fp8_round_trip(x: torch.Tensor) -> torch.Tensor:
+    """What the kernel's block-FP8 L2 input does to an activation."""
+    math = dg_math()
+    q, sf = math.per_token_cast_to_fp8(x.bfloat16(), use_ue8m0=False, gran_k=128)
+    return math.cast_back_from_fp8(q, sf, gran_k=128)
+
+
+def build_experts(vllm_config, activation, weight_format):
+    from vllm.model_executor.layers.fused_moe.deep_gemm_mega_moe import (
+        DeepGemmMegaMoEExperts,
+    )
+
+    with torch.device("cuda"):
+        return DeepGemmMegaMoEExperts(
+            vllm_config,
+            num_experts=EXPERTS,
+            num_local_experts=EXPERTS,
+            experts_start_idx=0,
+            top_k=TOP_K,
+            hidden_size=HIDDEN,
+            intermediate_size=INTER,
+            activation=activation,
+            weight_format=weight_format,
+            max_num_tokens=ROWS,
+            prefix="microbench.moepad",
+        )
+
+
+def load_weights(experts, seed: int) -> dict:
+    """Random MXFP4 experts through the real weight loader, keeping the CPU copy
+    of each expert's dequantized weight for the FP64 reference."""
+    generator = torch.Generator().manual_seed(seed)
+    kept = {"w13": [], "w2": []}
+    for expert_id in range(EXPERTS):
+        pairs = {}
+        for name, shape, fan_in in (
+            ("w13", (INTER, HIDDEN), HIDDEN),
+            ("w2", (HIDDEN, INTER), INTER),
+        ):
+            dense = torch.randn(*shape, generator=generator) / fan_in**0.5
+            q, sf, deq = quantize_weight(dense.to(torch.bfloat16()).cuda())
+            deq = deq.cpu()
+            pairs[name] = (q, sf)
+            kept[name].append(deq)
+        for name, shard_id in (("w13", "w1"), ("w2", "w2")):
+            q, sf, _ = pairs[name]
+            for suffix, tensor in (("weight", q), ("weight_scale", sf)):
+                param = f"{name}_{suffix}"
+                ok = experts.weight_loader(
+                    getattr(experts, param),
+                    tensor,
+                    f"experts.{param}",
+                    shard_id=shard_id,
+                    expert_id=expert_id,
+                    return_success=True,
                 )
-            except Exception as exc:  # noqa: BLE001
-                out["notes"].append(f"block_m({rows}x{mult}) failed: {clean(exc)}")
-    out["block_m_table"] = table
+                if not ok:
+                    raise RuntimeError(f"weight_loader refused {param} expert {expert_id}")
+        del pairs
+    experts.process_weights_after_loading()
+    return kept
 
 
-def build_weights(dg: object, torch: object, n_local: int, seed: int) -> dict:
-    """Random MXFP4 experts in the SM90 MegaMoE kernel layout.
-
-    One weight set, copied to all `n_local` experts so the FP64 reference for a
-    row does not depend on which expert the router picked.
-    """
-    from vllm.model_executor.layers.quantization.utils.mxfp4_utils import (
-        mxfp4_quantize,
-    )
-
-    g = torch.Generator(device="cuda").manual_seed(seed)
-
-    def one(n_out: int, n_in: int) -> tuple[object, object]:
-        w = torch.randn(n_out, n_in, generator=g, device="cuda", dtype=torch.bfloat16)
-        w *= 0.02
-        packed, scales = mxfp4_quantize(w)
-        return packed, scales
-
-    w13, sf13 = one(2 * INTERMEDIATE, HIDDEN)
-    w2, sf2 = one(HIDDEN, INTERMEDIATE)
-    w13 = w13.view(torch.int8).repeat(n_local, 1, 1).contiguous()
-    w2 = w2.view(torch.int8).repeat(n_local, 1, 1).contiguous()
-    sf13 = sf13.repeat(n_local, 1, 1).contiguous()
-    sf2 = sf2.repeat(n_local, 1, 1).contiguous()
-
-    def ue8m0_to_float(sf: object) -> object:
-        return (sf.to(torch.int32) << 23).view(torch.float32)
-
-    layout = None
-    l1 = l2 = None
-    if hasattr(dg, "transform_weights_for_mega_moe"):
-        s13 = dg.transform_sf_into_required_layout(
-            ue8m0_to_float(sf13), 2 * INTERMEDIATE, HIDDEN, (1, 32), n_local
-        )
-        s2 = dg.transform_sf_into_required_layout(
-            ue8m0_to_float(sf2), HIDDEN, INTERMEDIATE, (1, 32), n_local
-        )
-        l1, l2 = dg.transform_weights_for_mega_moe((w13, s13), (w2, s2))
-        layout = "transform_weights_for_mega_moe"
-    elif hasattr(dg, "relayout_fp4_weights_for_sm90_mega_moe"):
-        l1 = (
-            dg.relayout_fp4_weights_for_sm90_mega_moe(w13),
-            dg.transform_fp4_sf_for_sm90_mega_moe(sf13, w13),
-        )
-        l2 = (
-            dg.relayout_fp4_weights_for_sm90_mega_moe(w2),
-            dg.transform_fp4_sf_for_sm90_mega_moe(sf2, w2),
-        )
-        layout = "relayout_fp4_for_sm90"
+def routing(name: str, seed: int = 7) -> tuple[torch.Tensor, torch.Tensor]:
+    """Routing weights and ids for ROWS rows, top 8 of EXPERTS."""
+    generator = torch.Generator().manual_seed(seed)
+    if name == "even":
+        flat = (torch.arange(ROWS * TOP_K) % EXPERTS).view(ROWS, TOP_K)
+        ids = flat
+    elif name == "random":
+        ids = torch.randint(0, EXPERTS, (ROWS, TOP_K), generator=generator)
+    elif name == "one":
+        ids = torch.zeros(ROWS, TOP_K, dtype=torch.long)
+    elif name == "four":
+        ids = torch.randint(0, 4, (ROWS, TOP_K), generator=generator)
+    elif name == "eight":
+        ids = torch.randint(0, 8, (ROWS, TOP_K), generator=generator)
     else:
-        raise RuntimeError("no MegaMoE weight layout helper in this deep_gemm")
+        raise ValueError(name)
+    ids = ids.to(torch.long)
+    weights = torch.full((ROWS, TOP_K), 1.0 / TOP_K)
+    return weights.cuda(), ids.cuda()
+
+
+def expert_rows(ids: torch.Tensor) -> torch.Tensor:
+    return torch.bincount(ids.flatten(), minlength=EXPERTS)
+
+
+def reference(
+    hidden: torch.Tensor,
+    ids: torch.Tensor,
+    weights: torch.Tensor,
+    cpu_weights: dict,
+) -> torch.Tensor:
+    """FP64 routed output: the same quantized weights and inputs, exact math."""
+    math_dtype = torch.float64
+    x = fp8_round_trip(hidden.cuda()).to(math_dtype)
+    out = torch.zeros(ROWS, HIDDEN, dtype=math_dtype, device="cuda")
+    ids_cpu = ids.cpu()
+    w_cpu = weights.cpu()
+    for expert_id in range(EXPERTS):
+        rows, slot = (ids_cpu == expert_id).nonzero(as_tuple=True)
+        if rows.numel() == 0:
+            continue
+        w13 = cpu_weights["w13"][expert_id].cuda().to(math_dtype)
+        w2 = cpu_weights["w2"][expert_id].cuda().to(math_dtype)
+        a = torch.relu(x[rows] @ w13.t()) ** 2
+        a = a * w_cpu[rows, slot, None].cuda()
+        a = fp8_round_trip(a.float()).to(math_dtype)
+        out.index_add_(0, rows.cuda(), a @ w2.t())
+        del w13, w2, a
+    return out
+
+
+def compare(out: torch.Tensor, ref: torch.Tensor) -> dict:
+    diff = (out.double() - ref).abs()
+    denom = ref.abs().max().clamp_min(1e-30)
+    cos = torch.nn.functional.cosine_similarity(
+        out.double().flatten()[None], ref.flatten()[None]
+    ).item()
     return {
-        "l1": l1,
-        "l2": l2,
-        "layout": layout,
-        "w13_bf16": None,
-        "packed": (w13[:1], sf13[:1], w2[:1], sf2[:1]),
+        "max_abs": diff.max().item(),
+        "max_rel_against_max": (diff.max() / denom).item(),
+        "ref_max": ref.abs().max().item(),
+        "cosine": cos,
     }
 
 
-def dequant_reference(torch: object, packed: tuple, x: object) -> object:
-    """FP64 reference for one expert on `x` rows, ReLU^2 gated."""
-    from vllm.model_executor.layers.quantization.utils.mxfp4_utils import (
-        dequantize_mxfp4_e8m0,
-    )
-
-    w13_p, sf13, w2_p, sf2 = packed
-    w13 = dequantize_mxfp4_e8m0(w13_p[0], sf13[0], torch.float64)
-    w2 = dequantize_mxfp4_e8m0(w2_p[0], sf2[0], torch.float64)
-    gated = x.double() @ w13.double().t()
-    gate, up = gated.chunk(2, dim=-1)
-    # The model is ReLU^2: activation=MegaMoEActivation.RELU2 == 2 in the trace.
-    act = torch.relu(gate) ** 2
-    return act @ w2.double().t()
-
-
-def make_routing(torch: object, rows: int, n_local: int, mode: str, start: int) -> object:
-    """topk ids over the 256 global experts, shaped [rows, 8].
-
-    Each rank owns a contiguous block of `n_local` experts, so `local` picks
-    this rank's own ids and the kernel has all the rows it was given.
-    """
-    ids = torch.zeros(rows, TOP_K, dtype=torch.int32, device="cuda")
-    if mode == "even":
-        # Every expert gets exactly rows*8/n_local rows, best case for the kernel.
-        slots = rows * TOP_K // n_local
-        col = torch.arange(rows * TOP_K, device="cuda") // max(slots, 1)
-        ids = (start + col % n_local).to(torch.int32).view(rows, TOP_K)
-    elif mode == "random":
-        ids = torch.randint(0, n_local, (rows, TOP_K), device="cuda").to(torch.int32) + start
-    elif mode == "one":
-        ids = torch.full((rows, TOP_K), start, dtype=torch.int32, device="cuda")
-    elif mode == "four":
-        base = (torch.arange(rows * TOP_K, device="cuda") % 4).to(torch.int32)
-        ids = (start + base).view(rows, TOP_K).to(torch.int32)
-    elif mode == "eight":
-        base = (torch.arange(rows * TOP_K, device="cuda") % 8).to(torch.int32)
-        ids = (start + base).view(rows, TOP_K).to(torch.int32)
-    else:
-        raise ValueError(f"unknown routing mode {mode}")
-    return ids.contiguous()
+def time_calls(fn, warmup: int = 3, iters: int = 15) -> dict:
+    for _ in range(warmup):
+        fn()
+    torch.cuda.synchronize()
+    times = []
+    for _ in range(iters):
+        start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+        start.record()
+        fn()
+        end.record()
+        torch.cuda.synchronize()
+        times.append(start.elapsed_time(end))
+    return {
+        "median_ms": statistics.median(times),
+        "min_ms": min(times),
+        "max_ms": max(times),
+        "iters": iters,
+    }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--rows", type=int, default=1024)
-    parser.add_argument("--blocks", type=int, nargs="+", default=[1024, 1920, 2048, 4096])
-    parser.add_argument("--routing", nargs="+", default=["even", "random", "one", "four"])
-    parser.add_argument("--reps", type=int, default=15)
-    parser.add_argument("--warmup", type=int, default=5)
-    parser.add_argument("--probe", action="store_true", help="signatures and the block table only")
+    parser.add_argument("--rows", type=int, default=ROWS)
     parser.add_argument("--json-out", default=str(RESULT / "h200_moe_pad.json"))
+    parser.add_argument("--repeats", type=int, default=15)
+    parser.add_argument("--seed", type=int, default=1234)
     args = parser.parse_args()
+    set_rows(args.rows)
 
+    from vllm.model_executor.layers.fused_moe.deep_gemm_mega_moe import (
+        MEGA_MOE_MXFP4_SM90,
+        MegaMoEActivation,
+    )
+
+    env_mult = os.environ.pop("ERGO_MEGAMOE_BLOCK_M_MULT", None)
     report: dict = {
-        "argv": sys.argv,
-        "rows": args.rows,
+        "rows": ROWS,
         "hidden": HIDDEN,
-        "intermediate": INTERMEDIATE,
-        "num_experts": NUM_EXPERTS,
+        "intermediate": INTER,
+        "local_experts": EXPERTS,
         "top_k": TOP_K,
-        "cases": [],
-        "notes": [],
-        "failures": [],
-        "staging": None,
+        "hints": list(HINTS),
+        "routings": list(ROUTINGS),
+        "env_block_m_mult_at_start": env_mult,
+        "torch": torch.__version__,
     }
+    from types import SimpleNamespace
 
-    import torch
-    import torch.distributed as dist
+    setup_env()
+    import vllm
 
-    dist.init_process_group("nccl")
-    rank = dist.get_rank()
-    world = dist.get_world_size()
-    torch.cuda.set_device(rank)
-    n_local = NUM_EXPERTS // world
-    report["world"] = world
-    report["local_experts"] = n_local
-    report["start_idx"] = rank * n_local
-    report["torch"] = torch.__version__
+    report["vllm"] = vllm.__version__
+    report["gpu"] = torch.cuda.get_device_name(0)
+    dg = deep_gemm_module()
+    report["deep_gemm_module"] = dg.__name__
 
-    dg, dg_name = deep_gemm_module()
-    report["deep_gemm_module"] = dg_name
+    vllm_config = SimpleNamespace(
+        scheduler_config=SimpleNamespace(max_num_batched_tokens=ROWS),
+        compilation_config=SimpleNamespace(static_forward_context={}),
+    )
+    activation = MegaMoEActivation("relu2")
+    experts = build_experts(vllm_config, activation, MEGA_MOE_MXFP4_SM90)
+    report["block_m_from_mean_tokens"] = bool(experts._block_m_from_mean_tokens)
+    report["block_m_table"] = {}
+    for hint in HINTS:
+        with contextlib.suppress(Exception):
+            report["block_m_table"][str(hint)] = int(experts.get_block_m(hint))
+    log(f"block-m hint honoured: {report['block_m_from_mean_tokens']}")
+    log(f"block_m table: {report['block_m_table']}")
 
-    if rank == 0:
-        probe(dg, report, world)
+    log("loading random MXFP4 experts through the weight loader")
+    cpu_weights = load_weights(experts, args.seed)
+    report["l2_activation_scale"] = float(experts.l2_activation_scale)
 
-    if args.probe:
-        if rank == 0:
-            RESULT.mkdir(parents=True, exist_ok=True)
-            Path(args.json_out).write_text(json.dumps(report, indent=1))
-            print(json.dumps({k: report[k] for k in ("block_m_table", "notes")}, indent=1))
-            for n, s in report["callables"].items():
-                print(f"  {n}{s}")
-        dist.destroy_process_group()
-        return 0
+    routes = {name: routing(name) for name in ROUTINGS}
+    report["rows_per_expert"] = {
+        name: {
+            "mean": float(expert_rows(ids).float().mean()),
+            "max": int(expert_rows(ids).max()),
+            "min": int(expert_rows(ids).min()),
+            "empty": int((expert_rows(ids) == 0).sum()),
+        }
+        for name, (_, ids) in routes.items()
+    }
+    for name, stats in report["rows_per_expert"].items():
+        log(f"routing {name}: rows per expert {stats}")
 
-    weights = build_weights(dg, torch, n_local, seed=1234)
-    report["weight_layout"] = weights["layout"]
-    group = dist.group.WORLD
-    symm = None
-    buffer_kwargs: dict = {}
-    for name, value in (
-        ("num_shared_experts", 0),
-        ("shared_dtype", None),
-        ("mma_type", "fp8_fp4"),
-        ("activation", "relu2"),
-    ):
-        try:
-            buffer_kwargs[name] = value
-        except Exception:  # noqa: BLE001
-            pass
-    variants = [
-        {k: v for k, v in buffer_kwargs.items() if v is not None},
-        {"mma_type": "fp8_fp4"},
-        {"activation": "relu2"},
-        {},
-    ]
-    last_exc: Exception | None = None
-    for variant in variants:
-        try:
-            symm = dg.get_symm_buffer_for_mega_moe(
-                group, NUM_EXPERTS, 8192, TOP_K, HIDDEN, INTERMEDIATE, **variant
+    hidden = torch.randn(ROWS, HIDDEN).bfloat16().cuda()
+    cases = []
+    for name in ROUTINGS:
+        weights, ids = routes[name]
+        ref = reference(hidden, ids, weights, cpu_weights)
+        first_out = None
+        for hint in HINTS:
+            experts._mean_num_tokens = lambda _n, hint=hint: hint
+            out = experts(hidden, weights, ids)
+            torch.cuda.synchronize()
+            stats = time_calls(
+                lambda: experts(hidden, weights, ids), iters=args.repeats
             )
-            report["symm_kwargs"] = sorted(variant)
-            last_exc = None
-            break
-        except Exception as exc:  # noqa: BLE001
-            last_exc = exc
-            continue
-    try:
-        if symm is None:
-            raise last_exc or RuntimeError("no variant accepted")
-        report["symm_buffer"] = "ok"
-        for attr in ("num_max_tokens_per_rank", "x", "x_sf", "topk_idx", "topk_weights"):
-            if hasattr(symm, attr):
-                value = getattr(symm, attr)
-                report.setdefault("symm_fields", {})[attr] = (
-                    tuple(value.shape) if hasattr(value, "shape") else value
-                )
-    except Exception as exc:  # noqa: BLE001
-        report["failures"].append(f"symm buffer: {clean(exc)}\n{traceback.format_exc(limit=3)}")
-        if rank == 0:
-            RESULT.mkdir(parents=True, exist_ok=True)
-            Path(args.json_out).write_text(json.dumps(report, indent=1))
-        dist.destroy_process_group()
-        return 1
-
-    stage_fn = None
-    stage_name = None
-    try:
-        from vllm.models.deepseek_v4.xpu.model import (
-            _stage_deepseek_v4_mega_moe_inputs as stage_fn,
-        )
-
-        stage_name = "deepseek_v4.xpu._stage_deepseek_v4_mega_moe_inputs"
-    except Exception as exc:  # noqa: BLE001
-        report["notes"].append(f"dsv4 staging import failed: {clean(exc)}")
-    if stage_fn is None:
-        try:
-            from vllm.model_executor.layers.fused_moe.deep_gemm_mega_moe import (
-                prepare_megamoe_inputs as stage_fn,
+            record = {
+                "routing": name,
+                "hint": hint,
+                "block_m": report["block_m_table"].get(str(hint)),
+                **stats,
+            }
+            if first_out is None:
+                # One FP64 comparison per routing; later hints are compared to
+                # the first output, so a hint that changes the answer shows up.
+                record["numerics"] = compare(out, ref)
+                first_out = out.clone()
+            else:
+                record["identical_to_first_hint"] = bool(torch.equal(out, first_out))
+            cases.append(record)
+            log(
+                f"{name} hint {hint}: median {stats['median_ms']:.3f} ms "
+                f"min {stats['min_ms']:.3f} max {stats['max_ms']:.3f}"
             )
+        report.setdefault("numerics", {})[name] = {
+            "max_abs": cases[-len(HINTS)]["numerics"]["max_abs"],
+            "max_rel_against_max": cases[-len(HINTS)]["numerics"][
+                "max_rel_against_max"
+            ],
+            "ref_max": cases[-len(HINTS)]["numerics"]["ref_max"],
+            "cosine": cases[-len(HINTS)]["numerics"]["cosine"],
+        }
 
-            stage_name = "deep_gemm_mega_moe.prepare_megamoe_inputs"
-        except Exception as exc:  # noqa: BLE001
-            report["notes"].append(f"ergo staging import failed: {clean(exc)}")
-    report["staging"] = stage_name
-    report["staging_signature"] = signature_of(stage_fn) if stage_fn else None
-
-    kernel = getattr(dg, "fp8_fp4_mega_moe", None)
-    report["kernel_signature"] = signature_of(kernel) if kernel else None
-    if kernel is None:
-        report["failures"].append("fp8_fp4_mega_moe missing")
-        dist.destroy_process_group()
-        return 1
-    kernel_params = set(inspect.signature(kernel).parameters)
-
-    def call_kernel(y: object, block_m: int | None) -> None:
-        kwargs: dict = {"activation": "relu2", "fast_math": True}
-        if "activation" not in kernel_params:
-            kwargs.pop("activation")
-        if "num_tokens_for_block_m" in kernel_params and block_m is not None:
-            kwargs["num_tokens_for_block_m"] = block_m
-        kernel(y, weights["l1"], weights["l2"], symm, **kwargs)
-
-    def stage(x: object, ids: object, wts: object, rows: int) -> None:
-        xa = symm.x[:rows]
-        xsf = symm.x_sf[:rows] if getattr(symm, "x_sf", None) is not None else None
-        idx = symm.topk_idx[:rows]
-        tw = symm.topk_weights[:rows]
-        stage_fn(x, wts, ids, xa, xsf, idx, tw)
-
-    ref_done = False
-    for mode in args.routing:
-        ids = make_routing(torch, args.rows, n_local, mode, rank * n_local)
-        wts = torch.full((args.rows, TOP_K), 1.0 / TOP_K, device="cuda", dtype=torch.float32)
-        x = torch.randn(args.rows, HIDDEN, device="cuda", dtype=torch.bfloat16) * 0.05
-        # Same rows on every rank: the reference is per-row and rank-local.
-        dist.broadcast(x, src=0)
-        stage(x, ids, wts, args.rows)
-        y = torch.empty(args.rows, HIDDEN, device="cuda", dtype=torch.bfloat16)
-        for block in args.blocks:
-            if "num_tokens_for_block_m" not in kernel_params and block != args.blocks[0]:
-                break
-            try:
-                for _ in range(args.warmup):
-                    call_kernel(y, block)
-                torch.cuda.synchronize()
-                start = torch.cuda.Event(True)
-                end = torch.cuda.Event(True)
-                start.record()
-                for _ in range(args.reps):
-                    call_kernel(y, block)
-                end.record()
-                torch.cuda.synchronize()
-                ms = start.elapsed_time(end) / args.reps
-                case = {
-                    "routing": mode,
-                    "block_m": block,
-                    "rows": args.rows,
-                    "ms": round(ms, 4),
-                    "us_per_row": round(ms * 1000.0 / args.rows, 3),
-                }
-                if not ref_done:
-                    per_expert = {}
-                    counts = torch.bincount((ids - rank * n_local).flatten().long(), minlength=n_local)
-                    per_expert = {
-                        "min": int(counts.min()),
-                        "max": int(counts.max()),
-                        "mean": round(float(counts.float().mean()), 2),
-                        "nonzero": int((counts > 0).sum()),
-                    }
-                    case["rows_per_expert"] = per_expert
-                if rank == 0:
-                    report["cases"].append(case)
-                if not ref_done:
-                    ref = dequant_reference(torch, weights["packed"], x.float())
-                    got = y.double()
-                    diff = (got - ref).abs()
-                    scale = ref.abs().clamp_min(1e-9)
-                    report["numeric"] = {
-                        "routing": mode,
-                        "max_abs": float(diff.max()),
-                        "max_rel": float((diff / scale).max()),
-                        "ref_abs_mean": float(ref.abs().mean()),
-                        "nan": int(torch.isnan(got).sum()),
-                    }
-                    ref_done = True
-            except Exception as exc:  # noqa: BLE001
-                if rank == 0:
-                    report["failures"].append(
-                        f"{mode} block {block}: {clean(exc)}\n{traceback.format_exc(limit=3)}"
-                    )
-                break
-
-    if rank == 0:
-        RESULT.mkdir(parents=True, exist_ok=True)
-        Path(args.json_out).write_text(json.dumps(report, indent=1))
-        print(f"wrote {args.json_out}")
-        for case in report["cases"]:
-            print(
-                f"  {case['routing']:>7} block {case['block_m']:>5} "
-                f"{case['ms']:.3f} ms  {case['us_per_row']:.2f} us/row"
-            )
-        if "numeric" in report:
-            print("numeric", json.dumps(report["numeric"]))
-        for failure in report["failures"]:
-            print("FAILED", failure)
-    dist.destroy_process_group()
+    report["cases"] = cases
+    RESULT.mkdir(parents=True, exist_ok=True)
+    Path(args.json_out).write_text(json.dumps(report, indent=1))
+    log(f"wrote {args.json_out}")
     return 0
 
 

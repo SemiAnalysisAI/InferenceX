@@ -29,8 +29,8 @@ with open(sys.argv[2], "w") as out:
     out.write("moe:\n")
     for case in report.get("cases", []):
         out.write(
-            f"  {case['routing']}_block{case['block_m']}:\n"
-            f"    1: {case['ms']:.3f}\n"
+            f"  {case['routing']}_hint{case['hint']}:\n"
+            f"    1: {case['median_ms']:.3f}\n"
         )
 PY
     cp "$summary" "$RESULTS_DIR/speedbench_h200_moe_pad.json"
