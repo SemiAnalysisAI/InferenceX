@@ -1,7 +1,22 @@
 # Native video delivery
 
-The `video-generation` scenario schedules one server job per deployment. SGLang
-selects C1 deployments on 1, 2, 4 and 8 B200, H200 or MI355X GPUs (Ulysses
+The `video-generation` scenario schedules one server job per deployment.
+
+The VR200 recipes select 1, 2 or 4 GPUs at concurrency 1 for MiniMax-H3
+and Wan2.2-T2V-A14B in BF16 on SGLang and vLLM-Omni.
+
+The VR200 vLLM-Omni recipes install a hash-pinned Arm64 Triton 3.9 wheel
+in a temporary server directory before launch. Its LLVM and CUDA 13.4
+assembler support Rubin's `sm_107a` target.
+
+Wan uses FlashInfer attention on vLLM-Omni because the default TensorRT-LLM
+backend lacks a Rubin kernel for this model.
+The [Omni fix](https://github.com/vllm-project/vllm-omni/pull/10856)
+packs the value tensor into contiguous memory before calling FlashInfer.
+Without that copy, the one- and two-GPU deployments can return striped
+frames even when encoding and decoding succeed.
+
+For MiniMax-H3, SGLang selects C1 deployments on 1, 2, 4 and 8 B200, H200 or MI355X GPUs (Ulysses
 across all GPUs) and on 2, 4 and 8 H100 or A100 GPUs (TP2, since the model does
 not fit one 80 GB GPU), and vLLM-Omni the same B200, H200, H100, A100 and MI355X deployments, all using
 `h3-v2.yaml` `release-v2`: 20 distinct measured prompts, a separate warmup, 49 denoising
