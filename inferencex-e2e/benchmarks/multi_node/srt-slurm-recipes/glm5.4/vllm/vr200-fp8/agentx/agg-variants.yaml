@@ -60,7 +60,6 @@ base:
 
   roles:
     agg:
-      # One TP8 engine over two trays, no EP.
       nodes: 2
       sidecar: true
       kv_events: false
@@ -83,10 +82,6 @@ base:
         enable-auto-tool-choice: true
         tensor-parallel-size: 8
         distributed-executor-backend: mp
-        # The second tray starts its four workers from threads when binding is left on auto,
-        # and they race on the numactl wrapper. Explicit binding starts them one at a time.
-        numa-bind: true
-        numa-bind-nodes: [0, 0, 1, 1]
         # Plain fp8 KV runs on FlashInfer sparse MLA, which also quantizes the attention query to FP8.
         # The sliding-window bank (on by default here) uses the same dtype.
         attention-backend: FLASHINFER_MLA_SPARSE
@@ -118,5 +113,48 @@ base:
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
 
-override_tp8_c8:
-  roles: {agg: {args: {max-num-seqs: 16}}}
+# One TP8 engine over two trays, specialized decode.
+override_tp8_c8: &o_tp8
+  roles:
+    agg:
+      args: &tp8_args
+        max-num-seqs: 16
+        # The second tray starts its four workers from threads when binding is left on auto,
+        # and they race on the numactl wrapper. Explicit binding starts them one at a time.
+        numa-bind: true
+        numa-bind-nodes: [0, 0, 1, 1]
+override_tp8_c16: *o_tp8
+override_tp8_c32:
+  roles: {agg: {args: {<<: *tp8_args, max-num-seqs: 32}}}
+
+# As override_tp8_c8 with the prefill attention query quantized to FP8.
+override_tp8_pq_c12:
+  roles:
+    agg:
+      args:
+        <<: *tp8_args
+        attention-config: '{"indexer_kv_dtype":"fp8","use_prefill_query_quantization":true}'
+
+# One TP4 engine per tray, specialized decode, no cross-tray all-reduce.
+override_2xtp4_c8: &o_2xtp4
+  roles:
+    agg:
+      # One tray holds about 200 GiB of weights per GPU.
+      args: {tensor-parallel-size: 4, gpu-memory-utilization: 0.95, max-num-seqs: 16}
+override_2xtp4_c16: *o_2xtp4
+
+# One DP8 engine with EP8 over two trays; DP with EP runs the stock decode.
+override_dep8_c32: &o_dep8
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        data-parallel-size: 8
+        data-parallel-rpc-port: 13345
+        enable-expert-parallel: true
+        api-server-count: 1
+        max-num-seqs: 40
+        max-num-batched-tokens: 160
+        additional-config: '{"decode_backend":"stock"}'
+        compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":160}'
+override_dep8_c64: *o_dep8
