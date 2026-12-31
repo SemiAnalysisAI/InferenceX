@@ -74,13 +74,16 @@ E_LOCAL = 32                                           # EP8: 32 experts per ran
 TOP_K = 8
 SHAPES = {"up": (8192, 4096), "down": (4096, 8192)}    # (K, N)
 # tokens, label, coarse cap. Decode cells first, they are the live ones.
-CELLS = [(144, "c16 max", 60),
-         (288, "c32 max", 60),
-         (16, "c16 min", 45),
-         (640, "bm32 chunk", 40),
-         (1024, "bm32 1024", 40),
-         (2048, "bm64 chunk", 30),
-         (4096, "bm128 chunk", 24)]
+# tokens, label, coarse row cap. Order is the cut order: the deadline takes the
+# last cells first, so decode gets the time and 1024 and 2048 go before anything
+# else if the job runs long.
+CELLS = [(144, "c16 max 144tok bm16", 70),
+         (288, "c32 max 288tok bm16", 70),
+         (16, "c16 min 16tok bm16", 40),
+         (640, "chunk 640tok bm32", 30),
+         (4096, "prefill 4096tok bm128", 24),
+         (1024, "chunk 1024tok bm32", 20),
+         (2048, "chunk 2048tok bm64", 16)]
 GRID = {"BLOCK_SIZE_N": (32, 64, 128, 256),
         "BLOCK_SIZE_K": (64, 128, 256),
         "matrix_instr_nonkdim": (16, 32),
@@ -89,14 +92,23 @@ GRID = {"BLOCK_SIZE_N": (32, 64, 128, 256),
         "waves_per_eu": (0, 1, 2, 4),
         "kpack": (1, 2)}
 FIELDS = tuple(GRID)
+# aiter #10343 (phambinhfin) rows for n4096_k8192 and n8192_k4096, read off its
+# diff on DEFAULT.json. Both shapes carry the same values in the PR.
 UPSTREAM = {16: {"BLOCK_SIZE_N": 64, "BLOCK_SIZE_K": 256, "matrix_instr_nonkdim": 16,
                  "num_stages": 2, "num_warps": 4, "waves_per_eu": 0, "kpack": 2},
             32: {"BLOCK_SIZE_N": 128, "BLOCK_SIZE_K": 256, "matrix_instr_nonkdim": 16,
                  "num_stages": 1, "num_warps": 4, "waves_per_eu": 0, "kpack": 2},
-            64: {"BLOCK_SIZE_N": 128, "BLOCK_SIZE_K": 256, "matrix_instr_nonkdim": 16,
+            64: {"BLOCK_SIZE_N": 128, "BLOCK_SIZE_K": 128, "matrix_instr_nonkdim": 32,
                  "num_stages": 1, "num_warps": 4, "waves_per_eu": 0, "kpack": 2},
-            128: {"BLOCK_SIZE_N": 256, "BLOCK_SIZE_K": 128, "matrix_instr_nonkdim": 16,
-                  "num_stages": 1, "num_warps": 8, "waves_per_eu": 2, "kpack": 1}}
+            128: {"BLOCK_SIZE_N": 128, "BLOCK_SIZE_K": 128, "matrix_instr_nonkdim": 32,
+                  "num_stages": 1, "num_warps": 4, "waves_per_eu": 0, "kpack": 2}}
+# Our own MI325X microbenchmark winner, the row the engine A/B measured. The
+# image has no bm128 row for these shapes, so at bm128 this is a separate
+# reference cell beside the hardcoded tile and #10343's row.
+OUR_ROW = {"BLOCK_SIZE_N": 256, "BLOCK_SIZE_K": 128, "matrix_instr_nonkdim": 16,
+           "num_stages": 1, "num_warps": 8, "waves_per_eu": 2, "kpack": 1}
+PEAK_GBPS = 6000.0        # MI325X nominal HBM bandwidth, for the read-side ratio
+MXFP4_BYTES_PER_ELEM = 0.5 + 1.0 / 32.0   # 4-bit weights plus one E8M0 byte per 32
 LDS_BYTES = 64 * 1024
 ITERS, WARMUP, ROUNDS = 20, 5, 5
 E2M1 = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
@@ -111,6 +123,30 @@ def engine_block_m(tokens):
     import triton
     tokens_per_expt = max(1, (tokens * TOP_K) // GLOBAL_E)
     return max(16, min(triton.next_power_of_2(tokens_per_expt), 128))
+
+
+TILE_FIELDS = {"BLOCK_SIZE_N": "block_n", "BLOCK_SIZE_K": "block_k",
+               "matrix_instr_nonkdim": "matrix_instr_nonkdim",
+               "num_stages": "num_stages", "num_warps": "num_warps",
+               "waves_per_eu": "waves_per_eu", "kpack": "kpack"}
+
+
+def as_cfg(tile):
+    """A resolved aiter tile (lowercase keys) as a table row (uppercase keys)."""
+    return {f: (tile or {}).get(v) for f, v in TILE_FIELDS.items()}
+
+
+def weight_bytes(kind):
+    """Expert weights one launch reads: every local expert's 4-bit slab plus scales."""
+    k, n = SHAPES[kind]
+    return int(E_LOCAL * k * n * MXFP4_BYTES_PER_ELEM)
+
+
+def read_side(ms, kind):
+    """Achieved read bandwidth for one launch, against nominal HBM."""
+    gbps = weight_bytes(kind) / (ms * 1e-3) / 1e9 if ms else None
+    return {"bytes_read": weight_bytes(kind), "eff_gbps": gbps,
+            "peak_frac": (gbps / PEAK_GBPS) if gbps else None}
 
 
 def key(block_m, kind):
@@ -142,17 +178,23 @@ def candidate_list(block_m, ref_tile, cap):
     """Today's tile, aiter #10343's row, then an even spread over the valid grid."""
     seen, out = set(), []
 
-    def add(cfg):
+    def add(cfg, force=False):
         if not cfg:
             return
         t = tuple(cfg.get(f) for f in FIELDS)
-        if t in seen or None in t or not valid(cfg, block_m):
+        if t in seen or None in t:
+            return
+        if not force and not valid(cfg, block_m):
             return
         seen.add(t)
         out.append({f: cfg[f] for f in FIELDS})
 
-    add(ref_tile)
-    add(UPSTREAM.get(block_m))
+    # Rows that ship or were measured in the engine skip the prune: they are
+    # known to run, and their block_m against block_n product can break it.
+    add(ref_tile, force=True)
+    add(UPSTREAM.get(block_m), force=True)
+    if block_m == 128:
+        add(OUR_ROW, force=True)
     pool = [dict(zip(FIELDS, c)) for c in itertools.product(*(GRID[f] for f in FIELDS))]
     pool = [c for c in pool if valid(c, block_m)]
     pool.sort(key=lambda c: tuple(c[f] for f in FIELDS))
@@ -425,6 +467,9 @@ def measure(args, deadline, res, h, moe_mod):
             "tokens": tokens, "engine_block_m": block_m, "cap": cap,
             "rows_this_shape": cell["rows"], "rows_per_expert": cell["hist"],
             "today_tile": tile, "resolved_block_m": r.get("block_m"),
+            "rows_per_expert_mean": sum(cell["hist"]) / float(E_LOCAL),
+            "block_fill_frac": (sum(cell["hist"]) / float(E_LOCAL)) / block_m,
+            "weight_bytes_per_launch": {k2: weight_bytes(k2) for k2 in SHAPES},
             "coarse": {}, "refined": {}}
         log(f"{label}: {tokens} tokens -> engine block_m {block_m}, aiter resolves "
             f"block_m {r.get('block_m')} tile {tile} at {cell['rows']} rows, "
@@ -438,7 +483,7 @@ def measure(args, deadline, res, h, moe_mod):
         info = res["cells"][label]
         block_m = info["engine_block_m"]
         today = info["today_tile"]
-        cands, pool = candidate_list(block_m, {f: today[f] for f in FIELDS}, cap)
+        cands, pool = candidate_list(block_m, as_cfg(today), cap)
         info.update(pool_size=pool, candidates=len(cands))
         log(f"{label} bm{block_m}: {len(cands)} coarse rows from a pruned pool of {pool}")
         for kind in SHAPES:
@@ -471,7 +516,8 @@ def measure(args, deadline, res, h, moe_mod):
                              "resolved": {f: got.get(f) for f in
                                           ("block_n", "block_k", "num_warps", "num_stages",
                                            "waves_per_eu", "kpack", "matrix_instr_nonkdim")},
-                             "differing": diff, "elements": int(out.numel()), **t})
+                             "differing": diff, "elements": int(out.numel()),
+                             **t, **read_side(t["median_ms"], kind)})
                 del out
             info["coarse"][kind] = {"rows": cell["rows"], "reference": ref_t, "arms": arms}
             log(f"{label} {kind}: ref {ref_t['median_ms']:.4f} ms, {len(arms)} arms")
@@ -534,7 +580,11 @@ def measure(args, deadline, res, h, moe_mod):
                 arms.append({"cfg": cand["cfg"], "ref_median_ms": ref_s,
                              "arm_median_ms": arm_s,
                              "delta_pct": 100.0 * (ref_s - arm_s) / ref_s,
-                             "differing": diff, "elements": int(ref_out.numel())})
+                             "differing": diff, "elements": int(ref_out.numel()),
+                             "ref_eff_gbps": read_side(ref_s, kind)["eff_gbps"],
+                             "arm_eff_gbps": read_side(arm_s, kind)["eff_gbps"],
+                             "ref_peak_frac": read_side(ref_s, kind)["peak_frac"],
+                             "arm_peak_frac": read_side(arm_s, kind)["peak_frac"]})
             # fp64 check on a single-route control cell of the same size: one
             # local route per token, so each output row has exactly one exact
             # product to compare against, for today's tile and for every arm.
@@ -554,7 +604,9 @@ def measure(args, deadline, res, h, moe_mod):
             else:
                 ref_err = {"skipped": f"control cell has {d['rows']} rows"}
             info["refined"][kind] = {"rows": cell["rows"], "reference": ref_t,
-                                     "ref_err_vs_exact": ref_err, "arms": arms}
+                                     "ref_err_vs_exact": ref_err, "arms": arms,
+                                     "bytes_read": weight_bytes(kind),
+                                     "ref_eff_gbps": read_side(ref_t["median_ms"], kind)["eff_gbps"]}
             log(f"{label} {kind} rows {cell['rows']}: ref {ref_t['median_ms']:.4f} ms"
                 + "".join(f", {a['arm_median_ms']:.4f}({a['delta_pct']:+.1f}%)"
                           for a in arms))
