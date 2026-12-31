@@ -9,7 +9,7 @@ from operatorx.core.op_registry import register
 from operatorx.ops.gemm import ELEMENT_DTYPES, check_operand
 
 SCORING = {"softmax", "sigmoid", "sqrtsoftplus"}
-ACTIVATIONS = {"silu", "gelu", "gelu_tanh", "swigluoai", "situ", "swiglustep"}
+ACTIVATIONS = {"silu", "gelu", "gelu_tanh", "swigluoai", "situ", "swiglustep", "relu2"}
 GATE_DTYPES = {"bf16", "fp32"}
 DISTRIBUTIONS = {"natural", "balanced", "single_hot"}
 # vLLM's FusedMoEQuantConfig slots
@@ -94,6 +94,10 @@ def _check_activation(a: Any) -> None:
     for k, default in (("gated", True), ("interleaved", False)):
         if not isinstance(a.get(k, default), bool):
             raise ValueError(f"activation.{k} must be a bool")
+    if a["kind"] == "relu2" and a.get("gated", True):
+        raise ValueError("activation.kind relu2 is non-gated: set gated false (L1 holds inter rows)")
+    if a["kind"] == "relu2" and any(a.get(k) is not None for k in ("limit", "alpha", "beta")):
+        raise ValueError("activation.kind relu2 takes no limit, alpha or beta")
     for k in ("limit", "alpha", "beta"):
         _number(a.get(k), f"activation.{k}")
 
@@ -111,10 +115,19 @@ def _check_routing(r: Any) -> None:
     _keys(r, "routing", {"distribution", "seed"})
     d = r["distribution"]
     if isinstance(d, dict):
-        _keys(d, "routing.distribution", {"kind", "s"})
-        if d["kind"] != "zipf":
-            raise ValueError("routing.distribution dict must be {'kind': 'zipf', 's': ...}")
-        _number(d["s"], "routing.distribution.s")
+        if d.get("kind") == "distinct":
+            _keys(d, "routing.distribution", {"kind", "per_rank"})
+            per_rank = d["per_rank"]
+            if not isinstance(per_rank, list) or not per_rank:
+                raise ValueError("routing.distribution.per_rank must be a non-empty list of ints")
+            for i, c in enumerate(per_rank):
+                _pos_int(c, f"routing.distribution.per_rank[{i}]")
+        else:
+            _keys(d, "routing.distribution", {"kind", "s"})
+            if d["kind"] != "zipf":
+                raise ValueError("routing.distribution dict must be {'kind': 'zipf', 's': ...} "
+                                 "or {'kind': 'distinct', 'per_rank': [...]}")
+            _number(d["s"], "routing.distribution.s")
     elif d not in DISTRIBUTIONS:
         raise ValueError(f"routing.distribution must be one of {sorted(DISTRIBUTIONS)} or a zipf dict")
     if not isinstance(r["seed"], int) or isinstance(r["seed"], bool):
@@ -144,7 +157,8 @@ class MoeArgs:
       swigluoai: alpha scales the gate sigmoid, beta offsets up, limit clamps. situ: alpha and beta
       soft-cap the gate and up halves (alpha*tanh(g/alpha)*sigmoid(g) * beta*tanh(u/beta)).
     shared: null | {"count", "inter", "a1", "w1", "w2", "gate"?: null|"sigmoid"}
-    routing: {"distribution": "natural" | "balanced" | "single_hot" | {"kind": "zipf", "s"}, "seed"}
+    routing: {"distribution": "natural" | "balanced" | "single_hot" | {"kind": "zipf", "s"}
+                        | {"kind": "distinct", "per_rank": [...]}, "seed"}
       natural: the router's own choice on seeded random inputs; otherwise forced: balanced
       evenly, zipf p ~ 1/rank^s, single_hot expert 0 + top_k-1 random. Weights stay the router's.
     parallel: {"tp", "dp", "ep"} - tokens is each dp group's batch; hidden/experts the full layer.

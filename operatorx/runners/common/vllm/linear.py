@@ -327,7 +327,7 @@ def _launcher(ctx: dict):
     from vllm.distributed.parallel_state import graph_capture
     x = ctx["x"]
     eager = (lambda: _kernel_gemm(ctx)), False  # noqa: E731
-    sizes = _capture_sizes()
+    sizes = [x.shape[0]] if ctx.get("exact_graph") else _capture_sizes()
     cap = int(os.environ.get("OPERATORX_CUDA_GRAPH_MAX_TOKENS", sizes[-1] if sizes else 0))
     size = next((s for s in sizes if s >= x.shape[0]), None)
     if cap <= 0 or size is None or size > cap:

@@ -1,0 +1,1616 @@
+[
+  {
+    "type": "moe",
+    "args": {
+      "tokens": 45,
+      "hidden": 8192,
+      "experts": {
+        "num": 256,
+        "top_k": 8,
+        "inter": 4096,
+        "a1": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        },
+        "w1": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "w2": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "a2": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        }
+      },
+      "router": {
+        "gate": {
+          "dtype": "bf16",
+          "logits": "fp32"
+        },
+        "scoring": "sigmoid",
+        "bias": true,
+        "renormalize": true,
+        "scale": 2.5,
+        "select": {
+          "kind": "topk"
+        }
+      },
+      "activation": {
+        "kind": "relu2",
+        "gated": false
+      },
+      "shared": {
+        "count": 1,
+        "inter": 8192,
+        "a1": {
+          "dtype": "bf16"
+        },
+        "w1": {
+          "dtype": "bf16"
+        },
+        "w2": {
+          "dtype": "bf16"
+        }
+      },
+      "routing": {
+        "distribution": {
+          "kind": "distinct",
+          "per_rank": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        "seed": 0
+      },
+      "parallel": {
+        "tp": 8,
+        "ep": 8
+      }
+    },
+    "sources": [
+      "Amazon-FMR/Ergo/ffn"
+    ]
+  },
+  {
+    "type": "moe",
+    "args": {
+      "tokens": 45,
+      "hidden": 8192,
+      "experts": {
+        "num": 256,
+        "top_k": 8,
+        "inter": 4096,
+        "a1": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        },
+        "w1": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "w2": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "a2": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        }
+      },
+      "router": {
+        "gate": {
+          "dtype": "bf16",
+          "logits": "fp32"
+        },
+        "scoring": "sigmoid",
+        "bias": true,
+        "renormalize": true,
+        "scale": 2.5,
+        "select": {
+          "kind": "topk"
+        }
+      },
+      "activation": {
+        "kind": "relu2",
+        "gated": false
+      },
+      "shared": {
+        "count": 1,
+        "inter": 8192,
+        "a1": {
+          "dtype": "bf16"
+        },
+        "w1": {
+          "dtype": "bf16"
+        },
+        "w2": {
+          "dtype": "bf16"
+        }
+      },
+      "routing": {
+        "distribution": {
+          "kind": "distinct",
+          "per_rank": [
+            4,
+            4,
+            4,
+            4,
+            4,
+            4,
+            4,
+            4
+          ]
+        },
+        "seed": 0
+      },
+      "parallel": {
+        "tp": 8,
+        "ep": 8
+      }
+    },
+    "sources": [
+      "Amazon-FMR/Ergo/ffn"
+    ]
+  },
+  {
+    "type": "moe",
+    "args": {
+      "tokens": 45,
+      "hidden": 8192,
+      "experts": {
+        "num": 256,
+        "top_k": 8,
+        "inter": 4096,
+        "a1": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        },
+        "w1": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "w2": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "a2": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        }
+      },
+      "router": {
+        "gate": {
+          "dtype": "bf16",
+          "logits": "fp32"
+        },
+        "scoring": "sigmoid",
+        "bias": true,
+        "renormalize": true,
+        "scale": 2.5,
+        "select": {
+          "kind": "topk"
+        }
+      },
+      "activation": {
+        "kind": "relu2",
+        "gated": false
+      },
+      "shared": {
+        "count": 1,
+        "inter": 8192,
+        "a1": {
+          "dtype": "bf16"
+        },
+        "w1": {
+          "dtype": "bf16"
+        },
+        "w2": {
+          "dtype": "bf16"
+        }
+      },
+      "routing": {
+        "distribution": {
+          "kind": "distinct",
+          "per_rank": [
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8
+          ]
+        },
+        "seed": 0
+      },
+      "parallel": {
+        "tp": 8,
+        "ep": 8
+      }
+    },
+    "sources": [
+      "Amazon-FMR/Ergo/ffn"
+    ]
+  },
+  {
+    "type": "moe",
+    "args": {
+      "tokens": 45,
+      "hidden": 8192,
+      "experts": {
+        "num": 256,
+        "top_k": 8,
+        "inter": 4096,
+        "a1": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        },
+        "w1": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "w2": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "a2": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        }
+      },
+      "router": {
+        "gate": {
+          "dtype": "bf16",
+          "logits": "fp32"
+        },
+        "scoring": "sigmoid",
+        "bias": true,
+        "renormalize": true,
+        "scale": 2.5,
+        "select": {
+          "kind": "topk"
+        }
+      },
+      "activation": {
+        "kind": "relu2",
+        "gated": false
+      },
+      "shared": {
+        "count": 1,
+        "inter": 8192,
+        "a1": {
+          "dtype": "bf16"
+        },
+        "w1": {
+          "dtype": "bf16"
+        },
+        "w2": {
+          "dtype": "bf16"
+        }
+      },
+      "routing": {
+        "distribution": {
+          "kind": "distinct",
+          "per_rank": [
+            16,
+            16,
+            16,
+            16,
+            16,
+            16,
+            16,
+            16
+          ]
+        },
+        "seed": 0
+      },
+      "parallel": {
+        "tp": 8,
+        "ep": 8
+      }
+    },
+    "sources": [
+      "Amazon-FMR/Ergo/ffn"
+    ]
+  },
+  {
+    "type": "moe",
+    "args": {
+      "tokens": 45,
+      "hidden": 8192,
+      "experts": {
+        "num": 256,
+        "top_k": 8,
+        "inter": 4096,
+        "a1": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        },
+        "w1": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "w2": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "a2": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        }
+      },
+      "router": {
+        "gate": {
+          "dtype": "bf16",
+          "logits": "fp32"
+        },
+        "scoring": "sigmoid",
+        "bias": true,
+        "renormalize": true,
+        "scale": 2.5,
+        "select": {
+          "kind": "topk"
+        }
+      },
+      "activation": {
+        "kind": "relu2",
+        "gated": false
+      },
+      "shared": {
+        "count": 1,
+        "inter": 8192,
+        "a1": {
+          "dtype": "bf16"
+        },
+        "w1": {
+          "dtype": "bf16"
+        },
+        "w2": {
+          "dtype": "bf16"
+        }
+      },
+      "routing": {
+        "distribution": {
+          "kind": "distinct",
+          "per_rank": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ]
+        },
+        "seed": 0
+      },
+      "parallel": {
+        "tp": 8,
+        "ep": 8
+      }
+    },
+    "sources": [
+      "Amazon-FMR/Ergo/ffn"
+    ]
+  },
+  {
+    "type": "moe",
+    "args": {
+      "tokens": 45,
+      "hidden": 8192,
+      "experts": {
+        "num": 256,
+        "top_k": 8,
+        "inter": 4096,
+        "a1": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        },
+        "w1": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "w2": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "a2": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        }
+      },
+      "router": {
+        "gate": {
+          "dtype": "bf16",
+          "logits": "fp32"
+        },
+        "scoring": "sigmoid",
+        "bias": true,
+        "renormalize": true,
+        "scale": 2.5,
+        "select": {
+          "kind": "topk"
+        }
+      },
+      "activation": {
+        "kind": "relu2",
+        "gated": false
+      },
+      "shared": {
+        "count": 1,
+        "inter": 8192,
+        "a1": {
+          "dtype": "bf16"
+        },
+        "w1": {
+          "dtype": "bf16"
+        },
+        "w2": {
+          "dtype": "bf16"
+        }
+      },
+      "routing": {
+        "distribution": {
+          "kind": "distinct",
+          "per_rank": [
+            32,
+            32,
+            32,
+            32,
+            32,
+            32,
+            32,
+            32
+          ]
+        },
+        "seed": 0
+      },
+      "parallel": {
+        "tp": 8,
+        "ep": 8
+      }
+    },
+    "sources": [
+      "Amazon-FMR/Ergo/ffn"
+    ]
+  },
+  {
+    "type": "moe",
+    "args": {
+      "tokens": 45,
+      "hidden": 8192,
+      "experts": {
+        "num": 256,
+        "top_k": 8,
+        "inter": 4096,
+        "a1": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        },
+        "w1": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "w2": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "a2": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        }
+      },
+      "router": {
+        "gate": {
+          "dtype": "bf16",
+          "logits": "fp32"
+        },
+        "scoring": "sigmoid",
+        "bias": true,
+        "renormalize": true,
+        "scale": 2.5,
+        "select": {
+          "kind": "topk"
+        }
+      },
+      "activation": {
+        "kind": "relu2",
+        "gated": false
+      },
+      "shared": {
+        "count": 1,
+        "inter": 8192,
+        "a1": {
+          "dtype": "bf16"
+        },
+        "w1": {
+          "dtype": "bf16"
+        },
+        "w2": {
+          "dtype": "bf16"
+        }
+      },
+      "routing": {
+        "distribution": {
+          "kind": "distinct",
+          "per_rank": [
+            24,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8
+          ]
+        },
+        "seed": 0
+      },
+      "parallel": {
+        "tp": 8,
+        "ep": 8
+      }
+    },
+    "sources": [
+      "Amazon-FMR/Ergo/ffn"
+    ]
+  },
+  {
+    "type": "moe",
+    "args": {
+      "tokens": 45,
+      "hidden": 8192,
+      "experts": {
+        "num": 256,
+        "top_k": 8,
+        "inter": 4096,
+        "a1": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        },
+        "w1": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "w2": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "a2": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        }
+      },
+      "router": {
+        "gate": {
+          "dtype": "bf16",
+          "logits": "fp32"
+        },
+        "scoring": "sigmoid",
+        "bias": true,
+        "renormalize": true,
+        "scale": 2.5,
+        "select": {
+          "kind": "topk"
+        }
+      },
+      "activation": {
+        "kind": "relu2",
+        "gated": false
+      },
+      "shared": {
+        "count": 1,
+        "inter": 8192,
+        "a1": {
+          "dtype": "bf16"
+        },
+        "w1": {
+          "dtype": "bf16"
+        },
+        "w2": {
+          "dtype": "bf16"
+        }
+      },
+      "routing": {
+        "distribution": {
+          "kind": "distinct",
+          "per_rank": [
+            20,
+            16,
+            16,
+            12,
+            12,
+            8,
+            8,
+            8
+          ]
+        },
+        "seed": 0
+      },
+      "parallel": {
+        "tp": 8,
+        "ep": 8
+      }
+    },
+    "sources": [
+      "Amazon-FMR/Ergo/ffn"
+    ]
+  },
+  {
+    "type": "moe",
+    "args": {
+      "tokens": 1,
+      "hidden": 8192,
+      "experts": {
+        "num": 256,
+        "top_k": 8,
+        "inter": 4096,
+        "a1": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        },
+        "w1": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "w2": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "a2": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        }
+      },
+      "router": {
+        "gate": {
+          "dtype": "bf16",
+          "logits": "fp32"
+        },
+        "scoring": "sigmoid",
+        "bias": true,
+        "renormalize": true,
+        "scale": 2.5,
+        "select": {
+          "kind": "topk"
+        }
+      },
+      "activation": {
+        "kind": "relu2",
+        "gated": false
+      },
+      "shared": {
+        "count": 1,
+        "inter": 8192,
+        "a1": {
+          "dtype": "bf16"
+        },
+        "w1": {
+          "dtype": "bf16"
+        },
+        "w2": {
+          "dtype": "bf16"
+        }
+      },
+      "routing": {
+        "distribution": {
+          "kind": "distinct",
+          "per_rank": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        "seed": 0
+      },
+      "parallel": {
+        "tp": 8,
+        "ep": 8
+      }
+    },
+    "sources": [
+      "Amazon-FMR/Ergo/ffn"
+    ]
+  },
+  {
+    "type": "moe",
+    "args": {
+      "tokens": 9,
+      "hidden": 8192,
+      "experts": {
+        "num": 256,
+        "top_k": 8,
+        "inter": 4096,
+        "a1": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        },
+        "w1": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "w2": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "a2": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        }
+      },
+      "router": {
+        "gate": {
+          "dtype": "bf16",
+          "logits": "fp32"
+        },
+        "scoring": "sigmoid",
+        "bias": true,
+        "renormalize": true,
+        "scale": 2.5,
+        "select": {
+          "kind": "topk"
+        }
+      },
+      "activation": {
+        "kind": "relu2",
+        "gated": false
+      },
+      "shared": {
+        "count": 1,
+        "inter": 8192,
+        "a1": {
+          "dtype": "bf16"
+        },
+        "w1": {
+          "dtype": "bf16"
+        },
+        "w2": {
+          "dtype": "bf16"
+        }
+      },
+      "routing": {
+        "distribution": {
+          "kind": "distinct",
+          "per_rank": [
+            9,
+            9,
+            9,
+            9,
+            9,
+            9,
+            9,
+            9
+          ]
+        },
+        "seed": 0
+      },
+      "parallel": {
+        "tp": 8,
+        "ep": 8
+      }
+    },
+    "sources": [
+      "Amazon-FMR/Ergo/ffn"
+    ]
+  },
+  {
+    "type": "moe",
+    "args": {
+      "tokens": 18,
+      "hidden": 8192,
+      "experts": {
+        "num": 256,
+        "top_k": 8,
+        "inter": 4096,
+        "a1": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        },
+        "w1": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "w2": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "a2": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        }
+      },
+      "router": {
+        "gate": {
+          "dtype": "bf16",
+          "logits": "fp32"
+        },
+        "scoring": "sigmoid",
+        "bias": true,
+        "renormalize": true,
+        "scale": 2.5,
+        "select": {
+          "kind": "topk"
+        }
+      },
+      "activation": {
+        "kind": "relu2",
+        "gated": false
+      },
+      "shared": {
+        "count": 1,
+        "inter": 8192,
+        "a1": {
+          "dtype": "bf16"
+        },
+        "w1": {
+          "dtype": "bf16"
+        },
+        "w2": {
+          "dtype": "bf16"
+        }
+      },
+      "routing": {
+        "distribution": {
+          "kind": "distinct",
+          "per_rank": [
+            16,
+            16,
+            16,
+            16,
+            16,
+            16,
+            16,
+            16
+          ]
+        },
+        "seed": 0
+      },
+      "parallel": {
+        "tp": 8,
+        "ep": 8
+      }
+    },
+    "sources": [
+      "Amazon-FMR/Ergo/ffn"
+    ]
+  },
+  {
+    "type": "moe",
+    "args": {
+      "tokens": 81,
+      "hidden": 8192,
+      "experts": {
+        "num": 256,
+        "top_k": 8,
+        "inter": 4096,
+        "a1": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        },
+        "w1": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "w2": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "a2": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        }
+      },
+      "router": {
+        "gate": {
+          "dtype": "bf16",
+          "logits": "fp32"
+        },
+        "scoring": "sigmoid",
+        "bias": true,
+        "renormalize": true,
+        "scale": 2.5,
+        "select": {
+          "kind": "topk"
+        }
+      },
+      "activation": {
+        "kind": "relu2",
+        "gated": false
+      },
+      "shared": {
+        "count": 1,
+        "inter": 8192,
+        "a1": {
+          "dtype": "bf16"
+        },
+        "w1": {
+          "dtype": "bf16"
+        },
+        "w2": {
+          "dtype": "bf16"
+        }
+      },
+      "routing": {
+        "distribution": {
+          "kind": "distinct",
+          "per_rank": [
+            16,
+            16,
+            16,
+            16,
+            16,
+            16,
+            16,
+            16
+          ]
+        },
+        "seed": 0
+      },
+      "parallel": {
+        "tp": 8,
+        "ep": 8
+      }
+    },
+    "sources": [
+      "Amazon-FMR/Ergo/ffn"
+    ]
+  },
+  {
+    "type": "moe",
+    "args": {
+      "tokens": 45,
+      "hidden": 8192,
+      "experts": {
+        "num": 256,
+        "top_k": 8,
+        "inter": 4096,
+        "a1": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        },
+        "w1": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "w2": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "a2": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        }
+      },
+      "router": {
+        "gate": {
+          "dtype": "bf16",
+          "logits": "fp32"
+        },
+        "scoring": "sigmoid",
+        "bias": true,
+        "renormalize": true,
+        "scale": 2.5,
+        "select": {
+          "kind": "topk"
+        }
+      },
+      "activation": {
+        "kind": "relu2",
+        "gated": false
+      },
+      "shared": {
+        "count": 1,
+        "inter": 8192,
+        "a1": {
+          "dtype": "bf16"
+        },
+        "w1": {
+          "dtype": "bf16"
+        },
+        "w2": {
+          "dtype": "bf16"
+        }
+      },
+      "routing": {
+        "distribution": {
+          "kind": "distinct",
+          "per_rank": [
+            1
+          ]
+        },
+        "seed": 0
+      },
+      "parallel": {
+        "tp": 1,
+        "ep": 1
+      }
+    },
+    "sources": [
+      "Amazon-FMR/Ergo/ffn"
+    ]
+  },
+  {
+    "type": "moe",
+    "args": {
+      "tokens": 45,
+      "hidden": 8192,
+      "experts": {
+        "num": 256,
+        "top_k": 8,
+        "inter": 4096,
+        "a1": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        },
+        "w1": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "w2": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "a2": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        }
+      },
+      "router": {
+        "gate": {
+          "dtype": "bf16",
+          "logits": "fp32"
+        },
+        "scoring": "sigmoid",
+        "bias": true,
+        "renormalize": true,
+        "scale": 2.5,
+        "select": {
+          "kind": "topk"
+        }
+      },
+      "activation": {
+        "kind": "relu2",
+        "gated": false
+      },
+      "shared": {
+        "count": 1,
+        "inter": 8192,
+        "a1": {
+          "dtype": "bf16"
+        },
+        "w1": {
+          "dtype": "bf16"
+        },
+        "w2": {
+          "dtype": "bf16"
+        }
+      },
+      "routing": {
+        "distribution": {
+          "kind": "distinct",
+          "per_rank": [
+            16
+          ]
+        },
+        "seed": 0
+      },
+      "parallel": {
+        "tp": 1,
+        "ep": 1
+      }
+    },
+    "sources": [
+      "Amazon-FMR/Ergo/ffn"
+    ]
+  },
+  {
+    "type": "moe",
+    "args": {
+      "tokens": 45,
+      "hidden": 8192,
+      "experts": {
+        "num": 256,
+        "top_k": 8,
+        "inter": 4096,
+        "a1": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        },
+        "w1": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "w2": {
+          "dtype": "e2m1",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": true
+          }
+        },
+        "a2": {
+          "dtype": "e4m3",
+          "scale": {
+            "dtype": "ue8m0",
+            "group": [
+              1,
+              32
+            ],
+            "static": false
+          }
+        }
+      },
+      "router": {
+        "gate": {
+          "dtype": "bf16",
+          "logits": "fp32"
+        },
+        "scoring": "sigmoid",
+        "bias": true,
+        "renormalize": true,
+        "scale": 2.5,
+        "select": {
+          "kind": "topk"
+        }
+      },
+      "activation": {
+        "kind": "relu2",
+        "gated": false
+      },
+      "shared": {
+        "count": 1,
+        "inter": 8192,
+        "a1": {
+          "dtype": "bf16"
+        },
+        "w1": {
+          "dtype": "bf16"
+        },
+        "w2": {
+          "dtype": "bf16"
+        }
+      },
+      "routing": {
+        "distribution": {
+          "kind": "distinct",
+          "per_rank": [
+            32
+          ]
+        },
+        "seed": 0
+      },
+      "parallel": {
+        "tp": 1,
+        "ep": 1
+      }
+    },
+    "sources": [
+      "Amazon-FMR/Ergo/ffn"
+    ]
+  }
+]

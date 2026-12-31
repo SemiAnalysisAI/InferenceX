@@ -14,7 +14,7 @@ import torch
 
 from operatorx.core import BackendImpl, Op, UnsupportedOpError
 from operatorx.runners.common import ranks
-from operatorx.runners.common.vllm import engine, modules
+from operatorx.runners.common.vllm import engine, mega_moe, modules
 from operatorx.runners.common.vllm import linear as vllm_linear
 from operatorx.runners.common.vllm.linear import (_ENV_KEYS, _fill, _is_fault, _launcher, device, sync,
                                                   versions)
@@ -69,6 +69,29 @@ def _act_fn(act: dict):
     if kind == "situ":
         return A.SituAndMul(beta=act.get("alpha", 1.0), linear_beta=act.get("beta"))
     raise UnsupportedOpError(f"shared-expert activation {kind!r} is not wired")
+
+
+def _case_ids(a: dict, routing: dict) -> list[list[int]]:
+    """[tokens, top_k] expert ids for one case, so a rank's expert load is chosen, not the router's.
+
+    "distinct" ({"kind": "distinct", "per_rank": [...]}) reads exactly per_rank[rank] distinct experts
+    on every EP rank (ops/distinct_routing.py); "balanced" keeps the round-robin the generic path uses,
+    and a routed layer without a router to score (MegaMoE) forces uniform ids for "natural" too.
+    """
+    from operatorx.ops.distinct_routing import plan
+    ex = a["experts"]
+    dist = routing["distribution"]
+    tokens, top_k, num = a["tokens"], ex["top_k"], ex["num"]
+    if isinstance(dist, dict) and dist.get("kind") == "distinct":
+        per_rank = dist["per_rank"]
+        try:
+            table = plan(tokens, num, top_k, list(per_rank))
+        except ValueError as e:
+            raise UnsupportedOpError(f"routing.distribution distinct: {e}") from e
+        return table
+    ids = _forced_ids("balanced" if dist == "natural" else dist, tokens, num, top_k,
+                      routing["seed"], _dp_rank()).tolist()
+    return ids
 
 
 def _dp_tokens(cache: dict, T: int):
@@ -428,7 +451,13 @@ def _build_moe(a: dict) -> dict:
         torch.set_default_dtype(torch.bfloat16)
         try:
             own = modules.build(a) if os.environ.get("OPERATORX_MODEL_MODULES") == "1" else None
-            block = _ModelBlock(own) if own is not None else _generic_block(a, prefix)
+            if own is not None:
+                block = _ModelBlock(own)
+            elif mega_moe.available(a):
+                block = mega_moe.build(a, prefix, torch.zeros(_MAX_TOKENS, a["experts"]["top_k"],
+                                                              dtype=torch.int32))
+            else:
+                block = _generic_block(a, prefix)
         except ImportError as e:  # an image whose vLLM predates the MoE API this block uses
             raise UnsupportedOpError(f"this image's vLLM has no {e.name or e}"[:400]) from e
         except (NotImplementedError, AssertionError, ValueError, RuntimeError, TypeError, KeyError,
@@ -466,7 +495,13 @@ def _prepare_moe(op: Op) -> dict:
     if "unsupported" in _BUILT:
         raise UnsupportedOpError(_BUILT["unsupported"])
     block, kernels = _BUILT["block"], _BUILT["kernels"]
-    if routing["distribution"] == "balanced" and _dp_rank():
+    exact_graph = isinstance(block, mega_moe.MegaBlock)
+    if exact_graph:
+        # the ids follow the case, the weights do not: one table per token count, padded with row 0
+        table = _case_ids(a, routing)
+        block.ids = torch.tensor(table + [table[0]] * (_MAX_TOKENS - a["tokens"]),
+                                 dtype=torch.int32, device=device())
+    elif routing["distribution"] == "balanced" and _dp_rank():
         # a group's round-robin offset follows the op's token count, which the ladder varies
         ex = a["experts"]
         block.forced_ids[: a["tokens"]].copy_(_forced_ids(
@@ -476,8 +511,11 @@ def _prepare_moe(op: Op) -> dict:
     x = torch.randn(a["tokens"], a["hidden"], device=device(), dtype=torch.bfloat16, generator=g)
     if isinstance(block, _ModelBlock) and _dp_rank():  # and their own token ids
         block.input_ids.random_(0, block.vocab, generator=_dp_generator(routing["seed"], device()))
-    ctx = {"layer": block, "x": x, "generator": g,
-           "meta": {"vllm_modules": kernels, "fused_shared_experts": block.fused_shared,
+    # a replayed graph keeps this case's row count: a capture-size bucket would time more rows, and
+    # with them more experts, than the case asks for
+    ctx = {"layer": block, "x": x, "generator": g, "exact_graph": exact_graph,
+           "meta": {**({"mega_moe": mega_moe.meta(block)} if isinstance(block, mega_moe.MegaBlock) else {}),
+                    "vllm_modules": kernels, "fused_shared_experts": block.fused_shared,
                     "sequence_parallel_moe": block.sequence_parallel,
                     "model_module": type(block.module).__name__ if isinstance(block, _ModelBlock) else None,
                     "vllm_env": {k: getattr(envs, k) for k in (*_ENV_KEYS, *_MOE_ENV_KEYS) if hasattr(envs, k)},
