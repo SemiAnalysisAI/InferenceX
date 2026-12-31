@@ -168,6 +168,8 @@ and load the frozen snapshot from the cluster cache in offline mode.
 The background job requests one scheduler lease. Slurm must grant an exclusive
 node within 15 seconds. One GPU renders the cases in order. If admission fails,
 leave queued benchmarks alone and try again when capacity is available.
+The launcher stops its own step if it sees no startup receipt in five minutes.
+On a retry, `avoid_node` excludes one node for this request only.
 
 Check the pilot video and receipt before selecting `full`. Only a complete
 measured set produces a descriptor. The artifact contains the MP4s, public

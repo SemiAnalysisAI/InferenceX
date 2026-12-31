@@ -19,6 +19,10 @@ on:
         type: choice
         options: [pilot, full]
         default: pilot
+      avoid_node:
+        description: Optionally skip one Slurm node on a render retry
+        type: string
+        required: false
       run_id:
         description: Run whose h3-results artifacts to score
         type: string
@@ -49,6 +53,7 @@ jobs:
     with:
       family: ${{ inputs.render }}
       selection: ${{ inputs.selection }}
+      avoid_node: ${{ inputs.avoid_node }}
 
   find:
     name: Find h3-results artifacts

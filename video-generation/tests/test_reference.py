@@ -143,6 +143,13 @@ def test_reference_retains_startup_failures_without_attesting_weights(
     ).read_text() == f"{digest(args.output / 'reference.json')}  reference.json\n"
 
 
+def test_wan_startup_deadline_covers_a_step_that_never_opens_python(tmp_path: Path) -> None:
+    from evaluator import wan_reference
+
+    with pytest.raises(TimeoutError, match="startup"):
+        wan_reference.run_step([sys.executable, "-c", "import time; time.sleep(3)"], tmp_path, 0)
+
+
 @pytest.mark.parametrize(
     "name,hardware", [("wan22-blackwell", ["b200", "b300"]), ("wan22-v2-rubin", ["vr200"])]
 )

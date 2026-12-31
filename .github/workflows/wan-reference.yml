@@ -9,6 +9,9 @@ on:
       selection:
         required: true
         type: string
+      avoid_node:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -78,6 +81,7 @@ jobs:
           FAMILY: ${{ inputs.family }}
           SELECTION: ${{ inputs.selection }}
           LOCK: ${{ needs.plan.outputs.lock }}
+          WAN_AVOID_NODE: ${{ inputs.avoid_node }}
           UV_CACHE_DIR: ${{ github.workspace }}/../.infx-uv-cache
           UV_PYTHON_INSTALL_DIR: ${{ github.workspace }}/../.infx-uv-python
           PYTHONPATH: ${{ github.workspace }}/inferencex-e2e

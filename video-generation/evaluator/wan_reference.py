@@ -4,8 +4,10 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,6 +47,11 @@ def command(name: str, full: bool, python: Path, output: Path) -> list[str]:
     if cluster.id != family.cluster or cluster.arch != platform.machine():
         raise ValueError("runner does not match the reference family")
     scheduler = slurm_settings(cluster)
+    exclude = list(scheduler.exclude)
+    if avoid := os.environ.get("WAN_AVOID_NODE"):
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", avoid):
+            raise ValueError("expected a single Slurm node name")
+        exclude.append(avoid)
     cache = scheduler.path("hf-hub-cache")
     gres = scheduler.gres_for(1)
     if not cache or not gres or not scheduler.account:
@@ -64,6 +71,8 @@ def command(name: str, full: bool, python: Path, output: Path) -> list[str]:
         "--nodes=1",
         "--ntasks=1",
         "--input=none",
+        "--export=ALL",
+        *(["--exclude=" + ",".join(exclude)] if exclude else []),
         "--exclusive",
         "--immediate=15",
         "--nice=10000",
@@ -74,13 +83,17 @@ def command(name: str, full: bool, python: Path, output: Path) -> list[str]:
         f"--account={scheduler.account}",
         f"--gres={gres}",
         f"--job-name={job}",
+        "--chdir=/",
+        "/bin/sh",
+        "-ec",
+        'echo "Starting Wan on $SLURMD_NODENAME"; cd "$1"; shift; exec "$@"',
+        "wan",
+        str(Path.cwd()),
         str(python),
         "-u",
         "-B",
         "-m",
         "evaluator.reference",
-        "--startup-timeout",
-        "300",
         "--spec",
         f"specs/{family.spec}.yaml",
         "--set",
@@ -177,6 +190,20 @@ def package(name: str, full: bool, output: Path) -> None:
     (bundle / "SHA256SUMS").write_text(checksums)
 
 
+def run_step(launch: list[str], output: Path, startup_seconds: int = 300) -> None:
+    """Bound Slurm and interpreter startup, leaving model loading to the job time limit."""
+    deadline = time.monotonic() + startup_seconds
+    with subprocess.Popen(launch) as step:
+        while step.poll() is None and not (output / "reference.json").is_file():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                step.terminate()
+                raise TimeoutError("Wan startup produced no receipt before the deadline")
+            time.sleep(min(2, remaining))
+        if status := step.wait():
+            raise RuntimeError(f"Wan reference step exited with status {status}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("family", choices=FAMILIES)
@@ -187,7 +214,7 @@ def main() -> None:
     full = args.selection == "full"
     launch = command(args.family, full, args.python, args.output)
     print(f"Requesting a single idle node for {args.family}", flush=True)
-    subprocess.run(launch, check=True)
+    run_step(launch, args.output)
     package(args.family, full, args.output)
 
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import faulthandler
 import hashlib
 import importlib.metadata
 import json
@@ -395,8 +394,6 @@ def generate(args: argparse.Namespace, plan: dict, cases: list[dict], identity: 
     receipt = args.output / "reference.json"
     receipt.write_text(json.dumps(record, indent=2) + "\n")
     try:
-        if wan22 and args.startup_timeout:
-            faulthandler.cancel_dump_traceback_later()
         if args.record_weight_hashes:
             print("Recording model weight hashes", file=sys.stderr, flush=True)
             record["model_snapshot"]["weight_sha256"] = {
@@ -459,11 +456,6 @@ def main() -> None:
     )
     parser.add_argument("--snapshot", type=Path)
     parser.add_argument(
-        "--startup-timeout",
-        type=int,
-        help="dump the Python stack and exit if Wan initialization stalls before loading weights (seconds)",
-    )
-    parser.add_argument(
         "--record-weight-hashes",
         action="store_true",
         help="record each safetensors file digest for comparison with the pinned Hub revision",
@@ -487,8 +479,6 @@ def main() -> None:
     elif "reference_identity" not in plan.get("fairness", {}):
         parser.error(f"{args.spec.name} names no fairness.reference_identity to reproduce")
     cases = select_cases(plan, args.case)
-    if wan22 and not args.check and args.startup_timeout:
-        faulthandler.dump_traceback_later(args.startup_timeout, exit=True)
     print("Checking the pinned reference runtime", file=sys.stderr, flush=True)
     identity = runtime_identity(plan)
     if wan22:
