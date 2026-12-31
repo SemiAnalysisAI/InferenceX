@@ -1142,6 +1142,22 @@ ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels-profile:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp8_amdk_c32_profile' }
 
+# Decode-profile alias of the same c32 point: the setup script arms the torch profiler only while
+# the batch is full and nothing is queued, and keeps every rank's trace. Not published.
+ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels-decprofile:
+  image: vllm/vllm-openai-rocm:amazon-fmr-ergo-92248b2d@sha256:34f36389e563d228eba6ac325eab1d61bb826b55cdd83f60f8e55cd407d0eb3d
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/mi355x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp8_amdk_c32_decprofile' }
+
 # Kernel-analysis alias of the same c32 point: the recipe's setup script runs the paged FP8-KV
 # prefill attention microbenchmark inside the container before the server starts. Not published.
 ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels-kbench:
