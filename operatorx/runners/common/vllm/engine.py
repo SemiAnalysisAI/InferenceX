@@ -25,6 +25,9 @@ _STAND_IN = {"architectures": ["MixtralForCausalLM"], "model_type": "mixtral", "
 
 _STATE: dict | None = None
 _META: dict = {}
+# recipe arguments that only mean something with more than one rank; vLLM rejects them
+# at world size 1 ("Batch-sharded sampling was explicitly enabled via the ... flag")
+_ONE_RANK_OFF = ("enable-batch-sharded-sampling",)
 
 
 def launch() -> None:
@@ -123,7 +126,9 @@ def context(split: dict | None = None):
     from vllm.v1.worker.workspace import init_workspace_manager
 
     launch()
-    kw, _ = engine_args(split, model=_model_dir(), skip_tokenizer_init=True, load_format="dummy")
+    single = parallel.world_size(key) == 1
+    kw, _ = engine_args(split, without=_ONE_RANK_OFF if single else (), model=_model_dir(),
+                        skip_tokenizer_init=True, load_format="dummy")
     cfg = EngineArgs(**kw).create_engine_config()
     ctx = set_current_vllm_config(cfg)
     ctx.__enter__()

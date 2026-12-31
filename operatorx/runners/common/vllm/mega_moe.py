@@ -16,7 +16,9 @@ which kernel it measured.
 
 from __future__ import annotations
 
+import importlib
 import os
+import pkgutil
 
 import torch
 
@@ -81,6 +83,78 @@ def _fill(experts: torch.nn.Module) -> None:
             experts.shared_post_expert_norm_scale.data.fill_(1.0)
 
 
+# module paths Ergo's experts class has lived at across images; the image's own layout is tried first
+_ERGO_MODULES = ("vllm.models.ergo.nvidia.mega_moe", "vllm.models.ergo.mega_moe",
+                 "vllm.model_executor.models.ergo.nvidia.mega_moe",
+                 "vllm.model_executor.models.ergo.mega_moe",
+                 "vllm.model_executor.layers.fused_moe.ergo_mega_moe")
+# packages to list when the class is somewhere this file has not seen
+_ERGO_ROOTS = ("vllm.models", "vllm.model_executor.models",
+               "vllm.model_executor.layers.fused_moe")
+
+
+def _ergo_modules() -> list[str]:
+    """Ergo modules this image ships, then the paths earlier images used."""
+
+    def listing(pkg) -> list[str]:
+        try:
+            return [m.name for m in pkgutil.iter_modules(pkg.__path__, pkg.__name__ + ".")]
+        except Exception:  # a package with no path, or a broken import; the fixed list still applies
+            return []
+
+    found: list[str] = []
+    for root in _ERGO_ROOTS:
+        try:
+            pkg = importlib.import_module(root)
+        except Exception:
+            continue
+        for name in listing(pkg):
+            if "ergo" not in name.rsplit(".", 1)[-1].lower():
+                continue
+            found.append(name)
+            try:
+                sub = importlib.import_module(name)  # a package: its submodules hold the class
+            except Exception:
+                continue
+            for inner in listing(sub):
+                found.append(inner)
+                if inner.rsplit(".", 1)[-1] not in ("nvidia", "amd"):
+                    continue
+                try:  # the vendor package is where the expert kernel module sits
+                    found.extend(listing(importlib.import_module(inner)))
+                except Exception:
+                    continue
+    return found + [m for m in _ERGO_MODULES if m not in found]
+
+
+def _experts_cls(where: str):
+    """The class that owns Ergo's routed experts in this image: `ErgoMegaMoEExperts` wherever
+    the image keeps it, or the only DeepGemmMegaMoEExperts subclass that module defines."""
+    from vllm.model_executor.layers.fused_moe.deep_gemm_mega_moe import DeepGemmMegaMoEExperts
+    seen, found, errors = [], [], []
+    for name in _ergo_modules():
+        try:
+            mod = importlib.import_module(name)
+        except Exception as e:
+            errors.append(f"{name}: {type(e).__name__}")
+            continue
+        cls = getattr(mod, "ErgoMegaMoEExperts", None)
+        if isinstance(cls, type) and issubclass(cls, DeepGemmMegaMoEExperts):
+            return cls
+        for obj in vars(mod).values():
+            if (isinstance(obj, type) and obj is not DeepGemmMegaMoEExperts
+                    and issubclass(obj, DeepGemmMegaMoEExperts)):
+                seen.append(f"{name}.{obj.__name__}")
+                if obj not in found:
+                    found.append(obj)
+    if len(found) == 1:  # one MegaMoE subclass and it is not called ErgoMegaMoEExperts here
+        return found[0]
+    raise UnsupportedOpError(
+        f"{where}: no Ergo MegaMoE experts class in this image's vLLM. "
+        f"MegaMoE subclasses found: {', '.join(seen) or 'none'}. "
+        f"Import errors: {'; '.join(errors) or 'none'}"[:600])
+
+
 def _shared_spec(weight_format):
     """The fused shared expert's precision: BF16 when the checkpoint's shared expert is bf16."""
     for spec in weight_format.shared:
@@ -97,7 +171,6 @@ def build(a: dict, prefix: str, ids: torch.Tensor) -> MegaBlock:
         MEGA_MOE_MXFP4,
         MegaMoEActivation,
     )
-    from vllm.models.ergo.nvidia.mega_moe import ErgoMegaMoEExperts
 
     cfg = get_current_vllm_config()
     ex, act = a["experts"], a["activation"]
@@ -106,6 +179,7 @@ def build(a: dict, prefix: str, ids: torch.Tensor) -> MegaBlock:
     sh_inter = sh.get("inter", I)
     ep = get_ep_group()
     world = ep.world_size
+    ErgoMegaMoEExperts = _experts_cls(f"EP{world} {E}x{K}")
     if E % world:
         raise UnsupportedOpError(f"{E} experts do not divide over {world} EP ranks")
     per_rank = len((a.get("routing") or {}).get("distribution", {}).get("per_rank") or []) or world
@@ -153,6 +227,7 @@ def meta(block: MegaBlock) -> dict:
     from vllm.distributed import get_ep_group
     ex = block.experts
     return {"moe_backend": "deep_gemm_mega_moe", "experts_class": type(ex).__name__,
+            "experts_module": type(ex).__module__,
             "experts_per_rank": ex.num_local_experts, "experts_start_idx": ex.experts_start_idx,
             "ep_rank": get_ep_group().rank_in_group, "ep_world": get_ep_group().world_size,
             "activation": ex.activation.name, "weight_format": ex.weight_format.name,
