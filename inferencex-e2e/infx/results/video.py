@@ -69,24 +69,32 @@ def _server_gpu_uuids(launch: Mapping[str, Any], gpu_count: int) -> tuple[str, .
     return tuple(uuids)
 
 
-def _check_nodes(launch: Mapping[str, Any], gpu_uuids: Sequence[str], node_count: int) -> None:
-    """Refuse a launch whose nodes are not ``node_count`` hosts with an equal share of its GPUs."""
+def _server_gpu_hosts(
+    launch: Mapping[str, Any], gpu_uuids: Sequence[str], node_count: int
+) -> dict[str, str] | None:
+    """The host of each server GPU, or None for a one-node launch without node records.
+
+    Refuses a launch whose nodes are not ``node_count`` hosts with an equal share of its GPUs.
+    """
     nodes = launch.get("nodes") or []
     if node_count == 1 and not nodes:
-        return
+        return None
     try:
-        hosts = {node["hostname"] for node in nodes}
+        hosts = [node["hostname"] for node in nodes]
         shares = [node["gpu_uuids"] for node in nodes]
         listed = [uuid for share in shares for uuid in share]
     except (KeyError, TypeError) as error:
         raise ValueError(f"server launch node records are malformed: {error!r}") from error
+    if any(not isinstance(host, str) or not host.strip() for host in hosts):
+        raise ValueError("server launch node records have a missing hostname")
     if (
         len(nodes) != node_count
-        or len(hosts) != node_count
+        or len(set(hosts)) != node_count
         or {len(share) for share in shares} != {len(gpu_uuids) // node_count}
         or listed != list(gpu_uuids)
     ):
         raise ValueError(f"server launch does not split its GPUs over {node_count} distinct nodes")
+    return {uuid: host for host, share in zip(hosts, shares, strict=True) for uuid in share}
 
 
 def _engine_peak_memory(run: Mapping[str, Any], runtime: str | None) -> dict[str, Any]:
@@ -182,10 +190,10 @@ def run(
     try:
         launch = read_object(logs_root / VIDEO_DIR / "server" / "launch.json")
         server_gpu_uuids = _server_gpu_uuids(launch, gpu_count)
-        _check_nodes(launch, server_gpu_uuids, node_count)
+        server_gpu_hosts = _server_gpu_hosts(launch, server_gpu_uuids, node_count)
     except (OSError, ValueError) as error:
         print(f"[video] unusable server GPU identity: {error}", file=sys.stderr)
-        server_gpu_uuids = ()
+        server_gpu_uuids, server_gpu_hosts = (), None
     rc = 0
     ci = {
         "run_id": os.environ.get("GITHUB_RUN_ID"),
@@ -216,7 +224,8 @@ def run(
             power_dir, bench, agg,
             prefill_gpus=0, decode_gpus=0, aggregate_gpus=0, service_gpus={service: gpu_count},
             expected_producer_sha=expected_producer_sha, logs_root=logs_root,
-            server_gpu_uuids=server_gpu_uuids, validation_result=sidecar,
+            server_gpu_uuids=server_gpu_uuids, server_gpu_hosts=server_gpu_hosts,
+            validation_result=sidecar,
             require_power=True, hardware=identity.get("cluster"),
         )  # fmt: skip
         patched = read_object(agg)

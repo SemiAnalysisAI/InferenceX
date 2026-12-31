@@ -102,14 +102,20 @@ def test_service_planned_gpus_validate_with_clip_normalized_energy(tmp_path):
 
 
 @pytest.mark.parametrize("nodes", [
-    [("node-a", [0, 1]), ("node-b", [2, 3])],
+    [("node-d", [0, 1]), ("node-p", [2, 3])],
     [],
-    [("node-a", [0, 1, 2, 3])],
-    [("node-a", [0, 1]), ("node-a", [2, 3])],
-    [("node-a", [0, 1]), ("node-b", [0, 1])],
-    [("node-a", [0, 1, 2]), ("node-b", [3])],
-    [("node-a", [0, 1]), ("node-b", None)],
-], ids=["valid", "no-records", "one-record", "one-host", "shared-gpus", "unequal", "malformed"])  # fmt: skip
+    [("node-d", [0, 1, 2, 3])],
+    [("node-d", [0, 1]), ("node-d", [2, 3])],
+    [("node-d", [0, 1]), ("node-p", [0, 1])],
+    [("node-d", [0, 1, 2]), ("node-p", [3])],
+    [("node-d", [0, 1]), ("node-p", None)],
+    [("node-d", [0, 1]), ("", [2, 3])],
+    [("node-d", [0, 1]), (" ", [2, 3])],
+    [("node-d", [0, 1]), (None, [2, 3])],
+    [("node-p", [0, 1]), ("node-d", [2, 3])],
+    [("node-d", [0, 1]), ("node-x", [2, 3])],
+], ids=["valid", "no-records", "one-record", "one-host", "shared-gpus", "unequal", "malformed",
+        "empty-host", "blank-host", "null-host", "swapped-hosts", "unsampled-host"])  # fmt: skip
 def test_a_two_node_result_needs_two_hosts_with_an_equal_disjoint_gpu_share(tmp_path, nodes):
     pkg = _service_package(tmp_path)
     _cell(pkg, pkg.logs_root)
@@ -122,7 +128,7 @@ def test_a_two_node_result_needs_two_hosts_with_an_equal_disjoint_gpu_share(tmp_
     launch_path.write_text(json.dumps(launch))
     workspace = tmp_path / "ws"
     workspace.mkdir()
-    valid = nodes == [("node-a", [0, 1]), ("node-b", [2, 3])]
+    valid = nodes == [("node-d", [0, 1]), ("node-p", [2, 3])]
     assert video.run(
         logs_root=pkg.logs_root, workspace=workspace, result_filename="h3_video", concurrencies=[4],
         gpu_count=4, node_count=2, expected_producer_sha="a" * 40, identity=IDENTITY,
