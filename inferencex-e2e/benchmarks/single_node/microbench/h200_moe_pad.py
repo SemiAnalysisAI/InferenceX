@@ -107,6 +107,47 @@ def fp8_round_trip(x: torch.Tensor) -> torch.Tensor:
     return math.cast_back_from_fp8(q, sf, gran_k=128)
 
 
+def pick_format() -> tuple[object, dict]:
+    """The image's own SM90 MXFP4 format that allows ReLU^2 experts.
+
+    Formats differ between vLLM builds: the ReLU^2 entry point is not always the
+    one the model names, so take the format the kernel set allows and report it.
+    """
+    import inspect
+
+    import vllm.model_executor.layers.fused_moe.deep_gemm_mega_moe as mega
+
+    table = {}
+    formats = [
+        value
+        for value in vars(mega).values()
+        if isinstance(value, mega.MegaMoEWeightFormat)
+    ]
+    for fmt in formats:
+        table[f"{fmt.name}"] = {
+            "kernel": fmt.kernel,
+            "mma_type": fmt.mma_type,
+            "sm90": bool(getattr(fmt, "sm90", False)),
+            "activations": sorted(fmt.activations),
+        }
+    relu = [
+        f
+        for f in formats
+        if "relu2" in f.activations and f.kernel == "fp8_fp4_mega_moe"
+    ]
+    sm90 = [f for f in relu if getattr(f, "sm90", False)]
+    picked = (sm90 or relu or [None])[0]
+    extra = {}
+    with contextlib.suppress(Exception):
+        from vllm.models.ergo.nvidia import mega_moe as ergo
+
+        extra["ergo_weight_format_src"] = inspect.getsource(ergo._weight_format)
+        extra["ergo_experts"] = [
+            n for n in dir(ergo) if "Experts" in n or "MegaMoE" in n
+        ]
+    return picked, {"formats": table, "probe": extra}
+
+
 def build_experts(vllm_config, activation, weight_format):
     from vllm.model_executor.layers.fused_moe.deep_gemm_mega_moe import (
         DeepGemmMegaMoEExperts,
@@ -256,9 +297,16 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=1234)
     args = parser.parse_args()
     set_rows(args.rows)
+    local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+    world = int(os.environ.get("WORLD_SIZE", "1"))
+    if world > 1 and int(os.environ.get("RANK", "0")) != 0:
+        # One rank does the work; the launcher's other ranks just exit.
+        return 0
+    for key in ("RANK", "WORLD_SIZE", "LOCAL_RANK", "MASTER_ADDR", "MASTER_PORT"):
+        os.environ.pop(key, None)
+    torch.cuda.set_device(local_rank)
 
     from vllm.model_executor.layers.fused_moe.deep_gemm_mega_moe import (
-        MEGA_MOE_MXFP4_SM90,
         MegaMoEActivation,
     )
 
@@ -289,7 +337,17 @@ def main() -> int:
         compilation_config=SimpleNamespace(static_forward_context={}),
     )
     activation = MegaMoEActivation("relu2")
-    experts = build_experts(vllm_config, activation, MEGA_MOE_MXFP4_SM90)
+    weight_format, probe = pick_format()
+    report["format_probe"] = probe
+    if weight_format is None:
+        log("no fp8_fp4_mega_moe format in this image accepts relu2")
+        log(json.dumps(probe["formats"], indent=1))
+        RESULT.mkdir(parents=True, exist_ok=True)
+        Path(args.json_out).write_text(json.dumps(report, indent=1))
+        return 2
+    report["weight_format"] = f"{weight_format.name}/{weight_format.mma_type}"
+    log(f"weight format: {report['weight_format']}")
+    experts = build_experts(vllm_config, activation, weight_format)
     report["block_m_from_mean_tokens"] = bool(experts._block_m_from_mean_tokens)
     report["block_m_table"] = {}
     for hint in HINTS:
