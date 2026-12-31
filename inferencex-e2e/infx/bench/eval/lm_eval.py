@@ -323,7 +323,7 @@ def with_gpqa(ctx: EvalContext, max_tokens: int, report: dict[str, Any], timeout
             **generation_kwargs(MMMU_PRO_TASKS), **report["gen_kwargs"],
             "max_tokens": max_output_tokens(length, length, IMAGE_PROMPT_RESERVE),
         }  # fmt: skip
-        runs.append((MMMU_PRO_TASK, MMMU_PRO_TASKS, mmmu_pro))
+        runs = [(MMMU_PRO_TASK, MMMU_PRO_TASKS, mmmu_pro)]
     with tempfile.TemporaryDirectory(prefix="gpqa-") as scratch:
         # --gen_kwargs would apply to every task, so each task gets its own from a derived YAML.
         # Tasks in --include_path override lm-eval's built-in ones of the same name.
@@ -343,7 +343,7 @@ def with_gpqa(ctx: EvalContext, max_tokens: int, report: dict[str, Any], timeout
         return rc
     [source] = ctx.results_dir.rglob("results*.json")
     results = json.loads(source.read_text())
-    metrics = results["results"][GPQA_TASK]
+    metrics = results["results"].get(GPQA_TASK, {})
     report.update(
         status="ok",
         score=metrics.get("exact_match,strict-match"),
