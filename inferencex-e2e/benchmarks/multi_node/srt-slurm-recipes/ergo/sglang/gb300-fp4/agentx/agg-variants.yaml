@@ -486,8 +486,7 @@ override_tep4_hicache_c36_route:
       args:
         tensor-parallel-size: 4
         expert-parallel-size: 4
-        expert-distribution-recorder-mode: stat
-        expert-distribution-recorder-buffer-size: 512
+        expert-distribution-recorder-mode: per_pass
         swa-kv-cache-dtype: bf16
         moe-runner-backend: deep_gemm
         moe-a2a-backend: megamoe
