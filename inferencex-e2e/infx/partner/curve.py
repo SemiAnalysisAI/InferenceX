@@ -13,7 +13,7 @@ from typing import Any
 
 from infx.results.agentic.artifacts import load_aggregate, load_records
 from infx.results.agentic.request_metrics import compute_request_metrics
-from infx.results.published_metrics import x_axes
+from infx.results.published_metrics import interactivity
 
 RECORDS = "profile_export.jsonl"
 AGGREGATE = "profile_export_aiperf.json"
@@ -48,17 +48,17 @@ def curve_row(artifacts: Path, concurrency: int, gpus: int) -> dict[str, float |
     if aggregate["request_count"]["avg"] != len(records):
         raise ValueError("aggregate success count differs from the profiled records")
     flat, _ = compute_request_metrics(records, aggregate)
-    axes = x_axes({"benchmark_type": "agentic_traces", "metrics": flat})
-    row = {
+    measured = {"benchmark_type": "agentic_traces", "metrics": flat}
+    point = {
         "conc": concurrency,
         "tput_per_gpu": flat.get("total_tput_tps", 0) / gpus,
         "output_tput_per_gpu": flat.get("output_tput_tps", 0) / gpus,
-        "p90_intvty": axes["intvty"],
-        "p90_e2el": axes["e2el"],
+        "p90_intvty": interactivity(measured),
+        "p90_e2el": flat.get("p90_e2el"),
     }
-    if unusable := sorted(name for name, value in row.items() if not _positive(value)):
+    if unusable := sorted(name for name, value in point.items() if not _positive(value)):
         raise ValueError(f"records yield no usable {' or '.join(unusable)}")
-    return row
+    return point
 
 
 def _label(value: float) -> str:
