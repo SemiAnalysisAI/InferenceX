@@ -356,7 +356,7 @@ override_tp8_hicache_c36:
       node: dedicated
 
 override_tep4_hicache_c36:
-  setup_script: sglang-prefill-graph.sh
+  setup_script: sglang-prefill-eager-gaps.sh
   roles:
     agg:
       nodes: 1
