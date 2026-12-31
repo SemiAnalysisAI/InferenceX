@@ -45,3 +45,52 @@ zip_override_tp8:
   benchmark:
     env:
       CONC: ['1', '2', '4', '6', '8', '10', '12', '16']
+
+# GLM-5.4 sticky DP-placement check. Branch-local test arms:
+# one node, DP8, 96 users, every request carries a per-session routing key. The two
+# arms differ only in the engine's load-balance-method. Neither is a published point.
+override_dp8_keyed_total_tokens:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        data-parallel-size: 8
+        expert-parallel-size: 8
+        enable-dp-attention: true
+        enable-dp-attention-local-control-broadcast: true
+        enable-dp-lm-head: true
+        load-balance-method: total_tokens
+        chunked-prefill-size: 32768
+        max-running-requests: 192
+        enable-hierarchical-cache: true
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+        hicache-ratio: 4
+        hicache-write-policy: write_back
+  benchmark:
+    env:
+      CONC: '96'
+      AIPERF_SESSION_HEADER: x-sgl-routing-key
+
+override_dp8_keyed_sticky:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        data-parallel-size: 8
+        expert-parallel-size: 8
+        enable-dp-attention: true
+        enable-dp-attention-local-control-broadcast: true
+        enable-dp-lm-head: true
+        load-balance-method: sticky_total_tokens
+        chunked-prefill-size: 32768
+        max-running-requests: 192
+        enable-hierarchical-cache: true
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+        hicache-ratio: 4
+        hicache-write-policy: write_back
+  benchmark:
+    env:
+      CONC: '96'
+      AIPERF_SESSION_HEADER: x-sgl-routing-key

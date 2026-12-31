@@ -41,6 +41,8 @@ class ReplayConfig:
     warmup_requests_per_lane: str | None
     live_failed_request_threshold: str | None
     warmup_grace_period: str | None
+    session_header: str | None
+    """Header name that carries the per-session id, replacing ``X-Correlation-ID``."""
     extra_inputs: tuple[str, ...]
     dynamo_session_timeout: str | None
     """Set only when Dynamo conversation-aware routing applies."""
@@ -71,6 +73,7 @@ class ReplayConfig:
             values["MODEL_PREFIX"], inputs.optional("WEKA_LOADER_OVERRIDE", env)
         )
         extra_inputs = inputs.optional("AIPERF_EXTRA_INPUTS", env) or ""
+        session_header = inputs.optional("AIPERF_SESSION_HEADER", env)
         return cls(
             url=server_url(env),
             model=inputs.optional("SERVED_MODEL_NAME", env) or values["MODEL"],
@@ -82,6 +85,7 @@ class ReplayConfig:
                 "AIPERF_LIVE_FAILED_REQUEST_THRESHOLD", env
             ),
             warmup_grace_period=inputs.optional("AGENTIC_WARMUP_GRACE_PERIOD", env),
+            session_header=session_header,
             extra_inputs=tuple(extra_inputs.split()),
             dynamo_session_timeout=(
                 values["AIPERF_DYNAMO_SESSION_TIMEOUT_SECONDS"] if conv_aware else None
@@ -149,6 +153,8 @@ def replay_argv(cfg: ReplayConfig, cli: str | Path) -> list[str]:
         argv += ["--warmup-requests-per-lane", cfg.warmup_requests_per_lane]
     if cfg.warmup_grace_period is not None:
         argv += ["--warmup-grace-period", cfg.warmup_grace_period]
+    if cfg.session_header:
+        argv += ["--session-header", cfg.session_header]
     if cfg.extra_inputs:
         argv += ["--extra-inputs", *cfg.extra_inputs]
     if cfg.dynamo_session_timeout is not None:

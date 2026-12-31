@@ -49,6 +49,12 @@ def test_a_recipe_tokenizer_replaces_the_model_id_as_tokenizer_only():
     assert (_value(argv, "--model"), _value(argv, "--tokenizer")) == ("glm5_2", "/model")
 
 
+def test_session_header_names_the_header_the_session_id_travels_in():
+    assert _value(_argv(), "--session-header") is None
+    argv = _argv(AIPERF_SESSION_HEADER="x-sgl-routing-key")
+    assert _value(argv, "--session-header") == "x-sgl-routing-key"
+
+
 def test_opt_in_inputs_add_their_flags_in_place():
     argv = _argv(
         SERVED_MODEL_NAME="DeepSeek-V4-Pro",
