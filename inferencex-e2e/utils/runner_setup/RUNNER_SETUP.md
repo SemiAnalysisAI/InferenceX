@@ -423,13 +423,6 @@ port is open on the host's other interfaces. `network-interface: docker0` gives 
 power collector the same address. Confirm that `docker0` has it. The cluster record turns off the image's
 driver check, so also confirm that the driver is 580 or newer, which CUDA 13 images need.
 The launcher downloads both pinned snapshots into the hub cache when they are missing.
-The [private launch template](rtx5090-exo8/run.sh.in)
-uses campaign-local inputs, including a host mapping and a launcher wrapper.
-The [Slurm job 15 template](rtx5090-exo8/job-15.sbatch.in) shows the generated
-allocation and orchestrator command for Wan2.2 on vLLM-Omni. Both templates
-omit site paths and addresses. They document the pilot only. Generate a fresh
-job through the [VideoGenX workflow](../../../video-generation/SUBMITTING.md)
-so its bound settings, checksums and run identity belong to the new sweep.
 
 The login node (where the runners live) and the Slurm compute nodes (where benchmarks
 run) exchange everything through the filesystem, so every path the CI touches must be
