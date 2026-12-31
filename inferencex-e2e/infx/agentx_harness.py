@@ -28,6 +28,10 @@ class HarnessPolicy(BaseModel):
             raise ValueError(f"Invalid AgentX model prefix: {model_prefix!r}")
         return (self.pinned | self.legacy).get(model_prefix, self.default)
 
+    def constraints(self) -> list[str]:
+        """Every distinct constraint the policy can resolve to."""
+        return sorted({self.default, *self.pinned.values(), *self.legacy.values()})
+
     def check_base(self, default: str, listed: dict[str, str]) -> None:
         """Fail when a minimum version leaves its release line or moves down.
 

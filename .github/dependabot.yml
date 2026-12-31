@@ -57,3 +57,15 @@ updates:
       patterns: ["*"]
   cooldown:
     default-days: 7
+- package-ecosystem: "docker"
+  directory: "/inferencex-e2e/docker"
+  schedule:
+    interval: "weekly"
+  # Digest bumps for the pinned base images arrive as version updates, so allow one open PR.
+  open-pull-requests-limit: 1
+  groups:
+    security:
+      applies-to: security-updates
+      patterns: ["*"]
+  cooldown:
+    default-days: 7
