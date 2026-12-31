@@ -38,34 +38,88 @@ if not os.path.exists(target):
 # upstream is ROCm/aiter #10343 as committed: block_n 128, 32x32 matrix instruction, one
 # stage, 4 warps, no wave hint, kpack 2. It was 2.1% faster across the two projections in
 # the same-process kernel test and is not bit-identical to the fallback.
+# group_m 4 and xcd_swizzle 8 are fixed in the kernel, so a row only sets these fields.
+# tuned is the MI325X microbenchmark winner at block_m 128: block_n 256, 16x16 matrix
+# instruction, one stage, 8 warps, 2 waves per EU, kpack 1. It matches the hardcoded
+# fallback bit for bit on both projections.
+# upstream is ROCm/aiter #10343 as committed: all eight rows that PR adds, block_m 16, 32,
+# 64 and 128 for both shapes, so the arm equals an image that carries the PR. At block_m
+# 128 it was 2.1% faster across the two projections in the same-process kernel test and is
+# not bit-identical to the fallback.
+shapes = {"n4096_k8192": "gate_up", "n8192_k4096": "down"}
 rows = {
     "tuned": {
-        "BLOCK_SIZE_K": 128,
-        "BLOCK_SIZE_N": 256,
-        "matrix_instr_nonkdim": 16,
-        "num_stages": 1,
-        "num_warps": 8,
-        "waves_per_eu": 2,
-        "kpack": 1,
+        f"bm128_{shape}": row
+        for shape, row in (
+            (shape, {
+                "BLOCK_SIZE_K": 128,
+                "BLOCK_SIZE_N": 256,
+                "matrix_instr_nonkdim": 16,
+                "num_stages": 1,
+                "num_warps": 8,
+                "waves_per_eu": 2,
+                "kpack": 1,
+            })
+            for shape in shapes
+        )
     },
     "upstream": {
-        "BLOCK_SIZE_K": 128,
-        "BLOCK_SIZE_N": 128,
-        "matrix_instr_nonkdim": 32,
-        "num_stages": 1,
-        "num_warps": 4,
-        "waves_per_eu": 0,
-        "kpack": 2,
+        **{
+            f"bm16_{shape}": row
+            for shape, row in (
+                (shape, {
+                    "BLOCK_SIZE_K": 256,
+                    "BLOCK_SIZE_N": 64,
+                    "matrix_instr_nonkdim": 16,
+                    "num_stages": 2,
+                    "num_warps": 4,
+                    "waves_per_eu": 0,
+                    "kpack": 2,
+                })
+                for shape in shapes
+            )
+        },
+        **{
+            f"bm32_{shape}": row
+            for shape, row in (
+                (shape, {
+                    "BLOCK_SIZE_K": 256,
+                    "BLOCK_SIZE_N": 128,
+                    "matrix_instr_nonkdim": 16,
+                    "num_stages": 1,
+                    "num_warps": 4,
+                    "waves_per_eu": 0,
+                    "kpack": 2,
+                })
+                for shape in shapes
+            )
+        },
+        **{
+            f"bm{block_m}_{shape}": row
+            for block_m in (64, 128)
+            for shape, row in (
+                (shape, {
+                    "BLOCK_SIZE_K": 128,
+                    "BLOCK_SIZE_N": 128,
+                    "matrix_instr_nonkdim": 32,
+                    "num_stages": 1,
+                    "num_warps": 4,
+                    "waves_per_eu": 0,
+                    "kpack": 2,
+                })
+                for shape in shapes
+            )
+        },
     },
 }
-keys = ("bm128_n4096_k8192", "bm128_n8192_k4096")
+keys = tuple(sorted({f"bm{block_m}_{shape}" for block_m in (16, 32, 64, 128) for shape in shapes}))
 
 with open(target) as handle:
     data = json.load(handle)
 before = {key: data.get(key) for key in keys}
 if arm in rows:
-    for key in keys:
-        data[key] = dict(rows[arm])
+    for key, row in rows[arm].items():
+        data[key] = dict(row)
 else:
     for key in keys:
         data.pop(key, None)
