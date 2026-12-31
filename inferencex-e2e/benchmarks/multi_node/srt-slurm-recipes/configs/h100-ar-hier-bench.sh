@@ -305,8 +305,33 @@ def main():
     out36 = torch.zeros(ELEMS[36], dtype=torch.bfloat16, device=device)
     out288 = torch.zeros(ELEMS[288], dtype=torch.bfloat16, device=device)
 
+    if PHASE == "gate":
+        # Two ranks, one per node, a few seconds: proves the transport before a full run.
+        x = torch.zeros(ELEMS[288], dtype=torch.bfloat16, device=device)
+        first = aligned(lambda: dist.all_reduce(x), iters=10, warm=3)
+        rec("gate_2rank_us", first)
+        rec("gate_2rank_ok", bool(first.get("median_us") and first["median_us"] < 400))
+        rec("done", True)
+        dist.barrier()
+        dist.destroy_process_group()
+        return
+
     if PHASE == "safe":
         arms = {}
+        # Gate: today's all-reduce, called back to back and from a graph, has to land in the
+        # 82 to 133 us band the engine's own calls occupy. Outside it, no other arm counts.
+        gate = {"back_to_back": back_to_back(lambda: dist.all_reduce(big), iters=20, warm=5)}
+        gate["graph"] = in_graph(lambda: dist.all_reduce(big), inner=10, outer=5, warm=2)
+        us = gate["graph"].get("median_us")
+        gate["band_us"] = [82, 133]
+        gate["ok"] = bool(isinstance(us, (int, float)) and 82 <= us <= 133)
+        rec("gate", gate)
+        if not gate["ok"]:
+            rec("gate_failed", True)
+            rec("done", True)
+            dist.barrier()
+            dist.destroy_process_group()
+            return
         plan = [
             ("c_nccl16_288k", lambda: dist.all_reduce(big)),
             ("a_nccl8_288k", lambda: dist.all_reduce(big, group=nccl_group)),
@@ -428,6 +453,17 @@ run_phase() {
   echo "bench: phase ${phase} wrote ${count} rank record(s)"
 }
 
+gate_phase() {
+  echo "bench: two-rank gate starting $(date -u +%H:%M:%S)"
+  timeout 180 torchrun --nnodes=2 --nproc-per-node=1 \
+    --rdzv-backend=c10d --rdzv-id="h100arhier-${SLURM_JOB_ID:-0}-gate" \
+    --rdzv-endpoint="${master}:29523" --max-restarts=0 /tmp/h100_ar_hier.py gate \
+    >> /logs/bench/ar-hier-gate.log 2>&1
+  echo "bench: two-rank gate exit $? at $(date -u +%H:%M:%S)"
+  grep -a "gate_2rank" /logs/bench/ar-hier-r0-gate.json 2>/dev/null
+}
+
+gate_phase
 run_phase safe
 run_phase custom
 run_phase chain
