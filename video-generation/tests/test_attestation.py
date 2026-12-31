@@ -128,13 +128,38 @@ def test_attestation_records_each_request_stage_timers_without_judging_them(tmp_
 
 
 def _privacy_safe(path, *, seed):
-    """The Sampling params block of an SGLang build with request privacy (sglang#51786).
+    """The log of an SGLang build with request privacy (sglang#51786) and --log-requests.
 
-    The block no longer names its output file or carries the prompts; the seed returns only when
-    the server logs requests at level 1 or above.
+    The Sampling params block no longer names its output file or carries the prompts; a Receive
+    line before it and a Finish line after its last stage name the job. The seed returns only at
+    request log level 1 or above.
     """
     hidden = "output_file_path|prompt|neg_prompt|image_path" + ("" if seed else "|seed")
-    return re.sub(rf"^[ \t]+({hidden}): .*\n", "", path.read_text(encoding="utf-8"), flags=re.M)
+    text = path.read_text(encoding="utf-8")
+    jobs = re.findall(r"^[ \t]+output_file_path: .*/([\w-]+)\.mp4$", text, flags=re.M)
+    for line, mark in ((_receive, "Sampling params:$"), (_finish, "Pixel data generated")):
+        lines = map(line, jobs)
+        text = re.sub(rf"^(?=\[[^\]\n]*\] {mark})", lambda _: next(lines), text, flags=re.M)
+    return re.sub(rf"^[ \t]+({hidden}): .*\n", "", text, flags=re.M)
+
+
+def _receive(job):
+    return (
+        f"[2026-12-31 18:31:42] Receive: obj={{'request_id': '{job}', 'sampling_params': {{}}}}\n"
+    )
+
+
+def _finish(job):
+    return (
+        f"[2026-12-31 18:31:42] Finish: obj={{'request_id': '{job}', 'sampling_params': {{}}}}, "
+        "out={'meta_info': {'e2e_latency': 69.87}, 'error': None}\n"
+    )
+
+
+def _poll(job):
+    return (
+        f'[2026-12-31 18:31:42] INFO:     203.0.113.1:1 - "GET /v1/videos/{job} HTTP/1.1" 200 OK\n'
+    )
 
 
 @pytest.mark.parametrize(
@@ -142,9 +167,7 @@ def _privacy_safe(path, *, seed):
     [(LOG, PLAN, RECORDS), (WAN_LOG, WAN_PLAN, WAN_RECORDS)],
     ids=["h3", "wan22"],
 )
-def test_privacy_safe_log_binds_each_request_to_the_job_the_client_polled(
-    tmp_path, log, plan, records
-):
+def test_privacy_safe_log_binds_each_request_to_the_job_it_received(tmp_path, log, plan, records):
     privacy_safe = tmp_path / "server.out"
     privacy_safe.write_text(_privacy_safe(log, seed=True), encoding="utf-8")
     assert "output_file_path" not in privacy_safe.read_text(encoding="utf-8")
@@ -163,27 +186,108 @@ def test_privacy_safe_log_without_the_seed_does_not_prove_the_declared_seed(tmp_
     assert (document["valid"], _failed(document)) == (False, {"request.parameters"})
 
 
-def test_privacy_safe_log_does_not_guess_when_two_jobs_are_polled_in_one_block(tmp_path):
-    text = _privacy_safe(LOG, seed=True)
-    first_poll = text.index("GET /v1/videos/" + RECORDS[0]["job_id"])
-    line_start = text.rfind("\n", 0, first_poll) + 1
-    other = RECORDS[1]["job_id"]
-    overlap = (
-        f'[11-04 11:01:52] INFO:     203.0.113.1:50999 - "GET /v1/videos/{other} HTTP/1.1" 200 OK\n'
-    )
+WARMUP, MEASURED = (record["job_id"] for record in RECORDS)
+RECEIVE_1, RECEIVE_2, FINISH_1 = _receive(WARMUP), _receive(MEASURED), _finish(WARMUP)
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [_poll(MEASURED) + RECEIVE_2, RECEIVE_2 + _poll(MEASURED)],
+    ids=["before_receive", "before_sampling_block"],
+)
+def test_privacy_safe_log_binds_both_jobs_when_the_next_one_is_polled_early(tmp_path, lines):
     log = tmp_path / "server.out"
-    log.write_text(text[:line_start] + overlap + text[line_start:], encoding="utf-8")
+    log.write_text(_privacy_safe(LOG, seed=True).replace(RECEIVE_2, lines), encoding="utf-8")
 
     document = attest("sglang", log, PLAN, RECORDS, "bf16")
 
-    warmup, measured = document["requests"]
-    assert {check["name"] for check in warmup["checks"] if check["status"] == "failed"} == {
-        "request.server_record",
-        "request.parameters",
-        "request.denoise_steps",
+    assert (document["valid"], _failed(document)) == (True, set())
+
+
+BLOCK = "[12-31 18:31:42] Sampling params:\n"
+QUOTE = "[2026-12-31 18:31:42] INFO: prompt says "
+# Each fault, and the jobs it must fail.
+FAULTS = {
+    "received_while_the_first_job_runs": (
+        lambda t: t.replace(RECEIVE_2, "").replace(FINISH_1, RECEIVE_2 + FINISH_1),
+        {WARMUP, MEASURED},
+    ),
+    "received_together": (
+        lambda t: t.replace(RECEIVE_2, "").replace(RECEIVE_1, RECEIVE_1 + RECEIVE_2),
+        {WARMUP, MEASURED},
+    ),
+    "received_during_a_progress_bar": (
+        lambda t: t.replace(FINISH_1, "\r 90%|███ " + RECEIVE_2 + FINISH_1),
+        {WARMUP, MEASURED},
+    ),
+    "received_during_a_progress_bar_before_the_first_job": (
+        lambda t: t.replace(RECEIVE_1, "\r 90%|███ " + RECEIVE_1 + RECEIVE_1),
+        {WARMUP, MEASURED},
+    ),
+    "second_block": (lambda t: t.replace(FINISH_1, BLOCK + FINISH_1), {WARMUP}),
+    "second_block_after_finish": (lambda t: t.replace(RECEIVE_2, BLOCK + RECEIVE_2), {WARMUP}),
+    "served_twice": (lambda t: t + t[t.index(RECEIVE_1) : t.index(RECEIVE_2)], {WARMUP}),
+    "received_again_and_never_finished": (lambda t: t + RECEIVE_1, {WARMUP}),
+    "never_received": (lambda t: t.replace(RECEIVE_1, ""), {WARMUP}),
+    "receive_only_quoted": (
+        lambda t: t.replace(RECEIVE_1, QUOTE + RECEIVE_1),
+        {WARMUP, MEASURED},
+    ),
+    "never_finished": (lambda t: t.replace(FINISH_1, ""), {WARMUP}),
+    "finished_as_another_job": (lambda t: t.replace(FINISH_1, _finish(MEASURED)), {WARMUP}),
+    "finish_only_quoted": (lambda t: t.replace(FINISH_1, QUOTE + FINISH_1), {WARMUP}),
+    "finished_with_an_error": (
+        lambda t: t.replace(FINISH_1, FINISH_1.replace("None", "'generation failed'")),
+        {WARMUP},
+    ),
+    "finished_with_an_error_and_a_retry": (
+        lambda t: t.replace(
+            FINISH_1, FINISH_1.replace("None}", "'OOM'}, retry={'id': 0, 'error': None}")
+        ),
+        {WARMUP},
+    ),
+    "finished_with_two_errors": (
+        lambda t: t.replace(FINISH_1, FINISH_1.replace("None}", "'OOM', 'error': None}")),
+        {WARMUP},
+    ),
+    "finished_before_its_block": (
+        lambda t: t.replace(FINISH_1, "").replace(RECEIVE_1, RECEIVE_1 + FINISH_1),
+        {WARMUP},
+    ),
+    "last_step_after_finish": (
+        lambda t: t.replace("49/49 [", "48/49 [", t[: t.index(FINISH_1)].count("49/49 [")).replace(
+            FINISH_1, FINISH_1 + "49/49 [\n"
+        ),
+        {WARMUP},
+    ),
+    "block_names_another_job": (
+        lambda t: t.replace(
+            "Sampling params:\n",
+            f"Sampling params:\n  output_file_path: outputs/{MEASURED}.mp4\n",
+            1,
+        ),
+        {WARMUP},
+    ),
+    "requests_not_logged": (
+        lambda t: re.sub(r".*(Receive|Finish): obj=.*\n", "", t),
+        {WARMUP, MEASURED},
+    ),
+}
+
+
+@pytest.mark.parametrize("fault,faulty", FAULTS.values(), ids=FAULTS)
+def test_privacy_safe_log_fails_only_the_faulty_requests(tmp_path, fault, faulty):
+    log = tmp_path / "server.out"
+    log.write_text(fault(_privacy_safe(LOG, seed=True)), encoding="utf-8")
+
+    document = attest("sglang", log, PLAN, RECORDS, "bf16")
+
+    failed = {
+        request["job_id"]
+        for request in document["requests"]
+        if any(check["status"] == "failed" for check in request["checks"])
     }
-    assert all(check["status"] == "passed" for check in measured["checks"])
-    assert document["valid"] is False
+    assert (failed, document["valid"]) == (faulty, False)
 
 
 def test_attestation_records_where_the_engine_placed_the_weights(tmp_path):
