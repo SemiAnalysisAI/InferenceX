@@ -18,6 +18,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import time
 import traceback
 
 import torch
@@ -28,6 +29,11 @@ DEV = torch.device("cuda", 0)
 REPS, WARM = 5, 2
 REF_BUDGET = 2 ** 27  # scores tensor cap per reference chunk, elements
 rows, notes = [], []
+_T0 = time.monotonic()
+
+
+def _elapsed():
+    return time.monotonic() - _T0
 
 
 def dist(fn, reps=REPS, warm=WARM):
@@ -93,7 +99,8 @@ def reference(batch):
         n = int(batch["cu"][i + 1] - batch["cu"][i])
         npages = -(-(prefix + n) // PAGE)
         ids = batch["table"][i, :npages].tolist()
-        page = cache[torch.tensor(ids, device=DEV)].reshape(-1, 2 * D).to(torch.float32)
+        raw = cache[torch.tensor(ids, device=DEV)].reshape(-1, 2 * D)
+        page = raw.view(torch.float8_e4m3fn).to(torch.float32)
         k = torch.cat([page[:prefix, :D].to(torch.bfloat16), batch["k_new"][offset:offset + n, 0]], 0)
         v = torch.cat([page[:prefix, D:].to(torch.bfloat16), batch["v_new"][offset:offset + n, 0]], 0)
         kf, vf = k.float().transpose(0, 1), v.float()
@@ -174,7 +181,7 @@ def run_shape(label, new_tokens, prefixes, kernel, check=False, ref=True, force_
     print("ROW " + json.dumps(row), flush=True)
 
 
-def occupancy(labels):
+def occupancy(labels, budget=600):
     """Achieved occupancy of the uneven mix against four even requests, when the counter tool exists.
 
     ncu replays the kernel in its own process; this bench reruns with FP8KV_ONLY set to one arm. If
@@ -190,14 +197,14 @@ def occupancy(labels):
     import time as _time
     began = _time.monotonic()
     for label in labels:
-        if _time.monotonic() - began > 420:
+        if _time.monotonic() - began > budget:
             out[label] = dict(skipped="budget")
             continue
         cmd = [tool, "--csv", "--target-processes", "all", "--launch-count", "3",
                "--kernel-name-base", "function", "--metrics", metrics, sys.executable, __file__]
         env = dict(os.environ, FP8KV_ONLY=label, FP8KV_OUT="/tmp/fp8kv-occ.json")
         try:
-            run = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=150)
+            run = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
             text = (run.stdout or "") + (run.stderr or "")
             keep = [line for line in text.splitlines()
                     if "sm__" in line or "gpu__time" in line or "l1tex__" in line]
@@ -283,15 +290,19 @@ def main():
     # one request, four even ones, the traced five-request mix, and the same mix with a shorter longest
     # request (7 q-tiles instead of 14) so padded slots differ while the real work does not.
     for kv in (32768, 131072):
-        run_shape(f"s1_kv{kv // 1024}k", [8192], [kv], kernel)
-        run_shape(f"s4_kv{kv // 1024}k", [2048] * 4, [kv] * 4, kernel)
-        run_shape(f"s5_kv{kv // 1024}k", [3584, 1152, 1152, 1152, 1152], [kv] * 5, kernel)
-        run_shape(f"s5e_kv{kv // 1024}k", [1664, 1664, 1664, 1664, 1536], [kv] * 5, kernel)
+        chk = kv == 32768
+        run_shape(f"s1_kv{kv // 1024}k", [8192], [kv], kernel, check=chk)
+        run_shape(f"s4_kv{kv // 1024}k", [2048] * 4, [kv] * 4, kernel, check=chk)
+        run_shape(f"s5_kv{kv // 1024}k", [3584, 1152, 1152, 1152, 1152], [kv] * 5, kernel, check=chk)
+        run_shape(f"s5e_kv{kv // 1024}k", [1664, 1664, 1664, 1664, 1536], [kv] * 5, kernel, check=chk)
         run_shape(f"s5_kv{kv // 1024}k_s1", [3584, 1152, 1152, 1152, 1152], [kv] * 5, kernel,
-                  force_splits=1)
+                  check=chk, force_splits=1)
+    # Bracket the top: four requests at 300K, where the traced four-request step ran 19.05 ms.
+    run_shape("s4_p300k", [2048] * 4, [300 * 1024] * 4, kernel)
     run_shape("s5_p300k", [3584, 1152, 1152, 1152, 1152], [300 * 1024] * 5, kernel)
 
-    results["occupancy"] = occupancy(("s5_kv128k", "s4_kv128k")) if not ONLY else {}
+    budget = 900 - int(_elapsed())
+    results["occupancy"] = (occupancy(("s5_kv128k", "s4_kv128k"), budget) if not ONLY else {})
     results["rows"] = rows
     results["notes"] = notes
     with open(os.environ.get("FP8KV_OUT", OUT), "w") as handle:
