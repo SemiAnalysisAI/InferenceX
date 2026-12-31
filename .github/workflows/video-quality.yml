@@ -1,7 +1,8 @@
 name: Video Quality
 run-name: >-
-  Video quality - run ${{ inputs.run_id || github.event.workflow_run.id }}
-  attempt ${{ inputs.run_attempt || github.event.workflow_run.run_attempt }}
+  ${{ inputs.render && format('Wan references - {0} {1}', inputs.render, inputs.selection)
+      || format('Video quality - run {0} attempt {1}', inputs.run_id || github.event.workflow_run.id,
+      inputs.run_attempt || github.event.workflow_run.run_attempt) }}
 
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] reads the triggering run's artifacts only as data
@@ -9,19 +10,28 @@ on:
     types: [completed]
   workflow_dispatch:
     inputs:
+      render:
+        description: Leave empty for scoring, or render wan22-blackwell or wan22-v2-rubin
+        type: string
+        required: false
+      selection:
+        description: Reference generation only
+        type: choice
+        options: [pilot, full]
+        default: pilot
       run_id:
         description: Run whose h3-results artifacts to score
         type: string
-        required: true
+        required: false
       run_attempt:
         description: Attempt that names the quality artifact
         type: string
-        required: true
+        required: false
 
 permissions: {}
 
 concurrency:
-  group: video-quality-${{ inputs.run_id || github.event.workflow_run.id }}-${{ inputs.run_attempt || github.event.workflow_run.run_attempt }}
+  group: video-quality-${{ inputs.render || inputs.run_id || github.event.workflow_run.id }}-${{ inputs.run_attempt || github.event.workflow_run.run_attempt }}
   cancel-in-progress: false
 
 env:
@@ -29,11 +39,22 @@ env:
   RUN_ATTEMPT: ${{ inputs.run_attempt || github.event.workflow_run.run_attempt }}
 
 jobs:
+  references:
+    if: >-
+      github.repository == 'SemiAnalysisAI/InferenceX'
+      && github.event_name == 'workflow_dispatch' && inputs.render != ''
+    permissions:
+      contents: read
+    uses: $/.github/workflows/wan-reference.yml
+    with:
+      family: ${{ inputs.render }}
+      selection: ${{ inputs.selection }}
+
   find:
     name: Find h3-results artifacts
     # Fork runs are scored only by an explicit dispatch.
     if: >-
-      github.event_name == 'workflow_dispatch'
+      (github.event_name == 'workflow_dispatch' && inputs.render == '')
       || (github.repository == 'SemiAnalysisAI/InferenceX'
       && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest

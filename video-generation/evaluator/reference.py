@@ -7,6 +7,7 @@ import hashlib
 import importlib.metadata
 import json
 import os
+import platform
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
@@ -97,10 +98,14 @@ def runtime_identity(plan: dict) -> dict:
     for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"):
         if os.environ.get(name) != "1":
             raise ValueError(f"set {name}=1 before importing the reference runtime")
+    rubin = is_wan22(plan) and platform.machine() == "aarch64"
+    lock = "requirements-rubin.txt" if rubin else "requirements-linux.txt"
+    cuda = {"torch": "2.15.0+cu134", "torchvision": "0.29.2+cu134"} if rubin else {}
     versions = {}
     for line in (REFERENCE / "requirements.in").read_text().splitlines():
         if "==" in line and not line.startswith("#"):
             name, expected = line.split("==")
+            expected = cuda.get(name, expected)
             versions[name] = importlib.metadata.version(name)
             if versions[name] != expected:
                 raise ValueError(f"{name}: expected {expected}, installed {versions[name]}")
@@ -109,14 +114,12 @@ def runtime_identity(plan: dict) -> dict:
     revision = reference_contract(plan)["reference_identity"]["diffusers_revision"]
     expected_url = f"https://github.com/huggingface/diffusers/archive/{revision}.tar.gz"
     if source.get("url") != expected_url:
-        raise ValueError(
-            "install the exact Diffusers archive from reference/requirements-linux.txt"
-        )
+        raise ValueError(f"install the exact Diffusers archive from reference/{lock}")
     versions["diffusers"] = importlib.metadata.version("diffusers")
     return {
         "versions": versions,
         "diffusers_source": source,
-        "linux_lock_sha256": digest(REFERENCE / "requirements-linux.txt"),
+        "linux_lock_sha256": digest(REFERENCE / lock),
     }
 
 
@@ -342,6 +345,8 @@ def generate(args: argparse.Namespace, plan: dict, cases: list[dict], identity: 
         execution = {
             "dtype": args.dtype,
             "vae_dtype": "float32",
+            "cuda_capability": list(torch.cuda.get_device_capability(args.device)),
+            "gpu": torch.cuda.get_device_name(args.device),
             "device": args.device,
             "offload": "model_cpu_offload",
             "attention_backend": args.attention_backend,

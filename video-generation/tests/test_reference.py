@@ -137,3 +137,49 @@ def test_reference_retains_startup_failures_without_attesting_weights(
     assert (
         args.output / "SHA256SUMS"
     ).read_text() == f"{digest(args.output / 'reference.json')}  reference.json\n"
+
+
+@pytest.mark.parametrize(
+    "name,hardware", [("wan22-blackwell", ["b200", "b300"]), ("wan22-v2-rubin", ["vr200"])]
+)
+def test_wan_reference_package_binds_the_score_to_measured_cases(
+    name: str, hardware: list[str], tmp_path: Path
+) -> None:
+    from evaluator import quality, wan_reference
+
+    family = wan_reference.FAMILIES[name]
+    plan = wan_reference.workload(family)
+    cases = plan["cases"]
+    record = {
+        "status": "selection_complete",
+        "plan": plan,
+        "plan_sha256": video_spec.plan_sha256(plan),
+        "runtime": {"linux_lock_sha256": digest(reference.REFERENCE / family.lock)},
+        "reference_contract": reference.reference_contract(plan),
+        "selection": [case["case_id"] for case in cases],
+        "execution": {"cuda_capability": family.capability},
+        "model_snapshot": {"path": "/local/model"},
+        "schedule": {"video": {"sigmas": list(range(41)), "updates": 40}},
+        "cases": [],
+    }
+    for case in cases:
+        path = tmp_path / case["case_id"] / "reference.mp4"
+        path.parent.mkdir()
+        path.write_bytes(case["case_id"].encode())
+        record["cases"].append({**case, "sha256": {"reference.mp4": digest(path)}})
+    receipt = tmp_path / "reference.json"
+    receipt.write_text(json.dumps(record))
+    wan_reference.package(name, True, tmp_path)
+    bundle = tmp_path / "bundle"
+    descriptor = json.loads((bundle / f"{name}.json").read_bytes())
+    assert descriptor["hardware"] == hardware
+    assert quality._workload(descriptor) == record["plan_sha256"]
+    assert set(quality._references(descriptor, bundle)) == set(record["selection"])
+    assert descriptor["reference"]["schedule"]["denoising_updates"] == 40
+    assert descriptor["cases"][0]["receipt_sha256"] == digest(bundle / "reference.json")
+    assert "/local/model" not in (bundle / "reference.json").read_text()
+
+    record["cases"].pop()
+    receipt.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="reference receipt"):
+        wan_reference.package(name, True, tmp_path)

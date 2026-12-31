@@ -11,7 +11,7 @@ MiniMax-H3 below, and [Wan2.2-T2V-A14B](#wan22-t2v-a14b) with the same environme
 
 ## Pinned environment
 
-Use Linux x86_64, glibc >= 2.28 and CPython 3.12.14. `requirements-linux.txt`
+For H3 and x86_64 Wan, use Linux x86_64, glibc >= 2.28 and CPython 3.12.14. `requirements-linux.txt`
 locks every runtime dependency and one compatible wheel hash per package.
 PyPI's torch 2.10.0 wheel supplies CUDA 12.8; torchvision is paired at 0.25.0.
 The environment also pins Transformers 5.22.1, Accelerate 1.12.0, Hugging Face
@@ -149,6 +149,34 @@ contract applies, and the command rejects the spec if its declared encoding diff
 from the pinned one. To use the commands above, pass `--spec specs/wan22-v2.yaml`
 and one of its case IDs, such as `pottery-wheel`. Its `--case all` also renders
 the warmup case `bike-repair`, which no descriptor scores.
+
+### Generate a candidate set in GitHub Actions
+
+In **Video Quality**, leave the source run and attempt empty. Choose a `render`
+value from the table and run `selection=pilot` first. Normal scoring requests leave
+`render` empty and keep their original source run and attempt.
+
+| Render | GPU | Workload | Pilot |
+| --- | --- | --- | --- |
+| `wan22-blackwell` | B200 | 832x480 | `drum-taps-s11` |
+| `wan22-v2-rubin` | VR200 | 1280x720 | `pottery-wheel` |
+
+Rubin uses the [ARM64 lock](requirements-rubin.txt) with PyTorch 2.15.0 and
+torchvision 0.29.2 for CUDA 13.4. Both jobs use the pinned Diffusers archive
+and load the frozen snapshot from the cluster cache in offline mode.
+
+The background job requests one scheduler lease. Slurm must grant an exclusive
+node within 15 seconds. One GPU renders the cases in order. If admission fails,
+leave queued benchmarks alone and try again when capacity is available.
+
+Check the pilot video and receipt before selecting `full`. Only a complete
+measured set produces a descriptor. The artifact contains the MP4s, public
+receipt and checksums. Raw arrays stay in the runner's temporary directory
+until cleanup. The workflow has read-only repository access.
+
+Before enabling scoring, verify the assets and model staging receipt, publish
+the MP4s under the descriptor's release tag and commit the descriptor with its
+Video Quality matrix entry. Each family applies only to the hardware it lists.
 
 ### One reference set per GPU family
 
