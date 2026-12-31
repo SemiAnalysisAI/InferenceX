@@ -94,6 +94,54 @@ def launch_us(fn, reps=30, warmup=5):
     return total / reps
 
 
+def graph_us(fn, inner=20, outer=10, warmup=5):
+    """Per-call microseconds from a captured CUDA graph: no CPU submission in the loop.
+
+    The b2b/launch numbers above charge every call a Python and dispatcher cost, which at
+    these shapes is larger than the kernel. The engine runs its decode step from a captured
+    graph, so this is the number that compares with a CUPTI kernel duration.
+    """
+    side = torch.cuda.Stream()
+    side.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(side):
+        for _ in range(warmup):
+            fn()
+    torch.cuda.current_stream().wait_stream(side)
+    torch.cuda.synchronize()
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        for _ in range(inner):
+            fn()
+    torch.cuda.synchronize()
+    for _ in range(3):
+        graph.replay()
+    torch.cuda.synchronize()
+    start = torch.cuda.Event(True)
+    end = torch.cuda.Event(True)
+    start.record()
+    for _ in range(outer):
+        graph.replay()
+    end.record()
+    torch.cuda.synchronize()
+    return start.elapsed_time(end) * 1000.0 / (outer * inner)
+
+
+def clocks():
+    """SM and memory clock plus power, so a low-clock run is visible in the record."""
+    import subprocess
+
+    query = [
+        "nvidia-smi",
+        "--query-gpu=clocks.sm,clocks.mem,power.draw,temperature.gpu",
+        "--format=csv,noheader",
+    ]
+    try:
+        done = subprocess.run(query, capture_output=True, text=True, timeout=30)
+        return done.stdout.strip().splitlines()[:1]
+    except Exception as exc:  # noqa: BLE001
+        return repr(exc)
+
+
 def env_block():
     import importlib.util
 
@@ -134,15 +182,21 @@ def baselines():
     a1 = torch.randn(1, 8192, device="cuda", dtype=torch.bfloat16)
     w1 = torch.randn(512, 8192, device="cuda", dtype=torch.bfloat16)
     mm1 = lambda: torch.nn.functional.linear(a1, w1)
+    o1 = torch.empty(1, 512, device="cuda", dtype=torch.bfloat16)
+    mm1_out = lambda: torch.matmul(a1, w1.t(), out=o1)
     record(
         "baseline",
         {
             "triton_empty_grid1_b2b_us": round(time_us(empty), 3),
             "triton_empty_grid1_launch_us": round(launch_us(empty), 3),
+            "triton_empty_grid1_graph_us": round(graph_us(empty), 3),
             "elemwise_4elem_b2b_us": round(time_us(add1), 3),
             "elemwise_4elem_launch_us": round(launch_us(add1), 3),
+            "elemwise_4elem_graph_us": round(graph_us(add1), 3),
             "linear_1row_512x8192_b2b_us": round(time_us(mm1), 3),
             "linear_1row_512x8192_launch_us": round(launch_us(mm1), 3),
+            "linear_1row_512x8192_graph_us": round(graph_us(mm1_out), 3),
+            "clocks": clocks(),
         },
     )
 
@@ -173,12 +227,21 @@ def dense_gemms():
         for rows in rows_list:
             x = torch.randn(rows, n_in, device="cuda", dtype=dtype)
             entry = {}
+            out_buf = torch.empty(rows, n_out, device="cuda", dtype=dtype)
             for tag, fn in (
                 ("nt", lambda: torch.nn.functional.linear(x, w_nt)),
                 ("tn", lambda: torch.mm(x, w_tn)),
             ):
                 entry[tag + "_b2b_us"] = round(time_us(fn, inner=5, outer=20), 3)
                 entry[tag + "_launch_us"] = round(launch_us(fn, reps=20), 3)
+            for tag, fn in (
+                ("nt", lambda: torch.matmul(x, w_nt.t(), out=out_buf)),
+                ("tn", lambda: torch.mm(x, w_tn, out=out_buf)),
+            ):
+                try:
+                    entry[tag + "_graph_us"] = round(graph_us(fn), 3)
+                except Exception as exc:  # noqa: BLE001
+                    entry[tag + "_graph_error"] = repr(exc)[:200]
             # bytes of weights this rank must read once per call
             entry["weight_MB"] = round(n_out * n_in * 2 / 1e6, 2)
             entry["gbps_nt"] = round(
@@ -191,6 +254,26 @@ def dense_gemms():
 
 
 # ---------------------------------------------------------------- MoE prologue/epilogue
+
+
+def module_probe():
+    """Name what this image calls its fused-MoE kernels: the paths move between builds."""
+    import importlib
+    import pkgutil
+
+    import vllm.model_executor.layers.fused_moe as fused
+
+    names = sorted(m.name for m in pkgutil.iter_modules(fused.__path__))
+    wanted = {}
+    for name in names:
+        if not any(k in name for k in ("post", "final", "norm", "dispatch", "topk")):
+            continue
+        try:
+            mod = importlib.import_module(f"vllm.model_executor.layers.fused_moe.{name}")
+            wanted[name] = [n for n in dir(mod) if not n.startswith("_")][:12]
+        except Exception as exc:  # noqa: BLE001
+            wanted[name] = repr(exc)[:160]
+    record("probe", {"modules": names, "wanted": wanted})
 
 
 def moe_glue():
@@ -336,9 +419,11 @@ def main():
     safe(env_block, "env")
     safe(baselines, "baseline")
     safe(dense_gemms, "dense")
+    safe(module_probe, "probe")
     safe(moe_glue, "moe_glue")
     safe(marlin_experts, "marlin")
 
+    OUT[HOST]["env_end"] = {"clocks": clocks()}
     blob = json.dumps(OUT, indent=1, sort_keys=True)
     os.makedirs("/logs/bench", exist_ok=True)
     path = f"/logs/bench/gemm-replay-{HOST}.json"
