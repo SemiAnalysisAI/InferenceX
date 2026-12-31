@@ -122,3 +122,25 @@ override_dp2tp4_c64:
   benchmark:
     env:
       CONC: '64'
+
+# Trace variant of the published c32 point, branch only, for the collective and
+# MoE accounting the lead asked for. Engine arguments are the published recipe's:
+# only the profiler and the arm delay are added.
+override_dp2tp4_c32_prof:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 32
+        # The image has no nsys. vLLM's own torch profiler: 40 engine steps from
+        # the replay's measured window, armed by the benchmark harness.
+        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profiles/agg","torch_profiler_with_stack":false,"torch_profiler_record_shapes":true,"torch_profiler_activities":["CPU","CUDA"],"ignore_frontend":true,"delay_iterations":100,"max_iterations":40}'
+  benchmark:
+    env:
+      CONC: '32'
+      # Arm 300 s into the measured window so batches have filled at c32.
+      PROF_ARM_DELAY_S: '300'
+  profiling:
+    type: torch
+    aggregated:
+      start_step: 100
+      stop_step: 140

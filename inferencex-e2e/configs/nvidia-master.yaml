@@ -3915,6 +3915,23 @@ ergo-fp4-h200-vllm-agentic-dspark-sm90:
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [32], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agg-sm90-variants.yaml:override_tp8ep8_megamoe_c32' }
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [48], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agg-sm90-variants.yaml:override_tp8ep8_megamoe_c48' }
 
+# Trace variant of the published H200 Ergo recipe: same image, recipe and c32
+# point as the published curve, 40-step torch capture. Branch only, for a trace,
+# so nobody reads it as a performance point.
+ergo-fp4-h200-vllm-agentic-dp2tp4-prof:
+  image: vllm/vllm-openai:amazon-fmr-ergo@sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:h200-dgxc
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/h200-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [32], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c32_prof' }
+
 # Qwen3.8-Flash-Next NVFP4 AgentX on B200 via SGLang with native NEXTN MTP.
 # TP1 matches the verified single-node recipe.
 # Profiling variant of the sm90 key: same recipe and image, one c32 point, 40-step nsys capture.
