@@ -59,7 +59,10 @@ base:
         VLLM_CACHE_ROOT: /tmp/infx_cc/vllm
         VLLM_USE_RUST_FRONTEND: '1'
         VLLM_ENABLE_GEMM_RS: '1'
-        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        # vLLM issue #42609: with expandable_segments the custom all-reduce cannot register its
+        # graph buffers and rank 1 raises custom_all_reduce.cuh:166 'invalid argument' during the
+        # FULL graph capture (run 52866519903, and 52867925554 on B200). Fixed split sizes avoid it.
+        PYTORCH_CUDA_ALLOC_CONF: max_split_size_mb:512
         VLLM_ENGINE_READY_TIMEOUT_S: '7200'
         PYTHONUNBUFFERED: '1'
   benchmark:
