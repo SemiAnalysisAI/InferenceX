@@ -69,6 +69,26 @@ def _server_gpu_uuids(launch: Mapping[str, Any], gpu_count: int) -> tuple[str, .
     return tuple(uuids)
 
 
+def _check_nodes(launch: Mapping[str, Any], gpu_uuids: Sequence[str], node_count: int) -> None:
+    """Refuse a launch whose nodes are not ``node_count`` hosts with an equal share of its GPUs."""
+    nodes = launch.get("nodes") or []
+    if node_count == 1 and not nodes:
+        return
+    try:
+        hosts = {node["hostname"] for node in nodes}
+        shares = [node["gpu_uuids"] for node in nodes]
+        listed = [uuid for share in shares for uuid in share]
+    except (KeyError, TypeError) as error:
+        raise ValueError(f"server launch node records are malformed: {error!r}") from error
+    if (
+        len(nodes) != node_count
+        or len(hosts) != node_count
+        or {len(share) for share in shares} != {len(gpu_uuids) // node_count}
+        or listed != list(gpu_uuids)
+    ):
+        raise ValueError(f"server launch does not split its GPUs over {node_count} distinct nodes")
+
+
 def _engine_peak_memory(run: Mapping[str, Any], runtime: str | None) -> dict[str, Any]:
     """Engine-reported peak memory over the valid measured clips that carry one."""
     peaks = [
@@ -152,17 +172,17 @@ def run(
     result_filename: str,
     concurrencies: Sequence[int],
     gpu_count: int,
+    node_count: int,
     expected_producer_sha: str,
     identity: Mapping[str, str],
     service: str = SERVICE,
 ) -> int:
     """Validate every cell; return 1 when any cell is incomplete or its power is invalid."""
     power_dir = logs_root / POWER_DIR
-    nodes = 1
     try:
         launch = read_object(logs_root / VIDEO_DIR / "server" / "launch.json")
-        nodes = len(launch.get("nodes") or [launch])
         server_gpu_uuids = _server_gpu_uuids(launch, gpu_count)
+        _check_nodes(launch, server_gpu_uuids, node_count)
     except (OSError, ValueError) as error:
         print(f"[video] unusable server GPU identity: {error}", file=sys.stderr)
         server_gpu_uuids = ()
@@ -182,8 +202,8 @@ def run(
         try:
             cell_run = read_object(run_path)
             aggregate = build_aggregate(
-                cell_run, read_object(bench), concurrency=concurrency, gpu_count=gpu_count, nodes=nodes,
-                identity=identity, run_path=run_path.relative_to(logs_root).as_posix(),
+                cell_run, read_object(bench), concurrency=concurrency, gpu_count=gpu_count,
+                nodes=node_count, identity=identity, run_path=run_path.relative_to(logs_root).as_posix(),
                 run_sha256=_sha256(run_path), ci=ci,
             )  # fmt: skip
         except (OSError, ValueError) as error:
@@ -236,6 +256,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--result-filename", required=True)
     parser.add_argument("--concurrencies", type=int, nargs="+", required=True)
     parser.add_argument("--gpu-count", type=int, required=True)
+    parser.add_argument("--node-count", type=int, required=True)
     parser.add_argument("--expected-producer-sha", required=True)
     parser.add_argument("--service", default=SERVICE)
     for key in IDENTITY:
@@ -244,7 +265,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     return run(
         logs_root=args.logs_root.resolve(), workspace=args.workspace.resolve(),
         result_filename=args.result_filename, concurrencies=args.concurrencies,
-        gpu_count=args.gpu_count, expected_producer_sha=args.expected_producer_sha,
+        gpu_count=args.gpu_count, node_count=args.node_count,
+        expected_producer_sha=args.expected_producer_sha,
         identity={key: getattr(args, key) for key in IDENTITY},
         service=args.service,
     )  # fmt: skip

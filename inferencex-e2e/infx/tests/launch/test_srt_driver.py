@@ -265,6 +265,14 @@ def test_video_refuses_a_cluster_label_for_another_runner(harness):
     assert not srtctl_calls(harness.logs)
 
 
+def test_video_refuses_more_than_two_nodes(harness):
+    env = video_env(harness, "gb300-nv", GPU_COUNT="12", NODE_COUNT="3")
+    result = launch(env, harness.config, harness.workspace)
+    assert result.returncode == 1
+    assert "NODE_COUNT" in result.stderr
+    assert not srtctl_calls(harness.logs)
+
+
 def test_two_node_video_point_asks_slurm_for_each_nodes_share(harness):
     env = video_env(harness, "gb300-nv", GPU_COUNT="8", NODE_COUNT="2", CONC_LIST="1")
     mirror = harness.workspace / VIDEO_ENV["SRT_RECIPE"]

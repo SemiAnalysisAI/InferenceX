@@ -228,6 +228,7 @@ def validate_video_results(
     result_filename: str,
     concurrencies: Sequence[int],
     gpu_count: int,
+    node_count: int,
     identity: Mapping[str, str],
 ) -> int:
     """Join every concurrency's video result to the native power package under ``logs_dir``."""
@@ -235,6 +236,7 @@ def validate_video_results(
         results_python, "-P", "-m", "infx.results.video",
         "--logs-root", str(logs_dir), "--workspace", str(workspace),
         "--result-filename", result_filename, "--gpu-count", str(gpu_count),
+        "--node-count", str(node_count),
         "--expected-producer-sha", producer_sha,
         "--concurrencies", *map(str, concurrencies),
         *(f"--{name}={value}" for name, value in identity.items()),

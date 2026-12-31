@@ -114,7 +114,9 @@ checks the assigned UUID order before importing its engine. The previous B200
 The App shows their four-sample cells in History, below its ten-valid-sample chart
 floor.
 Each recipe's `readiness.timeout_seconds` sets how long the server may load and
-warm up.
+warm up. A two-node server has two separate time budgets: `readiness.timeout_seconds`
+until every node's log reports a started server, then 1800 s in the client until
+`/health` answers.
 
 The shared [`configs/srt-recipes/video.yaml`](../configs/srt-recipes/video.yaml)
 block runs `python3 -m infx.bench video client` as the custom benchmark for every
