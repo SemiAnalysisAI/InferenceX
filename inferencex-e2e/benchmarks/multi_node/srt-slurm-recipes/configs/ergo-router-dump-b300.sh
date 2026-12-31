@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build-time hook for the Ergo routed-expert dump: install a capture module into the image's vLLM
-# package and insert one call into the scheduler-side auxiliary-output connector, right before it
-# trims a step's rows to the accepted ones. Off unless INFX_ERGO_DUMP_DIR is set, so a run that does
-# not ask for the dump imports the module once and pays one global lookup per request per step.
+# package and insert one call at the top of the aux-output worker's _commit_output, where a step is
+# still whole (the scheduler only receives the accepted rows). Off unless INFX_ERGO_DUMP_DIR is set,
+# so a run that does not ask for the dump imports the module once and pays one lookup per step.
 set -eo pipefail
 
 PKG=$(python3 -c "import os, vllm; print(os.path.dirname(vllm.__file__))")
@@ -16,18 +16,25 @@ cat > "$TARGET" <<'ERGO_DUMP_MODULE'
 Installed into the vLLM package as
 ``vllm/distributed/aux_output_connector/ergo_router_dump.py`` by
 ``benchmarks/multi_node/srt-slurm-recipes/configs/ergo-router-dump-b300.sh``, which
-also inserts one call into ``InlineAuxOutputSchedulerConnector.take_output``
-(``vllm/distributed/aux_output_connector/connector.py``) immediately before it
-trims the rows it hands to the scheduler.
+also inserts one call at the top of ``AuxOutputWorkerConnector._commit_output``
+(``vllm/distributed/aux_output_connector/worker.py``).
 
-That call site is the only place where both halves of a step are still visible:
+That call site is the only one where a step is still whole. ``kept_rows()``
+yields ``routed_experts[kept]``, the rows whose tokens survived speculative
+acceptance, so the scheduler-side ``take_output`` only ever sees the kept prefix
+and a dump taken there reports ``rows == accepted_rows`` on every step. Rejected
+draft rows load experts like any other row, so the capture has to run here, on
+``PendingAuxOutput.routed_experts``, before the trim:
 
-- ``request_output.rows`` holds every row the model forwarded for the request in
-  this step, rejected draft rows included. The trim to accepted rows happens on
-  the next line, so the snapshot is taken before it.
-- ``local_end`` is the number of rows whose tokens the request actually kept
-  (``request.num_tokens - 1 - request_output.token_start``), i.e. the acceptance
-  of this step, known even when the request finishes inside it.
+- ``routed_experts`` holds every row the model forwarded in the step.
+- ``query_start_loc`` gives each request's span in that batch, so the rows of a
+  request are ``rows[start:end]`` and the ones it kept are the first
+  ``end - start - num_rejected`` of them.
+- ``token_starts`` is the absolute position of each request's first row.
+
+An earlier version hooked ``InlineAuxOutputSchedulerConnector.take_output``; that
+path still exists in ``observe`` but no longer records anything useful, because
+by then the rejected rows are gone.
 
 Nothing is returned to the client: the rows are written to
 ``$INFX_ERGO_DUMP_DIR`` on the node. Real AgentX requests are untouched.
@@ -78,6 +85,14 @@ rarely has all ``conc`` sessions decoding in the same step, so a step holds any
 1..``conc`` requests and records how many; ``step_full`` marks the rare ones
 that hold every session. The first ``INFX_ERGO_DUMP_WARMUP`` qualifying steps are
 skipped so the window starts after warmup and after prefix caches have filled.
+
+The watchdog stops the engine when traffic is arriving but no step can be
+classified. Steps that are all prefill count as work in progress, not as a
+broken hook: a high-concurrency case spends many minutes in chunked prefill
+before its first decode step, so the abort is deferred to
+``INFX_ERGO_DUMP_PREFILL_GRACE`` (1200 s by default) once prefill steps are
+being counted, and stays at ``INFX_ERGO_DUMP_IDLE_TIMEOUT`` (300 s) when nothing
+arrives at all.
 
 Steps are closed by ``observe_step()``, which the installer calls at the top of
 ``Scheduler.update_from_output``: one model output is one step, which holds even
@@ -161,6 +176,8 @@ class ErgoRouterDump:
         block: int = 9,
         write_every: int = 100,
         idle_timeout: int = 300,
+        prefill_grace: int = 1200,
+        check_interval: int = 60,
         dtype: str = "uint8",
         expect_layers: int = 0,
         metadata: dict[str, str] | None = None,
@@ -175,6 +192,10 @@ class ErgoRouterDump:
         self.write_every = write_every
         # Seconds of traffic with no captured step before the engine is stopped.
         self.idle_timeout = idle_timeout
+        # Seconds before stopping when steps do arrive but all of them are
+        # prefill, which is work in progress rather than a broken hook.
+        self.prefill_grace = max(prefill_grace, idle_timeout)
+        self.check_interval = max(check_interval, 1)
         if dtype not in PAD_BY_DTYPE:
             raise ValueError(f"unsupported expert id dtype {dtype!r}")
         self.dtype = dtype
@@ -243,9 +264,110 @@ class ErgoRouterDump:
             self._close_step()
             if self._done:
                 return
+        if np.ndim(rows) != 3:
+            return
+        self._current.append(self._record(request_id, rows, accepted, token_start))
+        self._current_ids.add(request_id)
+
+    def observe_batch(
+        self,
+        request_ids: Any,
+        token_starts: Any,
+        query_start_loc: Any,
+        num_sampled: Any,
+        num_rejected: Any,
+        rows: Any,
+    ) -> None:
+        """Record one whole step from the worker, before any trim.
+
+        ``rows`` is ``PendingAuxOutput.routed_experts``, every row the model
+        forwarded in the step, and ``query_start_loc`` gives each request's row
+        span inside it. Rejected draft rows are still here, which is the point:
+        they load experts like any other row. ``request_output.rows`` on the
+        scheduler side only holds the kept prefix, so a capture taken there
+        undercounts the experts a step touches.
+        """
+        if self._done or self._failed or rows is None:
+            return
+        with self._lock:
+            if self._done or self._failed:
+                return
+            try:
+                self._observe_batch_locked(
+                    request_ids,
+                    token_starts,
+                    query_start_loc,
+                    num_sampled,
+                    num_rejected,
+                    rows,
+                )
+            except Exception as exc:  # never break serving because of the dump
+                self._failed = True
+                self._current.clear()
+                self._current_ids.clear()
+                self._log_line(f"ergo router dump disabled after error: {exc!r}")
+            if not self._logged_first_rows:
+                self._logged_first_rows = True
+                self._log_line(
+                    f"ergo router dump: first step observed ({len(request_ids)} "
+                    f"requests, {getattr(rows, 'shape', (0,))[0]} rows), case "
+                    f"{self.case}, capturing 1..{self.conc} requests per step, "
+                    f"writing every {self.write_every} steps to {self.out_dir}"
+                )
+            if self._watchdog is None:
+                self._arm_watchdog()
+
+    def _observe_batch_locked(
+        self,
+        request_ids: Any,
+        token_starts: Any,
+        query_start_loc: Any,
+        num_sampled: Any,
+        num_rejected: Any,
+        rows: Any,
+    ) -> None:
+        ids = list(request_ids)
+        starts = [int(value) for value in np.asarray(query_start_loc).reshape(-1)]
+        if len(ids) == 0:
+            return
+        if len(starts) != len(ids) + 1:
+            return
+        widths = [starts[index + 1] - starts[index] for index in range(len(ids))]
+        if any(width <= 0 for width in widths):
+            return
+        # A chunked-prefill step forwards more rows than one draft block for a
+        # request, so it is counted and dropped rather than mixed into the file.
+        if any(width > self.block for width in widths):
+            self._prefill_steps += 1
+            self._rejected_steps += 1
+            return
+        rejected = [int(value) for value in np.asarray(num_rejected).reshape(-1)]
+        token_start = [int(value) for value in np.asarray(token_starts).reshape(-1)]
+        records = []
+        for index, request_id in enumerate(ids):
+            keep = widths[index] - (rejected[index] if index < len(rejected) else 0)
+            records.append(
+                self._record(
+                    request_id,
+                    rows[starts[index] : starts[index + 1]],
+                    keep,
+                    token_start[index] if index < len(token_start) else None,
+                )
+            )
+        self._current = records
+        self._current_ids = {record["request_id"] for record in records}
+        self._close_step()
+
+    def _record(
+        self,
+        request_id: str,
+        rows: Any,
+        accepted: int,
+        token_start: int | None,
+    ) -> dict[str, Any]:
         array = np.array(rows, copy=True)
         if array.ndim != 3:
-            return
+            raise ValueError(f"routed expert rows must be 3-D, got {array.ndim}")
         if self.expect_layers and array.shape[1] != self.expect_layers:
             if not self._layer_warning_sent:
                 self._layer_warning_sent = True
@@ -258,18 +380,13 @@ class ErgoRouterDump:
                 f"expert id {int(array.max())} does not fit {self.dtype}; "
                 "set INFX_ERGO_DUMP_DTYPE=uint16"
             )
-        if accepted is None:
-            accepted = -1
-        self._current.append(
-            {
-                "request_id": request_id,
-                "rows": array,
-                "accepted": int(accepted),
-                "token_start": -1 if token_start is None else int(token_start),
-                "time": time.time(),
-            }
-        )
-        self._current_ids.add(request_id)
+        return {
+            "request_id": request_id,
+            "rows": array,
+            "accepted": -1 if accepted is None else int(accepted),
+            "token_start": -1 if token_start is None else int(token_start),
+            "time": time.time(),
+        }
 
     def flush_step(self) -> None:
         """Close the step in progress, e.g. at shutdown."""
@@ -331,19 +448,39 @@ class ErgoRouterDump:
         """Stop the engine when traffic runs but no step qualifies, instead of idling."""
 
         def _check() -> None:
-            time.sleep(self.idle_timeout)
-            with self._lock:
-                if self._steps or self._candidate_steps or self._done or self._failed:
-                    return
-            self._log_line(
-                f"ergo router dump ERROR: rows arrived but no decode step qualified "
-                f"in the {self.idle_timeout} s after traffic started; dropped "
-                f"{self._rejected_steps} steps ({self._prefill_steps} prefill). "
-                "Stopping the engine so the job does not idle."
-            )
-            sys.stdout.flush()
-            sys.stderr.flush()
-            os._exit(1)
+            waited = 0
+            while True:
+                time.sleep(self.check_interval)
+                waited += self.check_interval
+                with self._lock:
+                    if self._steps or self._candidate_steps or self._done or self._failed:
+                        return
+                    prefill = self._prefill_steps
+                    dropped = self._rejected_steps
+                if prefill == 0 and waited < self.idle_timeout:
+                    continue
+                if waited < self.idle_timeout:
+                    continue
+                # Traffic is arriving and being classified as prefill. A long
+                # prompt at high concurrency spends many minutes there before the
+                # first decode step, and the engine is doing real work, so keep
+                # going up to the grace limit instead of stopping the job.
+                if prefill > 0 and waited < self.prefill_grace:
+                    self._log_line(
+                        f"ergo router dump: {waited} s of traffic, no decode step "
+                        f"yet; {prefill} prefill steps so far, {dropped} steps "
+                        f"dropped. Waiting until {self.prefill_grace} s."
+                    )
+                    continue
+                self._log_line(
+                    f"ergo router dump ERROR: rows arrived but no decode step "
+                    f"qualified in the {waited} s after traffic started; dropped "
+                    f"{dropped} steps ({prefill} prefill). Stopping the engine so "
+                    "the job does not idle."
+                )
+                sys.stdout.flush()
+                sys.stderr.flush()
+                os._exit(1)
 
         thread = threading.Thread(target=_check, name="ergo-dump-watchdog", daemon=True)
         thread.start()
@@ -361,7 +498,8 @@ class ErgoRouterDump:
             try:
                 payload = self._payload()
                 os.makedirs(self.out_dir, exist_ok=True)
-                tmp = self.path() + ".tmp"
+                # Unique per process: eight ranks can reach this path at once.
+                tmp = f"{self.path()}.tmp.{os.getpid()}"
                 with open(tmp, "wb") as handle:
                     np.savez_compressed(handle, **payload)
                 os.replace(tmp, self.path())
@@ -530,6 +668,7 @@ def get_dump() -> ErgoRouterDump | None:
             block=_env_int("INFX_ERGO_DUMP_BLOCK", 9),
             write_every=_env_int("INFX_ERGO_DUMP_WRITE_EVERY", 100),
             idle_timeout=_env_int("INFX_ERGO_DUMP_IDLE_TIMEOUT", 300),
+            prefill_grace=_env_int("INFX_ERGO_DUMP_PREFILL_GRACE", 1200),
             dtype=_env_str("INFX_ERGO_DUMP_DTYPE", "uint8"),
             expect_layers=_env_int("INFX_ERGO_DUMP_EXPECT_LAYERS", 0),
             metadata={
@@ -561,6 +700,55 @@ def observe(
         dump.observe(request_id, rows, accepted, token_start)
 
 
+def observe_batch(
+    request_ids: Any,
+    token_starts: Any,
+    query_start_loc: Any,
+    num_sampled: Any,
+    num_rejected: Any,
+    rows: Any,
+) -> None:
+    """Called from ``AuxOutputWorkerConnector._commit_output``, once per step."""
+    if not _on_dump_rank():
+        return
+    dump = get_dump()
+    if dump is not None:
+        dump.observe_batch(
+            request_ids,
+            token_starts,
+            query_start_loc,
+            num_sampled,
+            num_rejected,
+            rows,
+        )
+
+
+def _on_dump_rank() -> bool:
+    """True on the rank that writes the file.
+
+    Every rank sees the same global top-k ids, so one writer is enough and eight
+    writers would race on the output path. The rank is read from vLLM's parallel
+    state because the output workers run their own process group, which
+    ``torch.distributed`` may not describe. Outside vLLM (the CPU tests) the
+    check passes, and ``INFX_ERGO_DUMP_RANK`` overrides which rank writes.
+    """
+    want = _env_int("INFX_ERGO_DUMP_RANK", 0)
+    try:
+        from vllm.distributed import parallel_state
+
+        return parallel_state.get_tensor_model_parallel_rank() == want
+    except Exception:
+        pass
+    try:
+        import torch.distributed as dist
+
+        if dist.is_available() and dist.is_initialized():
+            return dist.get_rank() == want
+    except Exception:
+        pass
+    return True
+
+
 def observe_step() -> None:
     """Close the step in progress; the installer calls this once per step."""
     dump = _STATE
@@ -572,23 +760,38 @@ def observe_enabled() -> bool:
     return bool(_env_str("INFX_ERGO_DUMP_DIR", ""))
 ERGO_DUMP_MODULE
 
-if grep -q "ergo_router_dump" "$CONNECTOR"; then
-  echo "ergo router dump already patched"
+WORKER="$PKG/distributed/aux_output_connector/worker.py"
+test -f "$WORKER"
+if grep -q "ergo_router_dump" "$WORKER"; then
+  echo "ergo router dump: worker hook already present"
 else
-  python3 - "$CONNECTOR" <<'ERGO_DUMP_PATCH'
+  python3 - "$WORKER" <<'ERGO_DUMP_PATCH'
 import sys
 
 path = sys.argv[1]
-anchor = "        return request_output.rows[:local_end]\n"
-insert = (
-    "        from vllm.distributed.aux_output_connector.ergo_router_dump import (\n"
-    "            observe as _ergo_router_observe,\n"
-    "        )\n"
-    "\n"
-    "        _ergo_router_observe(\n"
-    "            request_id, request_output.rows, local_end, request_output.token_start\n"
-    "        )\n"
-)
+anchor = """    def _commit_output(self, pending: PendingAuxOutput) -> dict[str, AuxRequestOutput]:
+        buffer = self._buffer
+        store = self._store
+        assert buffer is not None and store is not None
+"""
+insert = """
+        from vllm.distributed.aux_output_connector import (
+            ergo_router_dump as _ergo_router_batch,
+        )
+
+        # One _commit_output is one step, and this is before the per-request
+        # trim: routed_experts still holds every row the model forwarded, so
+        # rejected draft rows are counted. query_start_loc gives each request's
+        # span inside it, num_rejected how many of its rows were dropped.
+        _ergo_router_batch.observe_batch(
+            pending.request_ids,
+            pending.token_starts,
+            pending.query_start_loc,
+            pending.num_sampled,
+            pending.num_rejected,
+            pending.routed_experts,
+        )
+"""
 source = open(path).read()
 if "ergo_router_dump" in source:
     print("ergo router dump: call already present")
@@ -598,59 +801,12 @@ if count != 1:
     raise SystemExit(
         f"ergo router dump anchor found {count} times in {path}; expected 1"
     )
-open(path, "w").write(source.replace(anchor, insert + anchor))
-print("ergo router dump: call inserted into take_output")
+open(path, "w").write(source.replace(anchor, anchor + insert))
+print("ergo router dump: call inserted at the top of _commit_output")
 ERGO_DUMP_PATCH
 fi
 
-SCHEDULER="$PKG/v1/core/sched/scheduler.py"
-test -f "$SCHEDULER"
-if grep -q "ergo_router_dump" "$SCHEDULER"; then
-  echo "ergo router dump: step hook already present"
-else
-  python3 - "$SCHEDULER" <<'ERGO_DUMP_STEP_PATCH'
-import sys
-
-path = sys.argv[1]
-source = open(path).read()
-if "ergo_router_dump" in source:
-    print("ergo router dump: step hook already present")
-    raise SystemExit(0)
-prefix = "    def update_from_output("
-if source.count(prefix) != 1:
-    raise SystemExit(
-        f"ergo router dump step anchor found {source.count(prefix)} times in {path}"
-    )
-# Walk the signature to its closing bracket so a multi-line signature is safe.
-index = source.index(prefix)
-cursor = source.index("(", index)
-depth = 0
-while cursor < len(source):
-    char = source[cursor]
-    if char in "([{":
-        depth += 1
-    elif char in ")]}":
-        depth -= 1
-        if depth == 0:
-            break
-    cursor += 1
-header_end = source.index("\n", cursor) + 1
-insert = (
-    "        from vllm.distributed.aux_output_connector import (\n"
-    "            ergo_router_dump as _ergo_router_step,\n"
-    "        )\n"
-    "\n"
-    "        # One model output is one scheduler step; closing the previous step\n"
-    "        # here stays exact under async scheduling, where the next step is\n"
-    "        # scheduled before this step's outputs are processed.\n"
-    "        _ergo_router_step.observe_step()\n"
-)
-open(path, "w").write(source[:header_end] + insert + source[header_end:])
-print("ergo router dump: step hook inserted into update_from_output")
-ERGO_DUMP_STEP_PATCH
-fi
-
 # A patched file that does not compile must fail setup, not the first request.
-python3 -m py_compile "$CONNECTOR" "$SCHEDULER" "$TARGET"
+python3 -m py_compile "$WORKER" "$TARGET"
 python3 -c "import vllm.distributed.aux_output_connector.ergo_router_dump as m; print('ergo router dump module ready', m.PAD_BY_DTYPE)"
-grep -n "ergo_router_dump\|_ergo_router_observe" "$CONNECTOR"
+grep -n "ergo_router_dump\|_ergo_router_batch" "$WORKER"

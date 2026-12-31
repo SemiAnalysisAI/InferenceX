@@ -272,6 +272,77 @@ def test_installer_embeds_module() -> None:
     print("installer embeds the module: ok")
 
 
+def test_batch_capture_keeps_rejected_rows() -> None:
+    """The worker hook records the whole block, rejected draft rows included.
+
+    The scheduler-side hook only ever saw the kept prefix, so a step captured
+    there had ``rows == accepted_rows`` and the experts touched by rejected
+    drafts were missing. Here three requests forward a full 9-row block, keep 3,
+    2 and 1 rows, and the file has to hold all 27 rows with the acceptance
+    recorded separately.
+    """
+    block, conc, layers, top_k = 9, 4, 3, 8
+    with tempfile.TemporaryDirectory() as tmp:
+        dump = ErgoRouterDump(
+            tmp, case="c8-batch", target_steps=1, warmup_steps=0, conc=conc,
+            block=block, expect_layers=layers,
+        )
+        ids = ["sess-0", "sess-1", "sess-2"]
+        rows = np.zeros((3 * block, layers, top_k), dtype=np.uint8)
+        for row in range(rows.shape[0]):
+            rows[row, :, :] = (row * 7) % 256
+        dump.observe_batch(
+            ids,
+            np.array([100, 200, 300]),
+            np.array([0, block, 2 * block, 3 * block]),
+            np.array([4, 3, 2]),
+            np.array([block - 3, block - 2, block - 1]),
+            rows,
+        )
+        data = np.load(dump.path())
+        assert int(data["meta_num_steps"]) == 1
+        assert int(data["step_rows"][0]) == 3 * block, int(data["step_rows"][0])
+        assert int(data["step_active"][0]) == 3
+        assert not bool(data["step_full"][0]), "3 of 4 requests is not a full step"
+        assert list(data["rows_per_request"][0][:3]) == [block] * 3
+        assert list(data["accepted_rows"][0][:3]) == [3, 2, 1]
+        assert list(data["accepted_draft_tokens"][0][:3]) == [2, 1, 0]
+        accepted = data["row_accepted"][0]
+        assert int(accepted.sum()) == 6, int(accepted.sum())
+        assert [bool(accepted[row]) for row in (0, 1, 2)] == [True, True, True]
+        assert not bool(accepted[3]), "row 3 is a rejected draft of sess-0"
+        assert bool(accepted[block + 1]) and not bool(accepted[block + 2])
+        assert bool(accepted[2 * block]) and not bool(accepted[2 * block + 1])
+        expert = data["expert_ids"][0]
+        assert int(expert.shape[1]) == block * conc
+        assert int(data["row_mask"][0].sum()) == 3 * block
+        assert int(expert[1, 5, 0]) == (5 * 7) % 256
+        assert list(data["draft_position"][0][: block + 1]) == list(range(block)) + [0]
+        assert list(data["row_request"][0][: block + 1]) == [0] * block + [1]
+        print("batch capture keeps rejected rows: ok")
+
+
+def test_batch_capture_drops_prefill_step() -> None:
+    """A step that forwards more than one block for a request is prefill, not decode."""
+    with tempfile.TemporaryDirectory() as tmp:
+        dump = ErgoRouterDump(
+            tmp, case="c8-prefill", target_steps=1, warmup_steps=0, conc=4,
+            block=9, expect_layers=3,
+        )
+        dump.observe_batch(
+            ["sess-0"],
+            np.array([0]),
+            np.array([0, 4096]),
+            np.array([4096]),
+            np.array([0]),
+            np.zeros((4096, 3, 8), dtype=np.uint8),
+        )
+        assert not os.path.exists(dump.path())
+        assert dump._prefill_steps == 1, dump._prefill_steps
+        assert dump._candidate_steps == 0, dump._candidate_steps
+        print("prefill step dropped: ok")
+
+
 if __name__ == "__main__":
     test_full_steps()
     test_short_step()
@@ -282,6 +353,8 @@ if __name__ == "__main__":
     test_uint16_ids_and_pad()
     test_too_large_id_disables_dump()
     test_layer_count_mismatch_warns_once()
+    test_batch_capture_keeps_rejected_rows()
+    test_batch_capture_drops_prefill_step()
     test_installer_embeds_module()
     print("all ergo router dump hook tests passed")
 
