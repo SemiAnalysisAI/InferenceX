@@ -119,7 +119,7 @@ def kv_bytes(prefixes):
     return 2 * D * sum(prefixes)
 
 
-def run_shape(label, new_tokens, prefixes, kernel, check=False, ref=True):
+def run_shape(label, new_tokens, prefixes, kernel, check=False, ref=True, force_splits=None):
     batch = make_batch(new_tokens, prefixes)
     scale = D ** -0.5
     one = torch.ones(1, dtype=torch.float32, device=DEV)
@@ -132,12 +132,20 @@ def run_shape(label, new_tokens, prefixes, kernel, check=False, ref=True):
         notes.append(f"{label}: coverage blocked: {reason}")
         print(f"NOTE {label}: blocked {reason}", flush=True)
         return
-    attempt = kernel["plan"](batch["seqs"], batch["max_q"], batch["max_kv"])
-    t_kernel = dist(lambda: kernel["fn"](*args, **kw))
+    attempt = force_splits if force_splits else kernel["plan"](batch["seqs"], batch["max_q"], batch["max_kv"])
+    call_fn = kernel["fn"]
+    call_kw = dict(kw)
+    if force_splits:
+        if kernel.get("raw") is None:
+            notes.append(f"{label}: forced splits unavailable")
+            return
+        call_fn = kernel["raw"]
+        call_kw = dict(kw, splits=force_splits)
+    t_kernel = dist(lambda: call_fn(*args, **call_kw))
     t_ref = dist(lambda: reference(batch)) if ref else None
     err = None
     if check:
-        kernel["fn"](*args, **kw)
+        call_fn(*args, **call_kw)
         want = reference(batch)
         err = float((out.float() - want.float()).abs().max())
     flops = attention_flops(new_tokens, prefixes)
@@ -195,13 +203,15 @@ def main():
     from amd_kernels.attention import fp8kv_prefill, fp8kv_prefill_blocker
     from amd_kernels.attention.fp8kv_prefill_common import host as common
     print("SHAPES " + json.dumps(sorted([list(s) for s in common.fp8kv_prefill_shapes()])), flush=True)
+    raw_prefill = None
     try:
         from amd_kernels.attention.fp8kv_prefill_bf16mfma_gqa8_d128_p32 import host as pkg
         plan = pkg.plan_splits
+        raw_prefill = getattr(pkg, "fp8kv_prefill", None)
     except Exception as error:
         notes.append(f"plan_splits unavailable: {error!r}")
         plan = lambda seqs, q, kv, cus=256: -1
-    kernel = dict(fn=fp8kv_prefill, blocker=fp8kv_prefill_blocker, plan=plan)
+    kernel = dict(fn=fp8kv_prefill, blocker=fp8kv_prefill_blocker, plan=plan, raw=raw_prefill)
 
     results = dict(info=info, peaks=peaks())
     print("PEAKS " + json.dumps(results["peaks"]), flush=True)
@@ -218,13 +228,16 @@ def main():
         run_shape(f"q8192_kv{kv}_s1", [8192], [kv], kernel)
     # Batch shapes from the trace: 8,192 new tokens, request counts 20, 32 and 4, at the
     # context levels the run's own request log reports (median 102K, p90 232K tokens).
-    # Traced batch shapes: every step prefills 8,192 new tokens, and the request counts run 1 to 5.
-    # Step 0 is 5 requests with one of them holding 3,584 new tokens (14 query tiles).
-    for prefix in (100 * 1024, 200 * 1024, 300 * 1024):
-        run_shape(f"s5_p{prefix // 1024}k", [3584, 1536, 1280, 1024, 768], [prefix] * 5, kernel,
-                  check=prefix == 100 * 1024, ref=prefix == 100 * 1024)
-    run_shape("s4_p200k", [2048] * 4, [200 * 1024] * 4, kernel)
-    run_shape("s20_p100k_wide", [410] * 19 + [402], [100 * 1024] * 20, kernel)
+    # Batch shapes with the same 8,192 new tokens and the same cached length per request, at two
+    # depths: one request, four even requests, and the traced five-request mix, plus the mix with
+    # splits forced off so the split overhead shows up as its own difference.
+    for kv in (32768, 131072):
+        run_shape(f"s1_kv{kv // 1024}k", [8192], [kv], kernel)
+        run_shape(f"s4_kv{kv // 1024}k", [2048] * 4, [kv] * 4, kernel)
+        run_shape(f"s5_kv{kv // 1024}k", [3584, 1152, 1152, 1152, 1152], [kv] * 5, kernel)
+        run_shape(f"s5_kv{kv // 1024}k_s1", [3584, 1152, 1152, 1152, 1152], [kv] * 5, kernel,
+                  force_splits=1)
+    run_shape("s5_p300k", [3584, 1152, 1152, 1152, 1152], [300 * 1024] * 5, kernel)
 
     results["rows"] = rows
     results["notes"] = notes
