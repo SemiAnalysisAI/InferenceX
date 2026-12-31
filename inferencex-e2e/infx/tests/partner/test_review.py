@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -125,6 +126,49 @@ def test_failed_requests_count_against_the_limit_only(
     assert (got, len(report["curve"])) == (code, on_curve)
 
 
+def test_failures_the_aggregate_leaves_out_fail_the_point(tmp_path: Path) -> None:
+    point = _point(tmp_path / "sweep", records=RECORDS * 10)
+    rows = [
+        {"metadata": {"benchmark_phase": "warmup"}, "error": {"message": "timeout"}},
+        {"metadata": {"benchmark_phase": "profiling", "was_cancelled": True}, "error": "cancelled"},
+        {"metadata": {"benchmark_phase": "profiling"}, "error": {"message": "timeout"}},
+    ]
+    with (point / "output" / "aiperf_artifacts" / "profile_export.jsonl").open("a") as stream:
+        stream.writelines(json.dumps(row) + "\n" for row in rows)
+    code, report = _review(tmp_path, _policy())
+    assert (code, report["curve"]) == (1, [])
+    evidence = {row["field"]: row["evidence"] for row in report["rows"]}["error_limit"]
+    assert evidence.startswith("1 failed requests in profile_export.jsonl, 0 in ")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"phases": [{"kind": "profiling", "concurrency": 1.9}]}, id="fraction"),
+        pytest.param({"phases": [{"kind": "profiling", "concurrency": True}]}, id="boolean"),
+        pytest.param({"phases": [{"kind": "profiling", "concurrency": 1}] * 2}, id="two-phases"),
+        pytest.param({"datasets": [{"dataset": "public_traces"}] * 2}, id="two-datasets"),
+    ],
+)
+def test_ambiguous_run_settings_fail_the_point(tmp_path: Path, change: dict[str, Any]) -> None:
+    path = _point(tmp_path / "sweep") / "output" / "aiperf_artifacts" / "profile_export_aiperf.json"
+    aggregate = json.loads(path.read_text())
+    aggregate["input_config"] |= change
+    path.write_text(json.dumps(aggregate))
+    code, report = _review(tmp_path, _policy())
+    assert (code, report["curve"]) == (1, [])
+    assert _statuses(report) == {"artifacts": "FAIL"}
+
+
+def test_named_pipe_is_not_read(tmp_path: Path) -> None:
+    records = _point(tmp_path / "sweep") / "output" / "aiperf_artifacts" / "profile_export.jsonl"
+    records.unlink()
+    os.mkfifo(records)
+    code, report = _review(tmp_path, _policy())
+    assert code == 1
+    assert _statuses(report) == {"artifacts": "FAIL"}
+
+
 def test_points_not_sent_yet_are_pending(tmp_path: Path) -> None:
     _point(tmp_path / "sweep")
     both = [{"concurrency": 1, "gpus": 2}, {"concurrency": 64, "gpus": 8}]
@@ -165,6 +209,13 @@ def test_one_defect_fails_only_its_own_row(
     assert found.pop(field) == status
     assert set(found.values()) == {"PASS"}
     assert code == (1 if status == "FAIL" else 3)
+
+
+def test_harness_prerelease_does_not_meet_the_pin(tmp_path: Path) -> None:
+    major, minor, patch = _version().split(".")
+    _point(tmp_path / "sweep", version=f"{major}.{minor}.{int(patch) + 1}rc1")
+    _, report = _review(tmp_path, _policy())
+    assert _statuses(report)["harness"] == "FAIL"
 
 
 def test_malformed_point_fails_alone(tmp_path: Path) -> None:
@@ -242,6 +293,7 @@ def test_second_run_at_one_concurrency_is_flagged(tmp_path: Path) -> None:
         pytest.param([(None, (278, 110))], "OPEN", id="scrape-missing"),
         pytest.param([((50, 10), (278, 110)), ((7, 3), (7, 3))], "PASS", id="idle-endpoint"),
         pytest.param([((50, 10), "not a scrape")], "FAIL", id="malformed-scrape"),
+        pytest.param([("", (278, 110))], "OPEN", id="empty-scrape"),
     ],
 )
 def test_real_acceptance_run_is_judged_from_its_pooled_scrapes(
@@ -257,7 +309,7 @@ def test_real_acceptance_run_is_judged_from_its_pooled_scrapes(
                     f'vllm:spec_decode_num_accepted_tokens_total{{engine="0"}} {accepted}\n'
                     f'vllm:spec_decode_num_drafts_total{{engine="0"}} {drafts}\n'
                 )
-            if counted:
+            if counted is not None:
                 (sweep / f"w{worker}_{name}.txt").write_text(counted)
     scrapes = [{"before": "w*_before.txt", "after": "w*_after.txt"}]
     acceptance = {"engine": "vllm", "golden": 3.28, "validation": scrapes}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import csv
 import io
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -13,10 +14,10 @@ from packaging.specifiers import SpecifierSet
 
 from infx.bench.agentic.run import FAILED_REQUEST_THRESHOLD
 from infx.bench.al_gate import verdict
-from infx.results.agentic.spec_decode import Increase, Reading, increase
+from infx.results.agentic.spec_decode import Increase, Reading, increase, parse
 from infx.results.agentic.validate_agentic_result import validate_result
 
-from .curve import AGGREGATE
+from .curve import AGGREGATE, RECORDS
 from .evidence import Finding, inside
 
 SERVER_METRICS = "server_metrics_export.csv"
@@ -30,14 +31,17 @@ def discover(root: Path) -> list[Path]:
 def recorded_run(aggregate: dict[str, Any]) -> dict[str, Any]:
     """What AIPerf recorded about its own run: dataset and profiling-phase settings."""
     config = aggregate["input_config"]
-    profiling = [phase for phase in config["phases"] if phase.get("kind") == "profiling"]
-    cancelled = aggregate.get("was_cancelled")
-    return {**config["datasets"][0], **profiling[0], "was_cancelled": cancelled}
+    (dataset,) = config["datasets"]
+    (profiling,) = (phase for phase in config["phases"] if phase.get("kind") == "profiling")
+    concurrency = profiling["concurrency"]
+    if type(concurrency) is not int or concurrency < 1:
+        raise ValueError(f"concurrency {concurrency!r} is not a positive whole number")
+    return {**dataset, **profiling, "was_cancelled": aggregate.get("was_cancelled")}
 
 
 def check_harness(ran: str, constraint: str) -> Finding:
     """Whether release ``ran`` satisfies the repo's pin, as installing the harness would."""
-    status = "PASS" if SpecifierSet(constraint).contains(ran) else "FAIL"
+    status = "PASS" if SpecifierSet(constraint).contains(ran, prereleases=False) else "FAIL"
     return {"status": status, "evidence": f"ran {ran}, policy {constraint}"}
 
 
@@ -52,8 +56,29 @@ def check_run(recorded: dict[str, Any], wanted: dict[str, Any]) -> Finding:
     return {"status": "FAIL" if differing else "PASS", "evidence": "; ".join(differing) or matched}
 
 
-def check_errors(artifacts: Path) -> Finding:
-    """Apply the error limit of InferenceX's own AgentX runs to the measured requests."""
+def _failed_records(path: Path) -> int:
+    """Measured requests that ended in an error, by the per-request records."""
+    failed = 0
+    with path.open(encoding="utf-8") as stream:
+        for line in filter(str.strip, stream):
+            row = json.loads(line)
+            metadata = row.get("metadata", {})
+            # AIPerf counts neither a cancelled request nor a skipped overflow as an error.
+            uncounted = metadata.get("was_cancelled") or metadata.get("context_overflow_skip")
+            if metadata.get("benchmark_phase", "profiling") == "profiling" and not uncounted:
+                failed += bool(row.get("error") or metadata.get("error"))
+    return failed
+
+
+def check_errors(artifacts: Path, aggregate: dict[str, Any]) -> Finding:
+    """Apply the error limit of InferenceX's own AgentX runs to the measured requests.
+
+    The limit reads the aggregate, so records that show more failures than it counts fail.
+    """
+    counted = (aggregate.get("error_request_count") or {}).get("avg") or 0
+    if (failed := _failed_records(artifacts / RECORDS)) > counted:
+        evidence = f"{failed} failed requests in {RECORDS}, {counted:g} in {AGGREGATE}"
+        return {"status": "FAIL", "evidence": evidence}
     passed = io.StringIO()
     with contextlib.redirect_stdout(passed):
         errors = validate_result(artifacts, float(FAILED_REQUEST_THRESHOLD))
@@ -89,6 +114,14 @@ def check_scrapes(
     if not last or len(first) != len(last):
         return {"status": "OPEN", "evidence": f"{len(first)} before and {len(last)} after scrapes"}
     texts = [{str(n): path.read_text() for n, path in enumerate(paths)} for paths in (first, last)]
+    empty = [
+        path.relative_to(root).as_posix()
+        for paths, scraped in zip((first, last), texts, strict=True)
+        for path, text in zip(paths, scraped.values(), strict=True)
+        if not parse(text)
+    ]
+    if empty:
+        return {"status": "OPEN", "evidence": f"no samples in {', '.join(empty)}"}
     return check_acceptance(reader(increase(*texts)), golden)
 
 

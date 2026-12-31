@@ -130,8 +130,8 @@ def _point(
 ) -> tuple[int, list[tuple[str, Finding]], dict[str, float | int] | None]:
     """One submitted point's concurrency, findings and, when its measurement holds, curve row."""
     recorded = recorded_run(aggregate)
-    concurrency = int(recorded["concurrency"])
-    errors = check_errors(artifacts)
+    concurrency = recorded["concurrency"]
+    errors = check_errors(artifacts, aggregate)
     checks = [
         ("harness", check_harness(str(aggregate["aiperf_version"]), constraint)),
         ("run", check_run(recorded, policy.run)),
@@ -178,6 +178,8 @@ def review(root: Path, policy: Policy) -> dict[str, Any]:
                 if not (artifacts / file).resolve().is_relative_to(root.resolve())
             ]:
                 raise ValueError(f"{', '.join(linked)} links outside the sweep folder")
+            if not (artifacts / RECORDS).is_file():
+                raise ValueError(f"no {RECORDS} file")
             aggregate = load_aggregate(artifacts / AGGREGATE)
             if aggregate["input_config"].get("scenario") != "agentx":
                 continue  # another AIPerf run in the folder, such as an acceptance replay

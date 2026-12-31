@@ -19,7 +19,7 @@ It prints one line per finding and writes `report.json` and `curve.svg` into the
 ## What the partner sends
 
 - Send the sweep's output folder as it is. Do not rename or reorder anything in it.
-- Each point needs its AIPerf artifact folder: `profile_export_aiperf.json`, `profile_export.jsonl` and `server_metrics_export.csv`.
+- Each point needs its AIPerf artifact folder: `profile_export_aiperf.json` and `profile_export.jsonl`, plus `server_metrics_export.csv` when the policy checks acceptance.
 - Keep the server logs and launch records next to the points they served, so the reviewer's patterns can find them.
 - For speculative decoding, add each endpoint's `/metrics` scrape from before and after the real-acceptance run.
 
@@ -62,7 +62,7 @@ evidence:
 | `acceptance` | Recomputes `AL = 1 + accepted draft tokens / verification steps` and requires it within 5% of `golden`, the limit of the [CI gate](../infx/bench/al_gate.py). Each point's AL comes from the counters in its `server_metrics_export.csv`; each `validation` entry is one real-acceptance run, whose `before` and `after` globs pair up in sorted order and are pooled over its endpoints. `engine` selects the counter names: `vllm`, `sglang`, `tokenspeed`, `trtllm` or `atom`. |
 | `evidence` | Checks one fact per entry in the partner's own files, as described below. |
 
-Every point is also held to the 10% failed-request limit of InferenceX's own AgentX runs. A point at or under it stays on the curve, and warmup requests do not count.
+Every point is also held to the 10% failed-request limit of InferenceX's own AgentX runs. A point at or under it stays on the curve, and warmup requests do not count. A point whose `profile_export.jsonl` shows more failed requests than its aggregate counts fails.
 
 ## Evidence
 
