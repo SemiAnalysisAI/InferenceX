@@ -431,6 +431,9 @@ def main() -> int:
 
     hidden = torch.randn(ROWS, HIDDEN).bfloat16().cuda()
     cases = []
+    routes: dict = {}
+    report["max_num_tokens"] = int(getattr(experts, "max_num_tokens", ROWS))
+    report["has_mean_num_tokens"] = hasattr(experts, "_mean_num_tokens")
 
     def run_case(label: str, rows: int, route_name: str, hint, ref=None):  # noqa: C901
         weights, ids = routes[(rows, route_name)]
@@ -455,6 +458,19 @@ def main() -> int:
         }
         if ref is not None:
             record["numerics"] = compare(out, ref)
+        if hint is not None and len(seen) <= 2:
+            with contextlib.suppress(Exception):
+                from torch.profiler import ProfilerActivity, profile
+
+                with profile(activities=[ProfilerActivity.CUDA]) as prof:
+                    experts(hidden_rows, weights, ids)
+                torch.cuda.synchronize()
+                symbols = [
+                    e.key
+                    for e in prof.key_averages()
+                    if "mega_moe" in e.key and "impl" in e.key
+                ]
+                record["kernel_symbols"] = [x[:190] for x in symbols[:2]]
         cases.append(record)
         log(
             f"{label}: {stats['median_ms']:.3f} ms (min {stats['min_ms']:.3f}) "
