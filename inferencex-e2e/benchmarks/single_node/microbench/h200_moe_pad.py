@@ -361,6 +361,19 @@ def main() -> int:
         )
     with contextlib.suppress(Exception):
         report["mega_py_src"] = inspect.getsource(dg.mega.fp8_fp4_mega_moe)
+    with contextlib.suppress(Exception):
+        report["mega_sig"] = str(inspect.signature(dg.mega.fp8_fp4_mega_moe))
+    with contextlib.suppress(Exception):
+        report["dg_name"] = dg.__name__
+    with contextlib.suppress(Exception):
+        import importlib
+
+        standalone = importlib.import_module("deep_gemm")
+        report["standalone_dg"] = {
+            "name": standalone.__name__,
+            "path": getattr(standalone, "__file__", None),
+            "same_object": standalone is dg,
+        }
 
     vllm_config = SimpleNamespace(
         scheduler_config=SimpleNamespace(max_num_batched_tokens=ROWS),
@@ -456,9 +469,13 @@ def main() -> int:
     log(f"kernel used: {real_name}, accepts hint: {accepts_hint}")
     log(f"mega entry points: {report['mega_entry_points']}")
     log(f"c entry points: {report.get('c_entry_points')}")
+    log(f"dg module: {report.get('dg_name')} standalone: {report.get('standalone_dg')}")
+    log(f"mega signature: {report.get('mega_sig')}")
     for line in str(report.get("mega_py_src", "")).splitlines():
-        if "_C." in line or "arch" in line.lower() or line.strip().startswith("def "):
-            log(f"mega.py| {line.strip()}")
+        log(f"mega.py| {line.rstrip()}")
+    for line in report["forward_src"].splitlines():
+        if any(k in line for k in ("dg.", "getattr", "mega", "kernel", "sm90")):
+            log(f"fwd| {line.strip()}")
     log(f"block_m table: {report['block_m_table']}")
 
     hidden = torch.randn(ROWS, HIDDEN).bfloat16().cuda()
