@@ -95,6 +95,11 @@ override_tp8_c32:
   roles:
     agg:
       args:
+        # Run 52867925554 died in graph capture: custom_all_reduce.cuh:166 'invalid argument' on the
+        # 9-token specialized-decode graphs, after the same CUDA_ERROR_NOT_PERMITTED probe noise the
+        # published image also prints and survives. Falls back through FLASHINFER/PYNCCL all-reduce.
+        # Kernel analysis only: comm path differs from the published recipe, so not a throughput result.
+        disable-custom-all-reduce: true
         profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
   benchmark:
     env:
