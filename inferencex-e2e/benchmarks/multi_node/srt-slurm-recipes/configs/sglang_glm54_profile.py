@@ -73,8 +73,47 @@ def server_argv():
     return []
 
 
+def server_sockets():
+    """Ports the server process is listening on, from /proc.
+
+    The launcher allocates the HTTP port from its own pool and passes it to the
+    server, so argv and environment may both be silent. The process that holds the
+    listening socket is not: match its socket inodes against the LISTEN table.
+    """
+    inodes = set()
+    for path in glob.glob("/proc/[0-9]*/cmdline"):
+        try:
+            raw = open(path, "rb").read()
+        except OSError:
+            continue
+        if b"sglang.launch_server" not in raw:
+            continue
+        pid = path.split("/")[2]
+        for fd in glob.glob(f"/proc/{pid}/fd/*"):
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            if target.startswith("socket:["):
+                inodes.add(target[8:-1])
+    if not inodes:
+        return []
+    ports = []
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = open(table).read().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            parts = line.split()
+            if len(parts) < 10 or parts[3] != "0A" or parts[9] not in inodes:
+                continue
+            ports.append(str(int(parts[1].split(":")[1], 16)))
+    return ports
+
+
 def port_candidates(argv):
-    """Ports to try, the server's own argv first.
+    """Ports to try, the server's own sockets first, then argv, then guesses.
 
     srt-slurm allocates the SGLang HTTP port from its own pool, so a guessed
     default is not reliable; the first attempt would have spent the whole window
@@ -83,6 +122,8 @@ def port_candidates(argv):
     found = []
     if PORT:
         found.append((PORT, "GLM54_PROFILE_PORT"))
+    for port in server_sockets():
+        found.append((port, "server sockets"))
     for index, token in enumerate(argv):
         value = ""
         if token == "--port" and index + 1 < len(argv):
