@@ -3,14 +3,23 @@
 # through vLLM's own pynccl wrapper in the image the recipe pins, so the library that
 # answers is the library the server loads, not torch's bundled copy. Writes everything to
 # /logs/bench and never fails the job.
-set -u
-mkdir -p /logs/bench
+# No errexit and no nounset: whatever runs this script must not treat a failing probe as a
+# dead service. Output is teed, so the service log keeps the whole story when /logs is lost.
+set +u
+set +e
+mkdir -p /logs/bench 2>/dev/null
 LOG="/logs/bench/pynccl-setup-$$.log"
-exec >"${LOG}" 2>&1
+if ( : >"${LOG}" ) 2>/dev/null; then
+  exec > >(tee -a "${LOG}") 2>&1
+else
+  LOG="/tmp/pynccl-setup-$$.log"
+  echo "bench: /logs/bench is not writable, logging to ${LOG} and the service log only"
+fi
 set -x
 
-# The EFA user-space bind exists only in the branch that mounts it; the image on main has
-# neither the mounts nor libfabric, and forcing Libfabric there fails the init.
+# Only the branch that mounts host EFA needs the overrides: the main image ships its own
+# libfabric and aws-ofi-nccl and picks Libfabric by itself, and forcing the host copies there
+# shadows the image's stack with a different libfabric version.
 if [ -d /opt/amazon/efa/lib ] && [ -d /opt/host-efa/lib ]; then
   export FI_PROVIDER=efa
   export NCCL_NET=Libfabric
@@ -406,3 +415,6 @@ grep -aE 'NCCL INFO (Using|Connected|Channel|Tuning|TUNING|via|NET|NVLS|Ring|Tre
   "/logs/bench/pynccl-torchrun-${BENCH_TAG}.log" > "/logs/bench/pynccl-nccl-${BENCH_TAG}.log" 2>/dev/null
 echo "bench: nccl summary lines $(wc -l < "/logs/bench/pynccl-nccl-${BENCH_TAG}.log")"
 ls -l /logs/bench/ 2>&1 | head -40
+
+set +e
+exit 0
