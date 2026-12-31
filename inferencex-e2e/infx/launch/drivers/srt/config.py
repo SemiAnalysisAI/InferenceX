@@ -197,6 +197,7 @@ COMPILE_CACHE_TARGET = "/infx_compile_cache"
 # XDG_CACHE_HOME stays per job: it would also move HF_HOME and remote-code modules.
 COMPILE_CACHE_DIRS = {
     "AMD_COMGR_CACHE_DIR": "comgr",
+    "SGLANG_CACHE_DIR": "sglang",
     "TRITON_CACHE_DIR": "triton",
     "TORCHINDUCTOR_CACHE_DIR": "inductor",
     "VLLM_CACHE_ROOT": "vllm",

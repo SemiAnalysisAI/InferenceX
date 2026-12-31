@@ -641,6 +641,7 @@ clusters:
         hf-hub-cache: {path: ~/.cache/huggingface/hub}
         scratch: {path: /scratch/models, visibility: node-local}
         aiperf-cache: {path: /data/home/sa-gha-runner/aiperf-cache}
+        compile-cache: {path: /data/home/sa-gha-runner/compile-cache}
         data-models: {path: /data/models}
         writable-models: {path: /data/home/sa-gha-runner/models}
       squash:
@@ -664,6 +665,7 @@ clusters:
         single-node-models: staged
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
+        compile-cache: compile-cache
         container-aliases: [dynamo-trtllm, dynamo-sglang, dynamo-vllm]
         nginx-aliases: [nginx-sqsh]
         power-exporter-port: 9401
@@ -992,6 +994,7 @@ clusters:
         Kimi-K3.1-Pro: {root: hf-hub-cache, dir: models--moonshotai--Kimi-K3.1-Pro/snapshots/d9e99b0792a5e93b78ea9bea62a68167e36ddd9e}
         DeepSeek-R1-0528-MXFP4-v2: {root: it-share-data, dir: DeepSeek-R1-0528-MXFP4-v2}
         GLM-5.3: {root: it-share-data, dir: GLM-5.3}
+        GLM-5.4: {root: hf-hub-cache, dir: models--zai-org--GLM-5.4/snapshots/cd20088dd857fdd2f08cf7a040e7d82a1133e32c}
     scheduler: slurm
     slurm:
       partition: compute
