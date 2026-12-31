@@ -3,13 +3,17 @@
 Each rank's server process gets a ``sitecustomize`` that wraps ``ModelRunner.forward``
 with one CUDA event pair and two host timestamps, and writes one line per step
 after the events resolve, so the measurement adds no synchronize to the step.
-The client sends the same request at 256, 2,048 and 8,192 new tokens 20 times
-each, after a 100,000 token cached prefix. The off arms keep the recipe's
-``--disable-prefill-cuda-graph``; each arm's built prefill backend is logged so
-the arm labels are checked against the server, not assumed.
+The client sends 256, 512, 1,024, 1,536, 2,048, 2,080 and 16,384 new tokens on
+top of a 100,000 token cached prefix, 20 times each, so the prefill chunks are
+288 to 16,416 tokens: four below the 2,048 limit, one above it and one at the top. The off arms
+keep the recipe's ``--disable-prefill-cuda-graph``; the on arms set
+``--cuda-graph-max-bs-prefill`` so the size limit is tested, not assumed, and each
+arm's built prefill backend is logged so the labels are checked against the server.
 
-Three CUDA-only traces follow, so the same node shows whether the gaps survive
-without CPU tracing.
+Two more reads per arm: this rank's own Cpus_allowed_list and Mems_allowed_list
+from /proc, so binding is checked where it happens, and GPU memory use, so the
+capture cost is reported. One CUDA-only trace at 16,416 tokens per arm follows the
+timings, so the large-chunk loss can be read off kernels instead of guessed.
 """
 
 import json
@@ -49,11 +53,24 @@ def log(message):
         handle.write(f"{time.time():.3f} {message}\\n")
 
 
+def proc_affinity():
+    """This process's own CPU and memory binding, read from /proc after the first step."""
+    fields = {}
+    with open("/proc/self/status") as handle:
+        for line in handle:
+            key, _, value = line.partition(":")
+            if key in ("Cpus_allowed_list", "Mems_allowed_list", "Cpus_allowed", "Mems_allowed"):
+                fields[key] = value.strip()
+    node = os.environ.get("NUMA_NODE_BIND", "")
+    return fields | {"numa_node_env": node, "pid": os.getpid()}
+
+
 class StepTimer:
     def __init__(self):
         self.pending = []
         self.rank = RANK
         self.resolved = False
+        self.bound = False
         self.handle = open(PATH, "a", buffering=1)
 
     def real_rank(self):
@@ -80,6 +97,15 @@ class StepTimer:
         self.drain()
         if not self.resolved:
             self.real_rank()
+        if not self.bound:
+            self.bound = True
+            try:
+                row = {"rank": self.rank} | proc_affinity()
+                with open(os.path.join(OUT, "bind.jsonl"), "a") as handle:
+                    handle.write(json.dumps(row) + "\\n")
+                log(f"affinity {row}")
+            except Exception as error:
+                log(f"affinity failed: {error!r}")
         stream = torch.cuda.current_stream()
         start = torch.cuda.Event(enable_timing=True)
         end = torch.cuda.Event(enable_timing=True)
@@ -219,9 +245,15 @@ def wait_ready(server):
 
 
 ARMS = [("off", 0), ("on", 1), ("on", 2), ("off", 3)]
-SIZES = [256, 2048, 8192]
+SIZES = [256, 512, 1024, 1536, 2048, 2080, 16384]
 REPEATS = 20
-GRAPH_FLAGS = ("--cuda-graph-backend-prefill", "breakable")
+THRESHOLD = os.environ.get("PREFILL_GRAPH_MAX_TOKENS", "2048")
+GRAPH_FLAGS = (
+    "--cuda-graph-backend-prefill",
+    "breakable",
+    "--cuda-graph-max-bs-prefill",
+    THRESHOLD,
+)
 
 
 def server_for_arm(parent_pid, graphs):
@@ -234,6 +266,9 @@ def server_for_arm(parent_pid, graphs):
     command = server_command(parent_pid)
     if graphs:
         command = [c for c in command if c != "--disable-prefill-cuda-graph"]
+        if "--cuda-graph-max-bs-prefill" in command:
+            at = command.index("--cuda-graph-max-bs-prefill")
+            del command[at:at + 2]
         command += list(GRAPH_FLAGS)
     return command
 
@@ -243,6 +278,33 @@ def arm_backend(path):
     text = open(path, errors="ignore").read()
     found = re.search(r"'prefill': \{'backend': '(\w+)'", text)
     return found.group(1) if found else "unknown"
+
+
+def gpu_memory(out, tag):
+    """Free memory per GPU, so the graph capture cost is reported, not assumed."""
+    try:
+        text = subprocess.run(
+            ["nvidia-smi", "--query-gpu=index,memory.used,memory.total",
+             "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=60,
+        ).stdout.strip().splitlines()
+        rows = [line.split(",") for line in text]
+        with open(f"{out}/memory.jsonl", "a") as handle:
+            handle.write(json.dumps({"tag": tag, "gpus": rows}) + "\n")
+        print("memory", tag, rows, flush=True)
+    except Exception as error:
+        print("memory failed", tag, repr(error), flush=True)
+
+
+def trace(name, ids, out):
+    """One CUDA-only trace, so kernels can be compared without CPU tracing."""
+    post("/start_profile", {"output_dir": f"{out}/traces", "profile_prefix": name,
+                            "activities": ["GPU"], "with_stack": False}, admin=True)
+    time.sleep(0.5)
+    row = generate(ids)
+    time.sleep(0.3)
+    post("/stop_profile", {}, admin=True)
+    print("trace", name, json.dumps(row), flush=True)
 
 
 def probe_arm(prefix, rng, arm, out):
@@ -293,7 +355,9 @@ def main():
                 print(f"VERIFY FAIL arm {arm} {index}: built {built}", flush=True)
             if index == 0:
                 generate(prefix)
+            gpu_memory(out, f"ready-{index}-{arm}")
             probe_arm(prefix, rng, arm, out)
+            trace(f"{index}-{arm}-n16384", prefix + tokens(rng, 16384), out)
         except Exception as error:
             print(f"arm {arm} {index} failed: {error!r}", flush=True)
         finally:
