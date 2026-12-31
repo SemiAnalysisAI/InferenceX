@@ -15641,4 +15641,5 @@
     - "Enable SGLANG_ROCM_OPT_QWEN4_FUSED_HC=1 on every point to fold decode-sized (<=128 rows) hyper-connection RMSNorm and inject GEMV into the FlyDSL mix kernel (sgl-project/sglang#48648)."
     - "Enable the native FP8 AMD monokernel for MTP target verify and draft at C1 and C2 only (sgl-project/sgl-amd-mono#299). The kernel handles up to two requests per batch; larger batches use the standard SGLang path."
     - "Replace the C8/C12/C16 no-offload points with HiCache points at C10/C16/C20/C24/C28/C32/C48 using max-mamba-cache-size 192, mamba-track-interval 262144, hybrid-cache-checkpoints-level 3, strip-thinking-cache and mem-fraction-static 0.85, which raises the KV pool from 3.08M to 4.33M tokens. C10/C16/C20/C28 cap max-running-requests at 4/6/8/12 to trade TTFT for interactivity."
+    - "At C48, set max-running-requests and cuda-graph-max-bs-decode to 24 to reduce KV cache pressure during chunked prefill while keeping client concurrency at 48."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5746
