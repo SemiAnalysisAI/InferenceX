@@ -6,8 +6,9 @@
 # purpose, so the harness never starts a server: run 52866809880 spent 40
 # minutes serving warmup and then waiting for a profiling phase that this bench
 # neither needs nor can reach. The replay builds its call bundle from the c32
-# serving geometry the decode trace measured (8 heads, 576 head dims, 584-byte
-# fp8+scale cache rows, 132 rows, 640 scattered keys per row) and runs both
+# serving geometry the decode trace measured (8 heads, 512 head dims split
+# 448 NoPE + 64 RoPE, 584-byte fp8+scale cache rows, 132 rows, 640 scattered
+# keys per row) and runs both
 # kernels on a grid of row and key counts: today, pr, pr, today, then twice more
 # with the fused inverse RoPE neutralised so an fp64 reference can check both
 # kernels against the same bytes.
@@ -573,8 +574,10 @@ def build_case(call, rows, keys, caches, keep, generator, identity_rope):
         ),
         swa_ragged_indices=swa_flat,
         swa_ragged_indptr=swa_flat_ptr,
-        topk_ragged_indices=extra_flat if has_extra else None,
-        topk_ragged_indptr=extra_flat_ptr if has_extra else None,
+        # aiter #10151's operand check walks both index lists, so an absent
+        # extra cache is an empty int32 pair rather than None.
+        topk_ragged_indices=extra_flat,
+        topk_ragged_indptr=extra_flat_ptr,
         attn_sink=sink,
         scale=scale,
         head_dim=head_dim,
@@ -910,8 +913,9 @@ No engine is involved: run 52866809880 showed that capturing real calls from a
 serving process means waiting on the harness's own phases, and that wait is
 where the run died. The geometry here is the c32 decode shape the MI300X TP8
 trace measured, so the replay still sees the real row count, the real head
-count, the real 640-byte fp8+bf16 cache row with its 8-byte e8m0 scale, and a
-scattered, sorted 640-key budget per row.
+count, the real 576-byte fp8+bf16 cache row with its 8-byte e8m0 scale, and a
+scattered, sorted 640-key budget per row split 512 on the sliding-window cache
+and 128 on the full KV cache, which is the two-cache call the engine makes.
 """
 
 import json
@@ -922,7 +926,9 @@ import torch
 OUT = "/logs/attn-bench"
 ROWS = 132
 HEADS = 8
-NOPE = 512
+# The image asserts this pair: _validate_dsv4_sparse_dims wants 448 NoPE dims
+# and 64 RoPE dims, which is the 576-byte token row the trace showed.
+NOPE = 448
 ROPE = 64
 HEAD_DIM = NOPE + ROPE
 SCALE_BYTES = 8
@@ -930,7 +936,10 @@ WIDTH = NOPE + ROPE * 2 + SCALE_BYTES
 TOKEN_BYTES = WIDTH - SCALE_BYTES
 BLOCKS = 4096
 BLOCK_SIZE = 64
-KEYS = 640
+MAIN_KEYS = 512
+EXTRA_KEYS = 128
+KEYS = MAIN_KEYS + EXTRA_KEYS
+EXTRA_BLOCKS = 2048
 SEED = 20261230
 
 
@@ -942,20 +951,33 @@ def main():
     scale = HEAD_DIM**-0.5
     sink = (torch.randn(HEADS, generator=generator) * 0.5).to(torch.float32)
 
-    pieces = []
-    for _ in range(ROWS):
-        picks = torch.randperm(capacity, generator=generator)[:KEYS]
-        pieces.append(picks.sort().values)
-    flat = torch.cat(pieces).to(torch.int32).contiguous()
+    extra_capacity = EXTRA_BLOCKS * BLOCK_SIZE
+
+    def scattered(per_row, capacity):
+        pieces = []
+        for _ in range(ROWS):
+            picks = torch.randperm(capacity, generator=generator)[:per_row]
+            pieces.append(picks.sort().values)
+        flat = torch.cat(pieces).to(torch.int32).contiguous()
+        counts = torch.full((ROWS,), per_row, dtype=torch.int32)
+        indptr = torch.zeros(ROWS + 1, dtype=torch.int32)
+        indptr[1:] = counts.cumsum(0)
+        return flat, indptr
+
+    flat, indptr = scattered(MAIN_KEYS, capacity)
+    extra_flat, extra_indptr = scattered(EXTRA_KEYS, extra_capacity)
     counts = torch.full((ROWS,), KEYS, dtype=torch.int32)
-    indptr = torch.zeros(ROWS + 1, dtype=torch.int32)
-    indptr[1:] = counts.cumsum(0)
 
     record = {
         "index": 0,
         "rows": ROWS,
         "q": q,
-        "kv_cache": None,
+        "kv_cache": {
+            "big": True,
+            "shape": [EXTRA_BLOCKS, BLOCK_SIZE, WIDTH],
+            "stride": [BLOCK_SIZE * WIDTH, WIDTH, 1],
+            "dtype": "torch.uint8",
+        },
         "swa_k_cache": {
             "big": True,
             "shape": [BLOCKS, BLOCK_SIZE, WIDTH],
@@ -966,11 +988,11 @@ def main():
         "topk_indices": None,
         "topk_lens": None,
         "swa_indices": torch.zeros(ROWS, 1, dtype=torch.int32),
-        "swa_lens": counts.clone(),
+        "swa_lens": torch.full((ROWS,), MAIN_KEYS, dtype=torch.int32),
         "swa_ragged_indices": flat,
         "swa_ragged_indptr": indptr,
-        "topk_ragged_indices": None,
-        "topk_ragged_indptr": None,
+        "topk_ragged_indices": extra_flat,
+        "topk_ragged_indptr": extra_indptr,
         "attn_sink": sink,
         "scale": scale,
         "head_dim": HEAD_DIM,
@@ -1000,6 +1022,9 @@ def main():
         "blocks": BLOCKS,
         "block_size": BLOCK_SIZE,
         "keys_per_row": KEYS,
+        "main_keys_per_row": MAIN_KEYS,
+        "extra_keys_per_row": EXTRA_KEYS,
+        "extra_blocks": EXTRA_BLOCKS,
         "seed": SEED,
         "source": "synthetic at the measured c32 serving shape",
     }
