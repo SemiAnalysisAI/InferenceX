@@ -47,6 +47,9 @@ base:
         PYTHONPATH: /infmax-workspace/benchmarks/arhook:/n/benchmarks/arhook  # overlay
         GB200_SGLANG_OVERLAY: '1'
         GB200_SGLANG_OVERLAY_SET: shardq
+        # The exchange pays only above about 1,792 rows; start the split at 2,048.
+        GB200_SHARD_Q_MIN_ROWS: '2048'
+        GB200_SHARD_Q_COUNT: '1'
         GB200_SGLANG_OVERLAY_SRC: /infmax-workspace/benchmarks/sglang_overlay
         HF_HUB_CACHE: /hf_hub_cache
         HUGGINGFACE_HUB_CACHE: /hf_hub_cache
