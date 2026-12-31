@@ -491,6 +491,82 @@ def run_trtllm_arm(name, args, pool, workspace, seed):
     return record
 
 
+def cross_kernel_check(args, pool, workspace, seed) -> dict:
+    """a1 and c1 on identical inputs, diffed against each other.
+
+    Both arms pass validation at the same error level, but each ran on its own q
+    tensor: build_q draws rows*heads values, so 8,192x8 and 1,024x64 do not share
+    a single element. Here the same q, block table and seq_lens go through both
+    geometries, on the 16 rows x 8 heads the comparison reads. The difference
+    between the two outputs is then the split's effect on results, with nothing
+    else in it.
+    """
+    import torch
+    import flashinfer
+    import flashinfer.decode
+
+    dev = torch.device(args.device)
+    rows = args.validate_rows
+    topk = 2048
+    extent = 2048
+    heads_a = 8
+    heads_c = 64
+    ids = make_ids("same", rows, topk, extent, dev, seed)
+    q_a = build_q(rows, heads_a, dev, seed, args.q_scale)
+    q_c = build_q(rows, heads_c, dev, seed, args.q_scale)
+    q_c[:, :, :heads_a] = q_a            # the same query on the heads compared
+    seq_lens = torch.full((rows, 1), topk, dtype=torch.int32, device=dev)
+    fn = flashinfer.decode.trtllm_batch_decode_with_kv_cache_mla
+
+    def run(q, heads):
+        out = torch.empty((rows, 1, heads, H_V), dtype=torch.bfloat16, device=dev)
+        counter, _ = make_counter_buffer(rows, heads, dev)
+        kwargs = dict(
+            kv_cache=pool,
+            workspace_buffer=workspace,
+            qk_nope_head_dim=H_NOPE,
+            kv_lora_rank=H_V,
+            qk_rope_head_dim=H_ROPE,
+            max_seq_len=topk,
+            sparse_mla_top_k=topk,
+            bmm1_scale=QK_SCALE,
+            backend="trtllm-gen",
+            skip_softmax_threshold_scale_factor=args.skip_softmax,
+            sparse_mla_top_k_lens=None,
+            multi_ctas_kv_counter_buffer=counter,
+        )
+        kwargs, _dropped = accepted_kwargs(fn, kwargs)
+        fn(query=q, block_tables=ids, seq_lens=seq_lens, out=out, **kwargs)
+        return out
+
+    out_a = run(q_a, heads_a)
+    out_c = run(q_c, heads_c)
+    ref = torch_reference(q_a, pool, ids, rows, lens=None, heads=heads_a)
+
+    def err(got):
+        d = (got.float() - ref).abs()
+        return {"mean_rel_diff": d.mean().item() / (ref.abs().mean().item() + 1e-9),
+                "max_abs_diff": d.max().item()}
+
+    a_vs_c = (out_a[:, 0].float() - out_c[:, 0, :heads_a].float()).abs()
+    ref_mag = ref.abs().mean().item() + 1e-9
+    return {
+        "rows_checked": int(rows),
+        "heads": int(heads_a),
+        "seq_len": int(topk),
+        "note": "same q, ids and seq_lens through both geometries",
+        "a1_vs_reference": err(out_a[:, 0, :heads_a]),
+        "c1_vs_reference": err(out_c[:, 0, :heads_a]),
+        "a1_vs_c1": {
+            "mean_abs_diff": a_vs_c.mean().item(),
+            "max_abs_diff": a_vs_c.max().item(),
+            "mean_rel_diff": a_vs_c.mean().item() / ref_mag,
+            "n_diff": int((a_vs_c != 0).sum().item()),
+            "n_elem": int(a_vs_c.numel()),
+        },
+    }
+
+
 def run_prims_ts_arm(name, source_arm, args, pool):
     """FlashInfer Prims-TS sparse MLA (dsa_prefill_backend=prims_ts) on the same inputs."""
     import torch
@@ -701,6 +777,9 @@ def main() -> int:
                     default=True)
     ap.add_argument("--no-profile-kernels", dest="profile_kernels", action="store_false")
     ap.add_argument("--skip-refs", dest="refs", action="store_false", default=True)
+    ap.add_argument("--cross-check", dest="cross_check", action="store_true", default=True,
+                    help="run a1 and c1 on the same inputs and diff the two outputs")
+    ap.add_argument("--no-cross-check", dest="cross_check", action="store_false")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     global INDEX_UNITS
@@ -811,6 +890,20 @@ def main() -> int:
 
     for rec in report["arms"]:
         rec.pop("ms_all", None)
+
+    if args.cross_check:
+        try:
+            report["cross_check"] = cross_kernel_check(args, pool, workspace, args.seed)
+            cc = report["cross_check"]
+            log(f"[cross] a1 {cc['a1_vs_reference']['mean_rel_diff']*100:.3f}% vs ref, "
+                f"c1 {cc['c1_vs_reference']['mean_rel_diff']*100:.3f}% vs ref, "
+                f"a1 vs c1 {cc['a1_vs_c1']['mean_rel_diff']*100:.3f}% "
+                f"(max {cc['a1_vs_c1']['max_abs_diff']:.4g})")
+        except Exception:
+            log("[cross] skipped:\n" + traceback.format_exc())
+            report["cross_check"] = {
+                "status": "error", "error": traceback.format_exc().strip().splitlines()[-1]
+            }
 
     if args.refs:
         ref_jobs = [

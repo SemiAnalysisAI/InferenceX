@@ -57,7 +57,7 @@ echo "ladder arms exit=$?"
 # linear scaling from the 8,192-row point with one number per size.
 CUDA_VISIBLE_DEVICES=0 timeout 1500 python3 "$root/fmha_bench.py" \
   --arms plain512,split512,plain1024,split1024,plain2048,split2048,plain4096,split4096,plain8192,split8192 \
-  --index-units token --pool-rows 131072 --profile-kernels \
+  --index-units token --pool-rows 131072 --profile-kernels --skip-refs \
   --out /logs/fmha_bench_sizes.json >> /logs/fmha_sizes.log 2>&1
 echo "size arms exit=$?"
 
