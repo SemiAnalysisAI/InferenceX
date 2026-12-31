@@ -29,6 +29,14 @@ tuned check: that MoE kernel alone, with the profile's shapes and image, tuned o
 and read its kernel time against the untuned one. Until that check exists, treat the MoE share as a
 lower or upper bound of unknown sign.
 
+Cheapest form of that check: the c8 point with autotune left on, `TRITON_CACHE_DIR` and
+`VLLM_CACHE_ROOT` back on the shared per-image cache, and a one-node job whose only purpose is to
+reach healthy. The tuner then writes 21 tactics per MoE shape and later runs hit them
+(`_load_shared_autotune_cache`, `warmup/kernel_warmup.py:604`, needs a matching file on every rank in
+the tuning group, because FlashInfer keys MoE entries per tp/ep rank). It costs about 40 min of tuning
+per shape set, and today that shared volume returned EFAULT, so a private copy of the cache is the
+fallback.
+
 ## What changed against the published recipe
 
 Recipe: `benchmarks/single_node/srt-slurm-recipes/ergo/vllm/b300-fp4-mtp/agentic.yaml`.
