@@ -23,16 +23,24 @@ import os
 import re
 import time
 import traceback
+import urllib.error
 import urllib.request
 
 OUT = os.environ.get("GLM54_PROFILE_OUT", "/logs/glm54-profile")
 TRACES = os.path.join(OUT, "traces")
-PORT = os.environ.get("GLM54_PROFILE_PORT", "8000")
 ADMIN_KEY = os.environ.get("GLM54_PROFILE_KEY", "glm54-profile-local")
-BASE = f"http://127.0.0.1:{PORT}"
+PORT = os.environ.get("GLM54_PROFILE_PORT", "")
+BASE = ""
 
 POLL = 5
 SERVER_WAIT = 2700  # the server took 23 min to become healthy on the first run
+# A port that answers /health is not the server. On these nodes 8888 is the node's
+# otelcol-contrib endpoint: it answers /metrics with 200, so the first attempt spent
+# its whole load window reading zero sglang series and then died on a 404 from
+# /start_profile. Demand the server's own signature, and give a port 120 s to show it
+# before dropping it, so a bad port costs two minutes and not another boot.
+SIGNATURE_WAIT = 120
+ONLY_PORTS = os.environ.get("GLM54_PROFILE_ONLY_PORTS", "")
 LOAD_SECONDS = 30  # running requests at the point's concurrency for this long first
 LOAD_GIVE_UP = 600  # trace anyway after this long, recording the load seen
 TRACE_SECONDS = 15
@@ -65,6 +73,40 @@ def server_argv():
     return []
 
 
+def port_candidates(argv):
+    """Ports to try, the server's own argv first.
+
+    srt-slurm allocates the SGLang HTTP port from its own pool, so a guessed
+    default is not reliable; the first attempt would have spent the whole window
+    talking to nothing.
+    """
+    found = []
+    if PORT:
+        found.append((PORT, "GLM54_PROFILE_PORT"))
+    for index, token in enumerate(argv):
+        value = ""
+        if token == "--port" and index + 1 < len(argv):
+            value = argv[index + 1]
+        elif token.startswith("--port="):
+            value = token.split("=", 1)[1]
+        if value.isdigit():
+            found.append((value, "server argv"))
+    if "PORT" in os.environ and os.environ["PORT"].isdigit():
+        found.append((os.environ["PORT"], "PORT env"))
+    for guess in ("6100", "8888", "8000", "30000"):
+        found.append((guess, "fallback"))
+    seen, unique = set(), []
+    for port, source in found:
+        if port not in seen:
+            seen.add(port)
+            unique.append((port, source))
+    if ONLY_PORTS:
+        # Test hook: probe exactly these ports, so the trap can be exercised on a node
+        # whose metrics endpoint is known to be listening.
+        unique = [(item.strip(), "GLM54_PROFILE_ONLY_PORTS") for item in ONLY_PORTS.split(",") if item.strip()]
+    return unique
+
+
 def get(url, timeout=60):
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ADMIN_KEY}"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -94,14 +136,98 @@ def running():
     return sum(values), None, names
 
 
-def wait_healthy():
+def status(base, path, timeout=5):
+    """(http status, body) for a path, or (None, error) when nothing is listening."""
+    try:
+        request = urllib.request.Request(
+            base + path, headers={"Authorization": f"Bearer {ADMIN_KEY}"}
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, response.read().decode(errors="replace")
+    except urllib.error.HTTPError as error:  # an answer, just not a good one
+        return error.code, ""
+    except Exception as error:  # noqa: BLE001 - connection refused while loading
+        return None, str(error)
+
+
+def server_info(base):
+    """The server's own identity, or None. Ports that answer /health without it are not ours."""
+    try:
+        payload = json.loads(get(base + "/get_server_info", timeout=5))
+    except Exception as error:  # noqa: BLE001 - 404 from another service is the normal case
+        return None, str(error)
+    if not isinstance(payload, dict):
+        return None, "not a json object"
+    signature = [key for key in ("model_path", "version", "sglang_version") if key in payload]
+    if not signature:
+        return None, "no server keys, saw " + ",".join(sorted(payload)[:6])
+    return payload, None
+
+
+def routes(base):
+    """The base's own route list, recorded so a 404 on the profile call explains itself."""
+    try:
+        payload = json.loads(get(base + "/openapi.json", timeout=10))
+        return sorted(payload.get("paths", {}))
+    except Exception as error:  # noqa: BLE001 - evidence only
+        return ["openapi failed: " + str(error)[:200]]
+
+
+def wait_healthy(candidates):
+    """Wait until a candidate proves it is the server itself, and keep that base.
+
+    /health alone is not proof: the node's own metrics endpoint answers on 8888 and
+    would carry the whole window. A port that answers /health but shows no server
+    signature for SIGNATURE_WAIT is dropped for good, and if every candidate is
+    dropped the run fails in about two minutes instead of after a load window.
+    """
+    global BASE
+    if not candidates:
+        RECORD["outcome"] = "no candidate port showed the server signature"
+        dump()
+        return False
     deadline = time.time() + SERVER_WAIT
+    first_ok = {}
+    rejected = []
     while time.time() < deadline:
-        try:
-            get(BASE + "/health", timeout=10)
-            return True
-        except Exception:  # noqa: BLE001 - not up yet
-            pass
+        for port, source in candidates:
+            if any(entry["port"] == port for entry in rejected):
+                continue
+            base = f"http://127.0.0.1:{port}"
+            health, _ = status(base, "/health")
+            if health is None:  # nothing bound here yet
+                continue
+            first_ok.setdefault(port, time.time())
+            RECORD.setdefault("answered", {}).setdefault(
+                port, {"health": health, "source": source, "first_seen": round(first_ok[port], 3)}
+            )
+            info, error = server_info(base)
+            if info is not None:
+                BASE = base
+                RECORD.update(
+                    {
+                        "port": port,
+                        "port_source": source,
+                        "base": base,
+                        "server_info": {key: info[key] for key in ("model_path", "version") if key in info},
+                        "routes": routes(base),
+                        "rejected_ports": rejected,
+                    }
+                )
+                dump()
+                return True
+            waited = time.time() - first_ok[port]
+            if waited >= SIGNATURE_WAIT:
+                entry = {"port": port, "source": source, "waited_s": round(waited, 1), "why": error}
+                rejected.append(entry)
+                RECORD["rejected_ports"] = rejected
+                log(f"reject port {port} ({source}) after {waited:.0f}s: {error}")
+                dump()
+        if len(rejected) == len(candidates):
+            RECORD["outcome"] = "no candidate port showed the server signature"
+            dump()
+            log(RECORD["outcome"] + f": {[entry['port'] for entry in rejected]}")
+            return False
         time.sleep(POLL)
     return False
 
@@ -159,15 +285,19 @@ def start_profile():
 
 
 def main():
+    global BASE
     os.makedirs(TRACES, exist_ok=True)
-    RECORD.update({"port": PORT, "base": BASE, "server_argv": server_argv()})
+    argv = server_argv()
+    candidates = port_candidates(argv)
+    log(f"port candidates {candidates}")
+    RECORD.update({"candidates": candidates, "server_argv": argv})
     dump()
 
-    if not wait_healthy():
-        RECORD["outcome"] = "server never became healthy"
+    if not wait_healthy(candidates):
+        RECORD.setdefault("outcome", "server never became healthy")
         dump()
         raise SystemExit(RECORD["outcome"])
-    log("healthy")
+    log(f"healthy, server signature on {BASE}")
 
     wait_loaded()
     dump()
