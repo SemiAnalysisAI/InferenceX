@@ -203,11 +203,25 @@ def check_and_score(
         "frac_gt_one_unit": float((rel_own > 2.0**-8).float().mean().item()),
         "exact": bool(torch.equal(candidate.output, expected)),
     }
-    ok = torch.tensor(
-        int(result["max_rel_own"] <= 2.0**-8), dtype=torch.int32, device=candidate.output.device
+    near = expected.float().abs() >= (peak / 4.0)
+    if bool(near.any()):
+        units = diff[near] / torch.pow(
+            2.0, torch.floor(torch.log2(expected.float().abs()[near].clamp_min(2.0**-126))) - 8
+        )
+        result["near_peak_max_units"] = float(units.max().item())
+        result["near_peak_mean_units"] = float(units.mean().item())
+        result["near_peak_frac_gt_one_unit"] = float((units > 1.0).float().mean().item())
+    else:
+        result["near_peak_max_units"] = 0.0
+    worst = torch.tensor(
+        [result["max_abs"], result["near_peak_max_units"]],
+        dtype=torch.float64,
+        device=candidate.output.device,
     )
-    dist.all_reduce(ok, op=dist.ReduceOp.MIN, group=device_group)
-    result["within_1pct_every_rank"] = bool(ok.item())
+    dist.all_reduce(worst, op=dist.ReduceOp.MAX, group=device_group)
+    result["worst_rank_max_abs"] = float(worst[0].item())
+    result["worst_rank_near_peak_max_units"] = float(worst[1].item())
+    result["one_rounding_ok"] = bool(result["worst_rank_near_peak_max_units"] <= 0.5)
     return result
 
 
@@ -408,9 +422,15 @@ def main() -> int:
     dtype = _DTYPES[args.dtype]
     message_bytes = args.rows * args.hidden * dtype.itemsize
     max_chunk_bytes = max(args.chunk_rows) * args.hidden * dtype.itemsize
+    # The stage buffer is sized from max(max_mnnvl_all_gather_size * world, rs_cap), and the
+    # symmetric allocation is that times six. Asking for an all-gather at prefill size means
+    # stage 1.07 GiB and a 6.4 GiB symmetric buffer per rank, which is itself part of the
+    # answer about whether that path can be turned on in the engine.
+    ag_bytes = max(args.ag_rows) * args.hidden * torch.tensor([], dtype=dtype).element_size()
     comm = CustomAllreduce(
         group=cpu_group,
         device=device,
+        max_mnnvl_all_gather_size=ag_bytes,
         max_mnnvl_reduce_scatter_size=max(message_bytes, max_chunk_bytes),
         max_mnnvl_multimem_reduce_scatter_size=max(message_bytes, max_chunk_bytes),
     )
@@ -516,6 +536,11 @@ def main() -> int:
         },
         "correctness": correctness,
         "all_gather": ag_cases,
+        "stage_buffer": {
+            "mnnvl_stage_mib": comm.mnnvl_buffer_size / 2**20,
+            "symmetric_alloc_gib_per_rank": comm.mnnvl_buffer_size * 6 / 2**30,
+            "largest_ag_input_mib_per_rank": ag_bytes / 2**20,
+        },
         "notes": {
             "multimem_available": multimem,
             **(
