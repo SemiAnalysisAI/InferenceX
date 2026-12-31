@@ -110,3 +110,11 @@ override_tp8_c256:
   benchmark:
     env:
       CONC: '256'
+
+# Measurement, no timing claim from the AgentX benchmark: the setup script times today's
+# DeepGEMM MegaMoE launch at a chosen number of distinct experts per rank on one node.
+override_tp8_moe_bench:
+  setup_script: b300_moe_bench.sh
+  benchmark:
+    env:
+      CONC: '1'

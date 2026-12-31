@@ -6751,6 +6751,23 @@ kimik3.1-fp4-b300-vllm-agentic-csplash:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, ep: 8, dcp-size: 8, spec-decoding: draft_model, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [48, 64], srt-recipe: agentic-csplash-ep.yaml }
 
+# One-node MoE microbenchmark for the B300 Ergo climb. Measurement only: the setup script
+# times today's DeepGEMM MegaMoE launch at a chosen number of distinct experts per rank and
+# the AgentX benchmark below is a short formality.
+ergo-fp4-b300-vllm-moe-bench:
+  image: vllm/vllm-openai:amazon-fmr-ergo@sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:b300-dsxe
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/b300-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: 'agentic.yaml:override_tp8_moe_bench' }
+
 ergo-fp4-b300-vllm-agentic-dspark:
   image: vllm/vllm-openai:amazon-fmr-ergo@sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b
   model: Amazon-FMR/Ergo
