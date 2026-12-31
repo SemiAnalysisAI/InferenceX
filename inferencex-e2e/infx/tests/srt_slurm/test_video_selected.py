@@ -495,8 +495,9 @@ def test_load_spec_follows_edits_to_the_spec_and_its_helper(tmp_path):
 
 
 @pytest.mark.repo_data
+@pytest.mark.parametrize("host", ["0.0.0.0", "10.0.0.7"])
 @pytest.mark.parametrize("runtime", ["sglang", "vllm-omni"])
-def test_a_two_node_server_splits_its_gpus_and_joins_one_group(native_fragment, runtime):
+def test_a_two_node_server_splits_its_gpus_and_joins_one_group(native_fragment, runtime, host):
     raw, write = native_fragment
     [server] = raw["services"]
     point = {**ENV, "FRAMEWORK": runtime, "GPU_COUNT": "8", "NODE_COUNT": "2",
@@ -509,6 +510,7 @@ def test_a_two_node_server_splits_its_gpus_and_joins_one_group(native_fragment, 
         server["env"]["OMNI_DIFFUSION_PROMPT_EMBED_CACHE"] = "0"
         server["args"] += ["--ring", "2"]
         joining = RAY_ARGS
+    server["args"][server["args"].index("--host") + 1] = host
     server["args"][server["args"].index("--num-gpus") + 1] = "8"
     with pytest.raises(ValueError, match=joining[0]):
         video.prepare(write(raw), point, root=ROOT)
@@ -518,7 +520,8 @@ def test_a_two_node_server_splits_its_gpus_and_joins_one_group(native_fragment, 
     [service] = bound["services"]
     assert (service["nodes"], bound["resources"]["gpus_per_node"]) == (2, 4)
     assert service["args"][-len(joining):] == joining
-    assert "log" in service["readiness"] and "http" not in service["readiness"]
+    assert service["readiness"]["log"] == {"pattern": video._NODE_READY[runtime]}
+    assert "http" not in service["readiness"]
     assert bound["benchmark"]["env"]["NODE_COUNT"] == service["env"]["NODE_COUNT"] == "2"
     assert ("ray-omni.sh" in service.get("preamble", "")) is (runtime == "vllm-omni")
     assert 'srun_options.gpus-per-node="4"' in video.runtime_arguments(point)

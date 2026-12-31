@@ -752,7 +752,8 @@ def bind_video(
             "NODE_COUNT": str(nodes),
             "VIDEO_NODE_INDEX": "{index}",
         }
-        del service["readiness"]["http"]
+        # Already gone when --host is one address.
+        service["readiness"].pop("http", None)
         service["readiness"]["log"] = {"pattern": _NODE_READY[runtime]}
         if runtime == "vllm-omni":
             _refuse_unwaived_ray(environment, gpus, nodes)
