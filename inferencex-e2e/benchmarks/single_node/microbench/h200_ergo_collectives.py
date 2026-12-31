@@ -459,9 +459,9 @@ def main() -> int:
     message_bytes = args.rows * args.hidden * dtype.itemsize
     max_chunk_bytes = max(args.chunk_rows) * args.hidden * dtype.itemsize
     # The stage buffer is sized from max(max_mnnvl_all_gather_size * world, rs_cap), and the
-    # symmetric allocation is that times six. Asking for an all-gather at prefill size means
-    # stage 1.07 GiB and a 6.4 GiB symmetric buffer per rank, which is itself part of the
-    # answer about whether that path can be turned on in the engine.
+    # symmetric allocation is that times six. The all-gather size that matters in prefill is
+    # 16 MiB per rank, 1,024 rows at hidden 8192, so stage 128 MiB and 768 MiB of symmetric
+    # memory per rank; the costs are reported next to the timings.
     ag_bytes = max(args.ag_rows) * args.hidden * torch.tensor([], dtype=dtype).element_size()
     comm = CustomAllreduce(
         group=cpu_group,
@@ -577,7 +577,7 @@ def main() -> int:
             "symmetric_alloc_gib_per_rank": comm.mnnvl_buffer_size * 6 / 2**30,
             "largest_ag_input_mib_per_rank": ag_bytes / 2**20,
             "kv_bytes_per_token": args.kv_bytes_per_token,
-            "kv_tokens_lost_per_rank": 6 * ag_bytes / args.kv_bytes_per_token,
+            "kv_tokens_lost_per_rank": 6 * max(ag_bytes * world_size, message_bytes, max_chunk_bytes) / args.kv_bytes_per_token,
         },
         "notes": {
             "multimem_available": multimem,
