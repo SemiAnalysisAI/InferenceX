@@ -306,9 +306,11 @@ override_tp8_amdk_c32:
       CONC: '32'
 
 override_tp8_amdk_c32_profile:
-  # Profiling-only variant of override_tp8_amdk_c32: the frontend registers
-  # /start_profile and /stop_profile only when a profiler is configured, and the AgentX
-  # replay has no profiler hook of its own.
+  # Profiling-only variant of override_tp8_amdk_c32. The torch profiler is armed by a
+  # watcher inside the job (setup_script), which finds the server on localhost and survives
+  # a frontend restart; it writes into /logs/profile so the traces come back with the
+  # server artifacts instead of needing a copy step.
+  setup_script: vllm-torch-profile.sh
   roles:
     agg:
       args:
@@ -319,7 +321,7 @@ override_tp8_amdk_c32_profile:
         monokernel: true
         additional-config: '{"ulysses_prefill":"full"}'
         kernel-config: '{"amd_kernels":{"ergo_fused_ep_prefill":true,"ergo_fused_ep_shared_mxfp8":true,"ergo_prefill_fp8kv_max_query_len":8192,"ergo_attn_proj_dual_weights":true,"ergo_replicated_vocab_table":true}}'
-        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/infmax-workspace/profiles","ignore_frontend":true}'
+        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"torch_profiler_record_shapes":true,"ignore_frontend":true}'
         speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"TRITON_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
       env:
         VLLM_RESIDUAL_SP_MIN_TOKENS: '2048'

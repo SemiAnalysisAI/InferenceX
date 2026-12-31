@@ -354,74 +354,11 @@ jobs:
           source benchmarks/runtime_settings.sh
 
           if [ "${PROFILE:-0}" = "1" ]; then
-            # /infmax-workspace is the bind mount of this checkout inside the container, so a
-            # trace written there survives the job. The fixed-sequence harness writes its own
-            # profile_*.trace.json.gz; the agentic (AIPerf) replay has no profiler hook, so the
-            # Torch profiler is driven over the frontend while the replay is hot.
-            export VLLM_TORCH_PROFILER_DIR=/infmax-workspace/profiles
-            export SGLANG_TORCH_PROFILER_DIR=/infmax-workspace/profiles
-            rm -rf profiles
-            mkdir -p profiles
-            (
-              log=profiler_trigger.log
-              : > "$log"
-              jobid=""
-              for _ in $(seq 1 120); do
-                jobid=$(squeue --user="$UID" --noheader --format='%i %j' | awk -v r="inferencex-${RUNNER_NAME}-" 'index($2,r)==1{print $1; exit}')
-                [ -n "$jobid" ] && break
-                sleep 5
-              done
-              echo "jobid=${jobid}" >> "$log"
-              [ -n "$jobid" ] || exit 0
-              node=""
-              for _ in $(seq 1 120); do
-                node=$(sacct -X -j "$jobid" --noheader -P --format=NodeList 2>/dev/null | head -n1 | cut -d, -f1)
-                [ -n "$node" ] && [ "$node" != "None" ] && break
-                sleep 5
-              done
-              echo "node=${node}" >> "$log"
-              [ -n "$node" ] || exit 0
-              url="http://${node}:8000"
-              ready=0
-              for _ in $(seq 1 240); do
-                if curl -sf -m 5 "${url}/health" >/dev/null 2>&1; then ready=1; break; fi
-                sleep 10
-              done
-              echo "ready=${ready}" >> "$log"
-              [ "$ready" = "1" ] || exit 0
-              # The route exists only when the engine was started with --profiler-config; the
-              # Rust frontend keeps it out of /openapi.json, so probe it directly.
-              hot=0
-              for _ in $(seq 1 60); do
-                running=$(curl -sf -m 5 "${url}/metrics" | awk '/^vllm:num_requests_running/{gsub(/[{].*/,"");s+=$2} END{printf "%d", s}')
-                if [ "${running:-0}" -gt 0 ]; then hot=$((hot+1)); else hot=0; fi
-                [ "$hot" -ge 3 ] && break
-                sleep 5
-              done
-              echo "hot=${hot}" >> "$log"
-              sleep 60
-              # max_iterations makes the engine stop the session itself and write the traces.
-              code=$(curl -s -m 300 -o start_profile.out -w '%{http_code}' \
-                -X POST "${url}/start_profile" \
-                -H 'content-type: application/json' \
-                -d '{"max_iterations": 24}')
-              echo "start_profile=${code} $(head -c 300 start_profile.out)" >> "$log"
-              got=0
-              for _ in $(seq 1 60); do
-                if compgen -G "profiles/*.json.gz" >/dev/null; then got=1; break; fi
-                sleep 5
-              done
-              echo "trace_files=${got}" >> "$log"
-              if [ "${got}" = "0" ] && [ "${code}" = "200" ]; then
-                code2=$(curl -s -m 300 -o stop_profile.out -w '%{http_code}' -X POST "${url}/stop_profile")
-                echo "stop_profile=${code2} $(head -c 300 stop_profile.out)" >> "$log"
-                for _ in $(seq 1 30); do
-                  if compgen -G "profiles/*.json.gz" >/dev/null; then break; fi
-                  sleep 5
-                done
-              fi
-              ls -l profiles >> "$log" 2>&1
-            ) > profiler_trigger.stdout 2>&1 &
+            # AgentX profiling is armed inside the job: the profiling recipe override sets
+            # setup_script vllm-torch-profile.sh, which polls the server on localhost and
+            # writes into /logs/profile, so srt collects the traces with the server logs.
+            # Arming from the runner over the service URL killed the engine on MI355X.
+            :
 
           fi
           "$INFERENCEX_LAUNCH_PYTHON" -m infx.launch run
