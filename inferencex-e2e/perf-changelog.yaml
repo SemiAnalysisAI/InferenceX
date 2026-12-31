@@ -15637,5 +15637,5 @@
     - h3-bf16-gb300-vllm-omni-video
   scenario-type: [video-generation]
   description:
-    - "Add MiniMax-H3 on 1, 2 and 4 GB300 GPUs with SGLang and vLLM-Omni in BF16."
+    - "Add MiniMax-H3 on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16. The 8 GPU point runs one server on two nodes."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6085

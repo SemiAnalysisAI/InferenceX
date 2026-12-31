@@ -9349,6 +9349,10 @@ h3-bf16-gb300-sglang-video:
           - gpus: 4
             srt-recipe: video/agg-ulysses.yaml
             conc-list: [1]
+          - gpus: 8
+            node-count: 2
+            srt-recipe: video/agg-ulysses8.yaml
+            conc-list: [1]
 
 h3-bf16-vr200-sglang-video:
   image: lmsysorg/sglang:v1.0.1@sha256:f5dadc3465011967c98900d007ee02ae39e760fe1f79c788dfeebc9f4ca41af3
@@ -9423,6 +9427,10 @@ h3-bf16-gb300-vllm-omni-video:
             conc-list: [1]
           - gpus: 4
             srt-recipe: video/agg-ulysses.yaml
+            conc-list: [1]
+          - gpus: 8
+            node-count: 2
+            srt-recipe: video/agg-ulysses8.yaml
             conc-list: [1]
 
 h3-bf16-vr200-vllm-omni-video:
