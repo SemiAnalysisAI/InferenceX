@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -23,6 +24,7 @@ DEPLOYMENT_FLAGS: dict[str, dict[str, tuple[str, Any]]] = {
         "--tp-size": ("tp_size", int),
         "--cfg-parallel-size": ("cfg_parallel_size", int),
         "--ulysses-degree": ("ulysses_degree", int),
+        "--ring-degree": ("ring_degree", int),
         "--encoder-parallel": ("encoder_parallel", str),
         "--attention-backend": ("attention_backend", str),
         "--dit-cpu-offload": ("dit_cpu_offload", lambda value: _BOOLEAN[value.lower()]),
@@ -141,6 +143,7 @@ def main(argv: list[str]) -> int:
         native = env.require("VIDEO_PLAN_SHA256", "VIDEO_RUNTIME", "VIDEO_RUNTIME_REVISION")
         plan = srt_selected.selected_plan(spec_path, selected, native["VIDEO_PLAN_SHA256"])
         gpus = env.positive_int("GPU_COUNT")
+        nodes = env.positive_int("NODE_COUNT") if "NODE_COUNT" in os.environ else 1
         if args.action == "serve":
             model = env.require("VIDEO_MODEL_PATH")["VIDEO_MODEL_PATH"]
             srt_selected.serve(
@@ -149,6 +152,7 @@ def main(argv: list[str]) -> int:
                 runtime_revision=native["VIDEO_RUNTIME_REVISION"],
                 model_path=Path(model),
                 gpus=gpus,
+                nodes=nodes,
                 output=output / "server",
                 command=args.command,
                 model_view=args.model_view,

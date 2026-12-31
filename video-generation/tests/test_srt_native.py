@@ -635,6 +635,30 @@ def test_failed_bundle_names_its_failure_class_from_evidence_on_disk(
     assert json.loads((output / "serving-smoke.json").read_text())["failure"] == failure
 
 
+def test_a_two_node_failure_is_classified_from_either_nodes_log(tmp_path):
+    logs, workspace = _native_job(tmp_path, concurrencies=(1,))
+    first = (logs / "service_video-server.out").rename(logs / "service_video-server_node-b.out")
+    line = "torch.OutOfMemoryError: CUDA out of memory."
+    (logs / "service_video-server_node-a.out").write_text(line + "\n")
+    (logs / "video/gpu/c1/baseline/run.json").write_text(json.dumps(_run(1, valid=3)))
+    result = srt_bundle.build_bundle(
+        video_dir=logs / "video",
+        power_dir=logs / "power",
+        server_log=first,
+        precision="bf16",
+        workspace=workspace,
+        result_filename="r",
+        concurrencies=[1],
+        output=tmp_path / "h3-results",
+        environ={"PATH": os.environ["PATH"], "GITHUB_SHA": "b" * 40},
+    )
+    assert result["status"] == "failed"
+    assert json.loads((tmp_path / "h3-results/ci.json").read_text())["failure"] == {
+        "class": "out-of-memory",
+        "evidence": f"service_video-server_node-a.out: {line}",
+    }
+
+
 def test_bundle_refuses_an_unknown_executed_commit(tmp_path):
     logs, workspace = _native_job(tmp_path, concurrencies=(1,))
     with pytest.raises(ValueError, match="executed commit is unknown"):
