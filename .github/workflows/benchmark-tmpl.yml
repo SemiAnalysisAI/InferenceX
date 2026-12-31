@@ -96,7 +96,7 @@ env:
   PORT: '8888'
   INFMAX_CONTAINER_WORKSPACE: '/workspace'
   ENROOT_IMPORT_TIME_LIMIT: '120'
-  SALLOC_TIME_LIMIT: ${{ inputs.scenario-type == 'video-generation' && (contains(inputs.runner, 'rtx5090-exo8') && '720' || '300') || '480' }}
+  SALLOC_TIME_LIMIT: ${{ inputs.scenario-type == 'video-generation' && '75' || '480' }}
   IS_MULTINODE: 'false'
   REQUIRE_POWER: ${{ inputs.require-power && '1' || '0' }}
   CPU_POWER: ${{ fromJSON(inputs.config)['cpu-power'] && '1' || '0' }}
