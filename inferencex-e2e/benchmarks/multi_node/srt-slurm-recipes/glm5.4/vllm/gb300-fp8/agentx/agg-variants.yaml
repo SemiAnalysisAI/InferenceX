@@ -145,3 +145,18 @@ override_tp8_c8:
   roles: {agg: {args: {max-num-seqs: 16}}}
 override_tp8_c16:
   roles: {agg: {args: {max-num-seqs: 16}}}
+
+# One DP8 engine with EP8 over two trays; DP with EP runs the stock decode.
+override_dep8_c64:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        data-parallel-size: 8
+        data-parallel-rpc-port: 13345
+        enable-expert-parallel: true
+        api-server-count: 1
+        max-num-seqs: 40
+        max-num-batched-tokens: 160
+        additional-config: '{"decode_backend":"stock"}'
+        compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":160}'
