@@ -4,7 +4,8 @@
 # fixed cost against work (timed at 1, 18, 72 and 288 rows so the intercept and slope
 # separate), and what the MoE prologue/epilogue kernels cost, including a two-pass
 # hidden-split finalize against the one-program-per-token kernel. Runs on every node that
-# gets the script, writes /logs/bench/gemm-replay-<host>.json, never fails the job.
+# gets the script, writes /logs/bench/gemm-replay-<host>.json, then ends the job itself so
+the logs are collected rather than lost to a cancel.
 set +u
 set +e
 mkdir -p /logs/bench 2>/dev/null
@@ -359,7 +360,25 @@ PYEOF
 # Bounded: a hung probe must not hold the service open until the health deadline.
 timeout 900 python3 /tmp/h100_gemm_replay.py 2>&1 | tee /logs/bench/gemm-replay-run-$$.log
 echo "bench: replay exit ${PIPESTATUS[0]}"
-echo "bench: done"
 
+# End the job here, on purpose. The bench is the whole purpose of this run: everything
+# after it (server start, health, the benchmark phase) can hang waiting on dataset
+# configuration, and a hung job that has to be cancelled loses every log, .out files
+# included. A setup script that exits nonzero ends the Slurm job within seconds, and the
+# launcher stages the job's logs on that path: infx/launch/drivers/srt/collect.py
+# registers stage_logs_on_exit -> _stage_logs -> bundle_server_logs, which writes
+# multinode_server_logs.tar.gz for any exit path, before the outputs are deleted. The
+# workflow uploads that bundle with `if: always()`.
+#
+# Both nodes run this script, so wait for the peer's record before ending the job; the
+# wait is capped because the per-record lines in the service log are the backup copy.
+record_count=$(ls /logs/bench/gemm-replay-*.json 2>/dev/null | wc -l)
+deadline=$(( $(date +%s) + 420 ))
+while [ "${record_count:-0}" -lt 2 ] && [ "$(date +%s)" -lt "${deadline}" ]; do
+  sleep 15
+  record_count=$(ls /logs/bench/gemm-replay-*.json 2>/dev/null | wc -l)
+done
+echo "bench: ${record_count:-0} node record(s) present; ending the job deliberately (exit 42)"
+sync
 set +e
-exit 0
+exit 42
