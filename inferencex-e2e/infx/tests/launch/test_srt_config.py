@@ -33,7 +33,7 @@ from infx.launch.drivers.srt.recipe import HEALTH_ATTEMPTS, prepare_recipe
 from infx.launch.drivers.srt.run import SrtRun
 from infx.launch.lifecycle import Lifecycle
 from infx.launch.policy import LaunchPath, Match
-from infx.launch.request import MultiNodeRequest, SrtRequest
+from infx.launch.request import MultiNodeRequest, SrtRequest, VideoRequest
 from infx.tests.agentx_power_window import open_window_in_srt_log_mount
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -222,12 +222,12 @@ def test_compile_cache_mounts_the_volume_and_points_engine_caches_at_one_dir_per
 
     monkeypatch.setattr("infx.launch.drivers.srt.config.COMPILE_CACHE_TARGET", str(tmp_path))
     preamble = render(record, job())["default_bash_preamble"]
-    names = ["AMD_COMGR_CACHE_DIR", "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", "VLLM_CACHE_ROOT"]
+    names = ["AMD_COMGR_CACHE_DIR", "SGLANG_CACHE_DIR", "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", "VLLM_CACHE_ROOT"]
     shown = subprocess.run(
         ["bash", "-c", preamble + "\n" + " && ".join(f'echo "${name}"' for name in names)],
         capture_output=True, text=True, check=True,
     ).stdout.split()  # fmt: skip
-    assert len(shown) == 4
+    assert len(shown) == 5
     assert len({Path(path).parent for path in shown}) == 1
     assert all(Path(path).is_dir() and Path(path).is_relative_to(tmp_path) for path in shown)
 
@@ -539,6 +539,40 @@ def test_single_node_jobs_sharing_a_node_never_request_more_than_its_dram(
     assert sum(mib) <= dram
     for count, share in zip(gpus, mib, strict=True):
         assert 0 < share * per_node <= dram * count < (share + 1) * per_node
+
+
+@pytest.mark.parametrize(
+    ("nodes", "multi_exclusive", "single_exclusive", "exclude", "exclusive", "mem"),
+    [
+        (1, True, False, "node-1", False, "400M"),
+        (2, True, False, "node-1,node-2", True, "0"),
+        (1, False, True, "node-1", True, "0"),
+        (2, False, True, "node-1,node-2", False, "400M"),
+    ],
+)
+def test_a_video_job_takes_the_slurm_policy_of_its_node_count(
+    tmp_path, nodes, multi_exclusive, single_exclusive, exclude, exclusive, mem
+):
+    record = {
+        "gpus-per-node": 8, "arch": "x86_64", "scheduler": "slurm", "available-cpu-dram-mib": 800,
+        "slurm": {"partition": "batch", "exclusive": multi_exclusive, "exclude": ["node-1"],
+                  "srt-slurm": {"network-interface": "", "single-node-exclusive": single_exclusive,
+                                "segment-directive": True, "multi-node-exclude": ["node-2"]}},
+    }  # fmt: skip
+    node = load_inventory({"labels": {"cluster:c": ["c_0"]}, "clusters": {"c": record}}).clusters["c"]
+    settings, staged = slurm_settings(node), []
+    backend = SimpleNamespace(
+        settings=settings,
+        stage_image=lambda image, single_node: staged.append(single_node) or SimpleNamespace(reference=image),
+    )
+    run = SimpleNamespace(cluster=node, srt=settings.srt_slurm, workspace=tmp_path, account=None, backend=backend)
+    request = VideoRequest.model_construct(gpu_count=4 * nodes, node_count=nodes, image="i")
+    write_single_node_job(run, request, SimpleNamespace(root=tmp_path), "60")
+    rendered = yaml.safe_load((tmp_path / "srtslurm.yaml").read_text())
+    assert staged == [nodes == 1]
+    assert rendered["use_segment_sbatch_directive"] is (nodes == 2)
+    assert rendered["use_exclusive_sbatch_directive"] is exclusive
+    assert rendered["default_sbatch_directives"] == {"exclude": exclude, "mem": mem}
 
 
 FAKE_UV = r"""#!/bin/bash
