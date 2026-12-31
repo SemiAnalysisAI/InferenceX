@@ -240,6 +240,7 @@ def check(
             "checkpoint_revision",
             "backend",
             "acceptance",
+            "acceptance_mode",
             "warmup_steps_skipped",
             "candidate_steps",
             "rejected_steps",
@@ -284,6 +285,12 @@ def check(
         last = first_moe_layer + layers - 1
         print(f"  layer axis 0..{layers - 1} = model layers {first_moe_layer}..{last} "
               f"(is_moe_layer: layer_id >= num_dense_blocks, configs.py:71-72)")
+    mode = meta.get("acceptance_mode", "unlabelled")
+    if mode == "synthetic":
+        print("  acceptance_mode: synthetic -- later tokens follow drafts the model would "
+              "have rejected, so expert load can differ from real traffic")
+    elif mode != "real":
+        print(f"  acceptance_mode: {mode} -- real acceptance is not proven for this dump")
     for key, value in meta.items():
         print(f"  {key}: {value}")
     if failures:

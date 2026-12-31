@@ -99,6 +99,27 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _acceptance_default() -> str:
+    """Describe the acceptance setup the label falls back to when the recipe sets none."""
+    return "real" if os.environ.get("INFX_REAL_ACCEPTANCE") == "1" else "unlabelled"
+
+
+def _acceptance_mode() -> str:
+    """``real``, ``synthetic`` or ``unlabelled`` for the drafts this dump records.
+
+    A synthetic acceptance length makes every draft of the block verify, so later
+    tokens follow drafts the model would have rejected and the recorded expert
+    loads can differ from real traffic. The label travels with the arrays so a
+    reader does not have to trust the run's name.
+    """
+    label = _env_str("INFX_ERGO_DUMP_ACCEPTANCE", _acceptance_default()).strip().lower()
+    if label.startswith("real"):
+        return "real"
+    if label.startswith(("synthetic", "golden")):
+        return "synthetic"
+    return "unlabelled"
+
+
 def _env_str(name: str, default: str) -> str:
     value = os.environ.get(name, "").strip()
     return value or default
@@ -504,7 +525,8 @@ def get_dump() -> ErgoRouterDump | None:
                 "checkpoint_revision": _env_str("INFX_ERGO_DUMP_CKPT", ""),
                 "backend": _env_str("INFX_ERGO_DUMP_BACKEND", ""),
                 "compact_layers": _env_str("INFX_ERGO_DUMP_COMPACT", "true"),
-                "acceptance": _env_str("INFX_ERGO_DUMP_ACCEPTANCE", "real"),
+                "acceptance": _env_str("INFX_ERGO_DUMP_ACCEPTANCE", _acceptance_default()),
+                "acceptance_mode": _acceptance_mode(),
             },
             log=_logger(),
         )
