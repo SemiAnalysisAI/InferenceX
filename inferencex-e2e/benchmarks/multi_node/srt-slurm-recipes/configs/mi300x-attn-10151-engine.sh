@@ -104,12 +104,37 @@ for f in vllm/platforms/rocm.py vllm/v1/attention/ops/rocm_aiter_mla_sparse.py v
   fi
 done
 
-patch -p1 -d "$SP" --forward --batch -i /tmp/vllm_77582.patch >> "$LOG" 2>&1 || fail "vllm patch rejected"
+# The diff also touches tests/kernels/..., which the image's source tree does
+# not carry. Dropping those blocks is not cosmetic: patch returns nonzero for
+# "no file to patch" and used to abort an otherwise clean application.
+python3 - "$SP" <<'PY_FILTER_77582' >> "$LOG" 2>&1 || fail "patch filter failed"
+import os
+import sys
+
+sp = sys.argv[1]
+raw = open("/tmp/vllm_77582.patch").read().splitlines(True)
+keep, dropped, current = [], [], None
+for line in raw:
+    if line.startswith("diff --git "):
+        target = line.split(" b/", 1)[1].strip() if " b/" in line else ""
+        current = target
+        if target.startswith("tests/") or not os.path.exists(os.path.join(sp, target)):
+            dropped.append(target)
+            continue
+    if current in dropped and not line.startswith("diff --git "):
+        continue
+    keep.append(line)
+open("/tmp/vllm_77582.filtered.patch", "w").writelines(keep)
+print("dropped blocks:", dropped or "none")
+PY_FILTER_77582
+
+patch -p1 -d "$SP" --forward --batch -i /tmp/vllm_77582.filtered.patch >> "$LOG" 2>&1 || fail "vllm patch rejected"
 
 for f in vllm/platforms/rocm.py vllm/v1/attention/ops/rocm_aiter_mla_sparse.py vllm/models/deepseek_v4/amd/rocm.py vllm/models/deepseek_v41/amd/rocm.py; do
   echo "after $f $(sha256sum "$SP/$f" | cut -d' ' -f1)" >> "$LOG"
-  grep -q "get_aiter_mla_sparse_decode\|def on_mi300x" "$SP/$f" || echo "warn $f has no PR marker" >> "$LOG"
 done
+grep -q "def on_mi300x" "$SP/vllm/platforms/rocm.py" || fail "on_mi300x missing after patch"
+grep -q "get_aiter_mla_sparse_decode" "$SP/vllm/v1/attention/ops/rocm_aiter_mla_sparse.py" || fail "caller missing after patch"
 
 # --------------------------------------------------------------------------- #
 # Smoke test. Two things must hold or the arm is meaningless: the wrapper finds
