@@ -15639,4 +15639,4 @@
     - "Move the GLM-5.3 Quark MXFP4 TokenSpeed AgentX curve on MI355X to the 20261231 nightly wheels built from lightseekorg/tokenspeed@8ff27d78cd66d76095108ed1cb8a2326f32082a5 and the SMG 1.18.0.post20261224 gateway that revision pins, on the same digest-pinned ROCm 7.2.4 runner image."
     - "Run TP4 at concurrency 4, 8 and 10 and TP8 at 1, 2 and 4 with --decode-monokernel: decode steps of one or two requests run each layer's attention and MoE FFN, and the draft's FFN, as persistent launches that include their all-reduces. The computation, the weights and the draft are unchanged; the draft is served as it ships. TP8 at 2 and 4 use three drafts instead of five, with the golden acceptance length of three drafts."
     - "TP4 with KV sharded over four GPUs at concurrency 16, 24, 32, 40 and 48 is unchanged apart from the wheels and the gateway: the fused launches need the whole KV history on every GPU."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6107
