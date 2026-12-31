@@ -255,6 +255,34 @@ def test_compile_cache_mounts_the_volume_and_points_engine_caches_at_one_dir_per
     assert not (tmp_path / "unmounted").exists()
 
 
+@pytest.mark.parametrize(
+    ("status", "lock", "calls", "backend"),
+    [(0, "lock", 2, "unset"), (1, "lock", 1, "python"), (0, "missing/lock", 0, "python")],
+)
+def test_sglang_rust_toolchain_installs_before_the_ranks_start(tmp_path, monkeypatch, status, lock, calls, backend):
+    package, rust, tools = tmp_path / "repo/python/sglang", tmp_path / "repo/rust", tmp_path / "bin"
+    for directory in (package, rust, tools):
+        directory.mkdir(parents=True)
+    (package / "__init__.py").touch()
+    (rust / "rust-toolchain.toml").touch()
+    for tool in ("cargo", "rustc"):
+        (tools / tool).write_text(f"#!/bin/sh\npwd >> {tmp_path}/calls\nexit {status}\n")
+        (tools / tool).chmod(0o755)
+    monkeypatch.setattr("infx.launch.drivers.srt.config.COMPILE_CACHE_TARGET", str(tmp_path))
+    record = cluster(slurm={"volumes": {"cc": {"path": "/share/cc"}}}, srt={"compile-cache": "cc"})
+    preamble = render(record, job())["default_bash_preamble"]
+    assert preamble.count("/tmp/infx-rust.lock") == 1
+    preamble = preamble.replace("/tmp/infx-rust.lock", str(tmp_path / lock))
+    shown = subprocess.run(
+        ["bash", "-c", preamble + '\necho "${SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND-unset}"'],
+        env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "PYTHONPATH": str(package.parent)},
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    assert shown.stdout.strip() == backend
+    ran = tmp_path / "calls"
+    assert (ran.read_text().split() if ran.exists() else []) == [str(rust)] * calls
+
+
 def test_compile_cache_refuses_a_node_local_volume():
     record = cluster(
         slurm={"volumes": {"cc": {"path": "/tmp/cc", "visibility": "node-local"}}}, srt={"compile-cache": "cc"}

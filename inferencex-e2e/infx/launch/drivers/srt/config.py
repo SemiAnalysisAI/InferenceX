@@ -203,6 +203,22 @@ COMPILE_CACHE_SHARED = {
     "vllm": ("flashinfer_autotune_cache", "modelinfos"),
 }
 
+# SGLang gives each rank 10 seconds to install its pinned Rust toolchain under a lock in
+# SGLANG_CACHE_DIR, then falls back to the Python prefix tree. Ranks that disagree can crash HiCache.
+# Installing it first keeps the download out of that limit; if it fails, this worker's ranks all
+# use the Python tree. Each node decides alone, so ranks spanning nodes could still disagree.
+# Workers on one node can share a container, so they take turns installing.
+SGLANG_RUST_SETUP = """\
+sglang_rust=$(python3 -c 'import importlib.util as u, pathlib as p
+print(p.Path(u.find_spec("sglang").origin).parents[2] / "rust")' 2>/dev/null) || sglang_rust=
+if [ -n "$sglang_rust" ] && [ -f "$sglang_rust/rust-toolchain.toml" ] && ! (
+exec 9>/tmp/infx-rust.lock && flock -w 400 9 && cd "$sglang_rust" &&
+timeout -k 10 300 cargo --version && timeout -k 10 60 rustc --version
+) >&2; then
+echo "SGLang's Rust toolchain did not install: using the Python prefix tree on this worker" >&2
+export SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND=python
+fi"""
+
 
 def compile_cache_preamble(image: str) -> str:
     """Bash that gives a worker its own engine caches, linked to ``image``'s shared ones.
@@ -225,6 +241,7 @@ export AMD_COMGR_CACHE_DIR="$infx_cache/comgr"
 else
 echo "compile cache: no directories for this worker, using the engines' defaults" >&2
 fi
+{SGLANG_RUST_SETUP}
 fi"""
 
 
