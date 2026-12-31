@@ -33,14 +33,31 @@ if [ -z "${PLUGIN}" ]; then
 fi
 PLUGIN_DIR=$(dirname "${PLUGIN}" 2>/dev/null)
 echo "bench: net plugin ${PLUGIN:-none} in ${PLUGIN_DIR:-none}"
-if [ -d "${PLUGIN_DIR}" ]; then
-  export LD_LIBRARY_PATH="${PLUGIN_DIR}:/opt/amazon/efa/lib:/usr/local/nvidia/lib64:/usr/local/cuda/lib64:${LD_LIBRARY_PATH}"
+# NCCL asks dlopen for the plain name libnccl-net.so and the image only carries the
+# provider-suffixed file, so give it that exact name in a directory of our own. Without this
+# NCCL_NET=Libfabric makes initialization fail outright, and without NCCL_NET it quietly
+# falls back to sockets, which costs about seven times the latency of the real transport.
+NETDIR=""
+if [ -n "${PLUGIN_DIR}" ] && [ -d "${PLUGIN_DIR}" ]; then
+  NETDIR=$(mktemp -d)
+  if [ -e "${PLUGIN_DIR}/libnccl-net.so" ]; then
+    ln -sf "${PLUGIN_DIR}/libnccl-net.so" "${NETDIR}/libnccl-net.so"
+  else
+    ln -sf "${PLUGIN}" "${NETDIR}/libnccl-net.so"
+  fi
+  ls -l "${NETDIR}"
+fi
+if [ -e "${NETDIR}/libnccl-net.so" ]; then
+  export LD_LIBRARY_PATH="${NETDIR}:${PLUGIN_DIR}:/opt/amazon/efa/lib:/usr/local/nvidia/lib64:/usr/local/cuda/lib64:${LD_LIBRARY_PATH}"
   export NCCL_NET=Libfabric
   export FI_PROVIDER=efa
   export NCCL_IB_DISABLE=1
-  export AR_NET_PLUGIN="${PLUGIN}"
-  echo "bench: using Libfabric over EFA from ${PLUGIN_DIR}"
+  export AR_NET_PLUGIN="${NETDIR}/libnccl-net.so"
+  echo "bench: using Libfabric over EFA, plugin staged at ${NETDIR}"
+  LD_LIBRARY_PATH="${LD_LIBRARY_PATH}" ldd "${NETDIR}/libnccl-net.so" 2>&1 | grep -i "not found" \
+    && echo "bench: plugin has unresolved libraries" || echo "bench: plugin resolves"
 else
+  unset NCCL_NET
   echo "bench: no net plugin found, NCCL will fall back to sockets and the hop cannot compare"
 fi
 export NCCL_CUMEM_ENABLE=1
