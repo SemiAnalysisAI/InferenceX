@@ -389,10 +389,8 @@ jobs:
               done
               echo "ready=${ready}" >> "$log"
               [ "$ready" = "1" ] || exit 0
-              if ! curl -sf -m 10 "${url}/openapi.json" | grep -q start_profile; then
-                echo "start_profile endpoint missing" >> "$log"
-                exit 0
-              fi
+              # The route exists only when the engine was started with --profiler-config; the
+              # Rust frontend keeps it out of /openapi.json, so probe it directly.
               hot=0
               for _ in $(seq 1 60); do
                 running=$(curl -sf -m 5 "${url}/metrics" | awk '/^vllm:num_requests_running/{gsub(/[{].*/,"");s+=$2} END{printf "%d", s}')
@@ -402,15 +400,26 @@ jobs:
               done
               echo "hot=${hot}" >> "$log"
               sleep 60
-              code=$(curl -s -m 120 -o start_profile.out -w '%{http_code}' -X POST "${url}/start_profile")
-              echo "start_profile=${code} $(head -c 200 start_profile.out)" >> "$log"
-              sleep 4
-              code=$(curl -s -m 300 -o stop_profile.out -w '%{http_code}' -X POST "${url}/stop_profile")
-              echo "stop_profile=${code} $(head -c 200 stop_profile.out)" >> "$log"
-              for _ in $(seq 1 30); do
-                if compgen -G "profiles/*.json.gz" >/dev/null; then break; fi
+              # max_iterations makes the engine stop the session itself and write the traces.
+              code=$(curl -s -m 300 -o start_profile.out -w '%{http_code}' \
+                -X POST "${url}/start_profile" \
+                -H 'content-type: application/json' \
+                -d '{"max_iterations": 24}')
+              echo "start_profile=${code} $(head -c 300 start_profile.out)" >> "$log"
+              got=0
+              for _ in $(seq 1 60); do
+                if compgen -G "profiles/*.json.gz" >/dev/null; then got=1; break; fi
                 sleep 5
               done
+              echo "trace_files=${got}" >> "$log"
+              if [ "${got}" = "0" ] && [ "${code}" = "200" ]; then
+                code2=$(curl -s -m 300 -o stop_profile.out -w '%{http_code}' -X POST "${url}/stop_profile")
+                echo "stop_profile=${code2} $(head -c 300 stop_profile.out)" >> "$log"
+                for _ in $(seq 1 30); do
+                  if compgen -G "profiles/*.json.gz" >/dev/null; then break; fi
+                  sleep 5
+                done
+              fi
               ls -l profiles >> "$log" 2>&1
             ) > profiler_trigger.stdout 2>&1 &
 
