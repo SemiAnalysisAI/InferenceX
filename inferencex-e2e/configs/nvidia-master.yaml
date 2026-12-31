@@ -9147,8 +9147,17 @@ h3-bf16-rtx5090-sglang-video:
       - spec: h3-v2.yaml
         set: release-v2
         search-space:
+          - gpus: 1
+            srt-recipe: video/agg-tp1.yaml
+            conc-list: [1]
+          - gpus: 2
+            srt-recipe: video/agg-ulysses2.yaml
+            conc-list: [1]
+          - gpus: 4
+            srt-recipe: video/agg-ulysses4.yaml
+            conc-list: [1]
           - gpus: 8
-            srt-recipe: video/agg-tp8.yaml
+            srt-recipe: video/agg-tp2-ulysses4.yaml
             conc-list: [1]
 
 h3-bf16-rtx5090-vllm-omni-video:
@@ -9165,8 +9174,17 @@ h3-bf16-rtx5090-vllm-omni-video:
       - spec: h3-v2.yaml
         set: release-v2
         search-space:
+          - gpus: 1
+            srt-recipe: video/agg-tp1.yaml
+            conc-list: [1]
+          - gpus: 2
+            srt-recipe: video/agg-tp2.yaml
+            conc-list: [1]
+          - gpus: 4
+            srt-recipe: video/agg-tp2-ulysses2.yaml
+            conc-list: [1]
           - gpus: 8
-            srt-recipe: video/agg-tp8.yaml
+            srt-recipe: video/agg-tp4-ulysses2.yaml
             conc-list: [1]
 
 wan22-bf16-rtx5090-sglang-video:
@@ -9183,8 +9201,14 @@ wan22-bf16-rtx5090-sglang-video:
       - spec: wan22-v2.yaml
         set: release-v1
         search-space:
+          - gpus: 2
+            srt-recipe: video/agg-cfg2.yaml
+            conc-list: [1]
+          - gpus: 4
+            srt-recipe: video/agg-cfg2-ulysses2.yaml
+            conc-list: [1]
           - gpus: 8
-            srt-recipe: video/agg-tp4-cfg2.yaml
+            srt-recipe: video/agg-tp2-cfg2-ulysses2.yaml
             conc-list: [1]
 
 wan22-bf16-rtx5090-vllm-omni-video:
@@ -9201,8 +9225,14 @@ wan22-bf16-rtx5090-vllm-omni-video:
       - spec: wan22-v2.yaml
         set: release-v1
         search-space:
+          - gpus: 2
+            srt-recipe: video/agg-cfg2.yaml
+            conc-list: [1]
+          - gpus: 4
+            srt-recipe: video/agg-cfg2-ulysses2.yaml
+            conc-list: [1]
           - gpus: 8
-            srt-recipe: video/agg-tp4-ulysses2.yaml
+            srt-recipe: video/agg-cfg2-ulysses4.yaml
             conc-list: [1]
 
 h3-bf16-a100-sglang-video:

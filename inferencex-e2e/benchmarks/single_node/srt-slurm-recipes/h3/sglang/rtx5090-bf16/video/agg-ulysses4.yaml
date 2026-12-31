@@ -1,5 +1,5 @@
 schema: 2
-name: h3-sglang-agg-tp8
+name: h3-sglang-agg-ulysses4
 
 resources:
   gpu_type: rtx5090
@@ -27,9 +27,9 @@ services:
       - --num-gpus
       - '{gpus_per_node}'
       - --ulysses-degree
-      - '1'
+      - '4'
       - --tp-size
-      - '8'
+      - '1'
       - --encoder-parallel
       - auto
       - --warmup-resolutions
@@ -41,15 +41,23 @@ services:
       - --performance-mode
       - speed
       - --host
-      - 127.0.0.1
+      - 172.17.0.1
       - --port
       - '30283'
       - --enable-torch-compile
       - 'false'
-      - --dit-cpu-offload
-      - 'true'
       - --attention-backend
       - torch_sdpa
+      - --layerwise-offload-components
+      - dit,text_encoder
+      - --dit-offload-prefetch-size
+      - '1'
+      - --dit-layerwise-resident-layers
+      - '8'
+      - --dit-layerwise-residency-policy
+      - strided
+      - --vae-cpu-offload
+      - 'true'
     env:
       VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
     readiness:

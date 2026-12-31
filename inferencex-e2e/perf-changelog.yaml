@@ -15639,5 +15639,7 @@
     - wan22-bf16-rtx5090-vllm-omni-video
   scenario-type: [video-generation]
   description:
-    - "Add BF16 MiniMax-H3 and Wan2.2 video benchmarks on eight RTX 5090 GPUs with SGLang and vLLM-Omni."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+    - "Add BF16 video benchmarks on RTX 5090 with SGLang and vLLM-Omni: MiniMax-H3 on 1, 2, 4 and 8 GPUs, Wan2.2 on 2, 4 and 8 GPUs."
+    - "Points that do not fit in GPU memory keep part of the BF16 weights in host memory or shard them across GPUs, and copy them to each GPU as needed."
+    - "Raise the client's limit per request from 900 to 1800 seconds in the shared video block (configs/srt-recipes/video.yaml). It applies to every video runner and does not change what a request runs."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6091

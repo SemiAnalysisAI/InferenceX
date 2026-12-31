@@ -1072,10 +1072,13 @@ clusters:
           default_gpu_exporter:
             container_image: nvcr.io#nvidia/k8s/dcgm-exporter:4.5.2-4.8.1-ubuntu22.04
             port: 9401
-            command: "dcgm-exporter --collect-interval=1000 --address 127.0.0.1:{port} -f /configs/dcgm-counters-noprof.csv"
+            command: "dcgm-exporter --collect-interval=1000 --address 172.17.0.1:{port} -f /configs/dcgm-counters-noprof.csv"
         network-interface: docker0
         env:
           ENROOT_ROOTFS_WRITABLE: "1"
+          # The SGLang image asks for CUDA 13.4 and does not exempt GeForce cards on driver 580.
+          # CUDA 13.x applications run on driver 580 or newer.
+          NVIDIA_DISABLE_REQUIRE: "1"
         gpus-per-node-directive: false
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache

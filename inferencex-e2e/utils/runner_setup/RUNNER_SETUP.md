@@ -418,10 +418,12 @@ is `rtx5090-exo8_00`. Leave the generic `rtx5090` label on the two-card host.
 Keep priority admission enabled. Before a sweep, verify the controller sees
 current Slurm telemetry and can assign an exclusive job to the new runner.
 
-The video service and DCGM exporter bind to loopback on the single node.
-Confirm that the host and container probes resolve the node to that address,
-that the configured caches contain both pinned snapshots and images, and that
-the driver supports the images. The [private launch template](rtx5090-exo8/run.sh.in)
+The video service and DCGM exporter bind to the Docker bridge address, `172.17.0.1`, so neither
+port is open on the host's other interfaces. `network-interface: docker0` gives the client and the
+power collector the same address. Confirm that `docker0` has it. The cluster record turns off the image's
+driver check, so also confirm that the driver is 580 or newer, which CUDA 13 images need.
+The launcher downloads both pinned snapshots into the hub cache when they are missing.
+The [private launch template](rtx5090-exo8/run.sh.in)
 uses campaign-local inputs, including a host mapping and a launcher wrapper.
 The [Slurm job 15 template](rtx5090-exo8/job-15.sbatch.in) shows the generated
 allocation and orchestrator command for Wan2.2 on vLLM-Omni. Both templates

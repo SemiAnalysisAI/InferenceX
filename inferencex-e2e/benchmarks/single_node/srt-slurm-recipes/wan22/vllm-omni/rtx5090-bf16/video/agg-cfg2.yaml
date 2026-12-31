@@ -1,5 +1,5 @@
 schema: 2
-name: wan22-vllm-omni-agg-tp4-ulysses2
+name: wan22-vllm-omni-agg-cfg2
 
 resources:
   gpu_type: rtx5090
@@ -17,17 +17,17 @@ services:
       - '{model_id}'
       - --omni
       - --host
-      - 127.0.0.1
+      - 172.17.0.1
       - --port
       - '30283'
       - --num-gpus
       - '{gpus_per_node}'
       - --tensor-parallel-size
-      - '4'
-      - --cfg-parallel-size
       - '1'
-      - --usp
+      - --cfg-parallel-size
       - '2'
+      - --usp
+      - '1'
       - --ring
       - '1'
       - --vae-patch-parallel-size
@@ -39,10 +39,13 @@ services:
       - '3600'
       - --diffusion-attention-backend
       - TORCH_SDPA
+      - --diffusion-offload-config
+      - '{"mode":"layer","components":["dit","text_encoder"]}'
     env:
       VIDEO_RUNTIME_REVISION: 5917730a4b02aedb44d374173cdc1b10484ccd52
       VLLM_WORKER_MULTIPROC_METHOD: spawn
       OMNI_DIFFUSION_PROMPT_EMBED_CACHE: '0'
+      VLLM_OMNI_DLO_DP_WAVE_TIMEOUT: '14400'
       VLLM_OMNI_VIDEO_SYNC_TIMEOUT: '14400'
       VLLM_OMNI_SERVER_STORAGE__PATH: /logs/video/server/storage
     readiness:
