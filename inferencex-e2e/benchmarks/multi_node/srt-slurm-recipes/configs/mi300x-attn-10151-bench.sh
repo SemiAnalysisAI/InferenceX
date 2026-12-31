@@ -849,11 +849,36 @@ def main():
                         errors.append({"index": index, "skipped": True})
                         continue
                     got = kwargs["output"].to(torch.float64)
+                    diff = (got - want).abs()
                     denom = want.abs().mean().clamp_min(1e-30)
-                    rel_max = float((got - want).abs().max() / denom)
-                    rel_rms = float(((got - want).pow(2).mean().sqrt()) / denom)
-                    errors.append({"index": index, "rel_max": rel_max, "rel_rms": rel_rms})
-                    log("  ref case %d rel_max=%.3e rel_rms=%.3e" % (index, rel_max, rel_rms))
+                    peak = float(want.abs().max().clamp_min(1e-30))
+                    rel_max = float(diff.max() / denom)
+                    rel_rms = float((diff.pow(2).mean().sqrt()) / denom)
+                    at_max = float(want.reshape(-1)[int(diff.argmax())].abs())
+                    errors.append(
+                        {
+                            "index": index,
+                            "rel_max": rel_max,
+                            "rel_rms": rel_rms,
+                            # Where the worst element sits, and the same error
+                            # measured against the peak output instead of the
+                            # mean, so a near-zero reference cannot inflate it.
+                            "ref_abs_at_max_err": at_max,
+                            "ref_abs_at_max_err_over_peak": at_max / peak,
+                            "max_err_over_peak": float(diff.max() / peak),
+                        }
+                    )
+                    log(
+                        "  ref case %d rel_max=%.3e rel_rms=%.3e at_max=%.3e (%.3f of peak) err/peak=%.3e"
+                        % (
+                            index,
+                            rel_max,
+                            rel_rms,
+                            at_max,
+                            at_max / peak,
+                            float(diff.max() / peak),
+                        )
+                    )
                 entry["reference"] = errors
             results.append(entry)
             if args.identity_rope and len(kwargs_list) > 0:
@@ -934,15 +959,20 @@ HEAD_DIM = NOPE + ROPE
 SCALE_BYTES = 8
 WIDTH = NOPE + ROPE * 2 + SCALE_BYTES
 TOKEN_BYTES = WIDTH - SCALE_BYTES
-# Footprint matters: run 52875245355 measured today at 131 us with a 153 MB
-# window cache, below the 153 to 187 us the serving profile shows, so the caches
-# were too small to hit the same TLB and L2 behaviour. The full KV cache covers
-# max-model-len 1048576 tokens at block_size 64, which is 16384 blocks and
-# 612 MB, and the window cache keeps the 4096 blocks the first run used.
+# Key budget comes from the serving trace, not from a guess. At c32 the decode
+# step launches _sparse_attn_decode_partial_kernel on grid (132, 2) 40 times,
+# median 173.4 us, and the reduce kernel 40 times at 17.3 us, so the wrapper
+# really costs about 190 us per layer. Two bench points give today's slope:
+# 128 keys 55.8 us and 640 keys 131.4 us, so 0.148 us per key with a 36.9 us
+# floor, which puts the serving kernel at about 924 keys per row. Runs 52875245355
+# and 52876699210 both measured today at 131 us because the bundle assumed 640.
+# The 640/284 split between the two caches is an assumption; only the total is
+# from the trace. The full KV cache carries max-model-len 1048576 at block_size
+# 64, so 16384 blocks and 612 MB.
 BLOCKS = 4096
 BLOCK_SIZE = 64
-MAIN_KEYS = 512
-EXTRA_KEYS = 128
+MAIN_KEYS = 640
+EXTRA_KEYS = 284
 KEYS = MAIN_KEYS + EXTRA_KEYS
 EXTRA_BLOCKS = 16384
 SEED = 20261230
