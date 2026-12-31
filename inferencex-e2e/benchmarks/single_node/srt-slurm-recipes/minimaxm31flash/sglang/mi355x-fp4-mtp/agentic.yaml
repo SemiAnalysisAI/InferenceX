@@ -26,6 +26,7 @@ base:
         mem-fraction-static: 0.89
         enable-hierarchical-cache: true
         hicache-write-policy: write_back
+        model-forward-backend: mono
         language-model-only: true
         reasoning-parser: minimax-m3
         tool-call-parser: minimax-m3

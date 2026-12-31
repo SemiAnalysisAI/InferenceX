@@ -15636,6 +15636,7 @@
     - minimaxm31flash-fp4-mi355x-sglang-agentic-dspark
   scenario-type: [agentic-coding]
   description:
-    - "Run MiniMax-M3.1-Flash on four MI355X GPUs with AMD Quark MXFP4, seven-token DSpark and write-back HiCache. The ROCm 10 image contains SGLang 446b9845 and sgl-amd-mono 2c266983."
+    - "Run MiniMax-M3.1-Flash TP4 on MI355X with the SGLang ROCm 10 nightly built from main at 1c4b8578 and sgl-amd-mono 3c3d6343."
+    - "Enable Mono for text generation with AMD Quark MXFP4 weights, seven-token DSpark and write-back HiCache. Disable ROCm Quick AllReduce."
     - "Use 32K prefill chunks and size the decode graphs for each admission limit. Leave room for concurrent requests through C88 and retain a separate throughput configuration at C112."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5804
