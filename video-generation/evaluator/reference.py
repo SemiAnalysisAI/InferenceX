@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import hashlib
 import importlib.metadata
 import json
 import os
 import platform
+import sys
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
@@ -342,6 +344,7 @@ def generate(args: argparse.Namespace, plan: dict, cases: list[dict], identity: 
     wan22 = is_wan22(plan)
     args.output.mkdir(parents=True, exist_ok=False)
     if wan22:
+        print("Checking the selected CUDA device", file=sys.stderr, flush=True)
         execution = {
             "dtype": args.dtype,
             "vae_dtype": "float32",
@@ -392,16 +395,21 @@ def generate(args: argparse.Namespace, plan: dict, cases: list[dict], identity: 
     receipt = args.output / "reference.json"
     receipt.write_text(json.dumps(record, indent=2) + "\n")
     try:
+        if wan22 and args.startup_timeout:
+            faulthandler.cancel_dump_traceback_later()
         if args.record_weight_hashes:
+            print("Recording model weight hashes", file=sys.stderr, flush=True)
             record["model_snapshot"]["weight_sha256"] = {
                 str(p.relative_to(snapshot)): digest(p)
                 for p in sorted(snapshot.rglob("*.safetensors"))
             }
         load = _load_wan22 if wan22 else _load_h3
+        print("Loading the reference pipeline", file=sys.stderr, flush=True)
         render = load(args, plan, snapshot, record["schedule"])
         record["status"] = "generating"
         receipt.write_text(json.dumps(record, indent=2) + "\n")
         for case in cases:
+            print(f"Rendering {case['case_id']}", file=sys.stderr, flush=True)
             generator = torch.Generator(device=args.device if wan22 else "cpu")
             generator.manual_seed(case["seed"])
             before = hashlib.sha256(generator.get_state().numpy().tobytes()).hexdigest()
@@ -451,6 +459,11 @@ def main() -> None:
     )
     parser.add_argument("--snapshot", type=Path)
     parser.add_argument(
+        "--startup-timeout",
+        type=int,
+        help="dump the Python stack and exit if Wan initialization stalls before loading weights (seconds)",
+    )
+    parser.add_argument(
         "--record-weight-hashes",
         action="store_true",
         help="record each safetensors file digest for comparison with the pinned Hub revision",
@@ -474,8 +487,12 @@ def main() -> None:
     elif "reference_identity" not in plan.get("fairness", {}):
         parser.error(f"{args.spec.name} names no fairness.reference_identity to reproduce")
     cases = select_cases(plan, args.case)
+    if wan22 and not args.check and args.startup_timeout:
+        faulthandler.dump_traceback_later(args.startup_timeout, exit=True)
+    print("Checking the pinned reference runtime", file=sys.stderr, flush=True)
     identity = runtime_identity(plan)
     if wan22:
+        print("Importing WanPipeline and UMT5", file=sys.stderr, flush=True)
         from diffusers import AutoencoderKLWan, WanPipeline  # noqa: F401
         from transformers import UMT5EncoderModel  # noqa: F401
     else:

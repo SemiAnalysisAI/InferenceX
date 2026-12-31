@@ -63,6 +63,7 @@ def command(name: str, full: bool, python: Path, output: Path) -> list[str]:
         "srun",
         "--nodes=1",
         "--ntasks=1",
+        "--input=none",
         "--exclusive",
         "--immediate=15",
         "--nice=10000",
@@ -74,8 +75,12 @@ def command(name: str, full: bool, python: Path, output: Path) -> list[str]:
         f"--gres={gres}",
         f"--job-name={job}",
         str(python),
+        "-u",
+        "-B",
         "-m",
         "evaluator.reference",
+        "--startup-timeout",
+        "300",
         "--spec",
         f"specs/{family.spec}.yaml",
         "--set",
@@ -180,7 +185,9 @@ def main() -> None:
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     full = args.selection == "full"
-    subprocess.run(command(args.family, full, args.python, args.output), check=True)
+    launch = command(args.family, full, args.python, args.output)
+    print(f"Requesting a single idle node for {args.family}", flush=True)
+    subprocess.run(launch, check=True)
     package(args.family, full, args.output)
 
 

@@ -83,6 +83,10 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/inferencex-e2e
           HF_HUB_OFFLINE: '1'
           TRANSFORMERS_OFFLINE: '1'
+          HF_HOME: ${{ runner.temp }}/wan-hf
+          CUDA_CACHE_PATH: ${{ runner.temp }}/wan-cuda
+          TRITON_CACHE_DIR: ${{ runner.temp }}/wan-triton
+          OMP_NUM_THREADS: '16'
         run: |
           set -eo pipefail
           source ../inferencex-e2e/benchmarks/check_env.sh
