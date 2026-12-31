@@ -238,6 +238,27 @@ def join_nodes(output: Path, node: dict, *, index: int, nodes: int) -> list[dict
     return [read_object(path) for path in paths]
 
 
+def wait_for_ray(address: str, *, nodes: int, gpus: int) -> None:
+    """Block until Ray has ``nodes`` live nodes with an equal share of ``gpus``."""
+    import ray
+
+    expected = [gpus // nodes] * nodes
+    deadline = time.monotonic() + NODE_JOIN_SECONDS
+    ray.init(address=address, log_to_driver=False)
+    try:
+        while True:
+            live = [node["Resources"].get("GPU", 0) for node in ray.nodes() if node["Alive"]]
+            if live == expected:
+                return
+            if time.monotonic() > deadline:
+                raise RuntimeError(
+                    f"Ray's live nodes have {live} GPUs, not {expected}, after {NODE_JOIN_SECONDS} s"
+                )
+            time.sleep(1)
+    finally:
+        ray.shutdown()
+
+
 def start_node(
     runtime: str,
     command: list[str],
@@ -363,6 +384,8 @@ def serve(
     write_json(output / "launch.json", launch)
     if env.get(PREFETCH_ENV) == "1":
         prefetch_snapshot(model_path)
+    if joined and runtime == "vllm-omni":
+        wait_for_ray(env["RAY_ADDRESS"], nodes=nodes, gpus=gpus)
     os.execvpe(argv[0], argv, env)
 
 
