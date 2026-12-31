@@ -245,8 +245,15 @@ def wait_ready(server):
 
 
 ARMS = [("off", 0), ("on", 1), ("on", 2), ("off", 3)]
-SIZES = [256, 512, 1024, 1536, 2048, 2080, 16384]
-REPEATS = 20
+# A trace run narrows both: PREFILL_GRAPH_SIZES=16384 with a 16,384 limit compares
+# eager against a replayed 16,384 graph, which the 2,048 limit never does.
+SIZES = [
+    int(value)
+    for value in os.environ.get(
+        "PREFILL_GRAPH_SIZES", "256,512,1024,1536,2048,2080,16384"
+    ).split(",")
+]
+REPEATS = int(os.environ.get("PREFILL_GRAPH_REPEATS", "20"))
 THRESHOLD = os.environ.get("PREFILL_GRAPH_MAX_TOKENS", "2048")
 GRAPH_FLAGS = (
     "--cuda-graph-backend-prefill",
@@ -357,7 +364,8 @@ def main():
                 generate(prefix)
             gpu_memory(out, f"ready-{index}-{arm}")
             probe_arm(prefix, rng, arm, out)
-            trace(f"{index}-{arm}-n16384", prefix + tokens(rng, 16384), out)
+            last = SIZES[-1]
+            trace(f"{index}-{arm}-n{last}", prefix + tokens(rng, last), out)
         except Exception as error:
             print(f"arm {arm} {index} failed: {error!r}", flush=True)
         finally:
