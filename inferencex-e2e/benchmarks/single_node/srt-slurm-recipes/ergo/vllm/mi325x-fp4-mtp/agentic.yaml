@@ -243,6 +243,19 @@ override_tp8_moe_fp64:
     env:
       CONC: '16'
 
+# Small-row kernel plan, steps 1 and 2: reproduce today's kernel at the traced
+# decode rows, then block_n 64 with block_k 128 at block_m 16 at one, two and
+# three stages, with the prefill shape as a guard. Measurement only.
+override_tp8_moe_smallrow:
+  setup_script: mi325x_moe_smallrow.sh
+  roles:
+    agg:
+      args:
+        max-num-seqs: 32
+  benchmark:
+    env:
+      CONC: '16'
+
 # Diagnostic, no timing claim: prints the block_m vLLM hands to aiter for the
 # MoE GEMM once per new (tokens, block_m), from both aiter MXFP4 routing helpers,
 # and writes /logs/profile/block_m_seen.json at exit. The setup script patches

@@ -433,6 +433,7 @@ def main():
     ap.add_argument("--out", default="/logs/profile/moe_sweep.json")
     ap.add_argument("--minutes", type=float, default=38.0)
     ap.add_argument("--exact-experts", type=int, default=4)
+    ap.add_argument("--plan", choices=["sweep", "fp64", "smallrow"], default="sweep")
     ap.add_argument("--fp64-only", action="store_true",
                     help="skip every timing arm; report fp64 error for today's tile, "
                          "aiter #10343's row and our row, per cell and shape")
@@ -444,7 +445,9 @@ def main():
            "cells": {}, "notes": []}
     code = 0
     try:
-        if args.fp64_only:
+        if args.plan == "smallrow":
+            code = smallrow(args, started + args.minutes * 60, res)
+        elif args.fp64_only or args.plan == "fp64":
             code = fp64_pass(args, started + args.minutes * 60, res)
         else:
             code = sweep(args, started + args.minutes * 60, res)
@@ -543,6 +546,164 @@ def fp64_pass(args, deadline, res):
     finally:
         h.restore()
     return 0
+
+# The lead's kernel plan, step 1 and step 2: reproduce today's kernel at the traced
+# decode rows, then one tile change at a time. Idea 1 is block_n 64 with block_k 128
+# at block_m 16, at one, two and three stages. Everything else is held at #10343's
+# bm16 row so the only difference is the tile: bn 64 turns 12.7 experts x 32 N tiles
+# into 12.7 x 64, more than one wave of 304 CUs, and drops the stage cost to
+# (16*128*2 + 128*32 + 16*4) = 8,256 bytes so three stages fit in 24,768 of 65,536.
+SMALLROW_ARMS = [
+    ("today", None),
+    ("bn64_bk128_s1", {"BLOCK_SIZE_N": 64, "BLOCK_SIZE_K": 128, "matrix_instr_nonkdim": 16,
+                       "num_stages": 1, "num_warps": 4, "waves_per_eu": 2, "kpack": 2}),
+    ("bn64_bk128_s2", {"BLOCK_SIZE_N": 64, "BLOCK_SIZE_K": 128, "matrix_instr_nonkdim": 16,
+                       "num_stages": 2, "num_warps": 4, "waves_per_eu": 2, "kpack": 2}),
+    ("bn64_bk128_s3", {"BLOCK_SIZE_N": 64, "BLOCK_SIZE_K": 128, "matrix_instr_nonkdim": 16,
+                       "num_stages": 3, "num_warps": 4, "waves_per_eu": 2, "kpack": 2}),
+]
+# cells for the small-row plan: the two live decode shapes and the prefill guard.
+SMALLROW_CELLS = [(16, "c16 16tok bm16", True),
+                  (32, "c32 32tok bm16", True),
+                  (16384, "prefill 16384tok bm128 guard", False)]
+TRACED_LAUNCH_MS = 0.2123   # run 52870494513, rank 0, mean over 126 launches per step
+
+
+def smallrow(args, deadline, res):
+    """Step 1 reproduce, step 2 idea 1, plus the prefill guard. Nothing else."""
+    import aiter
+    import aiter.ops.triton.moe.moe_op_gemm_a16w4 as moe_mod
+    from aiter.ops.triton.utils._triton.arch_info import get_arch
+
+    if get_arch() != "gfx942":
+        raise RuntimeError(f"arch is {get_arch()}, this plan is gfx942 only")
+    target = os.path.join(os.path.dirname(aiter.__file__),
+                          "ops/triton/configs/gfx942/triton/moe/a16w4/DEFAULT.json")
+    with open(target) as fh:
+        original = fh.read()
+    h = Harness(target, original, moe_mod)
+    res.update(device=torch.cuda.get_device_name(0), torch=torch.__version__,
+               aiter=getattr(aiter, "__version__", "unknown"), table=target,
+               mode="smallrow", arms=[name for name, _ in SMALLROW_ARMS],
+               traced_launch_ms=TRACED_LAUNCH_MS)
+    res["read_test"] = read_test_gbps()
+    log(f"smallrow on {res['device']} aiter {res['aiter']}, read test "
+        f"{res['read_test']['sum_gbps']:.0f} GB/s sum, stop "
+        f"{res['read_test']['stop_threshold_gbps']:.0f} GB/s")
+    high_first, nibble_err = calibrate_nibble()
+    res["nibble"] = {"high_first": high_first, "max_abs_err": nibble_err}
+    res["cells"] = {}
+    try:
+        for tokens, label, with_fp64 in SMALLROW_CELLS:
+            if time.time() > deadline:
+                res["notes"].append(f"deadline before {label}")
+                break
+            block_m = engine_block_m(tokens)
+            arms = [(nm, cfg) for nm, cfg in SMALLROW_ARMS
+                    if cfg is None or valid(cfg, block_m)]
+            dropped = [nm for nm, cfg in SMALLROW_ARMS
+                       if cfg is not None and not valid(cfg, block_m)]
+            info = {"tokens": tokens, "engine_block_m": block_m, "arms": {}, "shapes": {},
+                    "dropped_invalid": dropped}
+            log(f"{label}: {tokens} tokens, engine block_m {block_m}, arms "
+                f"{[nm for nm, _ in arms]}" + (f", dropped {dropped}" if dropped else ""))
+            for kind in SHAPES:
+                if time.time() > deadline:
+                    res["notes"].append(f"deadline before {label} {kind}")
+                    break
+                cell = build(tokens, kind, block_m)
+                info["rows_this_shape"] = {kind: cell["rows"]}
+                info["rows_per_expert"] = {kind: cell["hist"]}
+                info["block_fill_frac"] = {kind: (sum(cell["hist"]) / float(E_LOCAL)) / block_m}
+                h.use(block_m, None)
+                try:
+                    ref_out = run(moe_mod, cell, kind).clone()
+                except Exception as exc:  # noqa: BLE001
+                    res["notes"].append(f"{label} {kind} today failed: {exc}")
+                    continue
+                ref_t = timed(lambda: run(moe_mod, cell, kind))
+                rows = {"today": {"cfg": None, "resolved": h.resolved(cell["rows"], kind, cell["rdata"]),
+                                  "differing": 0, "elements": int(ref_out.numel()),
+                                  **ref_t, **read_side(ref_t["median_ms"], kind)}}
+                log(f"{label} {kind}: {cell['rows']} rows, ref {ref_t['median_ms']:.4f} ms")
+                for nm, cfg in arms:
+                    if nm == "today":
+                        continue
+                    h.use(block_m, cfg)
+                    got = h.resolved(cell["rows"], kind, cell["rdata"])
+                    try:
+                        out = run(moe_mod, cell, kind)
+                    except Exception as exc:  # noqa: BLE001
+                        rows[nm] = {"cfg": cfg, "error": str(exc)[:200]}
+                        continue
+                    diff = int((out != ref_out).sum())
+                    del out
+                    t = timed(lambda: run(moe_mod, cell, kind))
+                    rows[nm] = {"cfg": cfg,
+                                "resolved": {f: got.get(f) for f in
+                                             ("block_n", "block_k", "num_warps", "num_stages",
+                                              "waves_per_eu", "kpack", "matrix_instr_nonkdim")},
+                                "differing": diff, "elements": int(ref_out.numel()),
+                                **t, **read_side(t["median_ms"], kind)}
+                    r = rows[nm]
+                    log(f"  {nm}: {r['median_ms']:.4f} ms, {r['eff_gbps']:.0f} GB/s, "
+                        f"{r['peak_frac']*100:.0f}% of nominal, differing {diff}")
+                if with_fp64:
+                    exact = build(tokens, kind, block_m, single=True)
+                    if exact["rows"] == exact["x"].shape[0]:
+                        exact["exact_reference"] = fp64_reference(exact, args.exact_experts, high_first)
+                        for nm, cfg in arms:
+                            h.use(block_m, cfg)
+                            got = {}
+                            try:
+                                out = run(moe_mod, exact, kind)
+                                got = err_vs_exact(exact, out)
+                                del out
+                            except Exception as exc:  # noqa: BLE001
+                                got = {"error": str(exc)[:120]}
+                            rows.setdefault(nm, {})["fp64"] = got
+                        rows["fp64_reference"] = exact["exact_reference"]
+                        log("  fp64 " + ", ".join(
+                            f"{nm} max_abs {rows[nm]['fp64'].get('max_abs'):.6g}"
+                            for nm in rows if isinstance(rows[nm], dict)
+                            and isinstance(rows[nm].get("fp64"), dict)
+                            and "max_abs" in rows[nm]["fp64"]))
+                    else:
+                        res["notes"].append(f"{label} {kind} fp64 control has "
+                                            f"{exact['rows']} rows")
+                    del exact
+                    gc.collect()
+                    torch.cuda.empty_cache()
+                info["shapes"][kind] = rows
+                del cell, ref_out
+                gc.collect()
+                torch.cuda.empty_cache()
+            # reproduce check at the c16 cell: today's launch against the traced mean
+            if label.startswith("c16") and "up" in info["shapes"]:
+                ms = info["shapes"]["up"]["today"]["median_ms"]
+                info["reproduce_ratio"] = ms / TRACED_LAUNCH_MS
+                info["reproduce_within_10pct"] = abs(info["reproduce_ratio"] - 1) <= 0.10
+                log(f"{label}: today {ms:.4f} ms against traced {TRACED_LAUNCH_MS} ms, "
+                    f"ratio {info['reproduce_ratio']:.3f}, within 10% "
+                    f"{info['reproduce_within_10pct']}")
+            res["cells"][label] = info
+        # the summary the lead asked for: ms saved per 55 ms step if every launch moved
+        for label, info in res["cells"].items():
+            for kind, rows in info.get("shapes", {}).items():
+                base = rows.get("today", {}).get("median_ms")
+                if not base:
+                    continue
+                for nm, r in rows.items():
+                    if nm in ("today", "fp64_reference") or not isinstance(r, dict):
+                        continue
+                    if "median_ms" not in r:
+                        continue
+                    per_launch = base - r["median_ms"]
+                    r["ms_saved_per_step"] = per_launch * 126
+                    r["pct_of_step"] = 100 * per_launch * 126 / 55.17
+        return 0
+    finally:
+        h.restore()
 
 
 def measure(args, deadline, res, h, moe_mod):
