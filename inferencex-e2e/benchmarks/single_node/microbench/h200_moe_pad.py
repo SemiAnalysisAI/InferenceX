@@ -186,7 +186,7 @@ def load_weights(experts, seed: int) -> dict:
             ("w2", (HIDDEN, INTER), INTER),
         ):
             dense = torch.randn(*shape, generator=generator) / fan_in**0.5
-            q, sf, deq = quantize_weight(dense.to(torch.bfloat16()).cuda())
+            q, sf, deq = quantize_weight(dense.to(dtype=torch.bfloat16).cuda())
             deq = deq.cpu()
             pairs[name] = (q, sf)
             kept[name].append(deq)
@@ -370,6 +370,10 @@ def main() -> int:
     with contextlib.suppress(Exception):
         report["forward_src"] = inspect.getsource(type(experts).forward)
     log(f"block-m hint honoured by the wrapper: {report['block_m_from_mean_tokens']}")
+    for line in report["forward_src"].splitlines():
+        line = line.strip()
+        if line.startswith("def ") or "block" in line or "num_tokens" in line:
+            log(f"forward| {line}")
 
     log("loading random MXFP4 experts through the weight loader")
     cpu_weights = load_weights(experts, args.seed)
@@ -397,7 +401,18 @@ def main() -> int:
         state["seen"].append(kwargs.get("num_tokens_for_block_m"))
         return kernel(*kargs, **kwargs)
 
+    # forward() may have bound the kernel into its own module namespace, so patch
+    # every module that holds a reference to the original function.
+    patched = []
+    for module in list(sys.modules.values()):
+        with contextlib.suppress(Exception):
+            if getattr(module, kernel_name, None) is kernel:
+                setattr(module, kernel_name, kernel_proxy)
+                patched.append(getattr(module, "__name__", "?"))
     setattr(dg, kernel_name, kernel_proxy)
+    patched.append(getattr(dg, "__name__", "deep_gemm"))
+    report["kernel_patched_modules"] = sorted(set(patched))
+    log(f"kernel proxy installed in: {report['kernel_patched_modules']}")
     for hint in HINTS:
         with contextlib.suppress(Exception):
             report["block_m_table"][str(hint)] = int(experts.get_block_m(hint))
