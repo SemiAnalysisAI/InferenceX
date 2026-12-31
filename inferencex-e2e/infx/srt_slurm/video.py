@@ -18,8 +18,9 @@ import yaml
 from infx import yamlio
 from infx.bench.env import BenchError
 from infx.bench.video import CREDENTIAL_ENV, deployment, parse_args
-from infx.config import repository_root
-from infx.core.cluster import resolve_fabric
+from infx.clusters import load_clusters
+from infx.config import RUNNER_CONFIG, repository_root
+from infx.core.cluster import CLUSTER_LABEL_PREFIX, resolve_fabric
 from infx.core.values import POWER_FLAGS, format_concs
 from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.single_node import srun_overrides
@@ -598,6 +599,15 @@ def _check_engine_settings(
     return revision
 
 
+def _cluster_request_seconds(runner: str | None, root: Path) -> int | None:
+    """The ``video-request-seconds`` of the cluster that the label ``runner`` names, if any."""
+    if not runner:
+        return None
+    cluster = load_clusters(root / RUNNER_CONFIG).get(runner.removeprefix(CLUSTER_LABEL_PREFIX))
+    srt = getattr(cluster.scheduler_settings, "srt_slurm", None) if cluster else None
+    return srt.video_request_seconds if srt else None
+
+
 def bind_video(
     recipe: Mapping[str, Any], environment: Mapping[str, str], *, root: Path
 ) -> dict[str, Any]:
@@ -624,6 +634,10 @@ def bind_video(
     recipe_env_keys = _declared_server_env_keys(bound, service)
     benchmark = bound.setdefault("benchmark", {})
     workload = benchmark.setdefault("env", {})
+    if seconds := _cluster_request_seconds(environment.get("RUNNER_TYPE"), root):
+        benchmark["command"] = re.sub(
+            r"(--request-seconds) \d+", rf"\1 {seconds}", benchmark["command"]
+        )
     runtime = _required(environment, "FRAMEWORK")
     arguments = _bind_command(
         service,

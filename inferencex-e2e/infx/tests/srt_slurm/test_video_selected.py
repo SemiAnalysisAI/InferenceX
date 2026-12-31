@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from infx.clusters import load_inventory
 from infx.config import repository_root
 from infx.srt_slurm import video
 from infx.srt_slurm.workload import NATIVE_TELEMETRY_BLOCK, VIDEO_BLOCK
@@ -140,6 +141,27 @@ def test_server_on_one_address_is_probed_through_its_log(native_fragment, host, 
     args.append("--disable-conditioning-cache")
     [bound] = video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)["services"]
     assert {"http", "log"} & bound["readiness"].keys() == {probe}
+
+
+@pytest.mark.repo_data
+@pytest.mark.parametrize(("runner", "seconds"), [
+    ("cluster:slow", "1800"), ("cluster:fast", "900"), ("spans-clusters", "900"),
+])  # fmt: skip
+def test_a_cluster_can_raise_the_limit_of_one_request(native_fragment, monkeypatch, runner, seconds):
+    def record(**settings):
+        slurm = {"partition": "p", "exclusive": True, "srt-slurm": {"network-interface": "", **settings}}
+        return {"gpus-per-node": 8, "arch": "x86_64", "scheduler": "slurm", "slurm": slurm}
+
+    clusters = load_inventory({
+        "labels": {"cluster:slow": ["slow_0"], "cluster:fast": ["fast_0"]},
+        "clusters": {"slow": record(**{"video-request-seconds": 1800}), "fast": record()},
+    }).clusters  # fmt: skip
+    monkeypatch.setattr(video, "load_clusters", lambda _path: clusters)
+    raw, write = native_fragment
+    raw["services"][0]["args"].append("--disable-conditioning-cache")
+    point = {**ENV, "FRAMEWORK": "sglang", "RUNNER_TYPE": runner}
+    command = video.prepare(write(raw), point, root=ROOT)["benchmark"]["command"]
+    assert command.endswith(f" video client --request-seconds {seconds}")
 
 
 def _as_vllm(raw):

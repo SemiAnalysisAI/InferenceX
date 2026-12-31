@@ -206,6 +206,8 @@ class SrtSlurmSettings(Record):
     single_node_exclusive: bool = Field(default=True, alias="single-node-exclusive")
     # An exclusive single-node job requests available-cpu-dram-mib instead of all node memory.
     single_node_mem_limit: bool = Field(default=False, alias="single-node-mem-limit")
+    # The video client's limit for one request; unset keeps the shared video block's.
+    video_request_seconds: int | None = Field(default=None, alias="video-request-seconds", gt=0)
     multi_node_exclude: tuple[str, ...] = Field(default=(), alias="multi-node-exclude")
     container_aliases: tuple[str, ...] = Field(default=(), alias="container-aliases")
     nginx_aliases: tuple[str, ...] = Field(default=(), alias="nginx-aliases")

@@ -33,7 +33,8 @@ def master():
 
 
 RUNNERS = {"labels": {"cluster:fixture": ["node"]}, "clusters": {"fixture": {
-    "gpus-per-node": 8, "arch": "x86_64", "scheduler": "slurm", "slurm": {"partition": "batch"}}}}
+    "gpus-per-node": 8, "arch": "x86_64", "scheduler": "slurm",
+    "slurm": {"partition": "batch", "exclusive": True}}}}
 
 
 VIDEO = ["video-generation"]
@@ -124,6 +125,7 @@ def test_declared_non_result_reaches_the_plan_without_changing_or_adding_a_job(
     recipe.write_text(yaml.safe_dump(video_fragment()))
     write_shared_blocks(project)
     write_video_specs(tmp_path)
+    (project / "configs/runners.yaml").write_text(yaml.safe_dump(RUNNERS))
     master = {"video": video_entry()}
     monkeypatch.setattr(plan, "load_config_files", lambda *_, **__: master)
     monkeypatch.setattr(plan, "load_runner_file", lambda *_: RUNNERS)
