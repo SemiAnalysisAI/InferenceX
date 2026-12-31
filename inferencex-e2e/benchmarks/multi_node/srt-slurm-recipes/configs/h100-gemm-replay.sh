@@ -5,7 +5,7 @@
 # separate), and what the MoE prologue/epilogue kernels cost, including a two-pass
 # hidden-split finalize against the one-program-per-token kernel. Runs on every node that
 # gets the script, writes /logs/bench/gemm-replay-<host>.json, then ends the job itself so
-the logs are collected rather than lost to a cancel.
+# the logs are collected rather than lost to a cancel.
 set +u
 set +e
 mkdir -p /logs/bench 2>/dev/null
