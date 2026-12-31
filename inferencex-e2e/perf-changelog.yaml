@@ -15644,4 +15644,5 @@
     - "Allow 3600 seconds instead of 900 for one request on this runner (slurm.srt-slurm.video-request-seconds). Other video runners keep 900 seconds."
     - "Allow 24 hours instead of 12 for the Wan2.2 jobs on 1 GPU."
     - "Set PYTORCH_CUDA_ALLOC_CONF=pinned_max_cached_size_mb:128 for Wan2.2 on vLLM-Omni with 4 GPUs. PyTorch then does not round large pinned host buffers up to a power of two."
+    - "Set PYTORCH_CUDA_ALLOC_CONF=pinned_max_round_threshold_mb:16 for Wan2.2 on SGLang with 8 GPUs. PyTorch then does not round pinned host allocations above 16 MiB up to a power of two."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6091

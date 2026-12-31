@@ -56,5 +56,7 @@ services:
       - '21'
     env:
       VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
+      # Do not round the pinned copies of 25 and 67.5 MiB weights up to 32 and 128 MiB.
+      PYTORCH_CUDA_ALLOC_CONF: pinned_max_round_threshold_mb:16
     readiness:
       timeout_seconds: 3600

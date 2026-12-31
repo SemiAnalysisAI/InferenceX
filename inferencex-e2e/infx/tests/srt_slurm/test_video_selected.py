@@ -232,11 +232,13 @@ def test_vllm_omni_recipe_binds_only_reviewed_settings(native_fragment, fault, r
     (["--enable-torch-compile", "--enable-cache-dit"], {}, "flag --enable-torch-compile needs a value"),
     (["--tp-size", "4"], {}, "argument --tp-size is given twice"),
     ([], {"SGLANG_CACHE_DIT_ENABLED": "true"}, "variable SGLANG_CACHE_DIT_ENABLED"),
+    ([], {"PYTORCH_CUDA_ALLOC_CONF": "pinned_max_cached_size_mb:128"}, "variable PYTORCH_CUDA_ALLOC_CONF="),
 ])  # fmt: skip
 def test_sglang_recipe_binds_only_reviewed_settings(native_fragment, args, env, refusal):
     raw, write = native_fragment
     [server] = raw["services"]
     server["args"].append("--disable-conditioning-cache")
+    server["env"]["PYTORCH_CUDA_ALLOC_CONF"] = "pinned_max_round_threshold_mb:16"
     video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
 
     server["args"] += args
