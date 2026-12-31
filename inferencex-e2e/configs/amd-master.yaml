@@ -1221,6 +1221,21 @@ ergo-fp4-mi325x-vllm-row-tuned-c32:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp8_c32_row_tuned' }
 
+# A16W4 MoE fp64 error check, measurement only, one node, no timing.
+ergo-fp4-mi325x-vllm-moe-fp64:
+  image: vllm/vllm-openai-rocm:nightly-fc6955592016cc3ab267446c9613936ef35e7823@sha256:6d6e99247ff7741154c3234a06701196bed215aa778b3b94429f95b2f04b0b44
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:mi325x-amd
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/mi325x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: 'agentic.yaml:override_tp8_moe_fp64' }
+
 # A16W4 MoE tile sweep at decode block_m, measurement only, one node.
 ergo-fp4-mi325x-vllm-moe-sweep:
   image: vllm/vllm-openai-rocm:nightly-fc6955592016cc3ab267446c9613936ef35e7823@sha256:6d6e99247ff7741154c3234a06701196bed215aa778b3b94429f95b2f04b0b44

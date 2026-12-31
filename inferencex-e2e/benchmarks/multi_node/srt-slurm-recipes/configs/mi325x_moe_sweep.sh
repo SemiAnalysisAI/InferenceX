@@ -433,6 +433,9 @@ def main():
     ap.add_argument("--out", default="/logs/profile/moe_sweep.json")
     ap.add_argument("--minutes", type=float, default=38.0)
     ap.add_argument("--exact-experts", type=int, default=4)
+    ap.add_argument("--fp64-only", action="store_true",
+                    help="skip every timing arm; report fp64 error for today's tile, "
+                         "aiter #10343's row and our row, per cell and shape")
     args = ap.parse_args()
     started = time.time()
     res = {"harness": "mi325x_moe_sweep", "global_experts": GLOBAL_E,
@@ -441,7 +444,10 @@ def main():
            "cells": {}, "notes": []}
     code = 0
     try:
-        code = sweep(args, started + args.minutes * 60, res)
+        if args.fp64_only:
+            code = fp64_pass(args, started + args.minutes * 60, res)
+        else:
+            code = sweep(args, started + args.minutes * 60, res)
     except Exception:  # noqa: BLE001
         res["error"] = traceback.format_exc()
         log(res["error"])
@@ -480,6 +486,63 @@ def sweep(args, deadline, res):
         return measure(args, deadline, res, h, moe_mod)
     finally:
         h.restore()
+
+
+def fp64_pass(args, deadline, res):
+    """FP64 error only, no timing: today's tile, #10343's row, our row."""
+    import aiter
+    import aiter.ops.triton.moe.moe_op_gemm_a16w4 as moe_mod
+    from aiter.ops.triton.utils._triton.arch_info import get_arch
+
+    if get_arch() != "gfx942":
+        raise RuntimeError(f"arch is {get_arch()}, this sweep is gfx942 only")
+    target = os.path.join(os.path.dirname(aiter.__file__),
+                          "ops/triton/configs/gfx942/triton/moe/a16w4/DEFAULT.json")
+    with open(target) as fh:
+        original = fh.read()
+    h = Harness(target, original, moe_mod)
+    res.update(device=torch.cuda.get_device_name(0), torch=torch.__version__,
+               aiter=getattr(aiter, "__version__", "unknown"), table=target, mode="fp64")
+    log(f"fp64 pass on {res['device']} aiter {res['aiter']}")
+    high_first, nibble_err = calibrate_nibble()
+    res["nibble"] = {"high_first": high_first, "max_abs_err": nibble_err}
+    res["fp64"] = {}
+    try:
+        for tokens, label, _cap in CELLS:
+            if time.time() > deadline:
+                res["notes"].append(f"deadline before fp64 {label}")
+                break
+            block_m = engine_block_m(tokens)
+            rows = {}
+            for kind in SHAPES:
+                cell = build(tokens, kind, block_m, single=True)
+                if cell["rows"] != cell["x"].shape[0]:
+                    rows[kind] = {"skipped": f"control cell has {cell['rows']} rows"}
+                    continue
+                cell["exact_reference"] = fp64_reference(cell, args.exact_experts, high_first)
+                arm_rows = {}
+                plans = [("today", None), ("upstream", UPSTREAM.get(block_m))]
+                if block_m == 128:
+                    plans.append(("our_row", OUR_ROW))
+                for name, cfg in plans:
+                    h.use(block_m, cfg)
+                    out = run(moe_mod, cell, kind)
+                    arm_rows[name] = err_vs_exact(cell, out)
+                    del out
+                h.use(block_m, None)
+                arm_rows["rows"] = cell["rows"]
+                arm_rows["block_m"] = block_m
+                rows[kind] = arm_rows
+                log(f"{label} {kind}: " + ", ".join(
+                    f"{k} max_abs {v.get('max_abs'):.6g} rms {v.get('rms'):.6g}"
+                    for k, v in arm_rows.items() if isinstance(v, dict)))
+                del cell
+                gc.collect()
+                torch.cuda.empty_cache()
+            res["fp64"][label] = {"tokens": tokens, "engine_block_m": block_m, **rows}
+    finally:
+        h.restore()
+    return 0
 
 
 def measure(args, deadline, res, h, moe_mod):
@@ -648,7 +711,7 @@ if __name__ == "__main__":
     raise SystemExit(main())
 PYEOF
 
-timeout 2700 python3 -u /tmp/moe_sweep.py --minutes 38 --out /logs/profile/moe_sweep.json
+timeout 2700 python3 -u /tmp/moe_sweep.py --minutes ${SWEEP_MINUTES:-38} ${SWEEP_ARGS:-} --out /logs/profile/moe_sweep.json
 rc=$?
 echo "=== sweep exit $rc ==="
 python3 - <<'PYEOF' || echo "summary read failed"
@@ -679,6 +742,15 @@ for label, c in (d.get("cells") or {}).items():
                   "OVER_STOP" if (gb and STOP and gb >= STOP) else "",
                   "err", {k: (round(v, 8) if isinstance(v, float) else v)
                           for k, v in err.items()})
+for label, c in (d.get("fp64") or {}).items():
+    print("fp64", label, c.get("tokens"), "tokens bm", c.get("engine_block_m"))
+    for kind in ("up", "down"):
+        block = c.get(kind) or {}
+        if "skipped" in block:
+            print("  ", kind, block["skipped"]); continue
+        print("  ", kind, "rows", block.get("rows"), " ".join(
+            f"{name} max_abs {block[name]['max_abs']:.6g} rms {block[name]['rms']:.6g}"
+            for name in ("today", "upstream", "our_row") if isinstance(block.get(name), dict)))
 print("notes", d.get("notes"))
 PYEOF
 exit 0

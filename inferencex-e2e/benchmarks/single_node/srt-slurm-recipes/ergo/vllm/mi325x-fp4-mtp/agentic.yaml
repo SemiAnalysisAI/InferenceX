@@ -229,6 +229,22 @@ override_tp8_moe_sweep:
     env:
       CONC: '16'
 
+# FP64 error only, no timing: today's hardcoded tile, aiter #10343's row and our
+# own row, on a single-route control cell per cell and shape, so each output row
+# has one exact product to compare against. Answers whether a table that differs
+# from today's output is also less accurate than today's output.
+override_tp8_moe_fp64:
+  setup_script: mi325x_moe_sweep.sh
+  roles:
+    agg:
+      args:
+        max-num-seqs: 32
+  benchmark:
+    env:
+      CONC: '16'
+      SWEEP_MINUTES: '14'
+      SWEEP_ARGS: '--fp64-only'
+
 # Diagnostic, no timing claim: prints the block_m vLLM hands to aiter for the
 # MoE GEMM once per new (tokens, block_m), from both aiter MXFP4 routing helpers,
 # and writes /logs/profile/block_m_seen.json at exit. The setup script patches
