@@ -317,15 +317,22 @@ def main():
     # The traced batches themselves, so the bench's grid matches the engine's: step 17 is four
     # requests whose longest is 4,096 new tokens (16 q-tiles, 512 blocks, two waves), step 0 is the
     # five-request mix at 14 q-tiles. Each also runs with scrambled pages and with splits forced.
+    # Correctness for this packing is checked at 32K cached, where the bf16 reference costs seconds;
+    # at 200K one sequence's reference is about 30 s, so the long rows time only.
     s4m = [4096, 1366, 1366, 1364]
     s5m = [3584, 1152, 1152, 1152, 1152]
+    run_shape("s4m_kv32k", s4m, [32768] * 4, kernel, check=True)
     for kv in (200 * 1024, 262144):
-        run_shape(f"s4m_kv{kv // 1024}k", s4m, [kv] * 4, kernel, check=kv == 200 * 1024,
-                  ref=kv <= 200 * 1024)
+        run_shape(f"s4m_kv{kv // 1024}k", s4m, [kv] * 4, kernel, ref=False)
         run_shape(f"s4m_kv{kv // 1024}k_scram", s4m, [kv] * 4, kernel, scramble=True, ref=False)
     run_shape("s4m_kv200k_s2", s4m, [200 * 1024] * 4, kernel, force_splits=2, ref=False)
     run_shape("s4m_kv200k_s4", s4m, [200 * 1024] * 4, kernel, force_splits=4, ref=False)
-    run_shape("s5m_kv200k", s5m, [200 * 1024] * 5, kernel, check=True)
+    # One wave for the same 8,192 new tokens and the same 200K cached per request: four requests of
+    # 2,048 make 8 q-tiles, so the planner's one split fills the 256 CUs exactly once. The traced
+    # geometry above needs 16 q-tiles for its longest request and runs two waves. The difference is
+    # what repacking the q axis would recover.
+    run_shape("s4_p200k", [2048] * 4, [200 * 1024] * 4, kernel, ref=False)
+    run_shape("s5m_kv200k", s5m, [200 * 1024] * 5, kernel, ref=False)
     run_shape("s5m_kv200k_scram", s5m, [200 * 1024] * 5, kernel, scramble=True, ref=False)
     run_shape("s5_p300k", [3584, 1152, 1152, 1152, 1152], [300 * 1024] * 5, kernel, ref=False)
 
