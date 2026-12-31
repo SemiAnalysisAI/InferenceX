@@ -43,10 +43,9 @@ base:
         # The sparse-attention indexer allocates a [batched-tokens, 1M] fp8
         # logits buffer at startup.
         max-num-batched-tokens: 8192
-        # Decode runs eagerly in this arm so the attention wrapper is called
-        # once per step and the hook can dump real calls; the graph sizes the
-        # serving recipe captures are padded, the eager rows are the real ones.
-        compilation-config: '{"cudagraph_mode":"NONE"}'
+        # Piecewise capture segfaulted on gfx942; capture only full decode
+        # graphs and run prefill eagerly.
+        compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
         disable-uvicorn-access-log: true
       env:
         VLLM_ROCM_USE_AITER: '1'
@@ -57,24 +56,24 @@ base:
         VLLM_USE_RUST_FRONTEND: '1'
         PYTHONUNBUFFERED: '1'
         FLYDSL_RUNTIME_CACHE_DIR: /root/.cache/flydsl
-        # The setup script drops a sitecustomize here; it imports the call
-        # hook at interpreter start in the engine process only.
-        PYTHONPATH: /logs/attn-bench/py
-        MI300X_ATTN_CALLS: '64'
   benchmark:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
 
-# One point, and only its decode calls matter: the setup script dumps 64 real
-# sparse-MLA decode calls at c32, plus two real rows of each KV cache, then the
-# engine is stopped and the calls are replayed against today's Triton kernel and
-# aiter #10151's prebuilt gfx942 binary over a grid of row and key counts. TP8 is
-# the serving shape for this SKU, so the captured head count is 8 per rank.
+# One point, and no serving at all: the setup script measures today's Triton
+# sparse-MLA decode against aiter #10151's prebuilt gfx942 binary at the c32
+# serving geometry, then exits nonzero so the harness never starts a server.
+# run 52866809880 waited 40 minutes on a profiling phase because the bench had
+# to capture calls from a live engine; it now builds them from the measured
+# shape instead. TP8 is the serving shape for this SKU, so the head count per
+# rank is 8.
 override_tp8_c32:
   roles:
     agg:
       args:
         tensor-parallel-size: 8
+        engram-config: '{"cpu_offload":false}'
+        monokernel: true
   setup_script: mi300x-attn-10151-bench.sh
   benchmark:
     env:

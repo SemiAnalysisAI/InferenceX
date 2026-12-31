@@ -2,16 +2,18 @@
 # aiter #10151 prebuilt mla_sparse_decode vs the image's own Triton sparse-MLA
 # decode, on MI300X, at the real DeepSeek-V4.1-Flash TP8 decode shape.
 #
-# The setup script installs an import-time hook in the engine and starts a
-# detached watcher. The hook dumps the arguments of 64 real c32 decode calls,
-# plus two real rows of each KV cache, to /logs/attn-bench/calls.pt. Once the
-# dump lands the watcher stops the engine (TP8 keeps every die busy) and replays
-# those calls on a grid of row counts and key counts, today, pr, pr, today, then
-# twice more with the fused inverse RoPE neutralised so an fp64 reference can
-# check both kernels against the same bytes.
+# Everything runs inside this setup script and the script then exits nonzero on
+# purpose, so the harness never starts a server: run 52866809880 spent 40
+# minutes serving warmup and then waiting for a profiling phase that this bench
+# neither needs nor can reach. The replay builds its call bundle from the c32
+# serving geometry the decode trace measured (8 heads, 576 head dims, 584-byte
+# fp8+scale cache rows, 132 rows, 640 scattered keys per row) and runs both
+# kernels on a grid of row and key counts: today, pr, pr, today, then twice more
+# with the fused inverse RoPE neutralised so an fp64 reference can check both
+# kernels against the same bytes.
 #
-# Nothing here measures the serving run: it only supplies real queries, real
-# scattered indices, real cache bytes and the real geometry.
+# Nothing here measures the serving run: it only supplies real-shaped queries,
+# scattered indices, cache bytes and the real geometry.
 set -eo pipefail
 
 OUT=/logs/attn-bench
@@ -901,6 +903,115 @@ if __name__ == "__main__":
     main()
 PY_REPLAY_10151
 
+cat > "/tmp/mi300x_attn_10151_calls.py" <<'PY_CALLS_10151'
+"""Write the call bundle the replay runs, from the measured serving shape.
+
+No engine is involved: run 52866809880 showed that capturing real calls from a
+serving process means waiting on the harness's own phases, and that wait is
+where the run died. The geometry here is the c32 decode shape the MI300X TP8
+trace measured, so the replay still sees the real row count, the real head
+count, the real 640-byte fp8+bf16 cache row with its 8-byte e8m0 scale, and a
+scattered, sorted 640-key budget per row.
+"""
+
+import json
+import os
+
+import torch
+
+OUT = "/logs/attn-bench"
+ROWS = 132
+HEADS = 8
+NOPE = 512
+ROPE = 64
+HEAD_DIM = NOPE + ROPE
+SCALE_BYTES = 8
+WIDTH = NOPE + ROPE * 2 + SCALE_BYTES
+TOKEN_BYTES = WIDTH - SCALE_BYTES
+BLOCKS = 4096
+BLOCK_SIZE = 64
+KEYS = 640
+SEED = 20261230
+
+
+def main():
+    generator = torch.Generator().manual_seed(SEED)
+    capacity = BLOCKS * BLOCK_SIZE
+
+    q = (torch.randn(ROWS, HEADS, HEAD_DIM, generator=generator) * 0.5).to(torch.bfloat16)
+    scale = HEAD_DIM**-0.5
+    sink = (torch.randn(HEADS, generator=generator) * 0.5).to(torch.float32)
+
+    pieces = []
+    for _ in range(ROWS):
+        picks = torch.randperm(capacity, generator=generator)[:KEYS]
+        pieces.append(picks.sort().values)
+    flat = torch.cat(pieces).to(torch.int32).contiguous()
+    counts = torch.full((ROWS,), KEYS, dtype=torch.int32)
+    indptr = torch.zeros(ROWS + 1, dtype=torch.int32)
+    indptr[1:] = counts.cumsum(0)
+
+    record = {
+        "index": 0,
+        "rows": ROWS,
+        "q": q,
+        "kv_cache": None,
+        "swa_k_cache": {
+            "big": True,
+            "shape": [BLOCKS, BLOCK_SIZE, WIDTH],
+            "stride": [BLOCK_SIZE * WIDTH, WIDTH, 1],
+            "dtype": "torch.uint8",
+        },
+        "swa_only": True,
+        "topk_indices": None,
+        "topk_lens": None,
+        "swa_indices": torch.zeros(ROWS, 1, dtype=torch.int32),
+        "swa_lens": counts.clone(),
+        "swa_ragged_indices": flat,
+        "swa_ragged_indptr": indptr,
+        "topk_ragged_indices": None,
+        "topk_ragged_indptr": None,
+        "attn_sink": sink,
+        "scale": scale,
+        "head_dim": HEAD_DIM,
+        "nope_head_dim": NOPE,
+        "rope_head_dim": ROPE,
+        "output": None,
+        "extra_cache_nan_free": False,
+        "adaptive_splits": False,
+        "inv_rope_positions": None,
+        "inv_rope_cos_sin_cache": None,
+        "output_mxfp8": None,
+    }
+
+    path = os.path.join(OUT, "calls.pt")
+    tmp = path + ".tmp"
+    torch.save([record], tmp)
+    os.replace(tmp, path)
+    geometry = {
+        "rows": ROWS,
+        "heads": HEADS,
+        "head_dim": HEAD_DIM,
+        "nope": NOPE,
+        "rope": ROPE,
+        "row_bytes": TOKEN_BYTES,
+        "scale_bytes": SCALE_BYTES,
+        "width": WIDTH,
+        "blocks": BLOCKS,
+        "block_size": BLOCK_SIZE,
+        "keys_per_row": KEYS,
+        "seed": SEED,
+        "source": "synthetic at the measured c32 serving shape",
+    }
+    with open(os.path.join(OUT, "calls_geometry.json"), "w") as handle:
+        json.dump(geometry, handle, indent=1)
+    print(json.dumps(geometry))
+
+
+if __name__ == "__main__":
+    main()
+PY_CALLS_10151
+
 cat > "/tmp/mi300x_attn_10151_watch.py" <<'PY_WATCH_10151'
 """Wait for the decode-call dump, stop the engine, then replay both kernels.
 
@@ -1104,10 +1215,28 @@ def summarize(paths):
         )
 
 
+def build_calls():
+    if os.path.exists(CALLS) and os.path.getsize(CALLS) > 0:
+        log("using the call bundle already present")
+        return True
+    log("building the real-shape call bundle")
+    handle = open(os.path.join(OUT, "calls_build.log"), "w")
+    try:
+        code = subprocess.call(
+            [sys.executable, "/tmp/mi300x_attn_10151_calls.py"],
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+        )
+    finally:
+        handle.close()
+    log("call bundle exit=%s present=%s" % (code, os.path.exists(CALLS)))
+    return code == 0 and os.path.exists(CALLS)
+
+
 def main():
-    if not wait_for_dump():
-        return
-    stop_engine()
+    if not build_calls():
+        log("no call bundle, nothing to replay")
+        return 2
     have_pr = os.path.exists(PR_READY)
     log("pr module ready: %s" % have_pr)
     paths = {}
@@ -1122,7 +1251,7 @@ def main():
     else:
         paths["today_ref"] = run_arm("today", 5, REF_GRID, "--splits auto", "--identity-rope --ref --profile", "_ref")
     summarize(paths)
-    log("watcher done")
+    log("bench done")
 
 
 if __name__ == "__main__":
@@ -1130,9 +1259,17 @@ if __name__ == "__main__":
 PY_WATCH_10151
 
 
-python3 -m py_compile /tmp/mi300x_attn_10151_prbench.py /tmp/mi300x_attn_10151_watch.py "$PYDIR/mi300x_attn_hook.py" "$PYDIR/sitecustomize.py"
+python3 -m py_compile /tmp/mi300x_attn_10151_prbench.py /tmp/mi300x_attn_10151_watch.py /tmp/mi300x_attn_10151_calls.py
 echo "scripts compiled" >> "$OUT/bench.log"
-PYTHONPATH="$PYDIR" python3 -c 'import mi300x_attn_hook' >> "$OUT/bench.log" 2>&1 && echo "hook import ok" >> "$OUT/bench.log"
 
-setsid nohup python3 /tmp/mi300x_attn_10151_watch.py > "$OUT/watcher.out" 2>&1 < /dev/null &
-echo "watcher started" >> "$OUT/bench.log"
+# Run the whole bench here, in the foreground, and then fail on purpose: a zero
+# exit would let the harness start a server that this script has no use for.
+if python3 /tmp/mi300x_attn_10151_watch.py > "$OUT/watcher.out" 2>&1; then
+  echo "bench ok" >> "$OUT/bench.log"
+else
+  echo "bench failed, see watcher.out and watcher.log" >> "$OUT/bench.log"
+fi
+cat "$OUT/watcher.log" >> "$OUT/bench.log" 2>/dev/null || true
+ls -l "$OUT" >> "$OUT/bench.log" 2>/dev/null || true
+echo "exiting 1 so no server starts" >> "$OUT/bench.log"
+exit 1
