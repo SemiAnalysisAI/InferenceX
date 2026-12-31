@@ -224,6 +224,7 @@ def test_failed_container_check_blocks_submission(fake_bin, tmp_path):
         slurm_backend().check_container_start("/cache/video.sqsh")
     [argv] = calls(log)
     assert {"--time=2", "--container-image=/cache/video.sqsh", "nvidia-smi"} <= set(argv)
+    assert not [flag for flag in argv if flag.startswith("--immediate")]
 
 
 def test_backend_cancel_waits_until_a_listed_job_leaves_the_queue(fake_bin, tmp_path, monkeypatch):

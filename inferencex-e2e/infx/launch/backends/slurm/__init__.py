@@ -320,7 +320,7 @@ class SlurmBackend(Backend):
     def check_container_start(self, image: str) -> None:
         """Verify GPU visibility in the staged image before scheduling a long benchmark."""
         args = self._resources(gpus=1, time_min=2).args()
-        args.extend(["--ntasks=1", "--immediate=60"])
+        args.append("--ntasks=1")
         if self.settings.exclusive:
             args.append("--exclusive")
         args.extend(cli.ContainerSpec(image=image, workdir="/").srun_args())
