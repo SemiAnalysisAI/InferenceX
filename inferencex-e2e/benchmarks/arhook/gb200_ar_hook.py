@@ -490,6 +490,80 @@ def bench_exchange(world, reps) -> dict:
     }
 
 
+EXCHANGE_SIZES = (512, 1024, 2048, 4096, 8192)
+
+
+def bench_exchange_size(world, reps, rows) -> dict:
+    """Same q/out exchange at one chunk size, so the cost is measured, not scaled.
+
+    The saving per chunk is measured in the FMHA bench at these same sizes; a
+    floor in the exchange (launch and sync cost) does not shrink with rows, so a
+    rate taken at 8,192 rows cannot be applied to a 1,024-row chunk.
+    """
+    import torch
+    import torch.distributed as dist
+
+    dev = torch.device("cuda", torch.cuda.current_device())
+    q_rows = rows
+    o_rows = rows // world
+    q = torch.randint(0, 200, (q_rows, Q_HEADS, Q_DIM), dtype=torch.uint8, device=dev).view(
+        torch.float8_e4m3fn
+    )
+    o = torch.randn(o_rows, Q_HEADS * world, O_DIM, device=dev, dtype=torch.bfloat16)
+    q_dst = torch.empty(rows * Q_HEADS, Q_DIM, dtype=q.dtype, device=dev)
+    o_dst = torch.empty(o.numel(), dtype=o.dtype, device=dev)
+    q_send = [q.numel() // world] * world
+    o_send = [o.numel() // world] * world
+
+    def q_exchange():
+        dist.all_to_all_single(
+            q_dst.view(-1), q.view(-1), output_split_sizes=q_send, input_split_sizes=q_send
+        )
+
+    def o_exchange():
+        dist.all_to_all_single(
+            o_dst.view(-1), o.view(-1), output_split_sizes=o_send, input_split_sizes=o_send
+        )
+
+    q_ms = time_arm(q_exchange, reps)
+    o_ms = time_arm(o_exchange, reps)
+    t = torch.tensor([q_ms, o_ms], dtype=torch.float64, device=dev)
+    g = [torch.zeros(2, dtype=torch.float64, device=dev) for _ in range(world)]
+    dist.all_gather(g, t)
+    per_rank = [[float(x) for x in row.tolist()] for row in g]
+    both = 0.0
+    for _ in range(3):
+        s = torch.cuda.Event(enable_timing=True)
+        e = torch.cuda.Event(enable_timing=True)
+        s.record()
+        q_exchange()
+        o_exchange()
+        e.record()
+        torch.cuda.synchronize()
+        both = max(both, s.elapsed_time(e))
+    slowest = max(range(world), key=lambda i: per_rank[i][0] + per_rank[i][1])
+    q_bytes = q.numel() * (world - 1) / world
+    o_bytes = o.numel() * o.element_size() * (world - 1) / world
+    return {
+        "host": os.uname().nodename,
+        "world": world,
+        "rows": rows,
+        "method": "NCCL all_to_all (pessimistic bound for the exchange)",
+        "per_rank_ms": per_rank,
+        "q_exchange_ms_max": max(r[0] for r in per_rank),
+        "out_exchange_ms_max": max(r[1] for r in per_rank),
+        "slowest_rank": slowest,
+        "slowest_rank_q_ms": per_rank[slowest][0],
+        "slowest_rank_out_ms": per_rank[slowest][1],
+        "q_exchange_ms": q_ms,
+        "out_exchange_ms": o_ms,
+        "both_ms": both,
+        "sum_ms": q_ms + o_ms,
+        "q_gbps": q_bytes / (q_ms * 1e6) if q_ms else None,
+        "out_gbps": o_bytes / (o_ms * 1e6) if o_ms else None,
+    }
+
+
 def write_json(base, obj) -> None:
     """Write one file per node: /logs/<base>.json and the shared workspace copy.
 
