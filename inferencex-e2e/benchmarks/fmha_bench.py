@@ -162,7 +162,8 @@ def make_ids(pattern: str, rows: int, topk: int, extent: int, device, seed: int)
 # reference + validation
 # --------------------------------------------------------------------------- #
 
-def torch_reference(q, kv_pool, ids, n_rows: int, scale: float = QK_SCALE, lens=None):
+def torch_reference(q, kv_pool, ids, n_rows: int, scale: float = QK_SCALE, lens=None,
+                    heads=None):
     """fp32 reference for the first n_rows rows, straight from the fp8 bytes.
 
     out[t,h] = softmax_k(scale * q[t,h] . K[id_tk]) @ K[id_tk][:512]
@@ -182,6 +183,8 @@ def torch_reference(q, kv_pool, ids, n_rows: int, scale: float = QK_SCALE, lens=
     kv_rows = kv_pool.reshape(-1, H_QK)
     kf = kv_rows[row_ids].to(torch.float32)                    # [n, K, 576]
     qf = q[:n, 0].to(torch.float32)                            # [n, H, 576]
+    if heads is not None:
+        qf = qf[:, :heads]
     logits = torch.einsum("nhd,nkd->nhk", qf, kf) * scale
     if lens is not None:
         # ladder arms give each row its own key count; the slots past seq_len
@@ -194,10 +197,12 @@ def torch_reference(q, kv_pool, ids, n_rows: int, scale: float = QK_SCALE, lens=
     return out.contiguous()                                    # [n, H, 512]
 
 
-def compare(out, q, kv_pool, ids, n_rows, rel_tol, abs_tol, lens=None):
+def compare(out, q, kv_pool, ids, n_rows, rel_tol, abs_tol, lens=None, heads=None):
     import torch
-    ref = torch_reference(q, kv_pool, ids, n_rows, lens=lens)
+    ref = torch_reference(q, kv_pool, ids, n_rows, lens=lens, heads=heads)
     got = out[: ref.shape[0], 0].to(torch.float32)
+    if heads is not None:
+        got = got[:, :heads]
     diff = (got - ref).abs()
     ref_mag = ref.abs().mean().item()
     mean_abs = diff.mean().item()
@@ -424,6 +429,12 @@ def run_trtllm_arm(name, args, pool, workspace, seed):
     validation = compare(out, q, pool, ids, args.validate_rows,
                          args.val_rel_tol, args.val_abs_tol,
                          lens=None if args.seq_len_mode != "ladder" else seq_lens)
+    # The split must not change results, so both arms also report the error over
+    # the same 16 rows x 8 heads; otherwise c1's 8x larger sample lifts its max.
+    validation_same_width = compare(
+        out, q, pool, ids, args.validate_rows, args.val_rel_tol, args.val_abs_tol,
+        lens=None if args.seq_len_mode != "ladder" else seq_lens,
+        heads=8)
     record = {
         "arm": name,
         "kernel": "trtllm-gen",
@@ -446,6 +457,7 @@ def run_trtllm_arm(name, args, pool, workspace, seed):
         "flops_tflop": flops_of(rows, heads, keys_of(slots)) / 1e12,
         "kv_gb_touched": rows * keys_of(slots) * KV_ROW_BYTES / 1e9,
         "validation": validation,
+        "validation_same_width": validation_same_width,
         "trust": "validated" if validation["passed"] else "UNVALIDATED",
     }
     if args.profile_kernels:
@@ -512,6 +524,7 @@ def run_prims_ts_arm(name, source_arm, args, pool):
         "flops_tflop": flops_of(rows, heads, keys_of(slots)) / 1e12,
         "kv_gb_touched": rows * keys_of(slots) * KV_ROW_BYTES / 1e9,
         "validation": validation,
+        "validation_same_width": validation_same_width,
         "status": "ok",
     }
     record.update(timing)
@@ -582,7 +595,8 @@ def run_triton_arm(name, source_arm, union, args, pool):
         "key_pattern": pattern, "pool_extent_rows": extent,
         "flops_tflop": flops_of(rows, heads, topk) / 1e12,
         "kv_gb_touched": rows * topk * 2 * KV_ROW_BYTES / 1e9,  # bf16 rows
-        "validation": validation, "status": "ok",
+        "validation": validation,
+        "validation_same_width": validation_same_width, "status": "ok",
         "note": "bf16 Q/KV, so kv bytes are 2x the fp8 arms",
     }
     record.update(timing)
