@@ -1,0 +1,207 @@
+schema: 2
+
+base:
+  name: glm5.3-fp4-gb300-dynamo-sglang-agentx-disagg-mk
+  identity:
+    model: {}
+    container: {}
+    frameworks:
+      dynamo: 1.9.0
+      sglang: "0.0.0.dev1+g896c8e60f"
+  resources:
+    gpu_type: gb300
+    gpus_per_node: 4
+  dynamo:
+    # The image ships the Dynamo runtime the frontend and workers use.
+    install: false
+  observability:
+    # Tachometer's per-node exporters slow decode steps and add host memory; InferenceX does not read its output.
+    tachometer:
+      enabled: false
+  frontend:
+    type: dynamo
+    nginx_session_affinity: true
+    nginx_session_affinity_header: X-Dynamo-Session-ID
+    enable_multiple_frontends: true
+    env:
+      PIP_BREAK_SYSTEM_PACKAGES: '1'
+    args:
+      router-mode: kv
+      router-replica-sync: true
+      active-decode-blocks-threshold: None
+      active-prefill-tokens-threshold: None
+      active-prefill-tokens-threshold-frac: None
+  engine: sglang
+  roles:
+    prefill:
+      nodes: 2
+      env:
+        TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE: '100000'
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '100000'
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '100000'
+        SGLANG_USE_MESSAGE_QUEUE_BROADCASTER: '0'
+        SGLANG_MOONCAKE_CUSTOM_MEM_POOL: 'True'
+        MC_FORCE_MNNVL: '1'
+        NCCL_MNNVL_ENABLE: '1'
+        NCCL_CUMEM_ENABLE: '1'
+        NVSHMEM_REMOTE_TRANSPORT: none
+        # The default 19,19,20,20 split also gives the last stage the LM head and MTP draft layer.
+        SGLANG_PP_LAYER_PARTITION: 20,20,20,18
+        PYTORCH_CUDA_ALLOC_CONF: per_process_memory_fraction:0.96
+        # Job-local caches: every start autotunes and compiles from scratch.
+        SGLANG_CACHE_DIR: /tmp/sglang-cache-prefill
+      args:
+        served-model-name: nvidia/GLM-5.3-NVFP4
+        trust-remote-code: true
+        watchdog-timeout: 1000000
+        quantization: modelopt_fp4
+        disaggregation-transfer-backend: nixl
+        tensor-parallel-size: 1
+        pipeline-parallel-size: 4
+        chunked-prefill-size: 8192
+        max-prefill-tokens: 8192
+        max-running-requests: 32
+        moe-runner-backend: flashinfer_cutedsl
+        fp4-gemm-backend: flashinfer_cutedsl
+        weight-loader-prefetch-checkpoints: true
+        model-loader-extra-config: '{"enable_multithread_load":true}'
+        mem-fraction-static: 0.88
+        context-length: 1048576
+        enable-hierarchical-cache: true
+        hicache-write-policy: write_back
+        # Host-tier page copies run as SM copy kernels over GPU-built page ids, with no per-page host work.
+        hicache-io-backend: direct_kernel
+        speculative-algorithm: EAGLE
+        speculative-moe-runner-backend: flashinfer_trtllm
+        speculative-num-steps: 3
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 4
+        # Advertised to the frontend's prefill router: a session's turns stay on one prefill worker.
+        router-mode: kv
+        router-replica-sync: true
+        router-session-affinity-ttl-secs: '3600'
+        enable-metrics: true
+        enable-cache-report: true
+        enable-request-time-stats-logging: true
+        disable-decode-cuda-graph: true
+        hicache-size: 170
+        active-decode-blocks-threshold: None
+        active-prefill-tokens-threshold: None
+        active-prefill-tokens-threshold-frac: None
+        pp-max-micro-batch-size: 4
+        cuda-graph-backend-prefill: breakable
+        decode-log-interval: 1
+    decode:
+      env:
+        TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE: '100000'
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '100000'
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '100000'
+        SGLANG_USE_MESSAGE_QUEUE_BROADCASTER: '0'
+        SGLANG_CLIP_MAX_NEW_TOKENS_ESTIMATION: '8'
+        SGLANG_MOONCAKE_CUSTOM_MEM_POOL: 'True'
+        MC_FORCE_MNNVL: '1'
+        NCCL_MNNVL_ENABLE: '1'
+        NCCL_CUMEM_ENABLE: '1'
+        NVSHMEM_REMOTE_TRANSPORT: none
+        # Each TP rank holds the whole input embedding, so the lookup needs no all-reduce.
+        SGLANG_ENABLE_EMBED_REPLICATION: '1'
+        # Job-local caches: every start autotunes and compiles from scratch.
+        SGLANG_CACHE_DIR: /tmp/sglang-cache-decode
+        # Verify rows 8-16 run sparse MLA on the low-latency flash-decode kernels: one wave instead of two or
+        # three.
+        SGLANG_NVIDIA_MEGAKERNEL_GLM_SPARSE_LL_MIN_ROWS: '8'
+      args:
+        served-model-name: nvidia/GLM-5.3-NVFP4
+        trust-remote-code: true
+        watchdog-timeout: 1000000
+        quantization: modelopt_fp4
+        disaggregation-transfer-backend: nixl
+        speculative-algorithm: EAGLE
+        speculative-num-steps: 3
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 4
+        chunked-prefill-size: 64
+        context-length: 1048576
+        fp4-gemm-backend: flashinfer_cutedsl
+        skip-tokenizer-init: true
+        stream-interval: 30
+        weight-loader-prefetch-checkpoints: true
+        model-loader-extra-config: '{"enable_multithread_load":true}'
+        mem-fraction-static: 0.9
+        router-mode: kv
+        router-replica-sync: true
+        # Advertised to the frontend's decode router: the active-request term dominates KV overlap, so picks
+        # balance request counts.
+        router-decode-active-request-weight: '8192'
+        enable-metrics: true
+        enable-cache-report: true
+        enable-request-time-stats-logging: true
+        tensor-parallel-size: 8
+        disaggregation-decode-enable-radix-cache: true
+        cuda-graph-max-bs-decode: 8
+        # Decode runs sgl-nvidia-mega's GLM-5.3 kernels inside SGLang's forward.
+        enable-nvidia-megakernel: true
+        # The megakernel refuses any other KV dtype, page size or DSA decode kernel.
+        kv-cache-dtype: fp8_e4m3
+        page-size: 64
+        attention-backend: dsa
+        dsa-decode-backend: trtllm
+        moe-runner-backend: flashinfer_trtllm
+        disable-shared-experts-fusion: true
+        # Verify samples the top-k 1 chain on every rank alike, so no TP broadcast follows.
+        speculative-use-chain-top-p-sampling: true
+        decode-log-interval: 1
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 10
+  benchmark:
+    env:
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      # The client splits this value on whitespace, so it has none.
+      AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"enable_thinking":true},"temperature":1,"top_p":1.0}'
+      # Host tier 714.36 GB (KV + DSA indexer pools) x 2 prefill workers.
+      KV_OFFLOAD_DRAM_SIZE: 1429GB
+  services:
+    - name: etcd
+      type: etcd
+      placement:
+        node: infra
+    - name: nats
+      type: nats
+      placement:
+        node: infra
+      options:
+        max_payload_mb: 64
+    - name: otel-collector
+      type: otel-collector
+      enabled: false
+  sbatch_directives:
+    mem: '0'
+    cpus-per-task: '144'
+  srun_options:
+    mem: '0'
+    container-remap-root: ''
+
+override_2p6d_pp4_tp8_c35:
+  name: glm5.3-fp4-gb300-dynamo-sglang-agentx-disagg-mk-2p6d-pp4-tp8-c35
+  roles:
+    decode:
+      args:
+        disaggregation-decode-extra-slots: 0
+        max-running-requests: 8
+      nodes: 12
+
+override_2p7d_pp4_tp8_c80:
+  name: glm5.3-fp4-gb300-dynamo-sglang-agentx-disagg-mk-2p7d-pp4-tp8-c80
+  roles:
+    decode:
+      args:
+        # req_to_token slots pre-allocated for requests whose KV is still in transfer.
+        disaggregation-decode-extra-slots: 6
+        max-running-requests: 3
+      nodes: 14
