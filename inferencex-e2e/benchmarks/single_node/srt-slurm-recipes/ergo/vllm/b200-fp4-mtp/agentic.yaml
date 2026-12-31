@@ -50,6 +50,12 @@ base:
         # Throughput runs replace block rejection with the golden acceptance length.
         speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
         disable-uvicorn-access-log: true
+        # The nightly's specialized decode cannot register custom all-reduce graph buffers at the
+        # 9-token capture size (custom_all_reduce.cuh:166 cudaIpcGetMemHandle 'invalid argument',
+        # vllm#42609 with expandable_segments). Off falls back to FLASHINFER/PYNCCL all-reduce and
+        # capture completes. This changes the comm path against the published recipe, so throughput
+        # from this recipe is compared as a whole recipe, not as a like-for-like comm path.
+        disable-custom-all-reduce: true
         # Published B200/B300 Ergo runs sit on deep_gemm and never enter FlashInfer's MoE autotuner.
         # The TP8 specialized decode needs flashinfer_trtllm, where the tuner spent 18-22 min per
         # pass on B300 and overran the 7200 s health limit. Off keeps the same kernel,
@@ -90,16 +96,26 @@ override_tp8_c16:
 
 # Profile point: kernel analysis only. Throughput and latency from this override
 # are not results.
+# Screen points for the nightly path against the published recipe: 600 s, no profiler, so the
+# clock and the profiler's overhead do not enter the comparison.
+override_tp8_c1_screen:
+  benchmark:
+    env:
+      CONC: '1'
+
+override_tp8_c32_screen:
+  benchmark:
+    env:
+      CONC: '32'
+
 override_tp8_c32:
   setup_script: vllm-torch-profile-ergo-b200.sh
   roles:
     agg:
-      # Runs 52867925554 and 52870269211 both died registering graph buffers for custom all-reduce:
-      # custom_all_reduce.cuh:166 cudaIpcGetMemHandle returns 'invalid argument' for every rank,
-      # which vllm#42609 reports with expandable_segments on. This belongs in the engine env, beside
-      # args, not under benchmark.env: that block only reaches the benchmark client.
-      env:
-        PYTORCH_CUDA_ALLOC_CONF: max_split_size_mb:512
+      # The allocator override is gone: 52875331021 set max_split_size_mb:512 here and died inside
+      # capture in the MoE launcher's own allocation (cuMemFree_v2 -> not permitted while capturing),
+      # because a nonzero split size frees cached blocks before an allocation. expandable_segments
+      # with custom all-reduce off is the only config that captures on this image.
       args:
         profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
   benchmark:
