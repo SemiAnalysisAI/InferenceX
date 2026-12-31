@@ -93,6 +93,10 @@ base:
         dsa-prefill-backend: trtllm
         dsa-decode-backend: trtllm
         moe-runner-backend: flashinfer_trtllm
+        speculative-algorithm: EAGLE
+        speculative-num-steps: 5
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 6
         disable-decode-cuda-graph: true
         disable-prefill-cuda-graph: true
         mamba-full-memory-ratio: 0.25
@@ -286,6 +290,10 @@ override_1p4d_tp2_c64:
 override_1p1d_tp4_dep8_c128:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p1d-tp4-dep8-c128
   roles:
+    prefill:
+      args:
+        speculative-num-steps: 4
+        speculative-num-draft-tokens: 5
     decode:
       nodes: 2
       env:
@@ -323,6 +331,8 @@ override_2p1d_tp2_dep8_c256:
     prefill:
       nodes: 1
       args:
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
         tensor-parallel-size: 2
         hicache-size: 180
     decode:
@@ -366,6 +376,8 @@ override_4p1d_tp2_dep8_c384:
     prefill:
       nodes: 2
       args:
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
         tensor-parallel-size: 2
         hicache-size: 180
     decode:
@@ -409,6 +421,8 @@ override_4p1d_tp2_dep8_c512:
     prefill:
       nodes: 2
       args:
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
         tensor-parallel-size: 2
         hicache-size: 180
     decode:
@@ -453,6 +467,8 @@ override_6p1d_tp2_dep8_c768:
     prefill:
       nodes: 3
       args:
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
         tensor-parallel-size: 2
         hicache-size: 180
     decode:
