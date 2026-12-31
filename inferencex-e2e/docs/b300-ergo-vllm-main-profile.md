@@ -9,6 +9,26 @@ through `vllm/vllm-openai:nightly-17d1fbeb2cf4119e04ab42efcc29406341dee1e8`, amd
 ran `amazon-fmr-ergo@sha256:ce9a16ef…` (engine `0.1.dev26190+g7fd7b0f93`, built 2026-12-01), which
 predates that commit, so this arm changes the image; see `configs/nvidia-master.yaml:6754`.
 
+## Scope of every number here
+
+Two labels go on every table and chart this branch produces, in the caption, not a footnote:
+
+- **TP8 without expert parallel, specialized decode.** This arm is the #78632 TP8 specialized decode
+  path, not the published B300 Ergo recipe, which runs `deep_gemm_mega_moe` with EP8. Their kernels
+  differ, so no number from this branch may be compared with a published Ergo number, and no ratio
+  between the two is meaningful. The MoE backend difference is forced, not a choice:
+  `deep_gemm_mega_moe` is rejected by `specialized_decode/__init__.py:160-163`.
+- **MoE untuned.** The recipe sets `kernel-config: {"enable_flashinfer_autotune":false}` because the
+  tuner overran the 7200 s health limit (run 52845421030: 2278 s of weight load, then 17 of 21
+  tactics in 78 min, killed). Its tactics are separately compiled variants of the same MoE kernel, so
+  an untuned kernel can run faster or slower than a tuned one. MoE rows therefore read "untuned",
+  with the exact kernel names the trace recorded.
+
+Untuned MoE time picks a target; it does not size a gain. Before any MoE climb is chosen, take one
+tuned check: that MoE kernel alone, with the profile's shapes and image, tuned offline on one node,
+and read its kernel time against the untuned one. Until that check exists, treat the MoE share as a
+lower or upper bound of unknown sign.
+
 ## What changed against the published recipe
 
 Recipe: `benchmarks/single_node/srt-slurm-recipes/ergo/vllm/b300-fp4-mtp/agentic.yaml`.
@@ -88,7 +108,11 @@ vllm-torch-profile-ergo-b300.sh` at the override's top level, beside `roles:`, w
 `infx/srt_slurm/workload.py:194-207` reads it (the H100 profile branch, commit b0418cd45190, does
 the same). Placing it under `roles.agg.args` sends it to srtctl as a server argument and the watcher
 never runs. Those three overrides also add a `profiler-config` writing torch traces to
-`/logs/profile`; every other point is untouched.
+`/logs/profile`. Two further changes are startup-only: `kernel-config:
+{"enable_flashinfer_autotune":false}` on the base, and `TRITON_CACHE_DIR`,
+`TORCHINDUCTOR_CACHE_DIR`, `VLLM_CACHE_ROOT` under `/tmp/infx_cc`, because run 52845421030's c32 job
+died on `OSError: [Errno 14] Bad address` reading Triton files from `/infx_compile_cache`. Every
+serving point is otherwise untouched.
 
 `benchmarks/multi_node/srt-slurm-recipes/configs/vllm-torch-profile-ergo-b300.sh` waits 480 s after
 the first loaded poll, then takes four 2 s torch profiles per point while AgentX runs: two decode

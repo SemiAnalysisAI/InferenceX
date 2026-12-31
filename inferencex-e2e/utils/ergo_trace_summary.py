@@ -118,8 +118,17 @@ def summarise(kernels: list[dict], top: int) -> dict:
         ((sum(durations), len(durations), name) for name, durations in by_name.items()),
         reverse=True,
     )[:top]
+    moe_names = sorted(
+        (
+            (sum(durations), len(durations), name)
+            for name, durations in by_name.items()
+            if group_of(name) == "moe"
+        ),
+        reverse=True,
+    )[:top]
 
     return {
+        "moe_top": moe_names,
         "wall_us": wall_us,
         "busy_us": busy_us,
         "groups": dict(groups),
@@ -217,6 +226,17 @@ def main() -> int:
         print("  top kernels:")
         for total, count, name in stats["top"]:
             print(f"    {total / 1e3:9.3f} ms {count:6d}x {name[:100]}")
+        if stats["moe_top"]:
+            # The recipe runs with enable_flashinfer_autotune off, so these are the
+            # kernel's default tactics. Name them, and label the times untuned: a
+            # tuned tactic for the same kernel can move MoE time either way.
+            print("  MoE kernels, UNTUNED (enable_flashinfer_autotune=false):")
+            for total, count, name in stats["moe_top"]:
+                print(f"    {total / 1e3:9.3f} ms {count:6d}x {name[:100]}")
+            print(
+                "  MoE times above are untuned and are not comparable with published "
+                "Ergo numbers, which run deep_gemm_mega_moe with expert parallel."
+            )
         print(f"  verdict: {verdict(stats['groups'], wall_us)}")
     if entry:
         print(
