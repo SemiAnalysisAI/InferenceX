@@ -68,6 +68,14 @@ def install() -> None:
     manifest = json.load(open(os.path.join(overlay, f"manifest_{arm}.json"), encoding="utf-8"))
     record = {"arm": arm, "installed": installed, "base_commit": manifest["base_commit"],
               "cherry_pick": manifest["cherry_pick"], "files": {}}
+    # Hash the image's own copies before anything is replaced. Both arms print
+    # these, so the logs prove they started from the same tree.
+    record["installed_before"] = {
+        rel: (_sha(os.path.join(installed, rel))
+              if os.path.exists(os.path.join(installed, rel)) else "missing")
+        for rel in ("srt/layers/attention/dsa_backend.py",
+                    "srt/layers/attention/dsa/utils.py")
+    }
 
     if not _claim(marker):
         print(f"[sglang-overlay] arm {arm}: waiting for another rank to build {root}",
@@ -98,7 +106,8 @@ def install() -> None:
         shown[rel.rsplit("/", 1)[-1]] = _sha(path) if os.path.exists(path) else "missing"
     print(f"[sglang-overlay] arm {arm}: {site} ahead of {installed}; "
           f"base {record['base_commit'][:9]} + {record['cherry_pick'][:9]}; "
-          f"replaced {sorted(record['files'])}; hashes {shown}", flush=True)
+          f"replaced {sorted(record['files'])}; image hashes "
+          f"{record.get('installed_before')}; now {shown}", flush=True)
     _watch_shard_q(arm)
 
 
