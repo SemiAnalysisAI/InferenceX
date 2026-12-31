@@ -429,6 +429,7 @@ _REVIEWED = {
             "HF_HUB_OFFLINE": None,
             "TRANSFORMERS_OFFLINE": None,
             "OMNI_DIFFUSION_PROMPT_EMBED_CACHE": None,
+            "PYTORCH_CUDA_ALLOC_CONF": frozenset({"pinned_max_cached_size_mb:128"}),
             "PYTHONPATH": None,
             "PYTHONUNBUFFERED": None,
             "VIDEO_PREFETCH_MODEL": None,
