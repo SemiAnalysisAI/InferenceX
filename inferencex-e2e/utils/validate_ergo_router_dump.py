@@ -7,6 +7,9 @@ Checks, per case file:
 - 63 MoE layers and 8 expert ids per row;
 - the 8 ids of an unmasked row are distinct;
 - every unmasked id is in 0..255 (padding rows carry 255 and must be masked);
+- ids are global expert ids, not a rank's local slice: they must not all fall
+  inside one contiguous ``num_experts / ranks`` block, and the dump must touch
+  a wide set of them;
 - full steps hold ``block * conc`` rows, i.e. 9 rows per request;
 - ``accepted_rows - 1`` is the accepted draft-token count, never negative and
   never above the rows forwarded, so acceptance per step is real;
@@ -70,6 +73,38 @@ def _token_start_checks(data, failures: list[str]) -> None:
                 return
 
 
+def _expert_id_scope_checks(
+    data, failures: list[str], max_expert_id: int, rank_count: int
+) -> None:
+    """Expert ids must be global ids, not per-rank local indices.
+
+    A hidden expert-parallel layout would show up as ids confined to one
+    ``num_experts / rank_count`` slice, or as the same small id set on every rank.
+    """
+    if rank_count <= 0:
+        return
+    mask = data["row_mask"]
+    ids = data["expert_ids"].transpose(2, 0, 1, 3)[mask.transpose(1, 0)]
+    if ids.size == 0:
+        return
+    experts = max_expert_id + 1
+    slice_width = -(-experts // rank_count)
+    distinct = np.unique(ids)
+    if int(distinct.size) and int(distinct.max()) < slice_width:
+        failures.append(
+            f"expert ids top out at {int(distinct.max())}, inside one rank's "
+            f"{slice_width}-id slice of {experts}; these look like per-rank ids"
+        )
+        return
+    # Global ids over a long capture cover most of the table; a per-rank dump
+    # would repeat one slice and stay far below it.
+    if distinct.size < experts // 2:
+        failures.append(
+            f"only {distinct.size} distinct expert ids over the dump; a global "
+            f"routing dump should reach most of 0..{max_expert_id}"
+        )
+
+
 def check(
     path: str,
     expect_accept: float | None,
@@ -81,6 +116,7 @@ def check(
     max_expert_id: int = 255,
     pad_id: int | None = None,
     layer_note: str = "",
+    rank_count: int = 8,
 ) -> int:
     failures: list[str] = []
     data = np.load(path)
@@ -115,6 +151,7 @@ def check(
         duplicated = (np.diff(sorted_rows, axis=1) == 0).any(axis=1)
         if duplicated.any():
             failures.append(f"{int(duplicated.sum())} rows repeat an expert id")
+        _expert_id_scope_checks(data, failures, max_expert_id, rank_count)
 
     full = data["step_full"]
     step_rows = data["step_rows"]
@@ -190,6 +227,12 @@ def check(
     print(f"  rows per step {int(step_rows.min())}..{int(step_rows.max())}, "
           f"rows per request {int(rows_per_request.min())}..{int(rows_per_request.max())}")
     print(f"  accepted rows mean {mean_accept:.2f}, accepted drafts mean {mean_drafts:.2f}")
+    if real.size:
+        distinct = np.unique(real)
+        print(
+            f"  expert ids {int(distinct.min())}..{int(distinct.max())}, "
+            f"{distinct.size} distinct over {layers} layers (global ids, not per-rank)"
+        )
     if log_mean_al is not None:
         delta = (mean_accept - log_mean_al) / log_mean_al * 100 if log_mean_al else float("inf")
         print(f"  server log mean acceptance length {log_mean_al:.2f}, dump {mean_accept:.2f}, "
@@ -236,6 +279,12 @@ def main() -> int:
         help="Padding value in expert_ids; defaults to the file's meta_pad_expert_id.",
     )
     parser.add_argument(
+        "--rank-count",
+        type=int,
+        default=8,
+        help="Ranks an expert table would be sliced across; 0 skips the global-id check.",
+    )
+    parser.add_argument(
         "--layer-note",
         default="",
         help="How to read the layer axis, printed with the report.",
@@ -266,6 +315,7 @@ def main() -> int:
             args.max_expert_id,
             args.pad_id,
             args.layer_note,
+            args.rank_count,
         )
     return status
 
