@@ -83,8 +83,8 @@ override_tp16_c4:
         max-num-seqs: 8
 
 override_tp16_c8:
-  # Kernel analysis in the setup script, before the server starts.
-  setup_script: h100-pynccl-bench.sh
+  # All-reduce sizing test in the setup script, before the server starts.
+  setup_script: h100-ar-hier-bench.sh
   roles:
     agg:
       args:
