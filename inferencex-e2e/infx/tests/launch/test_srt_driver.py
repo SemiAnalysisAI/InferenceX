@@ -1313,6 +1313,25 @@ def test_post_eval_is_handed_the_workload_contract_and_no_other_secret(harness):
     assert not {*withheld, "PATH", "HF_HUB_CACHE"} & set(names)
 
 
+@pytest.mark.parametrize("shape", ["single", "multi"])
+def test_a_recipe_turns_on_the_image_eval(harness, shape):
+    images = {"benchmark": {"env": {"EVAL_IMAGES": "1"}}}
+    if shape == "single":
+        env = single_node_env(harness, "h100-cw")
+        fragment = {"base": {**POINT_RECIPE, **images}}
+        (harness.workspace / "recipe.yaml").write_text(yaml.safe_dump(fragment))
+        env["SRT_RECIPE"] = "recipe.yaml:base"
+    else:
+        env = lane_env(harness, "h200-dgxc", LANE_FRAGMENT + yaml.safe_dump(images),
+                       MODEL_PREFIX="dsr1", PRECISION="fp8", FRAMEWORK="dynamo-sglang",
+                       MODEL="deepseek-ai/DeepSeek-R1-0528")  # fmt: skip
+    assert_ok(launch(env, harness.config, harness.workspace))
+    [call] = srtctl_calls(harness.logs)
+    [names] = [json.loads(arg.split("=", 1)[1]) for arg in call["argv"]
+               if arg.startswith("post_eval.passthrough_env=")]  # fmt: skip
+    assert "EVAL_IMAGES" in names and call["env"]["EVAL_IMAGES"] == "1"
+
+
 def test_multinode_eval_overrides_image_offline_mode_and_host_model_path(harness):
     env = lane_env(
         harness,
