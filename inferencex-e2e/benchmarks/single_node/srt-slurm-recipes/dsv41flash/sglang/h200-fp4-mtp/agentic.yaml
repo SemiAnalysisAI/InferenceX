@@ -68,12 +68,18 @@ zip_override_tp4:
         moe-a2a-backend: none
         moe-runner-backend: humming
         mem-fraction-static: 0.85
-        max-running-requests: [2, 8, 16, 32]
+        max-running-requests: [2, 8, 16, 32, 48]
       env:
         SGLANG_HUMMING_INPUT_QUANT_CONFIG: '{{"a_dtype":"float8e4m3","input_scale_group_size":128,"input_scale_dtype":"float32","input_quant_mode":"dynamic_group"}}'
+        SGLANG_ENABLE_FP8_BLOCK_GEMV: '1'
+        SGLANG_OPT_DSV41_HOPPER_SPARSE: '1'
+        SGLANG_OPT_DSV41_HOPPER_LAST_CTA: '1'
+        SGLANG_OPT_DSV4_INDEXER_TP_SHARD: '1'
+        SGLANG_RAGGED_VERIFY_MODE: static
+        SGLANG_TOPK_V2_MODE: '1'
   benchmark:
     env:
-      CONC: ['1', '4', '8', '16']
+      CONC: ['1', '4', '8', '16', '24']
 
 zip_override_tp8_peer:
   roles:
@@ -91,6 +97,7 @@ zip_override_tp8_peer:
         max-running-requests: [2, 4]
       env:
         SGLANG_HUMMING_INPUT_QUANT_CONFIG: '{{"a_dtype":"float8e4m3","input_scale_group_size":128,"input_scale_dtype":"float32","input_quant_mode":"dynamic_group"}}'
+        SGLANG_ENABLE_FP8_BLOCK_GEMV: '1'
   benchmark:
     env:
       CONC: ['1', '2']
@@ -115,10 +122,10 @@ zip_override_dep4:
         moe-a2a-backend: megamoe
         attn-dp-size: 4
         enable-dp-lm-head: true
-        mem-fraction-static: 0.84
+        mem-fraction-static: 0.80
         chunked-prefill-size: 16384
-        max-prefill-tokens: 4096
-        prefill-decode-interval: 32
+        max-prefill-tokens: 8192
+        prefill-decode-interval: 16
         max-running-requests: 256
       env:
         SGLANG_ENABLE_METRICS_DP_ATTENTION: '1'
@@ -151,7 +158,7 @@ zip_override_dep8:
         mem-fraction-static: 0.80
         chunked-prefill-size: 65536
         max-prefill-tokens: 8192
-        prefill-decode-interval: 32
+        prefill-decode-interval: 16
         max-running-requests: 512
       env:
         SGLANG_ENABLE_METRICS_DP_ATTENTION: '1'

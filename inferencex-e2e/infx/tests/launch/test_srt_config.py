@@ -222,12 +222,12 @@ def test_compile_cache_mounts_the_volume_and_points_engine_caches_at_one_dir_per
 
     monkeypatch.setattr("infx.launch.drivers.srt.config.COMPILE_CACHE_TARGET", str(tmp_path))
     preamble = render(record, job())["default_bash_preamble"]
-    names = ["AMD_COMGR_CACHE_DIR", "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", "VLLM_CACHE_ROOT"]
+    names = ["AMD_COMGR_CACHE_DIR", "SGLANG_CACHE_DIR", "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", "VLLM_CACHE_ROOT"]
     shown = subprocess.run(
         ["bash", "-c", preamble + "\n" + " && ".join(f'echo "${name}"' for name in names)],
         capture_output=True, text=True, check=True,
     ).stdout.split()  # fmt: skip
-    assert len(shown) == 4
+    assert len(shown) == 5
     assert len({Path(path).parent for path in shown}) == 1
     assert all(Path(path).is_dir() and Path(path).is_relative_to(tmp_path) for path in shown)
 
