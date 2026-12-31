@@ -1,0 +1,9 @@
+{
+  "note": "SGLang python tree at the glm-5.4 image build commit 2e64d25d, with 0e7df0222 cherry-picked. Only these two files differ from the image; everything else on the overlay path is byte-identical to the installed package.",
+  "base_commit": "2e64d25d1312e677ba40503748eb44f7bddc7e52",
+  "cherry_pick": "0e7df02227af0cd1f54427ddbb4583a6178f6bc1",
+  "files": {
+    "dsa_backend.py": "srt/layers/attention/dsa_backend.py",
+    "dsa_utils.py": "srt/layers/attention/dsa/utils.py"
+  }
+}

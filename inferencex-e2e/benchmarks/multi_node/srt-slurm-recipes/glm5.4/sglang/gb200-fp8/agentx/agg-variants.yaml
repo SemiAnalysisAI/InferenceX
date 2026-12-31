@@ -42,6 +42,12 @@ base:
         # Both trays share one NVLink domain.
         NCCL_CUMEM_ENABLE: '1'
         NCCL_MNNVL_ENABLE: '1'
+        # Bench-only overlay: two DSA files swapped for the same tree
+        # plus upstream 0e7df0222. gb200 shard-q arm.
+        PYTHONPATH: /infmax-workspace/benchmarks/arhook:/n/benchmarks/arhook  # overlay
+        GB200_SGLANG_OVERLAY: '1'
+        GB200_SGLANG_OVERLAY_SET: plain
+        GB200_SGLANG_OVERLAY_SRC: /infmax-workspace/benchmarks/sglang_overlay
         HF_HUB_CACHE: /hf_hub_cache
         HUGGINGFACE_HUB_CACHE: /hf_hub_cache
   sbatch_directives: { mem: '0', cpus-per-task: '144' }
