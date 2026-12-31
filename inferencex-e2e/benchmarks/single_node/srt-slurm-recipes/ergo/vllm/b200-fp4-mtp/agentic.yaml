@@ -94,18 +94,17 @@ override_tp8_c32:
   setup_script: vllm-torch-profile-ergo-b200.sh
   roles:
     agg:
+      # Runs 52867925554 and 52870269211 both died registering graph buffers for custom all-reduce:
+      # custom_all_reduce.cuh:166 cudaIpcGetMemHandle returns 'invalid argument' for every rank,
+      # which vllm#42609 reports with expandable_segments on. This belongs in the engine env, beside
+      # args, not under benchmark.env: that block only reaches the benchmark client.
+      env:
+        PYTORCH_CUDA_ALLOC_CONF: max_split_size_mb:512
       args:
         profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
   benchmark:
     env:
       CONC: '32'
-      # Run 52867925554 died in custom all-reduce graph-buffer registration:
-      # custom_all_reduce.cuh:166 cudaIpcGetMemHandle on a graph buffer returns 'invalid argument'.
-      # expandable_segments reserves VA with cuMemAddressReserve and commits with cuMemMap, and
-      # cudaIpcGetMemHandle refuses that kind of allocation (vllm#42609, still open). Without it the
-      # graph buffers are plain cudaMalloc and custom all-reduce stays on, so the comm path is the
-      # published one.
-      PYTORCH_CUDA_ALLOC_CONF: max_split_size_mb:512
 
 override_tp8_c64:
   roles:
