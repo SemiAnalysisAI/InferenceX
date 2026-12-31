@@ -934,12 +934,17 @@ HEAD_DIM = NOPE + ROPE
 SCALE_BYTES = 8
 WIDTH = NOPE + ROPE * 2 + SCALE_BYTES
 TOKEN_BYTES = WIDTH - SCALE_BYTES
+# Footprint matters: run 52875245355 measured today at 131 us with a 153 MB
+# window cache, below the 153 to 187 us the serving profile shows, so the caches
+# were too small to hit the same TLB and L2 behaviour. The full KV cache covers
+# max-model-len 1048576 tokens at block_size 64, which is 16384 blocks and
+# 612 MB, and the window cache keeps the 4096 blocks the first run used.
 BLOCKS = 4096
 BLOCK_SIZE = 64
 MAIN_KEYS = 512
 EXTRA_KEYS = 128
 KEYS = MAIN_KEYS + EXTRA_KEYS
-EXTRA_BLOCKS = 2048
+EXTRA_BLOCKS = 16384
 SEED = 20261230
 
 
