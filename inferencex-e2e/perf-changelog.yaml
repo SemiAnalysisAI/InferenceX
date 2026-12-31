@@ -15639,8 +15639,9 @@
     - wan22-bf16-rtx5090-vllm-omni-video
   scenario-type: [video-generation]
   description:
-    - "Add BF16 video benchmarks on RTX 5090 with SGLang and vLLM-Omni: MiniMax-H3 on 1, 2, 4 and 8 GPUs, Wan2.2 on 2, 4 and 8 GPUs."
+    - "Add BF16 video benchmarks on RTX 5090 with SGLang and vLLM-Omni: MiniMax-H3 and Wan2.2 on 1, 2, 4 and 8 GPUs."
     - "Points that do not fit in GPU memory keep part of the BF16 weights in host memory or shard them across GPUs, and copy them to each GPU as needed."
-    - "Allow 1800 seconds instead of 900 for one request on this runner (slurm.srt-slurm.video-request-seconds). Other video runners keep 900 seconds."
+    - "Allow 3600 seconds instead of 900 for one request on this runner (slurm.srt-slurm.video-request-seconds). Other video runners keep 900 seconds."
+    - "Allow 24 hours instead of 12 for the Wan2.2 jobs on 1 GPU."
     - "Set PYTORCH_CUDA_ALLOC_CONF=pinned_max_cached_size_mb:128 for Wan2.2 on vLLM-Omni with 4 GPUs. PyTorch then does not round large pinned host buffers up to a power of two."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6091

@@ -1075,7 +1075,7 @@ clusters:
             command: "dcgm-exporter --collect-interval=1000 --address 172.17.0.1:{port} -f /configs/dcgm-counters-noprof.csv"
         network-interface: docker0
         single-node-mem-limit: true
-        video-request-seconds: 1800
+        video-request-seconds: 3600
         env:
           ENROOT_ROOTFS_WRITABLE: "1"
           # The SGLang image asks for CUDA 13.4 and does not exempt GeForce cards on driver 580.

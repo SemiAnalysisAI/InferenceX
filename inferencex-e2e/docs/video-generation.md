@@ -130,8 +130,8 @@ Video's scheduler allocation and workflow timeout, including preparation and
 cleanup, are set in
 [`benchmark-tmpl.yml`](../../.github/workflows/benchmark-tmpl.yml); the caller's
 video limit overrides cluster profile defaults. The allocation is 300 minutes, and
-720 minutes on `rtx5090-exo8`; the job timeout adds 15 minutes.
-Each request may take 900 seconds, or the cluster's `slurm.srt-slurm.video-request-seconds` (1,800 on
+720 minutes on `rtx5090-exo8` (1,440 for Wan2.2 on one GPU); the job timeout adds 15 minutes.
+Each request may take 900 seconds, or the cluster's `slurm.srt-slurm.video-request-seconds` (3,600 on
 `rtx5090-exo8`). No automatic retry is added.
 
 Artifact names are `h3-results-<run>-<attempt>-<recipe-fingerprint>`; the full

@@ -422,6 +422,7 @@ The video service and DCGM exporter bind to the Docker bridge address, `172.17.0
 port is open on the host's other interfaces. `network-interface: docker0` gives the client and the
 power collector the same address. Confirm that `docker0` has it. The cluster record turns off the image's
 driver check, so also confirm that the driver is 580 or newer, which CUDA 13 images need.
+Wan2.2 on one GPU requests 24 hours, so the `MaxTime` of partition `rtx5090` must allow that.
 The launcher downloads both pinned snapshots into the hub cache when they are missing.
 
 The login node (where the runners live) and the Slurm compute nodes (where benchmarks

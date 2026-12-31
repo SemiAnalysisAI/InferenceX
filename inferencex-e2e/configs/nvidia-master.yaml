@@ -9201,6 +9201,9 @@ wan22-bf16-rtx5090-sglang-video:
       - spec: wan22-v2.yaml
         set: release-v1
         search-space:
+          - gpus: 1
+            srt-recipe: video/agg-tp1.yaml
+            conc-list: [1]
           - gpus: 2
             srt-recipe: video/agg-cfg2.yaml
             conc-list: [1]
@@ -9225,6 +9228,9 @@ wan22-bf16-rtx5090-vllm-omni-video:
       - spec: wan22-v2.yaml
         set: release-v1
         search-space:
+          - gpus: 1
+            srt-recipe: video/agg-tp1.yaml
+            conc-list: [1]
           - gpus: 2
             srt-recipe: video/agg-cfg2.yaml
             conc-list: [1]
