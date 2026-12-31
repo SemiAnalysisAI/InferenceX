@@ -152,24 +152,19 @@ the warmup case `bike-repair`, which no descriptor scores.
 
 ### Generate a candidate set in GitHub Actions
 
-In **Video Quality**, leave the source run and attempt empty. Choose a `render`
-value from the table and run `selection=pilot` first. Normal scoring requests leave
+In **Video Quality**, leave the source run and attempt empty. Set `render=wan22-v2-rubin`
+and run `selection=pilot` first. Normal scoring requests leave
 `render` empty and keep their original source run and attempt.
 
-| Render | GPU | Workload | Pilot |
-| --- | --- | --- | --- |
-| `wan22-blackwell` | B200 | 832x480 | `drum-taps-s11` |
-| `wan22-v2-rubin` | VR200 | 1280x720 | `pottery-wheel` |
-
+The pilot renders the 1280×720 `pottery-wheel` case on VR200.
 Rubin uses the [ARM64 lock](requirements-rubin.txt) with PyTorch 2.15.0 and
-torchvision 0.29.2 for CUDA 13.4. Both jobs use the pinned Diffusers archive
-and load the frozen snapshot from the cluster cache in offline mode.
+torchvision 0.29.2 for CUDA 13.4. The job uses the pinned Diffusers archive
+and loads the frozen snapshot from the cluster cache in offline mode.
 
 The background job requests one scheduler lease. Slurm must grant an exclusive
 node within 15 seconds. One GPU renders the cases in order. If admission fails,
 leave queued benchmarks alone and try again when capacity is available.
 The launcher stops its own step if it sees no startup receipt in five minutes.
-On a retry, `avoid_node` excludes one node for this request only.
 
 Check the pilot video and receipt before selecting `full`. Only a complete
 measured set produces a descriptor. The artifact contains the MP4s, public
@@ -236,5 +231,9 @@ SHA256:
 - [`wan22-v2-blackwell.json`](wan22-v2-blackwell.json): `wan22-v2.yaml` `release-v1`,
   B200 and B300, release `wan22-v2-release-v1-blackwell-references`, quality artifact
   `wan22-v2-blackwell-quality`.
+- [`wan22-v2-rubin.json`](wan22-v2-rubin.json): `wan22-v2.yaml` `release-v1`, VR200,
+  release `wan22-v2-release-v1-rubin-references`, quality artifact `wan22-v2-rubin-quality`.
+  The [public render](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/52979286062)
+  records the 20 references and weight hashes.
 
 H3 draws its noise from a CPU generator, so one H3 set covers every GPU.

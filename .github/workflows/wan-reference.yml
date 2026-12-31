@@ -9,9 +9,6 @@ on:
       selection:
         required: true
         type: string
-      avoid_node:
-        type: string
-        default: ''
 
 permissions:
   contents: read
@@ -45,15 +42,16 @@ jobs:
           uv run --no-project --python 3.12 --with pyyaml==6.0.3 python - <<'PY'
           import json, os
           from pathlib import Path
-          from evaluator.wan_reference import FAMILIES
+          from evaluator.wan_reference import CLUSTER, LOCK, NAME
           from infx.workflows.scheduler_facts import SchedulingContext, annotate_jobs, run_facts
 
-          family = FAMILIES[os.environ["FAMILY"]]
+          if os.environ["FAMILY"] != NAME:
+              raise ValueError("only wan22-v2-rubin can be rendered")
           context = SchedulingContext("workflow_dispatch", os.environ["GITHUB_RUN_ID"], frozenset())
-          job, jobs = annotate_jobs({"runner": "cluster:" + family.cluster, "framework": "diffusers"}, context)
+          job, jobs = annotate_jobs({"runner": "cluster:" + CLUSTER, "framework": "diffusers"}, context)
           Path(os.environ["RUNNER_TEMP"], "scheduling-facts.json").write_text(json.dumps(run_facts(context, jobs)))
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              print("runner=" + job["runner"], "token=" + job["queue-token"], "lock=" + family.lock, sep="\n", file=out)
+              print("runner=" + job["runner"], "token=" + job["queue-token"], "lock=" + LOCK, sep="\n", file=out)
           PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -81,7 +79,6 @@ jobs:
           FAMILY: ${{ inputs.family }}
           SELECTION: ${{ inputs.selection }}
           LOCK: ${{ needs.plan.outputs.lock }}
-          WAN_AVOID_NODE: ${{ inputs.avoid_node }}
           UV_CACHE_DIR: ${{ github.workspace }}/../.infx-uv-cache
           UV_PYTHON_INSTALL_DIR: ${{ github.workspace }}/../.infx-uv-python
           PYTHONPATH: ${{ github.workspace }}/inferencex-e2e
@@ -103,7 +100,7 @@ jobs:
           uv pip install --python "$venv/bin/python" --require-hashes --no-build-isolation -r "reference/$LOCK"
           "$venv/bin/python" -c 'import torch, torchvision'
           UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/wan-launcher" uv run --project ../inferencex-e2e --locked \
-            python -m evaluator.wan_reference "$FAMILY" "$SELECTION" "$venv/bin/python" "$RUNNER_TEMP/wan-output"
+            python -m evaluator.wan_reference "$SELECTION" "$venv/bin/python" "$RUNNER_TEMP/wan-output"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.family }}-${{ inputs.selection }}-${{ github.run_id }}-${{ github.run_attempt }}

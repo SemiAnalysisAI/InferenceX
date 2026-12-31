@@ -150,25 +150,19 @@ def test_wan_startup_deadline_covers_a_step_that_never_opens_python(tmp_path: Pa
         wan_reference.run_step([sys.executable, "-c", "import time; time.sleep(3)"], tmp_path, 0)
 
 
-@pytest.mark.parametrize(
-    "name,hardware", [("wan22-blackwell", ["b200", "b300"]), ("wan22-v2-rubin", ["vr200"])]
-)
-def test_wan_reference_package_binds_the_score_to_measured_cases(
-    name: str, hardware: list[str], tmp_path: Path
-) -> None:
+def test_wan_reference_package_binds_the_score_to_measured_cases(tmp_path: Path) -> None:
     from evaluator import quality, wan_reference
 
-    family = wan_reference.FAMILIES[name]
-    plan = wan_reference.workload(family)
+    plan = wan_reference.workload()
     cases = plan["cases"]
     record = {
         "status": "selection_complete",
         "plan": plan,
         "plan_sha256": video_spec.plan_sha256(plan),
-        "runtime": {"linux_lock_sha256": digest(reference.REFERENCE / family.lock)},
+        "runtime": {"linux_lock_sha256": digest(reference.REFERENCE / wan_reference.LOCK)},
         "reference_contract": reference.reference_contract(plan),
         "selection": [case["case_id"] for case in cases],
-        "execution": {"cuda_capability": family.capability},
+        "execution": {"cuda_capability": [10, 7]},
         "model_snapshot": {"path": "/local/model"},
         "schedule": {"video": {"sigmas": list(range(41)), "updates": 40}},
         "cases": [],
@@ -180,10 +174,10 @@ def test_wan_reference_package_binds_the_score_to_measured_cases(
         record["cases"].append({**case, "sha256": {"reference.mp4": digest(path)}})
     receipt = tmp_path / "reference.json"
     receipt.write_text(json.dumps(record))
-    wan_reference.package(name, True, tmp_path)
+    wan_reference.package(True, tmp_path)
     bundle = tmp_path / "bundle"
-    descriptor = json.loads((bundle / f"{name}.json").read_bytes())
-    assert descriptor["hardware"] == hardware
+    descriptor = json.loads((bundle / "wan22-v2-rubin.json").read_bytes())
+    assert descriptor["hardware"] == ["vr200"]
     assert quality._workload(descriptor) == record["plan_sha256"]
     assert set(quality._references(descriptor, bundle)) == set(record["selection"])
     assert descriptor["reference"]["schedule"]["denoising_updates"] == 40
@@ -193,4 +187,4 @@ def test_wan_reference_package_binds_the_score_to_measured_cases(
     record["cases"].pop()
     receipt.write_text(json.dumps(record))
     with pytest.raises(ValueError, match="reference receipt"):
-        wan_reference.package(name, True, tmp_path)
+        wan_reference.package(True, tmp_path)

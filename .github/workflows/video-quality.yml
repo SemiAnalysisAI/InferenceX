@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       render:
-        description: Leave empty for scoring, or render wan22-blackwell or wan22-v2-rubin
+        description: Leave empty for scoring, or render wan22-v2-rubin
         type: string
         required: false
       selection:
@@ -19,10 +19,6 @@ on:
         type: choice
         options: [pilot, full]
         default: pilot
-      avoid_node:
-        description: Optionally skip one Slurm node on a render retry
-        type: string
-        required: false
       run_id:
         description: Run whose h3-results artifacts to score
         type: string
@@ -46,14 +42,13 @@ jobs:
   references:
     if: >-
       github.repository == 'SemiAnalysisAI/InferenceX'
-      && github.event_name == 'workflow_dispatch' && inputs.render != ''
+      && github.event_name == 'workflow_dispatch' && inputs.render != '' && inputs.render != 'verify-rubin'
     permissions:
       contents: read
     uses: $/.github/workflows/wan-reference.yml
     with:
       family: ${{ inputs.render }}
       selection: ${{ inputs.selection }}
-      avoid_node: ${{ inputs.avoid_node }}
 
   find:
     name: Find h3-results artifacts
@@ -122,6 +117,9 @@ jobs:
           - workload: wan22-v2 release-v1 Blackwell
             descriptor: wan22-v2-blackwell.json
             artifact: wan22-v2-blackwell-quality
+          - workload: wan22-v2 release-v1 Rubin
+            descriptor: wan22-v2-rubin.json
+            artifact: wan22-v2-rubin-quality
     env:
       DESCRIPTOR: ${{ matrix.descriptor }}
     steps:
@@ -161,5 +159,72 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact }}-${{ env.RUN_ID }}-${{ env.RUN_ATTEMPT }}
+          path: ${{ runner.temp }}/quality
+          if-no-files-found: error
+
+  preview:
+    name: Verify 60 Rubin comparisons from ${{ matrix.source }}
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/wan-reference-ci'
+      && inputs.render == 'verify-rubin' && github.repository == 'SemiAnalysisAI/InferenceX'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read # Download the pinned render and six measured bundles.
+      contents: read # Check out the scorer and reference descriptor.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - source: '52453145136'
+            artifacts: '18121395004 18121838301 18122853661'
+          - source: '52395222846'
+            artifacts: '18095027690 18096134303 18098382604'
+
+    env:
+      RUN_ID: ${{ matrix.source }}
+      DESCRIPTOR: wan22-v2-rubin.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Verify the render archive and download the three measured bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACTS: ${{ matrix.artifacts }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18339894321/zip" > "$RUNNER_TEMP/render.zip"
+          echo "7eb403fbf4b374e051f6044f4e643e40b974d7f4242a3ac1cc5deb759c228b17  $RUNNER_TEMP/render.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/render.zip" -d "$RUNNER_TEMP/references"
+          cmp "video-generation/reference/$DESCRIPTOR" "$RUNNER_TEMP/references/$DESCRIPTOR"
+          mkdir "$RUNNER_TEMP/bundles"
+          for id in $ARTIFACTS; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/bundles/$id.zip"
+          done
+      - name: Score every measured clip
+        working-directory: video-generation
+        run: |
+          bundles=()
+          for zip in "$RUNNER_TEMP"/bundles/*.zip; do
+            bundles+=("$(basename "$zip" .zip)=$zip")
+          done
+          uv run --no-project --python 3.12 --with 'av==16.1.0' --with 'numpy==2.3.5' \
+            --with 'pyyaml==6.0.3' python -m evaluator.cli score-quality "${bundles[@]}" \
+            --descriptor "reference/$DESCRIPTOR" --references "$RUNNER_TEMP/references" \
+            --run-id "$RUN_ID" --source-revision "$GITHUB_SHA" --output "$RUNNER_TEMP/quality"
+      - name: Require all three sets of 20 comparisons
+        env:
+          ARTIFACTS: ${{ matrix.artifacts }}
+        run: |
+          jq -e --arg ids "$ARTIFACTS" '
+            (.unreadable == [] and .unscored == []) and
+            ((.pairs | map(.candidate.artifact_id | tostring) | unique) == ($ids | split(" ") | sort)) and
+            (.pairs | group_by(.candidate.artifact_id) | all(length == 20 and (map(.candidate.case_id) | unique | length) == 20))
+          ' "$RUNNER_TEMP/quality/quality.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preview-rubin-${{ matrix.source }}
           path: ${{ runner.temp }}/quality
           if-no-files-found: error

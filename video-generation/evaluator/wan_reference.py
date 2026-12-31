@@ -4,59 +4,41 @@ import argparse
 import json
 import os
 import platform
-import re
 import shutil
 import subprocess
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 from evaluator import reference
 from specs import video_spec
 
 
-@dataclass(frozen=True)
-class Family:
-    spec: str
-    cluster: str
-    hardware: tuple[str, ...]
-    lock: str
-    capability: tuple[int, int]
-
-
-FAMILIES = {
-    "wan22-blackwell": Family(
-        "wan22", "b200-nscale", ("b200", "b300"), "requirements-linux.txt", (10, 0)
-    ),
-    "wan22-v2-rubin": Family("wan22-v2", "vr200-nv", ("vr200",), "requirements-rubin.txt", (10, 7)),
-}
+NAME = "wan22-v2-rubin"
+SPEC = "specs/wan22-v2.yaml"
+CLUSTER = "vr200-nv"
+LOCK = "requirements-rubin.txt"
 SET = "release-v1"
 
 
-def workload(family: Family) -> dict:
-    spec = reference.REFERENCE.parent / "specs" / f"{family.spec}.yaml"
+def workload() -> dict:
+    spec = reference.REFERENCE.parent / SPEC
     return video_spec.plan_for(video_spec.load_spec(spec), SET)
 
 
-def command(name: str, full: bool, python: Path, output: Path) -> list[str]:
+def command(full: bool, python: Path, output: Path) -> list[str]:
     from infx.clusters import resolve_cluster
     from infx.clusters.slurm import slurm_settings
 
-    family = FAMILIES[name]
     cluster = resolve_cluster(os.environ["RUNNER_NAME"])
-    if cluster.id != family.cluster or cluster.arch != platform.machine():
+    if cluster.id != CLUSTER or cluster.arch != platform.machine():
         raise ValueError("runner does not match the reference family")
     scheduler = slurm_settings(cluster)
-    exclude = list(scheduler.exclude)
-    if avoid := os.environ.get("WAN_AVOID_NODE"):
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", avoid):
-            raise ValueError("expected a single Slurm node name")
-        exclude.append(avoid)
+    exclude = scheduler.exclude
     cache = scheduler.path("hf-hub-cache")
     gres = scheduler.gres_for(1)
     if not cache or not gres or not scheduler.account:
         raise ValueError("missing Slurm GPU, account or model cache")
-    plan = workload(family)
+    plan = workload()
     snapshot = (
         cache
         / ("models--" + plan["model_id"].replace("/", "--"))
@@ -83,19 +65,13 @@ def command(name: str, full: bool, python: Path, output: Path) -> list[str]:
         f"--account={scheduler.account}",
         f"--gres={gres}",
         f"--job-name={job}",
-        "--chdir=/",
-        "/bin/sh",
-        "-ec",
-        'echo "Starting Wan on $SLURMD_NODENAME"; cd "$1"; shift; exec "$@"',
-        "wan",
-        str(Path.cwd()),
         str(python),
         "-u",
         "-B",
         "-m",
         "evaluator.reference",
         "--spec",
-        f"specs/{family.spec}.yaml",
+        SPEC,
         "--set",
         SET,
         "--device",
@@ -111,12 +87,11 @@ def command(name: str, full: bool, python: Path, output: Path) -> list[str]:
     ]
 
 
-def package(name: str, full: bool, output: Path) -> None:
-    family = FAMILIES[name]
-    plan = workload(family)
+def package(full: bool, output: Path) -> None:
+    plan = workload()
     record = json.loads((output / "reference.json").read_bytes())
     plan_hash = video_spec.plan_sha256(plan)
-    lock = reference.digest(reference.REFERENCE / family.lock)
+    lock = reference.digest(reference.REFERENCE / LOCK)
     cases = plan["cases"] if full else plan["cases"][:1]
     if (
         record["status"] != "selection_complete"
@@ -126,7 +101,7 @@ def package(name: str, full: bool, output: Path) -> None:
         or record["reference_contract"] != reference.reference_contract(plan)
         or record["selection"] != [case["case_id"] for case in cases]
         or len(record["cases"]) != len(cases)
-        or tuple(record["execution"]["cuda_capability"]) != family.capability
+        or tuple(record["execution"]["cuda_capability"]) != (10, 7)
     ):
         raise ValueError("reference receipt does not match the requested workload and GPU")
 
@@ -162,14 +137,14 @@ def package(name: str, full: bool, output: Path) -> None:
         schedule = record["schedule"]["video"]
         descriptor = {
             "schema_version": 1,
-            "spec": f"specs/{family.spec}.yaml",
+            "spec": SPEC,
             "set": SET,
             "release": {
                 "repository": "SemiAnalysisAI/InferenceX",
-                "tag": f"{family.spec}-{SET}-{name.split('-')[-1]}-references",
+                "tag": f"wan22-v2-{SET}-rubin-references",
             },
             "requirements_lock_sha256": lock,
-            "hardware": list(family.hardware),
+            "hardware": ["vr200"],
             "model_id": plan["model_id"],
             "model_revision": plan["model_revision"],
             "generation": plan["generation"],
@@ -185,7 +160,7 @@ def package(name: str, full: bool, output: Path) -> None:
             },
             "cases": entries,
         }
-        (bundle / f"{name}.json").write_text(json.dumps(descriptor, indent=2) + "\n")
+        (bundle / f"{NAME}.json").write_text(json.dumps(descriptor, indent=2) + "\n")
     checksums = "".join(f"{reference.digest(p)}  {p.name}\n" for p in sorted(bundle.iterdir()))
     (bundle / "SHA256SUMS").write_text(checksums)
 
@@ -206,16 +181,15 @@ def run_step(launch: list[str], output: Path, startup_seconds: int = 300) -> Non
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("family", choices=FAMILIES)
     parser.add_argument("selection", choices=("pilot", "full"))
     parser.add_argument("python", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     full = args.selection == "full"
-    launch = command(args.family, full, args.python, args.output)
-    print(f"Requesting a single idle node for {args.family}", flush=True)
+    launch = command(full, args.python, args.output)
+    print(f"Requesting a single idle node for {NAME}", flush=True)
     run_step(launch, args.output)
-    package(args.family, full, args.output)
+    package(full, args.output)
 
 
 if __name__ == "__main__":
