@@ -66,15 +66,24 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--samples", type=int, default=21)
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--cold-l2", action="store_true")
+    parser.add_argument(
+        "--kv-bytes-per-token",
+        type=float,
+        default=5799.0,
+        help="The published H200 Ergo recipe's KV cost per token: 57.06 GiB of KV cache for "
+        "10,564,642 tokens in its own log.",
+    )
     parser.add_argument("--json-out", type=str, default="")
     parser.add_argument("--skip-single-lamport", action="store_true")
     parser.add_argument(
         "--ag-rows",
         type=int,
         nargs="*",
-        default=[224, 8192],
-        help="Rows per rank for the all-gather cases; 224 is over the 2 MiB direct cap at "
-        "world 8, 8192 is the prefill size.",
+        default=[224, 256, 512, 1024, 2048],
+        help="Rows per rank for the all-gather cases. At hidden 8192 bf16 these are 3.5, 4, 8, "
+        "16 and 32 MiB per rank: 3.5 is the decode size, 16 is what a prefill step sends per "
+        "rank (1,024 rows), 32 is one step beyond it. 128 MiB per rank, the earlier case, is "
+        "eight times the prefill send size and does not occur.",
     )
     return parser.parse_args()
 
@@ -397,6 +406,10 @@ def all_gather_case(
         "nccl_placement": placement(nccl_out),
         "direct_placement": placement(direct_out),
     }
+    moved = result["mib_per_rank"] * world_size
+    result["received_mib"] = moved
+    result["nccl_bus_gbps"] = moved / 1024 / (result["nccl_us"] / 1e6)
+    result["direct_bus_gbps"] = moved / 1024 / (result["direct_us"] / 1e6)
     result["saved_us"] = result["nccl_us"] - result["direct_us"]
     del expected, direct_out, nccl_out
     torch.cuda.empty_cache()
@@ -540,6 +553,8 @@ def main() -> int:
             "mnnvl_stage_mib": comm.mnnvl_buffer_size / 2**20,
             "symmetric_alloc_gib_per_rank": comm.mnnvl_buffer_size * 6 / 2**30,
             "largest_ag_input_mib_per_rank": ag_bytes / 2**20,
+            "kv_bytes_per_token": args.kv_bytes_per_token,
+            "kv_tokens_lost_per_rank": 6 * ag_bytes / args.kv_bytes_per_token,
         },
         "notes": {
             "multimem_available": multimem,

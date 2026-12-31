@@ -17,8 +17,10 @@ inputs:
 
 * fp64_once: FP64 sum, rounded to bf16 once.
 * fp32_once: FP64 sum, rounded to fp32, then to bf16.
-* bf16_per_hop: sequential bf16 adds in rank order, rounding after every hop.
-* bf16_ring_hop: sequential bf16 adds in ring order starting at the receiving rank.
+* bf16_per_hop: sequential bf16 adds in rank order, rounding after every hop. A ring order
+  starting at the receiving rank was tried as a fourth reference and dropped: bf16 adds are
+  not associative, but the maximum error it produced was the same number as this one in every
+  case, so it added a name without adding a test.
 
 The 0.39% bound comes from one rounding of a 32-bit sum to bf16; anything above it proves
 more than one rounding. Inputs differ per rank (seed from the global rank) because identical
@@ -114,14 +116,10 @@ def refs_from_stack(
     hop = stack[0]
     for index in range(1, world_size):
         hop = (hop + stack[index]).to(DTYPE).double()
-    hop_ring = stack[rank % world_size]
-    for step in range(1, world_size):
-        hop_ring = (hop_ring + stack[(rank + step) % world_size]).to(DTYPE).double()
     refs = {
         "fp64_once": total.to(DTYPE),
         "fp32_once": total.float().to(DTYPE),
         "bf16_per_hop": hop.to(DTYPE),
-        "bf16_ring_hop": hop_ring.to(DTYPE),
     }
     if shard_rows is None:
         return refs
