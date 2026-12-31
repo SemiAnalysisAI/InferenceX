@@ -373,6 +373,7 @@ _REVIEWED = {
             "PYTHONPATH": None,
             "PYTHONUNBUFFERED": None,
             "ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),
+            "SGLANG_DIFFUSION_ULYSSES_PIPELINE_GROUPS": frozenset({"0"}),
             "SGLANG_USE_AITER": None,
             "VIDEO_PREFETCH_MODEL": None,
             "VIDEO_RUNTIME_REVISION": None,
