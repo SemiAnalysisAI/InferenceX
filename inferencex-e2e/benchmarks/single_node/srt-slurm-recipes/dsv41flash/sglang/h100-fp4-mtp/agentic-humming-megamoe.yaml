@@ -1,0 +1,124 @@
+base:
+  schema: 2
+  name: dsv41flash-fp4-h100-sglang-agentic
+  resources:
+    gpu_type: h100
+    gpus_per_node: 8
+  frontend:
+    type: sglang
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine: sglang
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+        trust-remote-code: true
+        tensor-parallel-size: 8
+        data-parallel-size: 1
+        attention-backend: dsv4
+        mem-fraction-static: 0.80
+        chunked-prefill-size: 8192
+        max-prefill-tokens: 8192
+        prefill-decode-interval: 16
+        enable-decoder-swa-bounded-replay: true
+        swa-prefix-tails: 128
+        speculative-algorithm: DSPARK
+        speculative-dspark-block-size: 5
+        speculative-use-block-verification: true
+        cuda-graph-max-bs-decode: 64
+        reasoning-parser: auto
+        tool-call-parser: auto
+        tokenizer-backend: fastokens
+        watchdog-timeout: 3600
+        enable-metrics: true
+        enable-cache-report: true
+        engram-config: '{"placement":"cpu","replication":"none","lookup":"auto"}'
+      env:
+        PYTHONNOUSERSITE: '1'
+        PYTHONUNBUFFERED: '1'
+        OMP_NUM_THREADS: '4'
+        TOKENIZERS_PARALLELISM: 'false'
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        SGLANG_DEFAULT_THINKING: '1'
+        SGLANG_DSV41_REASONING_EFFORT: high
+        SGLANG_OPT_DSV41_SM90_DEEPGEMM_PREFILL: '1'
+        SGLANG_OPT_DSV41_VERIFY_INDEXER_BF16_K_REUSE: '1'
+        SGLANG_JIT_DEEPGEMM_FAST_WARMUP: '1'
+        SGLANG_DSV4_DECODER_TAIL_GRAPH_MAX_ROWS: '0'
+        SGLANG_ENABLE_FP8_BLOCK_GEMV: '1'
+        SGLANG_OPT_DSV4_INDEXER_TP_SHARD: '1'
+        SGLANG_RAGGED_VERIFY_MODE: static
+        SGLANG_TOPK_V2_MODE: '1'
+  benchmark:
+    env:
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      AGENTIC_WARMUP_GRACE_PERIOD: '1800'
+
+zip_override_tp8_ep1:
+  roles:
+    agg:
+      args:
+        expert-parallel-size: 1
+        moe-a2a-backend: none
+        moe-runner-backend: humming
+        max-running-requests: [2, 4, 8, 16]
+      env:
+        SGLANG_HUMMING_INPUT_QUANT_CONFIG: '{{"a_dtype":"float8e4m3","input_scale_group_size":128,"input_scale_dtype":"float32","input_quant_mode":"dynamic_group"}}'
+  benchmark:
+    env:
+      CONC: ['1', '2', '4', '8']
+
+override_tp8_ep8_c16:
+  roles:
+    agg:
+      args:
+        expert-parallel-size: 8
+        moe-a2a-backend: none
+        moe-runner-backend: humming
+        max-running-requests: 32
+      env:
+        SGLANG_HUMMING_INPUT_QUANT_CONFIG: '{{"a_dtype":"float8e4m3","input_scale_group_size":128,"input_scale_dtype":"float32","input_quant_mode":"dynamic_group"}}'
+  benchmark:
+    env:
+      CONC: '16'
+
+zip_override_dep8:
+  frontend:
+    type: sgl-router
+    args:
+      dp-aware: true
+      policy: session_aware
+      session-id-header: x-session-id
+      session-idle-secs: 14400
+      request-timeout-secs: 14400
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
+      retry-max-attempts: 1
+  roles:
+    agg:
+      args:
+        expert-parallel-size: 8
+        moe-a2a-backend: megamoe
+        attn-dp-size: 8
+        enable-dp-lm-head: true
+        chunked-prefill-size: 65536
+        max-prefill-tokens: 8192
+        prefill-decode-interval: 16
+        max-running-requests: 256
+      env:
+        SGLANG_ENABLE_METRICS_DP_ATTENTION: '1'
+  benchmark:
+    env:
+      CONC: ['24', '48', '64', '96']
+      AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
