@@ -53,6 +53,10 @@ be verified there before execution. On the clusters in `HUB_DOWNLOAD_CLUSTERS`
 snapshot, without the Ref2VA weights, into that cache before it submits. Historical artifacts remain evidence of their
 original workloads.
 
+A recipe can bind the server to one address, such as the Docker bridge on a host with a public
+address. The node name does not reach that address, so the launcher waits for the server's
+startup line in its log and the client waits for `/health`.
+
 Each video service uses `command: [python3, -m, infx.bench, video, serve]`.
 Its `args` select `--model-view snapshot` or `--model-view h3-fl2va`, followed
 by `--` and the complete engine executable and flags. TP, Ulysses, offload,
@@ -67,7 +71,7 @@ or vLLM-Omni's `OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0` in the selected recipe.
 Each engine accepts only the flags, spelled in full, environment variables and
 preambles that `_REVIEWED` in [`video.py`](../infx/srt_slurm/video.py) registers
 for it, each flag and switch at most once, and SGLang rows must set
-`--performance-mode speed`. `_REVIEWED_MODELS` beside it holds what one model
+`--performance-mode speed` (H3 rows may use `memory`). `_REVIEWED_MODELS` beside it holds what one model
 adds: the flags only its rows may pass, and the vLLM-Omni caches its rows must
 turn off. The binder refuses anything else before submission, so a new setting
 needs a reviewed change there, and a new model with its own settings needs one row.
@@ -125,8 +129,9 @@ matrix. `full-sweep-fail-fast` retains the repository's matrix-scoped fail-fast.
 Video's scheduler allocation and workflow timeout, including preparation and
 cleanup, are set in
 [`benchmark-tmpl.yml`](../../.github/workflows/benchmark-tmpl.yml); the caller's
-video limit overrides cluster profile defaults. Each request retains its explicit
-timeout. No automatic retry is added.
+video limit overrides cluster profile defaults. The allocation is 300 minutes, and
+720 minutes on `rtx4090-exo8` and `rtx5090-exo8`; the job timeout adds 15 minutes.
+Each request may take 1,800 seconds on every video runner. No automatic retry is added.
 
 Artifact names are `h3-results-<run>-<attempt>-<recipe-fingerprint>`; the full
 fingerprint separates hardware, engines and deployments. `manifest.artifact_name`

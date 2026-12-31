@@ -409,7 +409,27 @@ units load it with `EnvironmentFile=-/etc/environment`, and without it name reso
 
 Both hosts run the dashboard collector, so the priority controller admits their jobs like any
 other cluster. The RTX 5090 host holds neither H3 nor Wan2.2 in bf16 across its 64 GB, so no
-video config targets it yet.
+video config targets that two-card host.
+
+### Exo eight-GPU RTX 5090
+
+Use `cluster:rtx5090-exo8` for the eight-card VideoGenX rows. Its only runner
+is `rtx5090-exo8_00`. Leave the generic `rtx5090` label on the two-card host.
+Keep priority admission enabled. Before a sweep, verify the controller sees
+current Slurm telemetry and can assign an exclusive job to the new runner.
+
+The video service and DCGM exporter bind to the Docker bridge address, `172.17.0.1`, so neither
+port is open on the host's other interfaces. `network-interface: docker0` gives the client and the
+power collector the same address. Confirm that `docker0` has it. The cluster record turns off the image's
+driver check, so also confirm that the driver is 580 or newer, which CUDA 13 images need.
+The launcher downloads both pinned snapshots into the hub cache when they are missing.
+The [private launch template](rtx5090-exo8/run.sh.in)
+uses campaign-local inputs, including a host mapping and a launcher wrapper.
+The [Slurm job 15 template](rtx5090-exo8/job-15.sbatch.in) shows the generated
+allocation and orchestrator command for Wan2.2 on vLLM-Omni. Both templates
+omit site paths and addresses. They document the pilot only. Generate a fresh
+job through the [VideoGenX workflow](../../../video-generation/SUBMITTING.md)
+so its bound settings, checksums and run identity belong to the new sweep.
 
 The login node (where the runners live) and the Slurm compute nodes (where benchmarks
 run) exchange everything through the filesystem, so every path the CI touches must be

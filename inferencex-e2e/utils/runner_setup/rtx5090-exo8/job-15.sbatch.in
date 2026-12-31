@@ -1,0 +1,159 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#SBATCH --job-name=inferencex-rtx5090-exo8_omw-g8-a3
+#SBATCH --output=@SRT_WORKSPACE@/outputs/%j/logs/sweep_%j.log
+
+#SBATCH --nodes=1
+
+#SBATCH --ntasks=1
+#SBATCH --ntasks-per-node=1
+
+
+
+
+#SBATCH --exclusive
+
+#SBATCH --account=default
+#SBATCH --time=480
+#SBATCH --partition=rtx5090
+
+
+#SBATCH --cpus-per-gpu=15
+
+
+
+#SBATCH --mem=0
+
+
+
+#SBATCH --gres=gpu:rtx5090:8
+
+
+
+
+# SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Orchestrator runs on HOST (needs srun access), spawns containerized workers
+# Config: @SRT_OVERRIDE@
+# Generated: 20261230_062334
+
+set -e
+
+# Setup directories
+SRTCTL_SOURCE="@SRT_WORKSPACE@/checkout"
+OUTPUT_BASE="@SRT_WORKSPACE@/outputs"
+# SRTCTL_JOB_ID is set by launcher: docker, which runs this script without sbatch.
+JOB_ID="${SLURM_JOB_ID:-${SRTCTL_JOB_ID}}"
+OUTPUT_DIR="${OUTPUT_BASE}/${JOB_ID}"
+LOG_DIR="${OUTPUT_DIR}/logs"
+mkdir -p "${LOG_DIR}"
+
+
+# Export for Python orchestrator to use the same paths
+export SRTCTL_OUTPUT_DIR="${OUTPUT_DIR}"
+
+# Redirect stderr to stdout (SLURM captures both via --output)
+exec 2>&1
+
+echo "=========================================="
+echo "🚀 srtctl Sweep Orchestrator"
+echo "=========================================="
+echo "Job ID: ${JOB_ID}"
+echo "Config: @SRT_OVERRIDE@"
+echo "Nodes: ${SLURM_JOB_NUM_NODES}"
+echo "CPUs per node: ${SLURM_JOB_CPUS_PER_NODE:-unknown}"
+echo "CPUs on orchestrator node: ${SLURM_CPUS_ON_NODE:-unknown}"
+echo "GPUs per node: ${SLURM_GPUS_PER_NODE:-unknown}"
+echo "Container: @OMNI_IMAGE@"
+echo "Start: $(date)"
+echo "=========================================="
+echo ""
+
+# submit.py always copies the original submission config to OUTPUT_DIR/config.yaml.
+# For override jobs it also writes the resolved runtime config below.
+echo "Runtime config: ${OUTPUT_DIR}/config.yaml"
+
+# Set source directory for container mounts (/configs)
+export SRTCTL_SOURCE_DIR="${SRTCTL_SOURCE}"
+
+
+
+echo ""
+echo "Preparing srtctl environment..."
+
+# Use compute-arch uv from srt-slurm/bin (installed by make setup ARCH=<compute_arch>)
+# This avoids arch mismatch when login node (x86_64) != compute node (aarch64)
+export PATH="${SRTCTL_SOURCE}/bin:$HOME/.local/bin:$PATH"
+
+# Under Slurm, use a compute-specific venv so we don't pick up the login node's .venv/
+# (which may be built for a different arch, e.g. x86_64 login vs aarch64 compute).
+# A launcher: docker job (SRTCTL_JOB_ID) runs on the machine that ran apply, so it uses .venv.
+if [ -n "${SRTCTL_JOB_ID:-}" ]; then
+    export UV_PROJECT_ENVIRONMENT="${SRTCTL_SOURCE}/.venv"
+else
+    export UV_PROJECT_ENVIRONMENT="${SRTCTL_SOURCE}/.venv-compute"
+fi
+
+if ! command -v uv &> /dev/null; then
+    echo "ERROR: uv not found. Run 'make setup ARCH=<compute_arch>' first."
+    echo "  e.g., make setup ARCH=aarch64  (for GB200/Grace compute nodes)"
+    exit 1
+fi
+
+echo "Using uv $(uv --version)..."
+
+if [ -n "${DYNAMO_WHEEL_NAME:-}" ] || [ "${SRTCTL_PREFETCH_AI_DYNAMO:-0}" = "1" ]; then
+    if [ -f "${SRTCTL_SOURCE}/src/srtctl/runtime_scripts/dynamo_wheels.py" ]; then
+        uv run --no-project --python "${DYNAMO_PYTHON_VERSION:-3.12}" --with pip \
+            python "${SRTCTL_SOURCE}/src/srtctl/runtime_scripts/dynamo_wheels.py" prefetch
+    else
+        echo "WARNING: ${SRTCTL_SOURCE}/src/srtctl/runtime_scripts/dynamo_wheels.py not found"
+    fi
+fi
+
+
+
+echo "Running orchestrator on host (with srun access)..."
+echo ""
+
+# Run orchestrator on the HOST (not in container) so it has access to srun
+# The orchestrator will spawn containerized workers
+# Output goes to SLURM's --output (sweep_%j.log)
+set +e  # Temporarily disable exit-on-error to capture exit code
+cd "${SRTCTL_SOURCE}"
+# Lock-protected venv sync to avoid concurrent venv teardown/recreate
+# races across simultaneous SLURM jobs sharing this directory. uv may decide
+# the existing venv is invalid (broken python interpreter symlink) and tear
+# it down + rebuild; if N jobs do that at once they stomp each other with
+# "Directory not empty" / "Failed to spawn 'python -m'" / missing CACHEDIR.TAG
+# errors. The flock serializes only the venv init; the lock is released
+# before the actual sweep so jobs still run in parallel.
+flock -x "${UV_PROJECT_ENVIRONMENT}.lock" uv sync --python 3.12 --no-dev
+# scancel signals only this shell: forward SIGTERM so the orchestrator can record it and clean up.
+# Ctrl-C (launcher: docker) already reaches the orchestrator; the INT trap only keeps this shell waiting.
+trap 'kill -TERM "${SWEEP_PID}" 2>/dev/null' TERM
+trap ':' INT
+uv run --python 3.12 --no-dev --no-sync -m srtctl.cli.do_sweep "${OUTPUT_DIR}/config.yaml" &
+SWEEP_PID=$!
+wait "${SWEEP_PID}"
+EXIT_CODE=$?
+# Above 128, a trapped signal cut the wait short; wait again for the orchestrator's own exit code.
+while [ "${EXIT_CODE}" -gt 128 ] && kill -0 "${SWEEP_PID}" 2>/dev/null; do
+    wait "${SWEEP_PID}"
+    EXIT_CODE=$?
+done
+set -e  # Re-enable exit-on-error
+
+echo ""
+echo "=========================================="
+if [ $EXIT_CODE -eq 0 ]; then
+    echo "✓ Sweep completed successfully"
+else
+    echo "✗ Sweep failed (exit code: $EXIT_CODE)"
+fi
+echo "End: $(date)"
+echo "=========================================="
+
+exit ${EXIT_CODE}

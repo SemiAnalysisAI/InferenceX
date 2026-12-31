@@ -58,6 +58,10 @@ VIDEO_ENV = (
 _SERVER = "video-server"
 _VR200_COMPILER = "benchmarks/single_node/vr200-omni.sh"
 _VR200_PREAMBLE = f"source /infmax-workspace/{_VR200_COMPILER}"
+# A server on one address does not answer at the node name srt-slurm probes, so its log shows the
+# start instead. The client then waits for /health.
+_SERVER_STARTED = "Application startup complete"
+_ANY_ADDRESS = frozenset({"0.0.0.0", "::"})  # noqa: S104 - compared, not bound
 # Every key a recipe may set. The config row, VIDEO_BLOCK and the binder supply the rest: the
 # image, the node pool, the client and every srun option.
 _RECIPE_KEYS = frozenset(
@@ -293,7 +297,9 @@ def _bind_command(
     for flag, value in expected.items():
         if _argument(command, flag) != value:
             raise ValueError(f"video engine {flag} must match the bound value {value!r}")
-    _argument(command, "--host")
+    if _argument(command, "--host") not in _ANY_ADDRESS:
+        del service["readiness"]["http"]
+        service["readiness"]["log"] = {"pattern": _SERVER_STARTED}
     return arguments
 
 
@@ -341,6 +347,11 @@ _REVIEWED = {
             "--performance-mode": frozenset({"speed"}),
             "--enable-torch-compile": None,
             "--dit-cpu-offload": None,
+            "--vae-cpu-offload": frozenset({"true"}),
+            "--layerwise-offload-components": frozenset({"dit,text_encoder"}),
+            "--dit-offload-prefetch-size": frozenset({"1"}),
+            "--dit-layerwise-resident-layers": frozenset({"0", "8", "20", "36"}),
+            "--dit-layerwise-residency-policy": frozenset({"strided"}),
             # The plan pins it; srt_selected and the attestation compare.
             "--flow-shift": None,
             # Copies SGLANG.dense_attention in attestation.py, which infx has no import path to.
@@ -366,7 +377,17 @@ _REVIEWED = {
     # is the only check of every other setting. --cache-config is judged by its JSON.
     "vllm-omni": _Reviewed(
         engine="vLLM-Omni",
-        switches=frozenset({"--omni", "--trust-remote-code", "--vae-use-tiling"}),
+        switches=frozenset(
+            {
+                "--omni",
+                "--trust-remote-code",
+                "--vae-use-tiling",
+                "--enforce-eager",
+                "--enable-distributed-layerwise-offload",
+                "--dlo-no-use-allgather",
+                "--use-hsdp",
+            }
+        ),
         flags={
             "--served-model-name": None,
             "--host": None,
@@ -379,6 +400,7 @@ _REVIEWED = {
             "--cfg-parallel-size": None,
             "--usp": None,
             "--ring": None,
+            "--hsdp-shard-size": None,
             "--text-encoder-tp-size": None,
             "--vae-parallel-mode": None,
             "--vae-patch-parallel-size": None,
@@ -394,6 +416,13 @@ _REVIEWED = {
                 }
             ),
             "--cache-config": None,
+            "--diffusion-offload-config": frozenset(
+                {
+                    '{"mode":"layer","components":["dit","text_encoder"]}',
+                    '{"mode":"module","components":["text_encoder"]}',
+                }
+            ),
+            "--dlo-resident-layers": frozenset({"20", "36", "40"}),
         },
         env={
             "HF_HUB_OFFLINE": None,
@@ -405,6 +434,7 @@ _REVIEWED = {
             "VIDEO_RUNTIME_REVISION": None,
             "VIDEO_SERVER_PORT": None,
             "VLLM_OMNI_SERVER_STORAGE__PATH": None,
+            "VLLM_OMNI_DLO_DP_WAVE_TIMEOUT": None,
             "VLLM_OMNI_VIDEO_SYNC_TIMEOUT": None,
             "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),
             "VLLM_WORKER_MULTIPROC_METHOD": None,
@@ -432,7 +462,14 @@ class _ReviewedModel:
 _REVIEWED_MODELS = {
     "MiniMaxAI/MiniMax-H3": _ReviewedModel(
         # The pipeline the spec's workload names.
-        flags={"sglang": {"--model-variant": frozenset({"fl2va"})}, "vllm-omni": {}},
+        flags={
+            "sglang": {
+                "--model-variant": frozenset({"fl2va"}),
+                # Only memory mode decodes one VAE tile at a time; no flag sets that.
+                "--performance-mode": frozenset({"speed", "memory"}),
+            },
+            "vllm-omni": {},
+        },
         vllm_omni_default_on=("minimax_h3_adaln_cache",),
     ),
 }
