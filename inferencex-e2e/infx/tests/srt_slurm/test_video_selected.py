@@ -179,6 +179,7 @@ def test_omni_compiler_preamble_only_binds_on_vr200(native_fragment):
     ({"args": ["--diffusion-attention-backend", "RAINFUSION_ATTN"]}, "flag --diffusion-attention-backend="),
     ({"env": {"DIFFUSION_CACHE_BACKEND": "cache_dit"}}, "variable DIFFUSION_CACHE_BACKEND"),
     ({"env": {"VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": "FP8"}}, "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION='FP8'"),
+    ({"env": {"PYTORCH_CUDA_ALLOC_CONF": "pinned_max_round_threshold_mb:128"}}, "variable PYTORCH_CUDA_ALLOC_CONF="),
     ({"preamble": "export DIFFUSION_CACHE_BACKEND=cache_dit"}, "preamble"),
 ])  # fmt: skip
 def test_vllm_omni_recipe_binds_only_reviewed_settings(native_fragment, fault, refusal):
@@ -186,7 +187,11 @@ def test_vllm_omni_recipe_binds_only_reviewed_settings(native_fragment, fault, r
     _as_vllm(raw)
     [server] = raw["services"]
     server["args"] += ["--diffusion-attention-backend", "FLASH_ATTN"]
-    server["env"] |= {"OMNI_DIFFUSION_PROMPT_EMBED_CACHE": "0", "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": "NONE"}
+    server["env"] |= {
+        "OMNI_DIFFUSION_PROMPT_EMBED_CACHE": "0",
+        "PYTORCH_CUDA_ALLOC_CONF": "pinned_max_cached_size_mb:128",
+        "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": "NONE",
+    }
     video.prepare(write(raw), ENV, root=ROOT)
 
     server["args"] += fault.get("args", [])
