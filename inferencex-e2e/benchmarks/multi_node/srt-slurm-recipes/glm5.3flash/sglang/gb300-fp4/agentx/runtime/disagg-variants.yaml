@@ -240,7 +240,8 @@ override_2p4d_tp2_tp4_c61:
         SGLANG_OPT_PD_DECODE_SOFT_LIMIT: '2'
         SGLANG_OPT_PD_DECODE_WAIT_STEPS: '96'
         SGLANG_SERVING_WARMUP_MAX_BS: '8'
-        SGLANG_SERVING_WARMUP_SAMPLING: '{"temperature":1,"top_p":0.95}'
+        # srtctl expands worker env with str.format_map, so literal braces are doubled.
+        SGLANG_SERVING_WARMUP_SAMPLING: '{{"temperature":1,"top_p":0.95}}'
         SGLANG_GLM53_FLASH_PROFILE: c61
       args:
         cuda-graph-max-bs-decode: 12
