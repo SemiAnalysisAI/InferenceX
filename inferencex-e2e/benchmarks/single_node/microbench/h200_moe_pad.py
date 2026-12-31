@@ -345,10 +345,7 @@ def main() -> int:
     report["vllm"] = vllm.__version__
     report["gpu"] = torch.cuda.get_device_name(0)
     dg = deep_gemm_module()
-    kernel_name = chosen.kernel
-    kernel = getattr(dg, kernel_name)
-    # The generic entry point asserts arch_major == 10, so on H200 the engine must
-    # reach the SM90 build through its own name. Find it rather than assume.
+    report["deep_gemm_module"] = dg.__name__
     cands = []
     for module in (dg, getattr(dg, "mega", None)):
         if module is None:
@@ -358,8 +355,56 @@ def main() -> int:
             if "mega" in low and callable(getattr(module, name, None)):
                 cands.append((module, name))
     report["mega_entry_points"] = sorted({n for _, n in cands})
-    real = kernel
-    real_name = kernel_name
+
+    vllm_config = SimpleNamespace(
+        scheduler_config=SimpleNamespace(max_num_batched_tokens=ROWS),
+        compilation_config=SimpleNamespace(static_forward_context={}),
+    )
+    activation = MegaMoEActivation("relu2")
+    weight_format, probe = prepare_format()
+    report["format_probe"] = probe
+    if weight_format is None:
+        log("no fp8_fp4_mega_moe format in this image accepts relu2")
+        log(json.dumps(probe["formats"], indent=1))
+        RESULT.mkdir(parents=True, exist_ok=True)
+        Path(args.json_out).write_text(json.dumps(report, indent=1))
+        return 2
+    log(f"format passed in: {weight_format.name}")
+    experts = build_experts(vllm_config, activation, weight_format)
+    chosen = experts.weight_format
+    report["weight_format"] = {
+        "name": chosen.name,
+        "kernel": chosen.kernel,
+        "mma_type": chosen.mma_type,
+        "sm90": bool(getattr(chosen, "sm90", False)),
+        "activations": sorted(chosen.activations),
+        "hidden_quant": str(chosen.hidden_quant),
+    }
+    log(f"experts chose: {report['weight_format']}")
+    report["block_m_from_mean_tokens"] = bool(
+        getattr(experts, "_block_m_from_mean_tokens", False)
+    )
+    report["block_m_table"] = {}
+    report["forward_src"] = ""
+    with contextlib.suppress(Exception):
+        report["forward_src"] = inspect.getsource(type(experts).forward)
+    log(f"block-m hint honoured by the wrapper: {report['block_m_from_mean_tokens']}")
+    for line in report["forward_src"].splitlines():
+        line = line.strip()
+        if line.startswith("def ") or "block" in line or "num_tokens" in line:
+            log(f"forward| {line}")
+
+    log("loading random MXFP4 experts through the weight loader")
+    cpu_weights = load_weights(experts, args.seed)
+    report["l2_activation_scale"] = float(experts.l2_activation_scale)
+
+    # Take over the kernel call so the block-size hint is set at the boundary the
+    # engine uses, whatever plumbing this build has inside forward().
+    kernel_name = chosen.kernel
+    kernel = getattr(dg, kernel_name)
+    # The plain entry point asserts arch_major == 10, so on H200 the engine reaches
+    # the SM90 build through its own name. Find it instead of assuming it.
+    real, real_name = kernel, kernel_name
     if getattr(chosen, "sm90", False):
         picked = [
             (m, n)
@@ -379,8 +424,6 @@ def main() -> int:
     )
     report["kernel_accepts_hint"] = bool(accepts_hint)
     report["kernel_signature"] = str(params)[:2000]
-    log(f"kernel used: {real_name}, accepts hint: {accepts_hint}")
-    log(f"mega entry points: {report['mega_entry_points']}")
     state = {"hint": None, "seen": []}
 
     def kernel_proxy(*kargs, **kwargs):
@@ -404,7 +447,8 @@ def main() -> int:
     for hint in HINTS:
         with contextlib.suppress(Exception):
             report["block_m_table"][str(hint)] = int(experts.get_block_m(hint))
-    log(f"kernel {kernel_name} accepts hint: {accepts_hint}")
+    log(f"kernel used: {real_name}, accepts hint: {accepts_hint}")
+    log(f"mega entry points: {report['mega_entry_points']}")
     log(f"block_m table: {report['block_m_table']}")
 
     hidden = torch.randn(ROWS, HIDDEN).bfloat16().cuda()
