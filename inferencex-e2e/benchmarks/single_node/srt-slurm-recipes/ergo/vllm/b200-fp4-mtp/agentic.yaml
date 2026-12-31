@@ -50,7 +50,15 @@ base:
         # Throughput runs replace block rejection with the golden acceptance length.
         speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
         disable-uvicorn-access-log: true
+        # Published B200/B300 Ergo runs sit on deep_gemm and never enter FlashInfer's MoE autotuner.
+        # The TP8 specialized decode needs flashinfer_trtllm, where the tuner spent 18-22 min per
+        # pass on B300 and overran the 7200 s health limit. Off keeps the same kernel,
+        # flashinfer::trtllm_fp4_block_scale_moe, and only skips the tactic search.
+        kernel-config: '{"enable_flashinfer_autotune":false}'
       env:
+        TRITON_CACHE_DIR: /tmp/infx_cc/triton
+        TORCHINDUCTOR_CACHE_DIR: /tmp/infx_cc/inductor
+        VLLM_CACHE_ROOT: /tmp/infx_cc/vllm
         VLLM_USE_RUST_FRONTEND: '1'
         VLLM_ENABLE_GEMM_RS: '1'
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
