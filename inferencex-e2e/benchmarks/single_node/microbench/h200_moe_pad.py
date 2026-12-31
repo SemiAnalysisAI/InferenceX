@@ -153,7 +153,7 @@ def prepare_format() -> tuple[object, dict]:
     return target, probe
 
 
-def build_experts(vllm_config, activation, weight_format):
+def build_experts(vllm_config, activation, weight_format, post_expert_norm_eps=None):
     from vllm.model_executor.layers.fused_moe.deep_gemm_mega_moe import (
         DeepGemmMegaMoEExperts,
     )
@@ -170,6 +170,7 @@ def build_experts(vllm_config, activation, weight_format):
             activation=activation,
             weight_format=weight_format,
             max_num_tokens=ROWS,
+            post_expert_norm_eps=post_expert_norm_eps,
             prefix="microbench.moepad",
         )
 
@@ -248,8 +249,15 @@ def reference(
     weights: torch.Tensor,
     cpu_weights: dict,
     rows: int | None = None,
+    norm_scale: torch.Tensor | None = None,
+    norm_eps: float = 0.0,
 ) -> torch.Tensor:
-    """FP64 routed output: the same quantized weights and inputs, exact math."""
+    """FP64 routed output: the same quantized weights and inputs, exact math.
+
+    With `norm_scale` set, each route's `y` is RMS-normalized over the hidden
+    dimension and scaled by that expert's row of the table before the weighted
+    sum, which is the order the engine documents for post-expert norm.
+    """
     math_dtype = torch.float64
     x = fp8_round_trip(hidden.cuda()).to(math_dtype)
     rows = hidden.shape[0] if rows is None else rows
@@ -263,9 +271,14 @@ def reference(
         w13 = cpu_weights["w13"][expert_id].cuda().to(math_dtype)
         w2 = cpu_weights["w2"][expert_id].cuda().to(math_dtype)
         a = torch.relu(x[rows] @ w13.t()) ** 2
-        a = a * w_cpu[rows, slot, None].cuda()
         a = fp8_round_trip(a.float()).to(math_dtype)
-        out.index_add_(0, rows.cuda(), a @ w2.t())
+        y = a @ w2.t()
+        if norm_scale is not None:
+            var = (y * y).mean(dim=-1, keepdim=True)
+            y = y * torch.rsqrt(var + norm_eps)
+            y = y * norm_scale[expert_id].to(math_dtype)
+        y = y * w_cpu[rows, slot, None].cuda()
+        out.index_add_(0, rows.cuda(), y)
         del w13, w2, a
     return out
 
@@ -310,6 +323,12 @@ def main() -> int:
     parser.add_argument("--json-out", default=str(RESULT / "h200_moe_pad.json"))
     parser.add_argument("--repeats", type=int, default=15)
     parser.add_argument("--seed", type=int, default=1234)
+    parser.add_argument(
+        "--mode",
+        choices=("pad", "norm"),
+        default="pad",
+        help="pad: block-size sweep. norm: does SM90 apply the per-expert output norm?",
+    )
     args = parser.parse_args()
     set_rows(args.rows)
     local_rank = int(os.environ.get("LOCAL_RANK", "0"))
@@ -396,7 +415,8 @@ def main() -> int:
         Path(args.json_out).write_text(json.dumps(report, indent=1))
         return 2
     log(f"format passed in: {weight_format.name}")
-    experts = build_experts(vllm_config, activation, weight_format)
+    norm_eps = 1e-12 if args.mode == "norm" else None
+    experts = build_experts(vllm_config, activation, weight_format, norm_eps)
     chosen = experts.weight_format
     report["weight_format"] = {
         "name": chosen.name,
@@ -457,6 +477,13 @@ def main() -> int:
         if accepts_hint and state["hint"] is not None:
             kwargs["num_tokens_for_block_m"] = state["hint"]
         state["seen"].append(kwargs.get("num_tokens_for_block_m"))
+        state.setdefault("norm_seen", []).append(
+            {
+                k: (None if v is None else f"{type(v).__name__}{getattr(v, 'shape', '')}")
+                for k, v in kwargs.items()
+                if "post_expert" in k
+            }
+        )
         return real(*kargs, **kwargs)
 
     # forward() may have bound the kernel into its own module namespace, so patch
@@ -542,8 +569,8 @@ def main() -> int:
     # wrapper passes is being read as the SM100 path.
     routes[(ROWS, "even")] = routing("even", ROWS)
     _smoke_w, _smoke_ids = routes[(ROWS, "even")]
-    smoke = []
-    for variant in (
+    smoke = [] if args.mode == "pad" else [{"override": "{}", "ok": True}]
+    for variant in () if args.mode == "norm" else (
         {},
         {"recipe": (1, 1, 128)},
         {"fast_math": False},
@@ -577,6 +604,81 @@ def main() -> int:
         if working[0]["override"] != "{}"
         else {}
     )
+
+    if args.mode == "norm":
+        report["mode"] = "norm"
+        report["post_expert_norm_eps"] = experts.post_expert_norm_eps
+        report["fused_shared_experts"] = bool(experts.has_fused_shared_experts)
+        table = experts.post_expert_norm_scale
+        report["norm_table"] = list(table.shape)
+        routes[(ROWS, "even")] = routing("even", ROWS)
+        weights, ids = routes[(ROWS, "even")]
+        gen = torch.Generator().manual_seed(args.seed + 1)
+        base = (0.5 + torch.rand(EXPERTS, HIDDEN, generator=gen)).cuda()
+        ref_with = reference(hidden, ids, weights, cpu_weights, norm_scale=base, norm_eps=norm_eps)
+        ref_without = reference(hidden, ids, weights, cpu_weights)
+        report["ref_gap"] = compare(ref_with, ref_without)
+        log(f"references differ: cos {report['ref_gap']['cosine']:.6f}")
+
+        def run_norm(label: str, scale: torch.Tensor, refs: dict) -> None:
+            table.data.copy_(scale)
+            torch.cuda.synchronize()
+            state["norm_seen"] = []
+            out = experts(hidden, weights, ids)
+            torch.cuda.synchronize()
+            seen = state["norm_seen"][-1] if state["norm_seen"] else {}
+            stats = time_calls(lambda: experts(hidden, weights, ids), iters=args.repeats)
+            record = {
+                "case": label,
+                "rows": ROWS,
+                "norm_kwargs_seen": {k: str(v) for k, v in seen.items()},
+                "norm_table_sum": float(table.double().sum().item()),
+                **stats,
+                "vs": {name: compare(out, ref) for name, ref in refs.items()},
+            }
+            cases.append(record)
+            log(
+                f"{label}: {stats['median_ms']:.3f} ms, kernel saw {record['norm_kwargs_seen']}"
+            )
+            for name, num in record["vs"].items():
+                log(
+                    f"  vs {name}: cos {num['cosine']:.6f} "
+                    f"max_rel {num['max_rel_against_max']:.5f}"
+                )
+
+        run_norm("norm-on/base", base, {"fp64-with-norm": ref_with, "fp64-no-norm": ref_without})
+        tripled = base * 3.0
+        ref_tripled = reference(
+            hidden, ids, weights, cpu_weights, norm_scale=tripled, norm_eps=norm_eps
+        )
+        report["ref_tripled_gap"] = compare(ref_tripled, ref_with)
+        run_norm(
+            "norm-on/tripled",
+            tripled,
+            {"fp64-with-norm-tripled": ref_tripled, "fp64-with-norm-base": ref_with},
+        )
+        report["cases"] = cases
+        closest = {
+            record["case"]: max(record["vs"].items(), key=lambda kv: kv[1]["cosine"])
+            for record in cases
+        }
+        report["closest_ref"] = {
+            case: {"ref": name, "cosine": num["cosine"]} for case, (name, num) in closest.items()
+        }
+        expect = {
+            "norm-on/base": "fp64-with-norm",
+            "norm-on/tripled": "fp64-with-norm-tripled",
+        }
+        applied = all(
+            name == expect[case] and num["cosine"] > 0.999
+            for case, (name, num) in closest.items()
+        )
+        report["norm_applied"] = applied
+        RESULT.mkdir(parents=True, exist_ok=True)
+        Path(args.json_out).write_text(json.dumps(report, indent=1))
+        log(f"norm applied by the SM90 kernel: {applied}")
+        log(f"wrote {args.json_out}")
+        return 0
 
     # A: the hint sweep at the production row count.
     for route_name in ROUTINGS:

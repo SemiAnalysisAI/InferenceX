@@ -28,10 +28,11 @@ with open(sys.argv[2], "w") as out:
     out.write("# Values are milliseconds per call at the prefill row count.\n")
     out.write("moe:\n")
     for case in report.get("cases", []):
-        out.write(
-            f"  {case['routing']}_hint{case['hint']}:\n"
-            f"    1: {case['median_ms']:.3f}\n"
-        )
+        label = case["case"].replace("/", "_")
+        out.write(f"  {label}:\n    1: {case['median_ms']:.3f}\n")
+    for verdict in ("norm_applied", "closest_ref", "numerics", "row_sweep_numerics"):
+        if verdict in report:
+            out.write(f"# {verdict}: {json.dumps(report[verdict])}\n")
 PY
     cp "$summary" "$RESULTS_DIR/speedbench_h200_moe_pad.json"
 fi
