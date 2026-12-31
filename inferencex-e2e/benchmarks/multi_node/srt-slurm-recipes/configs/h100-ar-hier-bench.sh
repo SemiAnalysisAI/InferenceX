@@ -18,16 +18,24 @@ else
 fi
 set -x
 
-# This image ships libfabric and aws-ofi-nccl, and the published run reached EFA with them, so
-# only force the host stack when the host copies are actually mounted.
-if [ -d /opt/amazon/efa/lib ] && [ -d /opt/host-efa/lib ]; then
+# The setup script does not inherit the image's LD_LIBRARY_PATH, so NCCL cannot find the
+# libfabric net plugin by itself and silently falls back to sockets: the first attempt measured
+# 736 us per 288 KiB all-reduce that way against 106 us in the engine. Find the plugin and put
+# its directory on the search path before torchrun starts.
+echo "== nccl net plugins on disk"
+find / -xdev -name 'libnccl-net.so*' 2>/dev/null | head -5
+ldconfig -p 2>/dev/null | grep -i "nccl-net" | head -5
+PLUGIN=$(find / -xdev -name 'libnccl-net.so*' 2>/dev/null | head -1)
+if [ -n "${PLUGIN}" ]; then
+  PLUGIN_DIR=$(dirname "${PLUGIN}")
+  export LD_LIBRARY_PATH="${PLUGIN_DIR}:${LD_LIBRARY_PATH}"
   export FI_PROVIDER=efa
   export NCCL_NET=Libfabric
   export NCCL_IB_DISABLE=1
-  export LD_LIBRARY_PATH=/opt/host-efa/lib:/opt/host-efa/libdir/libibverbs:/opt/amazon/efa/lib:/opt/amazon/ofi-nccl/lib:/usr/local/nvidia/lib64:/usr/local/cuda/lib64:/usr/local/nvidia/lib
-  echo "bench: host EFA mounted, using Libfabric"
+  export AR_NET_PLUGIN="${PLUGIN}"
+  echo "bench: net plugin ${PLUGIN}, using Libfabric over EFA"
 else
-  echo "bench: no host EFA mounts, leaving the image's NCCL transport default"
+  echo "bench: no libnccl-net plugin found, NCCL will fall back to sockets and the numbers will not compare"
 fi
 export NCCL_CUMEM_ENABLE=1
 export NCCL_DEBUG=INFO
@@ -206,7 +214,8 @@ def main():
     except Exception:
         rec("torch_nccl", None)
     rec("env", {k: v for k, v in os.environ.items()
-                if k.startswith(("NCCL_", "FI_", "VLLM_NCCL"))})
+                if k.startswith(("NCCL_", "FI_", "VLLM_NCCL", "LD_LIBRARY_PATH"))})
+    rec("net_plugin", os.environ.get("AR_NET_PLUGIN"))
     try:
         import subprocess
 
@@ -224,7 +233,8 @@ def main():
     rec("hosts", hosts)
     groups = {}
     for name in sorted(set(hosts)):
-        groups[name] = dist.new_group([i for i, h in enumerate(hosts) if h == name])
+        groups[name] = dist.new_group([i for i, h in enumerate(hosts) if h == name],
+                                      backend="gloo")
     my_group = groups[host]
     my_ranks = [i for i, h in enumerate(hosts) if h == host]
     other_ranks = [i for i, h in enumerate(hosts) if h != host]
@@ -286,6 +296,24 @@ def main():
             comm.all_reduce(small)
 
         arm("b_chain", chain, iters=max(20, ITERS // 2))
+
+    # The bracket: best case is b_chain (36 KiB in-node legs), worst case is two full-size
+    # in-node all-reduces plus the 36 KiB hop, since a reduce-scatter plus all-gather of 288 KiB
+    # moves roughly eight times the bytes of a 36 KiB all-reduce inside the node.
+    def med(arm_name, key="median_us"):
+        return arms.get(arm_name, {}).get(key)
+
+    best = med("b_chain")
+    worst = None
+    a288, hop36 = med("a_custom8_288k"), med("b_hop_36k")
+    if isinstance(a288, (int, float)) and isinstance(hop36, (int, float)):
+        worst = round(2 * a288 + hop36, 1)
+    rec("bracket_us", {
+        "best_case_b_chain": best,
+        "worst_case_2xa_custom8_288k_plus_hop36k": worst,
+        "today_c_nccl16_288k": med("c_nccl16_288k"),
+        "today_c_nccl16_288k_graph": arms.get("c_nccl16_288k", {}).get("graph", {}).get("median_us"),
+    })
 
     # Rank spread on the arm that matters, so imbalance is measured rather than inferred.
     medians = [None] * world
