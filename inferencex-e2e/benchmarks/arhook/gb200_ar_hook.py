@@ -493,6 +493,16 @@ def bench_exchange(world, reps) -> dict:
 EXCHANGE_SIZES = (512, 1024, 2048, 4096, 8192)
 
 
+def _dev():
+    """GB200_AR_DEVICE lets the size sweep run on CPU in a test; unset = the GPU."""
+    import torch
+
+    forced = os.environ.get("GB200_AR_DEVICE")
+    if forced:
+        return torch.device(forced)
+    return torch.device("cuda", torch.cuda.current_device())
+
+
 def bench_exchange_size(world, reps, rows) -> dict:
     """Same q/out exchange at one chunk size, so the cost is measured, not scaled.
 
@@ -503,7 +513,8 @@ def bench_exchange_size(world, reps, rows) -> dict:
     import torch
     import torch.distributed as dist
 
-    dev = torch.device("cuda", torch.cuda.current_device())
+    dev = _dev()
+    assert rows % world == 0, f"{rows} rows do not split across {world} ranks"
     q_rows = rows
     o_rows = rows // world
     q = torch.randint(0, 200, (q_rows, Q_HEADS, Q_DIM), dtype=torch.uint8, device=dev).view(
@@ -525,23 +536,43 @@ def bench_exchange_size(world, reps, rows) -> dict:
             o_dst.view(-1), o.view(-1), output_split_sizes=o_send, input_split_sizes=o_send
         )
 
-    q_ms = time_arm(q_exchange, reps)
-    o_ms = time_arm(o_exchange, reps)
-    t = torch.tensor([q_ms, o_ms], dtype=torch.float64, device=dev)
-    g = [torch.zeros(2, dtype=torch.float64, device=dev) for _ in range(world)]
-    dist.all_gather(g, t)
-    per_rank = [[float(x) for x in row.tolist()] for row in g]
-    both = 0.0
+    # A real step runs q out, the kernel, then results back. Time that sequence
+    # with an event between the two exchanges, so the pair cost and each side of
+    # it come from the same repeats instead of a separate 3-repeat shot.
     for _ in range(3):
+        q_exchange()
+        o_exchange()
+    torch.cuda.synchronize()
+    barrier()
+    dq, do, dpair = [], [], []
+    for _ in range(reps):
         s = torch.cuda.Event(enable_timing=True)
+        m = torch.cuda.Event(enable_timing=True)
         e = torch.cuda.Event(enable_timing=True)
         s.record()
         q_exchange()
+        m.record()
         o_exchange()
         e.record()
         torch.cuda.synchronize()
-        both = max(both, s.elapsed_time(e))
-    slowest = max(range(world), key=lambda i: per_rank[i][0] + per_rank[i][1])
+        dq.append(s.elapsed_time(m))
+        do.append(m.elapsed_time(e))
+        dpair.append(s.elapsed_time(e))
+    q_ms, o_ms, both = (statistics.median(dq), statistics.median(do), statistics.median(dpair))
+    t = torch.tensor([q_ms, o_ms, both], dtype=torch.float64, device=dev)
+    g = [torch.zeros(3, dtype=torch.float64, device=dev) for _ in range(world)]
+    dist.all_gather(g, t)
+    per_rank = [[float(x) for x in row.tolist()] for row in g]
+    slowest = max(range(world), key=lambda i: per_rank[i][2])
+    layout = None
+    try:
+        import socket
+        mine = "%s:cuda%d" % (socket.gethostname(), torch.cuda.current_device())
+        got = [None] * world
+        dist.all_gather_object(got, mine, group=gloo_group())
+        layout = list(got)
+    except BaseException as exc:  # noqa: BLE001
+        log("rank layout unavailable:", repr(exc))
     q_bytes = q.numel() * (world - 1) / world
     o_bytes = o.numel() * o.element_size() * (world - 1) / world
     return {
@@ -550,11 +581,14 @@ def bench_exchange_size(world, reps, rows) -> dict:
         "rows": rows,
         "method": "NCCL all_to_all (pessimistic bound for the exchange)",
         "per_rank_ms": per_rank,
+        "rank_layout": layout,
         "q_exchange_ms_max": max(r[0] for r in per_rank),
         "out_exchange_ms_max": max(r[1] for r in per_rank),
+        "pair_ms_max": max(r[2] for r in per_rank),
         "slowest_rank": slowest,
         "slowest_rank_q_ms": per_rank[slowest][0],
         "slowest_rank_out_ms": per_rank[slowest][1],
+        "slowest_rank_pair_ms": per_rank[slowest][2],
         "q_exchange_ms": q_ms,
         "out_exchange_ms": o_ms,
         "both_ms": both,
@@ -629,6 +663,24 @@ def run() -> None:
                 log("wrote /logs/shardq_exchange.json")
         except BaseException as exc:  # noqa: BLE001
             log("exchange bench failed:", repr(exc))
+            log(traceback.format_exc())
+        try:
+            sizes = [bench_exchange_size(world, reps, n) for n in EXCHANGE_SIZES]
+            if rank == 0:
+                write_json(
+                    "shardq_exchange_sizes",
+                    {"host": os.uname().nodename, "world": world, "sizes": sizes},
+                )
+                log("wrote /logs/shardq_exchange_sizes.json")
+                for rec in sizes:
+                    log("size %d rows: q %.4f out %.4f pair %.4f ms, slowest rank %d "
+                        "(q %.4f out %.4f pair %.4f), layout %s"
+                        % (rec["rows"], rec["q_exchange_ms"], rec["out_exchange_ms"],
+                           rec["both_ms"], rec["slowest_rank"],
+                           rec["slowest_rank_q_ms"], rec["slowest_rank_out_ms"],
+                           rec["slowest_rank_pair_ms"], rec["rank_layout"]))
+        except BaseException as exc:  # noqa: BLE001
+            log("size sweep failed:", repr(exc))
             log(traceback.format_exc())
     else:
         log("exchange skipped: an all-reduce arm failed on some rank")
