@@ -10,7 +10,10 @@ if os.environ.get("GB200_SGLANG_OVERLAY") == "1":
 
         install_overlay()
     except Exception as exc:  # noqa: BLE001
+        import traceback
+
         print("[sglang-overlay] install failed:", repr(exc), flush=True)
+        traceback.print_exc()
 
 if os.environ.get("GB200_AR_HOOK") == "1":
     try:
