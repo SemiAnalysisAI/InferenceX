@@ -62,7 +62,10 @@ base:
         VLLM_CACHE_ROOT: /tmp/infx_cc/vllm
         VLLM_USE_RUST_FRONTEND: '1'
         VLLM_ENABLE_GEMM_RS: '1'
-        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        # vLLM #42609: under expandable_segments the custom all-reduce cannot register its graph
+        # buffers; run 52866569799 failed the FULL graph capture at custom_all_reduce.cuh:166
+        # 'invalid argument' right after the specialized 9-token decode graphs were built.
+        PYTORCH_CUDA_ALLOC_CONF: max_split_size_mb:512
         VLLM_ENGINE_READY_TIMEOUT_S: '7200'
         PYTHONUNBUFFERED: '1'
   benchmark:
