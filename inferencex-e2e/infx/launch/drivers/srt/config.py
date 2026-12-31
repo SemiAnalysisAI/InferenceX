@@ -192,30 +192,40 @@ def render(cluster: Cluster, job: SrtJob) -> dict[str, Any]:
 
 
 COMPILE_CACHE_TARGET = "/infx_compile_cache"
-# Engine caches that key their entries by kernel, graph and compiler version, so jobs of one
-# image can share them. A recipe's own env for these names is exported after the preamble.
+# All that jobs of one image share: FlashInfer's saved tuning, which takes most of a cold start,
+# and vLLM's model-class metadata, which vLLM works out again if it is unreadable or stale.
+# Each worker keeps its compiled kernels to itself. Engines rewrite some of those files in place or
+# hold locks over them, and upstream ROCm turned off its default kernel cache on NFS because
+# contention there can crash a process. A recipe's own env is exported after the preamble.
 # XDG_CACHE_HOME stays per job: it would also move HF_HOME and remote-code modules.
-COMPILE_CACHE_DIRS = {
-    "AMD_COMGR_CACHE_DIR": "comgr",
-    "SGLANG_CACHE_DIR": "sglang",
-    "TRITON_CACHE_DIR": "triton",
-    "TORCHINDUCTOR_CACHE_DIR": "inductor",
-    "VLLM_CACHE_ROOT": "vllm",
+COMPILE_CACHE_SHARED = {
+    "sglang": ("flashinfer",),
+    "vllm": ("flashinfer_autotune_cache", "modelinfos"),
 }
 
 
 def compile_cache_preamble(image: str) -> str:
-    """Bash that points the engine caches at ``image``'s directory in the shared compile cache.
+    """Bash that gives a worker its own engine caches, linked to ``image``'s shared ones.
 
     The cluster preamble also runs in host steps, where the cache is not mounted.
     """
     root = f"{COMPILE_CACHE_TARGET}/{hashlib.sha256(image.encode()).hexdigest()[:16]}"
-    dirs = {name: f"{root}/{leaf}" for name, leaf in COMPILE_CACHE_DIRS.items()}
-    lines = [f"if [ -d {shlex.quote(COMPILE_CACHE_TARGET)} ]; then"]
-    lines.append(f"mkdir -p {' '.join(shlex.quote(path) for path in dirs.values())}")
-    lines += [f"export {name}={shlex.quote(path)}" for name, path in dirs.items()]
-    lines.append("fi")
-    return "\n".join(lines)
+    make = ["infx_cache=$(mktemp -d /tmp/infx-cache.XXXXXX)"]
+    for engine, leaves in COMPILE_CACHE_SHARED.items():
+        shared = " ".join(shlex.quote(f"{root}/{engine}/{leaf}") for leaf in leaves)
+        make.append(
+            f'mkdir -p {shared} "$infx_cache/{engine}" && ln -s {shared} "$infx_cache/{engine}/"'
+        )
+    return f"""\
+if [ -d {shlex.quote(COMPILE_CACHE_TARGET)} ]; then
+if {" && ".join(make)}; then
+export SGLANG_CACHE_DIR="$infx_cache/sglang" VLLM_CACHE_ROOT="$infx_cache/vllm"
+export TRITON_CACHE_DIR="$infx_cache/triton" TORCHINDUCTOR_CACHE_DIR="$infx_cache/inductor"
+export AMD_COMGR_CACHE_DIR="$infx_cache/comgr"
+else
+echo "compile cache: no directories for this worker, using the engines' defaults" >&2
+fi
+fi"""
 
 
 def write(path: Path, config: Mapping[str, Any]) -> None:

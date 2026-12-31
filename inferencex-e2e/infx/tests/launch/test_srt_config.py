@@ -220,16 +220,30 @@ def test_compile_cache_mounts_the_volume_and_points_engine_caches_at_one_dir_per
     assert render(record, job())["default_bash_preamble"] == preamble
     assert render(record, job(image="lmsysorg/sglang:v2"))["default_bash_preamble"] != preamble
 
-    monkeypatch.setattr("infx.launch.drivers.srt.config.COMPILE_CACHE_TARGET", str(tmp_path))
+    shared, local = tmp_path / "shared", tmp_path / "local"
+    shared.mkdir()
+    local.mkdir()
+    monkeypatch.setattr("infx.launch.drivers.srt.config.COMPILE_CACHE_TARGET", str(shared))
     preamble = render(record, job())["default_bash_preamble"]
-    names = ["AMD_COMGR_CACHE_DIR", "SGLANG_CACHE_DIR", "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", "VLLM_CACHE_ROOT"]
-    shown = subprocess.run(
-        ["bash", "-c", preamble + "\n" + " && ".join(f'echo "${name}"' for name in names)],
-        capture_output=True, text=True, check=True,
-    ).stdout.split()  # fmt: skip
-    assert len(shown) == 5
-    assert len({Path(path).parent for path in shown}) == 1
-    assert all(Path(path).is_dir() and Path(path).is_relative_to(tmp_path) for path in shown)
+    names = ["SGLANG_CACHE_DIR", "VLLM_CACHE_ROOT", "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", "AMD_COMGR_CACHE_DIR"]
+    show = "\n" + "; ".join(f'echo "${{{name}-unset}}"' for name in names)
+
+    def worker(broken: str | None = None) -> list[str]:
+        setup = f"unset {' '.join(names)}\nmktemp() {{ command mktemp -d {local}/XXXXXX; }}\n"
+        setup += f"{broken}() {{ return 1; }}\n" if broken else ""
+        script = setup + preamble + show
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout.split()
+
+    first, second = worker(), worker()
+    assert len({*first, *second}) == 10
+    assert all(Path(path).is_relative_to(local) for path in first + second)
+    for engine, leaves in ((0, {"flashinfer"}), (1, {"flashinfer_autotune_cache", "modelinfos"})):
+        assert {path.name for path in Path(first[engine]).iterdir()} == leaves
+        for leaf in leaves:
+            (Path(first[engine]) / leaf / "saved").write_text("shared")
+            assert (Path(second[engine]) / leaf / "saved").read_text() == "shared"
+    for command in ("mktemp", "mkdir", "ln"):
+        assert worker(broken=command) == ["unset", "unset", "/tmp/t", "unset", "unset"]
 
     monkeypatch.setattr("infx.launch.drivers.srt.config.COMPILE_CACHE_TARGET", str(tmp_path / "unmounted"))
     preamble = render(record, job())["default_bash_preamble"]
