@@ -111,6 +111,82 @@ def install() -> None:
     _watch_shard_q(arm)
 
 
+_CHUNK_EDGES = (512, 1024, 2048, 4096, 8192)
+_CHUNK_LABELS = ("lt512", "512to1023", "1024to2047", "2048to4095", "4096to8191", "ge8192")
+
+
+def _effective_min_rows(module) -> int:
+    """Bench knob: raise the shard-q row floor without editing the shipped file.
+
+    The kernel only pays for the head exchange above about 1,792 rows, so the
+    overlay arm runs with a 2,048-row floor. The shipped files stay byte
+    identical to the commit under test; the log states the floor in use.
+    """
+    value = os.environ.get("GB200_SHARD_Q_MIN_ROWS")
+    if not value:
+        return int(getattr(module, "_TRTLLM_SHARD_Q_MIN_ROWS", 0))
+    rows = int(value)
+    module._TRTLLM_SHARD_Q_MIN_ROWS = rows
+    return rows
+
+
+def _chunk_class(rows: int) -> int:
+    """Index of the size class for ``rows``, matching the prefill mix buckets."""
+    for index, edge in enumerate(_CHUNK_EDGES):
+        if rows < edge:
+            return index
+    return len(_CHUNK_EDGES)
+
+
+def _count_chunks(cls, arm: str, min_rows: int) -> None:
+    """Print the prefill chunk sizes the split decision sees, once a minute.
+
+    One forward batch spans every attention layer, so a call per layer would
+    count one chunk 98 times. The batch object is used as the key instead.
+    """
+    import time
+
+    if getattr(cls, "_gb200_chunk_counting", False):
+        return
+    original = getattr(cls, "_prefill_shard_q_bounds", None)
+    if original is None:
+        print(f"[shard-q-count] arm={arm}: no _prefill_shard_q_bounds, not counting", flush=True)
+        return
+    seen = set()
+    counts = [0] * (len(_CHUNK_EDGES) + 1)
+    state = {"chunks": 0, "last": 0.0}
+
+    def report() -> None:
+        body = " ".join(f"{label}={count}" for label, count in zip(_CHUNK_LABELS, counts))
+        print(f"[shard-q-count] arm={arm} min_rows={min_rows} chunks={state['chunks']} {body}",
+              flush=True)
+
+    def bounds(self, forward_batch, extend_lens):
+        out = original(self, forward_batch, extend_lens)
+        try:
+            if not forward_batch.forward_mode.is_extend_without_speculative():
+                return out
+        except AttributeError:
+            return out
+        key = id(forward_batch)
+        if key in seen:
+            return out
+        if len(seen) > 8192:
+            seen.clear()
+        seen.add(key)
+        counts[_chunk_class(sum(extend_lens))] += 1
+        state["chunks"] += 1
+        now = time.monotonic()
+        if now - state["last"] >= 60.0:
+            state["last"] = now
+            report()
+        return out
+
+    cls._prefill_shard_q_bounds = bounds
+    cls._gb200_chunk_counting = True
+    report()
+
+
 def _watch_shard_q(arm: str, target: str = "sglang.srt.layers.attention.dsa_backend") -> None:
     """Print whether the shard-q prefill path is active once the backend exists.
 
@@ -154,6 +230,9 @@ def _watch_shard_q(arm: str, target: str = "sglang.srt.layers.attention.dsa_back
                     cls = getattr(module, "DeepseekSparseAttnBackend", None)
                     if cls is None or getattr(cls, "_gb200_watched", False):
                         return
+                    min_rows = _effective_min_rows(module)
+                    if os.environ.get("GB200_SHARD_Q_COUNT") == "1":
+                        _count_chunks(cls, arm, min_rows)
                     orig = cls.__init__
 
                     def wrapped(self, *a, **kw):
@@ -161,6 +240,7 @@ def _watch_shard_q(arm: str, target: str = "sglang.srt.layers.attention.dsa_back
                         print(f"[sglang-overlay] backend: arm={arm} "
                               f"module={module.__file__} "
                               f"shard_q={getattr(self, '_trtllm_prefill_shard_q', None)} "
+                              f"min_rows={min_rows} "
                               f"world={getattr(self, '_shard_q_world', None)} "
                               f"local_heads={getattr(self, 'local_num_q_heads', None)}",
                               flush=True)
