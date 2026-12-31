@@ -14,25 +14,45 @@ export PYTHONUNBUFFERED=1
 cat > /tmp/moe_sweep.py <<'PYEOF'
 """Tile sweep for the gfx942 A16W4 MoE GEMM at decode block_m on MI325X.
 
+Which block_m a step gets is fixed by vLLM, not aiter: both
+`aiter_mxfp4_w4a4_moe._aiter_ep_local_routing` and its w4a16 twin compute
+
+    block_m = max(16, min(next_pow2(max(1, n_gates // n_experts)), 128))
+
+with `n_experts = gating_output.shape[1]`, the gate width over all 256 experts,
+and `n_gates = n_tokens * topk`. The divisor is the global expert count even
+under EP8, where the weights hold 32 local experts. So the token count decides
+the tile:
+
+    tokens   16 .. 512   -> bm16      decode at c16 and c32, all of it
+    tokens  513 .. 1024  -> bm32      chunked-prefill tail
+    tokens 1025 .. 2048  -> bm64      chunked-prefill tail
+    tokens 2049 and up   -> bm128     16,384-token prefill steps
+
 Ergo's two shapes have no tuned row at bm16, bm32 or bm64 in aiter's shipped
-table, so decode runs the hardcoded tile. This measures today's tile against a
-pruned candidate grid on the real shapes with 32 local experts: one round each
-for a coarse pass capped at 60 rows, then the top three per bucket over two
-fills and both shapes with arms alternating A B B A.
+table, so those steps run the hardcoded tile; bm128 carries aiter #10343's row
+and is measured here as the reference, not as a target.
 
-  python3 mi325x_moe_sweep.py --out /logs/profile/moe_sweep.json --minutes 40
+Every cell is a token count. Rows reaching the GEMM are the routes that land on
+this rank's 32 experts, about `tokens * 8 * 32 / 256 = tokens`, sorted per
+expert, so per-expert rows are about `tokens / 32`. Routing is the engine's own
+EP sort (`ep_sort_routing` with an expert map over 256 global experts, topk 8),
+and the block_m passed to the op is the engine's formula above, so the layout
+is the one decode really builds.
 
-Every arm runs through the engine's own dispatch: the row is written into the
-installed DEFAULT.json for the bucket's two keys, aiter's config caches are
-cleared, and the config aiter then resolves is recorded beside the timing. The
-reference arm is the table with no row present, so it is today's hardcoded tile
-by construction.
+  python3 mi325x_moe_sweep.py --out /logs/profile/moe_sweep.json --minutes 38
+
+One round for the coarse pass, capped per cell, then the three fastest per cell
+over both shapes with arms alternating A B B A and five rounds. Every arm is
+written into the installed DEFAULT.json for the cell's two keys, aiter's config
+caches are cleared, and the config aiter then resolves is recorded beside the
+timing, so the reporting quotes the row that actually ran.
 
 The pass rule this feeds, written before the run:
-  - a bucket matters only if its MoE GEMM time is at least 3% of a decode step,
-    with the step time taken from the engine's own metrics and the per-call time
-    here multiplied by 64 layers and two projections;
-  - a row is kept only on a median 3% or more below today's tile at that bucket,
+  - a cell matters only if its MoE GEMM time is at least 3% of a decode step,
+    with the step time from the engine's own metrics and the per-call time here
+    multiplied by 64 layers and two projections;
+  - a row is kept only on a median 3% or more below today's tile in that cell,
     on both shapes, arms alternating, five rounds;
   - bit equality with today's tile is preferred, not required. A row that is not
     bit-identical is reported with its max and rms error against an fp64
@@ -49,14 +69,18 @@ import traceback
 
 import torch
 
-E_LOCAL = 32                                          # local experts at EP8, 256 total
+GLOBAL_E = 256                                         # Ergo's routed experts
+E_LOCAL = 32                                           # EP8: 32 experts per rank
+TOP_K = 8
 SHAPES = {"up": (8192, 4096), "down": (4096, 8192)}    # (K, N)
-# Per bucket: (tokens per local expert, label). 4 is the c16 decode value and 32
-# the c32 one; 9, 20 and 40 are ragged fills, which is what decode actually hits.
-BUCKETS = {16: [(4, "c16"), (9, "ragged")],
-           32: [(20, "ragged"), (32, "c32")],
-           64: [(40, "ragged"), (64, "even")]}
-COARSE_CAP = 60
+# tokens, label, coarse cap. Decode cells first, they are the live ones.
+CELLS = [(144, "c16 max", 60),
+         (288, "c32 max", 60),
+         (16, "c16 min", 45),
+         (640, "bm32 chunk", 40),
+         (1024, "bm32 1024", 40),
+         (2048, "bm64 chunk", 30),
+         (4096, "bm128 chunk", 24)]
 GRID = {"BLOCK_SIZE_N": (32, 64, 128, 256),
         "BLOCK_SIZE_K": (64, 128, 256),
         "matrix_instr_nonkdim": (16, 32),
@@ -70,7 +94,9 @@ UPSTREAM = {16: {"BLOCK_SIZE_N": 64, "BLOCK_SIZE_K": 256, "matrix_instr_nonkdim"
             32: {"BLOCK_SIZE_N": 128, "BLOCK_SIZE_K": 256, "matrix_instr_nonkdim": 16,
                  "num_stages": 1, "num_warps": 4, "waves_per_eu": 0, "kpack": 2},
             64: {"BLOCK_SIZE_N": 128, "BLOCK_SIZE_K": 256, "matrix_instr_nonkdim": 16,
-                 "num_stages": 1, "num_warps": 4, "waves_per_eu": 0, "kpack": 2}}
+                 "num_stages": 1, "num_warps": 4, "waves_per_eu": 0, "kpack": 2},
+            128: {"BLOCK_SIZE_N": 256, "BLOCK_SIZE_K": 128, "matrix_instr_nonkdim": 16,
+                  "num_stages": 1, "num_warps": 8, "waves_per_eu": 2, "kpack": 1}}
 LDS_BYTES = 64 * 1024
 ITERS, WARMUP, ROUNDS = 20, 5, 5
 E2M1 = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
@@ -80,9 +106,16 @@ def log(*a):
     print(*a, flush=True)
 
 
-def key(bucket, kind):
+def engine_block_m(tokens):
+    """vLLM's own block_m, quoted from the serving code."""
+    import triton
+    tokens_per_expt = max(1, (tokens * TOP_K) // GLOBAL_E)
+    return max(16, min(triton.next_power_of_2(tokens_per_expt), 128))
+
+
+def key(block_m, kind):
     k, n = SHAPES[kind]
-    return f"bm{bucket}_n{n}_k{k}"
+    return f"bm{block_m}_n{n}_k{k}"
 
 
 def valid(cfg, block_m):
@@ -105,7 +138,7 @@ def valid(cfg, block_m):
     return (block_m * bk * 2 + bk * (bn // 2) + block_m * 4) * cfg["num_stages"] <= LDS_BYTES
 
 
-def candidate_list(block_m, ref_tile):
+def candidate_list(block_m, ref_tile, cap):
     """Today's tile, aiter #10343's row, then an even spread over the valid grid."""
     seen, out = set(), []
 
@@ -119,33 +152,33 @@ def candidate_list(block_m, ref_tile):
         out.append({f: cfg[f] for f in FIELDS})
 
     add(ref_tile)
-    add(UPSTREAM[block_m])
+    add(UPSTREAM.get(block_m))
     pool = [dict(zip(FIELDS, c)) for c in itertools.product(*(GRID[f] for f in FIELDS))]
     pool = [c for c in pool if valid(c, block_m)]
     pool.sort(key=lambda c: tuple(c[f] for f in FIELDS))
-    room = max(COARSE_CAP - len(out), 0)
+    room = max(cap - len(out), 0)
     for i in range(room):
         idx = (i * len(pool)) // max(room, 1) if room else 0
         if idx < len(pool):
             add(pool[idx])
-    return out[:COARSE_CAP], len(pool)
+    return out[:cap], len(pool)
 
 
 class Harness:
     def __init__(self, target, original, moe_mod):
         self.target, self.original, self.moe_mod = target, original, moe_mod
 
-    def use(self, bucket, cfg):
-        """Write the bucket's two rows, or drop them for the reference arm."""
+    def use(self, block_m, cfg):
+        """Write the cell's two rows, or drop them for the reference arm."""
         import aiter.ops.triton.utils.moe_config_utils as moe_config_utils
         from aiter.ops.triton.utils import config_utils
 
         table = json.loads(self.original)
         for kind in SHAPES:
             if cfg is None:
-                table.pop(key(bucket, kind), None)
+                table.pop(key(block_m, kind), None)
             else:
-                table[key(bucket, kind)] = dict(cfg)
+                table[key(block_m, kind)] = dict(cfg)
         with open(self.target, "w") as fh:
             json.dump(table, fh, indent=4)
         config_utils.load_config_json.cache_clear()
@@ -176,8 +209,38 @@ def timed(fn, iters=ITERS, warmup=WARMUP):
     return {"median_ms": statistics.median(samples), "min_ms": samples[0], "n": len(samples)}
 
 
-def build(rows, kind, seed=0):
-    """One cell: bf16 activations and MXFP4 weights, routed to 32 local experts."""
+def expert_map():
+    """Global 256 -> local slot for this rank's 32 experts; -1 elsewhere."""
+    m = torch.full((GLOBAL_E,), -1, dtype=torch.int32, device="cuda")
+    m[:E_LOCAL] = torch.arange(E_LOCAL, dtype=torch.int32, device="cuda")
+    return m
+
+
+def ep_routing(tokens, block_m):
+    """The engine's own routing: 256-way top-8 gate, then this rank's EP sort."""
+    from aiter.ops.triton.moe.moe_routing.routing import (
+        ExptData, RoutingData, _compute_expt_data_internal, ep_sort_routing)
+    from aiter.ops.triton.moe.moe_routing.topk import topk as aiter_topk
+
+    logits = torch.randn((tokens, GLOBAL_E), dtype=torch.float32, device="cuda")
+    expt_scal, expt_indx, _ = aiter_topk(logits, TOP_K, apply_softmax=True, HIST_BLOCK_M=32)
+    del logits
+    n_gates = tokens * TOP_K
+    bufs = _compute_expt_data_internal(E_LOCAL, n_gates, block_m, expt_indx.device)
+    hist, gather, scatter, gate_scal, _, _ = ep_sort_routing(
+        expt_scal, expt_indx, expert_map(), E_LOCAL, None, tokens, TOP_K, n_gates, bufs)
+    hist = hist[:E_LOCAL]
+    rdata = RoutingData(block_m, gate_scal, hist, E_LOCAL, TOP_K,
+                        ExptData(hist, *bufs[:3]), topk_ids=expt_indx)
+    return rdata, gather, scatter
+
+
+def build(tokens, kind, block_m, seed=0, single=False):
+    """One cell: bf16 activations and MXFP4 weights over 32 local experts.
+
+    `single` routes each token to exactly one local expert, which is what the
+    fp64 reference needs; timing cells use the engine's EP sort instead.
+    """
     from aiter.ops.triton.moe.moe_routing.routing import routing
     from aiter.ops.triton.moe.quant_moe import downcast_to_mxfp
     from aiter.ops.triton.utils._triton.arch_info import get_arch
@@ -185,10 +248,13 @@ def build(rows, kind, seed=0):
 
     torch.manual_seed(seed)
     k, n = SHAPES[kind]
-    x = torch.randn((rows, k), dtype=torch.bfloat16, device="cuda")
-    logits = torch.randn((rows, E_LOCAL), dtype=torch.float32, device="cuda")
-    rdata, gather, scatter = routing(logits, 1)
-    del logits
+    x = torch.randn((tokens, k), dtype=torch.bfloat16, device="cuda")
+    if single:
+        logits = torch.randn((tokens, E_LOCAL), dtype=torch.float32, device="cuda")
+        rdata, gather, scatter = routing(logits, 1)
+        del logits
+    else:
+        rdata, gather, scatter = ep_routing(tokens, block_m)
     w = torch.randn((E_LOCAL, k, n), dtype=torch.bfloat16, device="cuda")
     wq, w_scales = downcast_to_mxfp(w, torch.uint8, axis=1)     # [E, K/2, N], [E, K/32, N]
     del w
@@ -197,6 +263,7 @@ def build(rows, kind, seed=0):
     hist = rdata.expt_data.hist
     return {"x": x, "w": wq, "w_scales": w_scales_shuf, "swizzle": swizzle, "rdata": rdata,
             "gather": gather, "scatter": scatter, "raw": (wq, w_scales),
+            "rows": int(gather.shape[0]), "block_m": int(rdata.block_m),
             "hist": (int(hist.min()), int(hist.max())), "exact": {}}
 
 
@@ -258,23 +325,20 @@ def calibrate_nibble():
     return best, best_err
 
 
-def fp64_reference(cell, kind, n_experts, high_first):
-    """Exact fp64 product per expert, kept for the first n_experts local experts."""
+def fp64_reference(cell, n_experts, high_first):
+    """Exact fp64 product per expert for a single-route cell."""
     rows = cell["x"].shape[0]
-    bucket = rows // E_LOCAL
+    hist = cell["rdata"].expt_data.hist.to(torch.int64)
+    offs = torch.zeros_like(hist)
+    if hist.numel() > 1:
+        offs[1:] = torch.cumsum(hist, 0)[:-1]
     g = cell["gather"].to(torch.int64)
     a = cell["x"].double()
-    dev = cell["x"].device
-    stats = {"experts": 0, "elements": 0, "abs_mean": 0.0, "rms": 0.0}
     tot_abs = tot_sq = 0.0
+    stats = {"experts": 0, "elements": 0, "abs_mean": 0.0, "rms": 0.0}
     for e in range(min(n_experts, E_LOCAL)):
-        tokens = g[e * bucket:(e + 1) * bucket]
-        seen, keep = set(), []
-        for t in tokens.tolist():
-            keep.append(t not in seen and t < rows)
-            seen.add(t)
-        keep = torch.tensor(keep, device=dev)
-        idx = tokens[keep]
+        sl = g[offs[e]:offs[e] + hist[e]]
+        idx = sl[sl < rows]
         if idx.numel() == 0:
             continue
         exact = a[idx] @ expert_weights(cell, e, high_first)
@@ -303,12 +367,14 @@ def err_vs_exact(cell, y):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="/logs/profile/moe_sweep.json")
-    ap.add_argument("--minutes", type=float, default=40.0)
-    ap.add_argument("--exact-experts", type=int, default=8)
+    ap.add_argument("--minutes", type=float, default=38.0)
+    ap.add_argument("--exact-experts", type=int, default=4)
     args = ap.parse_args()
     started = time.time()
-    res = {"harness": "mi325x_moe_sweep", "e_local": E_LOCAL, "shapes": SHAPES,
-           "buckets": {}, "notes": []}
+    res = {"harness": "mi325x_moe_sweep", "global_experts": GLOBAL_E,
+           "e_local": E_LOCAL, "top_k": TOP_K, "shapes": SHAPES,
+           "block_m_rule": "max(16, min(next_pow2(max(1, tokens*8//256)), 128))",
+           "cells": {}, "notes": []}
     code = 0
     try:
         code = sweep(args, started + args.minutes * 60, res)
@@ -347,47 +413,53 @@ def sweep(args, deadline, res):
 
 
 def measure(args, deadline, res, h, moe_mod):
-    # Step 1: today's tile per bucket, resolved from the shipped table.
-    for bucket, fills in BUCKETS.items():
-        rows = E_LOCAL * fills[0][0]
-        cell = build(rows, "up")
-        h.use(bucket, None)
-        r = h.resolved(rows, "up", cell["rdata"])
+    # Step 1: today's tile per cell, resolved from the shipped table.
+    for tokens, label, cap in CELLS:
+        block_m = engine_block_m(tokens)
+        cell = build(tokens, "up", block_m)
+        h.use(block_m, None)
+        r = h.resolved(cell["rows"], "up", cell["rdata"])
         tile = {f: r.get(f) for f in ("block_n", "block_k", "matrix_instr_nonkdim",
                                       "num_stages", "num_warps", "waves_per_eu", "kpack")}
-        res["buckets"][bucket] = {"today_tile": tile, "resolved_block_m": r.get("block_m"),
-                                  "coarse": {}, "refined": {}}
-        log(f"bm{bucket}: aiter resolves block_m {r.get('block_m')} tile {tile} at {rows} rows")
+        res["cells"][label] = {
+            "tokens": tokens, "engine_block_m": block_m, "cap": cap,
+            "rows_this_shape": cell["rows"], "rows_per_expert": cell["hist"],
+            "today_tile": tile, "resolved_block_m": r.get("block_m"),
+            "coarse": {}, "refined": {}}
+        log(f"{label}: {tokens} tokens -> engine block_m {block_m}, aiter resolves "
+            f"block_m {r.get('block_m')} tile {tile} at {cell['rows']} rows, "
+            f"per-expert rows {cell['hist']}")
         del cell
         gc.collect()
         torch.cuda.empty_cache()
 
-    # Step 2: coarse pass, one round per candidate, both shapes, the c16/c32 fill.
-    for bucket, fills in BUCKETS.items():
-        today = res["buckets"][bucket]["today_tile"]
-        cands, pool = candidate_list(bucket, {f: today[f] for f in FIELDS})
-        res["buckets"][bucket].update(pool_size=pool, candidates=len(cands))
-        log(f"bm{bucket}: {len(cands)} coarse rows from a pruned pool of {pool}")
+    # Step 2: coarse pass, one round per candidate, both shapes.
+    for tokens, label, cap in CELLS:
+        info = res["cells"][label]
+        block_m = info["engine_block_m"]
+        today = info["today_tile"]
+        cands, pool = candidate_list(block_m, {f: today[f] for f in FIELDS}, cap)
+        info.update(pool_size=pool, candidates=len(cands))
+        log(f"{label} bm{block_m}: {len(cands)} coarse rows from a pruned pool of {pool}")
         for kind in SHAPES:
             if time.time() > deadline:
-                res["notes"].append(f"deadline before coarse bm{bucket} {kind}")
+                res["notes"].append(f"deadline before coarse {label} {kind}")
                 return 0
-            rows = E_LOCAL * fills[0][0]
-            cell = build(rows, kind)
-            h.use(bucket, None)
+            cell = build(tokens, kind, block_m)
+            h.use(block_m, None)
             try:
                 ref_out = run(moe_mod, cell, kind).clone()
             except Exception as exc:  # noqa: BLE001
-                res["notes"].append(f"bm{bucket} {kind} reference failed: {exc}")
+                res["notes"].append(f"{label} {kind} reference failed: {exc}")
                 continue
             ref_t = timed(lambda: run(moe_mod, cell, kind))
             arms = []
             for cfg in cands:
                 if time.time() > deadline:
-                    res["notes"].append(f"deadline inside coarse bm{bucket} {kind}")
+                    res["notes"].append(f"deadline inside coarse {label} {kind}")
                     break
-                h.use(bucket, cfg)
-                got = h.resolved(rows, kind, cell["rdata"])
+                h.use(block_m, cfg)
+                got = h.resolved(cell["rows"], kind, cell["rdata"])
                 try:
                     out = run(moe_mod, cell, kind)
                 except Exception as exc:  # noqa: BLE001
@@ -401,19 +473,20 @@ def measure(args, deadline, res, h, moe_mod):
                                            "waves_per_eu", "kpack", "matrix_instr_nonkdim")},
                              "differing": diff, "elements": int(out.numel()), **t})
                 del out
-            res["buckets"][bucket]["coarse"][kind] = {"rows": rows, "reference": ref_t,
-                                                      "arms": arms}
-            log(f"bm{bucket} {kind}: ref {ref_t['median_ms']:.4f} ms, {len(arms)} arms")
+            info["coarse"][kind] = {"rows": cell["rows"], "reference": ref_t, "arms": arms}
+            log(f"{label} {kind}: ref {ref_t['median_ms']:.4f} ms, {len(arms)} arms")
             del cell, ref_out
             gc.collect()
             torch.cuda.empty_cache()
 
-    # Step 3: refine the three fastest per bucket over both fills and both shapes.
+    # Step 3: refine the three fastest per cell over both shapes, A B B A.
     high_first, nibble_err = calibrate_nibble()
     res["nibble"] = {"high_first": high_first, "max_abs_err": nibble_err}
-    for bucket, fills in BUCKETS.items():
+    for tokens, label, _cap in CELLS:
+        info = res["cells"][label]
+        block_m = info["engine_block_m"]
         totals = {}
-        for kind, block in res["buckets"][bucket]["coarse"].items():
+        for kind, block in info["coarse"].items():
             for arm in block["arms"]:
                 if "median_ms" not in arm:
                     continue
@@ -423,62 +496,71 @@ def measure(args, deadline, res, h, moe_mod):
                 entry["shapes"] += 1
         ranked = sorted((v for v in totals.values() if v["shapes"] == len(SHAPES)),
                         key=lambda v: v["ms"])[:3]
-        res["buckets"][bucket]["top3"] = [v["cfg"] for v in ranked]
-        log(f"bm{bucket}: top3 {[v['cfg'] for v in ranked]}")
-        for fill, label in fills:
-            for kind in SHAPES:
-                if time.time() > deadline:
-                    res["notes"].append(f"deadline in refine bm{bucket} {kind}")
-                    return 0
-                rows = E_LOCAL * fill
-                cell = build(rows, kind)
-                h.use(bucket, None)
-                try:
-                    ref_out = run(moe_mod, cell, kind).clone()
-                except Exception as exc:  # noqa: BLE001
-                    res["notes"].append(f"refine bm{bucket} {kind} ref failed: {exc}")
-                    continue
-                info = {"rows": rows, "fill": label, "hist": cell["hist"],
-                        "exact_reference": fp64_reference(cell, kind, args.exact_experts,
-                                                          high_first),
-                        "ref_err_vs_exact": err_vs_exact(cell, ref_out)}
-                ref_t = timed(lambda: run(moe_mod, cell, kind))
-                arms = []
-                for cand in ranked:
-                    h.use(bucket, cand["cfg"])
-                    out = run(moe_mod, cell, kind)
-                    diff = int((out != ref_out).sum())
-                    err = err_vs_exact(cell, out)
+        info["top3"] = [v["cfg"] for v in ranked]
+        log(f"{label} bm{block_m}: top3 {[v['cfg'] for v in ranked]}")
+        for kind in SHAPES:
+            if time.time() > deadline:
+                res["notes"].append(f"deadline in refine {label} {kind}")
+                return 0
+            cell = build(tokens, kind, block_m)
+            h.use(block_m, None)
+            try:
+                ref_out = run(moe_mod, cell, kind).clone()
+            except Exception as exc:  # noqa: BLE001
+                res["notes"].append(f"refine {label} {kind} ref failed: {exc}")
+                continue
+            ref_t = timed(lambda: run(moe_mod, cell, kind))
+            arms = []
+            for cand in ranked:
+                h.use(block_m, cand["cfg"])
+                out = run(moe_mod, cell, kind)
+                diff = int((out != ref_out).sum())
+                del out
+                samples = []
+                for _ in range(ROUNDS):                       # A B B A
+                    h.use(block_m, None)
+                    samples.append(timed(lambda: run(moe_mod, cell, kind),
+                                         iters=10, warmup=2)["median_ms"])
+                    h.use(block_m, cand["cfg"])
+                    samples.append(timed(lambda: run(moe_mod, cell, kind),
+                                         iters=10, warmup=2)["median_ms"])
+                    samples.append(timed(lambda: run(moe_mod, cell, kind),
+                                         iters=10, warmup=2)["median_ms"])
+                    h.use(block_m, None)
+                    samples.append(timed(lambda: run(moe_mod, cell, kind),
+                                         iters=10, warmup=2)["median_ms"])
+                ref_s = statistics.median(samples[0::4] + samples[3::4])
+                arm_s = statistics.median(samples[1::4] + samples[2::4])
+                arms.append({"cfg": cand["cfg"], "ref_median_ms": ref_s,
+                             "arm_median_ms": arm_s,
+                             "delta_pct": 100.0 * (ref_s - arm_s) / ref_s,
+                             "differing": diff, "elements": int(ref_out.numel())})
+            # fp64 check on a single-route control cell of the same size: one
+            # local route per token, so each output row has exactly one exact
+            # product to compare against, for today's tile and for every arm.
+            d = build(tokens, kind, block_m, single=True)
+            if d["rows"] == d["x"].shape[0]:
+                d["exact_reference"] = fp64_reference(d, args.exact_experts, high_first)
+                h.use(block_m, None)
+                ref_ctrl = run(moe_mod, d, kind)
+                ref_err = err_vs_exact(d, ref_ctrl)
+                del ref_ctrl
+                for arm in arms:
+                    h.use(block_m, arm["cfg"])
+                    out = run(moe_mod, d, kind)
+                    arm["err_vs_exact"] = err_vs_exact(d, out)
                     del out
-                    samples = []
-                    for _ in range(ROUNDS):                       # A B B A
-                        h.use(bucket, None)
-                        samples.append(timed(lambda: run(moe_mod, cell, kind),
-                                             iters=10, warmup=2)["median_ms"])
-                        h.use(bucket, cand["cfg"])
-                        samples.append(timed(lambda: run(moe_mod, cell, kind),
-                                             iters=10, warmup=2)["median_ms"])
-                        samples.append(timed(lambda: run(moe_mod, cell, kind),
-                                             iters=10, warmup=2)["median_ms"])
-                        h.use(bucket, None)
-                        samples.append(timed(lambda: run(moe_mod, cell, kind),
-                                             iters=10, warmup=2)["median_ms"])
-                    ref_s = statistics.median(samples[0::4] + samples[3::4])
-                    arm_s = statistics.median(samples[1::4] + samples[2::4])
-                    arms.append({"cfg": cand["cfg"], "ref_median_ms": ref_s,
-                                 "arm_median_ms": arm_s,
-                                 "delta_pct": 100.0 * (ref_s - arm_s) / ref_s,
-                                 "differing": diff, "elements": int(ref_out.numel()),
-                                 "err_vs_exact": err})
-                info["reference"] = ref_t
-                info["arms"] = arms
-                res["buckets"][bucket]["refined"][f"{kind}_{label}"] = info
-                log(f"bm{bucket} {kind} {label} rows {rows}: ref {ref_t['median_ms']:.4f} ms"
-                    + "".join(f", {a['arm_median_ms']:.4f}({a['delta_pct']:+.1f}%)"
-                              for a in arms))
-                del cell, ref_out
-                gc.collect()
-                torch.cuda.empty_cache()
+                h.use(block_m, None)
+            else:
+                ref_err = {"skipped": f"control cell has {d['rows']} rows"}
+            info["refined"][kind] = {"rows": cell["rows"], "reference": ref_t,
+                                     "ref_err_vs_exact": ref_err, "arms": arms}
+            log(f"{label} {kind} rows {cell['rows']}: ref {ref_t['median_ms']:.4f} ms"
+                + "".join(f", {a['arm_median_ms']:.4f}({a['delta_pct']:+.1f}%)"
+                          for a in arms))
+            del cell, ref_out, d
+            gc.collect()
+            torch.cuda.empty_cache()
     return 0
 
 
@@ -493,22 +575,25 @@ python3 - <<'PYEOF' || echo "summary read failed"
 import json
 d = json.load(open("/logs/profile/moe_sweep.json"))
 print("device", d.get("device"), "aiter", d.get("aiter"), "seconds", d.get("seconds"))
-print("nibble", d.get("nibble"))
-for bm, b in (d.get("buckets") or {}).items():
-    print("bm", bm, "today", b.get("today_tile"), "pool", b.get("pool_size"),
-          "coarse rows", b.get("candidates"))
-    for name, cell in (b.get("refined") or {}).items():
+print("nibble", d.get("nibble"), "rule", d.get("block_m_rule"))
+for label, c in (d.get("cells") or {}).items():
+    print(label, c.get("tokens"), "tokens -> engine bm", c.get("engine_block_m"),
+          "aiter bm", c.get("resolved_block_m"), "today", c.get("today_tile"),
+          "rows", c.get("rows_this_shape"), "per-expert", c.get("rows_per_expert"),
+          "pool", c.get("pool_size"), "coarse", c.get("candidates"))
+    for kind, cell in (c.get("refined") or {}).items():
         if "reference" not in cell:
             continue
-        print("  ", name, "rows", cell["rows"], "hist", cell["hist"],
+        print("  ", kind, "rows", cell["rows"],
               "ref", round(cell["reference"]["median_ms"], 4),
-              "ref_err", {k: round(v, 8) if isinstance(v, float) else v
+              "ref_err", {k: (round(v, 8) if isinstance(v, float) else v)
                           for k, v in cell["ref_err_vs_exact"].items()})
         for arm in cell.get("arms", []):
+            err = arm.get("err_vs_exact") or {}
             print("     ", arm["cfg"], "->", round(arm["arm_median_ms"], 4),
                   "ms", round(arm["delta_pct"], 2), "% differing", arm["differing"],
-                  "err", {k: round(v, 8) if isinstance(v, float) else v
-                          for k, v in arm["err_vs_exact"].items()})
+                  "err", {k: (round(v, 8) if isinstance(v, float) else v)
+                          for k, v in err.items()})
 print("notes", d.get("notes"))
 PYEOF
 exit 0
