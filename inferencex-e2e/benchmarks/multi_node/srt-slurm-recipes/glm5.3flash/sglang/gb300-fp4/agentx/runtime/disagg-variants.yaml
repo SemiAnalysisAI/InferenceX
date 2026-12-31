@@ -220,13 +220,6 @@ override_2p4d_tp2_tp4_c61:
       env:
         SGLANG_ENABLE_MHC_PREFILL_PREWARM: '1'
         SGLANG_GLM53_FLASH_PROFILE: c61
-        TORCH_EXTENSIONS_DIR: /ax/cache/engine/c61/prefill/torch-extensions
-        SGLANG_CACHE_DIR: /ax/cache/engine/c61/prefill/sglang
-        SGLANG_JIT_CACHE_DIR: /ax/cache/engine/c61/prefill/sglang-jit
-        TRITON_CACHE_DIR: /ax/cache/engine/c61/prefill/triton
-        CUDA_CACHE_PATH: /ax/cache/engine/c61/prefill/cuda
-        CUTE_DSL_CACHE_DIR: /ax/cache/engine/c61/prefill/cute-dsl
-        SGLANG_OPT_DSA_INDEXER_FUSED_Q_PROJ_BUILD_DIR: /ax/cache/engine/c61/prefill/sglang_h89_iq
       args:
         cuda-graph-max-bs-prefill: 4096
         hicache-size: 180
@@ -249,13 +242,6 @@ override_2p4d_tp2_tp4_c61:
         SGLANG_SERVING_WARMUP_MAX_BS: '8'
         SGLANG_SERVING_WARMUP_SAMPLING: '{"temperature":1,"top_p":0.95}'
         SGLANG_GLM53_FLASH_PROFILE: c61
-        TORCH_EXTENSIONS_DIR: /ax/cache/engine/c61/decode/torch-extensions
-        SGLANG_CACHE_DIR: /ax/cache/engine/c61/decode/sglang
-        SGLANG_JIT_CACHE_DIR: /ax/cache/engine/c61/decode/sglang-jit
-        TRITON_CACHE_DIR: /ax/cache/engine/c61/decode/triton
-        CUDA_CACHE_PATH: /ax/cache/engine/c61/decode/cuda
-        CUTE_DSL_CACHE_DIR: /ax/cache/engine/c61/decode/cute-dsl
-        SGLANG_OPT_DSA_INDEXER_FUSED_Q_PROJ_BUILD_DIR: /ax/cache/engine/c61/decode/sglang_h89_iq
       args:
         cuda-graph-max-bs-decode: 12
         enable-nvidia-megakernel: true

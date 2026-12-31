@@ -128,13 +128,6 @@ override_tp4_conc1:
       env:
         SGLANG_GLM53_FLASH_PRESET: gb300-tp4-c1
         SGLANG_GLM53_FLASH_PROFILE: tp4-c1
-        TORCH_EXTENSIONS_DIR: /ax/cache/engine/tp4-c1/agg/torch-extensions
-        SGLANG_CACHE_DIR: /ax/cache/engine/tp4-c1/agg/sglang
-        SGLANG_JIT_CACHE_DIR: /ax/cache/engine/tp4-c1/agg/sglang-jit
-        TRITON_CACHE_DIR: /ax/cache/engine/tp4-c1/agg/triton
-        CUDA_CACHE_PATH: /ax/cache/engine/tp4-c1/agg/cuda
-        CUTE_DSL_CACHE_DIR: /ax/cache/engine/tp4-c1/agg/cute-dsl
-        SGLANG_OPT_DSA_INDEXER_FUSED_Q_PROJ_BUILD_DIR: /ax/cache/engine/tp4-c1/agg/sglang_h89_iq
       args:
         tensor-parallel-size: 4
 
@@ -146,13 +139,6 @@ override_tp8_conc1:
       env:
         SGLANG_GLM53_FLASH_PRESET: gb300-tp8-c1
         SGLANG_GLM53_FLASH_PROFILE: tp8-c1
-        TORCH_EXTENSIONS_DIR: /ax/cache/engine/tp8-c1/agg/torch-extensions
-        SGLANG_CACHE_DIR: /ax/cache/engine/tp8-c1/agg/sglang
-        SGLANG_JIT_CACHE_DIR: /ax/cache/engine/tp8-c1/agg/sglang-jit
-        TRITON_CACHE_DIR: /ax/cache/engine/tp8-c1/agg/triton
-        CUDA_CACHE_PATH: /ax/cache/engine/tp8-c1/agg/cuda
-        CUTE_DSL_CACHE_DIR: /ax/cache/engine/tp8-c1/agg/cute-dsl
-        SGLANG_OPT_DSA_INDEXER_FUSED_Q_PROJ_BUILD_DIR: /ax/cache/engine/tp8-c1/agg/sglang_h89_iq
       args:
         tensor-parallel-size: 8
 
@@ -164,12 +150,5 @@ override_tp16_conc1:
       env:
         SGLANG_GLM53_FLASH_PRESET: gb300-tp8-c1
         SGLANG_GLM53_FLASH_PROFILE: tp16-c1
-        TORCH_EXTENSIONS_DIR: /ax/cache/engine/tp16-c1/agg/torch-extensions
-        SGLANG_CACHE_DIR: /ax/cache/engine/tp16-c1/agg/sglang
-        SGLANG_JIT_CACHE_DIR: /ax/cache/engine/tp16-c1/agg/sglang-jit
-        TRITON_CACHE_DIR: /ax/cache/engine/tp16-c1/agg/triton
-        CUDA_CACHE_PATH: /ax/cache/engine/tp16-c1/agg/cuda
-        CUTE_DSL_CACHE_DIR: /ax/cache/engine/tp16-c1/agg/cute-dsl
-        SGLANG_OPT_DSA_INDEXER_FUSED_Q_PROJ_BUILD_DIR: /ax/cache/engine/tp16-c1/agg/sglang_h89_iq
       args:
         tensor-parallel-size: 16
