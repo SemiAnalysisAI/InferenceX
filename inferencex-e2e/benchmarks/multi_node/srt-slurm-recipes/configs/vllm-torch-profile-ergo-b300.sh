@@ -30,6 +30,8 @@ PREFILL_ACCEPT_TOKENS = 8192
 LATE_PROMPT_TOKENS = 512
 WANTED = {"decode": 2, "prefill": 2}
 MAX_ATTEMPTS = 12
+# TP size: every rank must write its own trace, or the slowest rank is unknown.
+WANTED_RANKS = 8
 
 started = time.time()
 
@@ -79,19 +81,24 @@ def window(kind, before, relaxed):
         "prompt_tokens_in_window": int(after[2] - before[2]),
         "generation_tokens_in_window": int(after[3] - before[3]),
         "relaxed": relaxed,
-        "rank0_bytes": sum(
+        # Every rank writes its own trace: the slowest rank is the one that matters,
+        # and with expert parallel the ranks do not run identical kernels.
+        "trace_files": len(glob.glob(f"{OUT}/*.pt.trace.json*")),
+        "trace_ranks": len({
+            re.sub(r"\.\d+\.pt\.trace\.json(\.gz)?$", "", os.path.basename(path))
+            for path in glob.glob(f"{OUT}/*.pt.trace.json*")
+        }),
+        "trace_bytes": sum(
             os.path.getsize(path)
             for path in glob.glob(f"{OUT}/**/*.pt.trace.json*", recursive=True)
-            if re.search(r"rank_?0", os.path.basename(path))
         ),
     }
     with open(f"{OUT}/windows-{socket.gethostname()}.jsonl", "a") as handle:
         handle.write(json.dumps(record) + "\n")
     log(f"window {json.dumps(record)}")
-    # Keep rank 0: the ranks run the same kernels and the files are large.
-    for path in glob.glob(f"{OUT}/*"):
-        if re.search(r"rank_?[1-9]", os.path.basename(path)):
-            os.remove(path)
+    if WANTED_RANKS and record["trace_ranks"] < WANTED_RANKS:
+        log(f"ERROR window kept {record['trace_ranks']} of {WANTED_RANKS} rank trace sets "
+            f"({record['trace_files']} files); the slowest rank may be missing")
     return record
 
 
