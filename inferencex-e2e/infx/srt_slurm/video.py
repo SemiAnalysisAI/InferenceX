@@ -59,6 +59,14 @@ _SERVER = "video-server"
 _VR200_COMPILER = "benchmarks/single_node/vr200-omni.sh"
 _VR200_PREAMBLE = f"source /infmax-workspace/{_VR200_COMPILER}"
 _RAY = "benchmarks/single_node/ray-omni.sh"
+# docs/waiver/6090.md files the Ray wheel for these clusters and images only.
+_RAY_CLUSTERS = ("cluster:gb200-nv", "cluster:gb300-nv")
+_RAY_IMAGES = {
+    "MiniMaxAI/MiniMax-H3": "sha256:e89629e547eede4331ce2b274d671da9b6a80cd26540e0cc4aabe7b5149ae595",
+    "Wan-AI/Wan2.2-T2V-A14B-Diffusers": (
+        "sha256:6da195b87ca635601559ea11a6dd175758b0fa68cbada3a4529e01f36bc92df1"
+    ),
+}
 # srt-slurm reads each node's own log; the client waits for /health, which only node 0 serves.
 _NODE_READY = {
     "sglang": r"Application startup complete|no local HTTP surface",
@@ -481,6 +489,22 @@ def _pinned_preamble(root: Path, script: str) -> str:
     )
 
 
+def _refuse_unwaived_ray(environment: Mapping[str, str], gpus: int, nodes: int) -> None:
+    """Refuse a point that ``docs/waiver/6090.md`` does not cover."""
+    model, image = environment["MODEL"], environment["IMAGE"]
+    checks = {
+        "RUNNER_TYPE": (environment.get("RUNNER_TYPE"), _RAY_CLUSTERS),
+        "PRECISION": (environment["PRECISION"], ("bf16",)),
+        "GPU_COUNT": (gpus, (8,)),
+        "NODE_COUNT": (nodes, (2,)),
+        "MODEL": (model, tuple(_RAY_IMAGES)),
+        "IMAGE digest": (image.rpartition("@")[2], (_RAY_IMAGES.get(model),)),
+    }
+    for name, (value, covered) in checks.items():
+        if value not in covered:
+            raise ValueError(f"docs/waiver/6090.md covers {name} {covered}, not {value!r}")
+
+
 def _refuse_value(
     engine: str, kind: str, name: str, value: str, allowed: frozenset[str] | None
 ) -> None:
@@ -679,6 +703,7 @@ def bind_video(
         del service["readiness"]["http"]
         service["readiness"]["log"] = {"pattern": _NODE_READY[runtime]}
         if runtime == "vllm-omni":
+            _refuse_unwaived_ray(environment, gpus, nodes)
             service["env"]["VIDEO_HEAD_IP"] = "{pool_ip}"
             preambles = (service.get("preamble"), _pinned_preamble(root, _RAY))
             service["preamble"] = "\n".join(filter(None, preambles))
