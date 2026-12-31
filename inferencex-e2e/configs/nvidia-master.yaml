@@ -5448,6 +5448,31 @@ kimik3.1-fp4-gb200-dynamo-sglang-agentic-dflash-disagg:
         power: true
         prefill: { num-worker: 1, gpus-per-worker: 16, tp: 8, pp: 2, dcp-size: 8, ep: 2, dp-attn: false }
         decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, dcp-size: 8, ep: 16, dp-attn: false }
+glm5.3-fp4-gb300-dynamo-sglang-agentic-agg-megakernel:
+  image: lmsysorg/sglang-agentx:glm53-agentx-pr63157-896c8e6@sha256:9d9eb5e4a59922388b81b66def92f6eb7200ade840af05275e8e31b4ed87a8fa
+  model: nvidia/GLM-5.3-NVFP4
+  model-prefix: glm5.3
+  runner: cluster:gb300-nv
+  precision: fp4
+  framework: dynamo-sglang
+  router: { name: dynamo-router, version: "97b111eb14faf13d893d595e787032cc3b1451dc" }
+  multinode: true
+  disagg: false
+  srt-recipe-dir: glm5.3/sglang/gb300-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        conc-list: [1]
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        srt-recipe: agg-mk-variants.yaml:override_tp8_c1
+        worker:
+          num-worker: 1
+          gpus-per-worker: 8
+          tp: 8
+          ep: 1
+          dp-attn: false
 glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg-megakernel:
   image: lmsysorg/sglang-agentx:glm53-agentx-pr63157-896c8e6@sha256:9d9eb5e4a59922388b81b66def92f6eb7200ade840af05275e8e31b4ed87a8fa
   model: nvidia/GLM-5.3-NVFP4
