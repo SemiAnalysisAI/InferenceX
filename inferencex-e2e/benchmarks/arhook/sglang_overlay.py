@@ -65,6 +65,11 @@ def install() -> None:
         return
     installed = str(spec.submodule_search_locations[0])
 
+    if not os.path.isdir(overlay):
+        print(f"[sglang-overlay] arm {arm}: overlay source missing at {overlay}, "
+              "running the installed tree", flush=True)
+        return
+
     manifest = json.load(open(os.path.join(overlay, f"manifest_{arm}.json"), encoding="utf-8"))
     record = {"arm": arm, "installed": installed, "base_commit": manifest["base_commit"],
               "cherry_pick": manifest["cherry_pick"], "files": {}}
@@ -77,6 +82,11 @@ def install() -> None:
                     "srt/layers/attention/dsa/utils.py")
     }
 
+    # The lock lives in root, so root has to exist before the claim. Creating it
+    # late raised FileNotFoundError on the first bench run at 02:04 UTC on
+    # 2026-12-31 and left both arms on the image code.
+    os.makedirs(root, exist_ok=True)
+
     if not _claim(marker):
         print(f"[sglang-overlay] arm {arm}: waiting for another rank to build {root}",
               flush=True)
@@ -86,7 +96,6 @@ def install() -> None:
             return
         record = json.load(open(marker, encoding="utf-8"))
     else:
-        os.makedirs(root, exist_ok=True)
         shutil.copytree(installed, target, dirs_exist_ok=True)
         for src_name, rel in manifest["files"].items():
             src = os.path.join(overlay, src_name)
