@@ -118,7 +118,7 @@ base:
         short-prefill-wait-seconds: 28
         prefill-chunk-yield-tokens: 20480
         kv-cache-proactive-eviction-watermark: 0.985
-        kv-cache-proactive-eviction-fraction: 0.25
+        kv-cache-proactive-eviction-fraction: 0.08
         disaggregation-decode-allocation-policy: deferred
         enable-eplb: true
         no-eplb-balance-draft: true
@@ -292,6 +292,7 @@ override_7p1d_dep4_dep24_c24000:
         speculative-num-steps: 2
         speculative-num-draft-tokens: 3
         kvstore-size: 210
+        kvstore-host-headroom-gib: 8
     decode:
       nodes: 6
       args:
