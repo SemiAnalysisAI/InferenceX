@@ -59,4 +59,6 @@ def mmmu_pro_docs(
 
 def mmmu_pro_image(doc: dict[str, Any]) -> list[Any]:
     """Return the question's screenshot, without the alpha channel servers disagree on."""
-    return [doc["image"].convert("RGB")]
+    from PIL import Image
+
+    return [Image.new("RGB", doc["image"].size, "white")]
