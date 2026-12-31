@@ -88,6 +88,7 @@ def command(name: str, full: bool, python: Path, output: Path) -> list[str]:
         str(snapshot),
         "--output",
         str(output),
+        *(["--record-weight-hashes"] if full else []),
         *(arg for case in cases for arg in ("--case", case["case_id"])),
     ]
 

@@ -174,6 +174,10 @@ measured set produces a descriptor. The artifact contains the MP4s, public
 receipt and checksums. Raw arrays stay in the runner's temporary directory
 until cleanup. The workflow has read-only repository access.
 
+Full runs record each safetensors file's SHA-256 on the compute node. Compare
+`model_snapshot.weight_sha256` with the complete list of safetensors paths
+and LFS digests at the pinned Hub revision. Pilot runs skip this extra read.
+
 Before enabling scoring, verify the assets and model staging receipt, publish
 the MP4s under the descriptor's release tag and commit the descriptor with its
 Video Quality matrix entry. Each family applies only to the hardware it lists.

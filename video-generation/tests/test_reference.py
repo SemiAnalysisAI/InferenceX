@@ -100,6 +100,8 @@ def test_reference_retains_startup_failures_without_attesting_weights(
     (snapshot / "modular_model_index.json").write_text("{}")
     for name in reference.COMPONENTS:
         (snapshot / name).mkdir()
+    weight = snapshot / "vae" / "model.safetensors"
+    weight.write_bytes(b"frozen model")
 
     def fail_load(*_args: object, **_kwargs: object) -> Never:
         raise RuntimeError("load failed")
@@ -120,6 +122,7 @@ def test_reference_retains_startup_failures_without_attesting_weights(
         dtype="bfloat16",
         device="cuda:0",
         offload_reserve="12GB",
+        record_weight_hashes=True,
         attention_backend="native",
         encoder_threads=1,
         audio_bitrate=128000,
@@ -131,6 +134,7 @@ def test_reference_retains_startup_failures_without_attesting_weights(
     assert record["cases"] == []
     assert record["quality_status"] == "unjudged"
     assert record["model_snapshot"]["weights_verified_by_helper"] is False
+    assert record["model_snapshot"]["weight_sha256"] == {"vae/model.safetensors": digest(weight)}
     assert record["model_snapshot"]["metadata_sha256"]["modular_model_index.json"] == digest(
         snapshot / "modular_model_index.json"
     )

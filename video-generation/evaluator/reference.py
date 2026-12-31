@@ -392,6 +392,11 @@ def generate(args: argparse.Namespace, plan: dict, cases: list[dict], identity: 
     receipt = args.output / "reference.json"
     receipt.write_text(json.dumps(record, indent=2) + "\n")
     try:
+        if args.record_weight_hashes:
+            record["model_snapshot"]["weight_sha256"] = {
+                str(p.relative_to(snapshot)): digest(p)
+                for p in sorted(snapshot.rglob("*.safetensors"))
+            }
         load = _load_wan22 if wan22 else _load_h3
         render = load(args, plan, snapshot, record["schedule"])
         record["status"] = "generating"
@@ -445,6 +450,11 @@ def main() -> None:
         help="check installed imports, plan and CPU schedules; load no weights",
     )
     parser.add_argument("--snapshot", type=Path)
+    parser.add_argument(
+        "--record-weight-hashes",
+        action="store_true",
+        help="record each safetensors file digest for comparison with the pinned Hub revision",
+    )
     parser.add_argument("--output", type=Path)
     parser.add_argument("--device")
     parser.add_argument("--dtype", choices=["bfloat16"], default="bfloat16")
