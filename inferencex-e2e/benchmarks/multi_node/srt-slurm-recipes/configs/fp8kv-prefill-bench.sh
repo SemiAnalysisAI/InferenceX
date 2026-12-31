@@ -23,7 +23,7 @@ OUT = "fp8kv-bench.json"
 H, HKV, D, PAGE = 8, 1, 128, 32
 DEV = torch.device("cuda", 0)
 REPS, WARM = 5, 2
-REF_CHUNK = 1024
+REF_BUDGET = 2 ** 27  # scores tensor cap per reference chunk, elements
 rows, notes = [], []
 
 
@@ -45,8 +45,12 @@ def dist(fn, reps=REPS, warm=WARM):
 
 def fp8_values(count):
     """Values inside e4m3's range, stored as the uint8 view the kernel expects."""
-    src = (torch.randn(count, device=DEV, dtype=torch.float32) * 0.5).clamp(-6, 6)
-    return src.to(torch.float8_e4m3fn).view(torch.uint8)
+    out = torch.empty(count, dtype=torch.uint8, device=DEV)
+    step = 1 << 26
+    for start in range(0, count, step):
+        piece = torch.randn(min(step, count - start), device=DEV, dtype=torch.float32) * 0.5
+        out[start:start + piece.numel()] = piece.clamp(-6, 6).to(torch.float8_e4m3fn).view(torch.uint8)
+    return out
 
 
 def make_batch(new_tokens, prefixes):
@@ -91,8 +95,9 @@ def reference(batch):
         v = torch.cat([page[:prefix, D:].to(torch.bfloat16), batch["v_new"][offset:offset + n, 0]], 0)
         kf, vf = k.float().transpose(0, 1), v.float()
         cols = torch.arange(prefix + n, device=DEV)
-        for start in range(0, n, REF_CHUNK):
-            stop = min(n, start + REF_CHUNK)
+        chunk = max(8, min(1024, REF_BUDGET // (H * max(1, prefix + n))))
+        for start in range(0, n, chunk):
+            stop = min(n, start + chunk)
             qi = q[offset + start:offset + stop].transpose(0, 1).float()  # [H, chunk, D]
             scores = torch.matmul(qi, kf) * scale  # [H, chunk, prefix + chunk]
             stop_rows = torch.arange(start, stop, device=DEV) + prefix
@@ -114,7 +119,7 @@ def kv_bytes(prefixes):
     return 2 * D * sum(prefixes)
 
 
-def run_shape(label, new_tokens, prefixes, kernel, check=False):
+def run_shape(label, new_tokens, prefixes, kernel, check=False, ref=True):
     batch = make_batch(new_tokens, prefixes)
     scale = D ** -0.5
     one = torch.ones(1, dtype=torch.float32, device=DEV)
@@ -129,7 +134,7 @@ def run_shape(label, new_tokens, prefixes, kernel, check=False):
         return
     attempt = kernel["plan"](batch["seqs"], batch["max_q"], batch["max_kv"])
     t_kernel = dist(lambda: kernel["fn"](*args, **kw))
-    t_ref = dist(lambda: reference(batch))
+    t_ref = dist(lambda: reference(batch)) if ref else None
     err = None
     if check:
         kernel["fn"](*args, **kw)
@@ -139,7 +144,9 @@ def run_shape(label, new_tokens, prefixes, kernel, check=False):
     row = dict(label=label, seqs=batch["seqs"], max_q=batch["max_q"], max_kv=batch["max_kv"],
                new_tokens=sum(new_tokens), kernel_ms=round(t_kernel, 4),
                tflops=round(flops / t_kernel / 1e9, 2), kv_gbs=round(kv_bytes(prefixes) / t_kernel / 1e6, 1),
-               splits=attempt, ref_ms=round(t_ref, 4), ref_ratio=round(t_ref / t_kernel, 2),
+               splits=attempt,
+               ref_ms=None if t_ref is None else round(t_ref, 4),
+               ref_ratio=None if t_ref is None else round(t_ref / t_kernel, 2),
                max_abs_err=None if err is None else round(err, 4))
     rows.append(row)
     print("ROW " + json.dumps(row), flush=True)
@@ -201,17 +208,16 @@ def main():
 
     # One sequence: the served shapes plus the long-context tail the traced steps reach.
     for q_len in (2048, 8192):
-        for kv in (0, 8192, 32768, 65536, 131072):
+        for kv in (0, 8192, 32768, 65536, 131072, 262144):
             run_shape(f"q{q_len}_kv{kv}_s1", [q_len], [kv], kernel,
-                      check=kv in (0, 8192, 32768))
-    # Batch shapes: totals match the traced 8192-token prefill steps.
-    run_shape("s20_step", [410] * 19 + [402],
-              [15360, 12000, 9000, 7000, 5000, 4000, 3000, 2000, 1500, 1000,
-               800, 600, 500, 400, 300, 200, 100, 50, 20, 0], kernel, check=True)
-    run_shape("s8_step", [1024] * 8, [32768, 16384, 8192, 4096, 2048, 1024, 512, 0], kernel, check=True)
-    run_shape("s32_step", [256] * 32,
-              [32 * 1024, 24 * 1024, 20 * 1024, 16 * 1024, 12 * 1024, 8 * 1024, 6 * 1024, 4 * 1024]
-              + [3072] * 4 + [2048] * 4 + [1024] * 8 + [512] * 4 + [0] * 4, kernel)
+                      check=kv in (0, 8192, 32768), ref=kv <= 32768)
+    # Batch shapes from the trace: 8,192 new tokens, request counts 20, 32 and 4, at the
+    # context levels the run's own request log reports (median 102K, p90 232K tokens).
+    for prefix in (100 * 1024, 200 * 1024, 300 * 1024):
+        run_shape(f"s20_p{prefix // 1024}k", [410] * 19 + [402], [prefix] * 20, kernel,
+                  check=prefix == 100 * 1024, ref=prefix == 100 * 1024)
+    run_shape("s32_p200k", [256] * 32, [200 * 1024] * 32, kernel)
+    run_shape("s4_p200k", [2048] * 4, [200 * 1024] * 4, kernel)
 
     results["rows"] = rows
     results["notes"] = notes
