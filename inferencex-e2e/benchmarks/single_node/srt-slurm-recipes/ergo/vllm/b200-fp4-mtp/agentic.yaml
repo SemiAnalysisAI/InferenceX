@@ -79,7 +79,15 @@ override_tp8_c16:
     env:
       CONC: '16'
 
+# Profile point: kernel analysis only. Throughput and latency from this override are not
+# results. The published recipe is otherwise unchanged: deep_gemm_mega_moe, EP8, its own image
+# digest, expandable_segments. Every rank writes its own trace so the slowest rank is visible.
 override_tp8_c32:
+  setup_script: vllm-torch-profile-ergo-b200.sh
+  roles:
+    agg:
+      args:
+        profiler-config: '{"profiler":"torch","torch_profiler_dir":"/logs/profile","torch_profiler_with_stack":false,"ignore_frontend":true}'
   benchmark:
     env:
       CONC: '32'
