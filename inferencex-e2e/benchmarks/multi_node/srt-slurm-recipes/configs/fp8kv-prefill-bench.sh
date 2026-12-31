@@ -14,7 +14,10 @@ page 32, e4m3 KV cache, bf16 queries and output.
 import importlib.metadata as md
 import json
 import os
+import shutil
 import statistics
+import subprocess
+import sys
 import traceback
 
 import torch
@@ -119,7 +122,12 @@ def kv_bytes(prefixes):
     return 2 * D * sum(prefixes)
 
 
+ONLY = [x for x in os.environ.get("FP8KV_ONLY", "").split(",") if x]
+
+
 def run_shape(label, new_tokens, prefixes, kernel, check=False, ref=True, force_splits=None):
+    if ONLY and label not in ONLY:
+        return
     batch = make_batch(new_tokens, prefixes)
     scale = D ** -0.5
     one = torch.ones(1, dtype=torch.float32, device=DEV)
@@ -149,8 +157,14 @@ def run_shape(label, new_tokens, prefixes, kernel, check=False, ref=True, force_
         want = reference(batch)
         err = float((out.float() - want.float()).abs().max())
     flops = attention_flops(new_tokens, prefixes)
+    # Launch geometry: the q axis is sized to the longest request, so shorter requests still get a
+    # column of slots. A slot for a request past its own length exits its KV loop at once (the kernel
+    # sets the split end to the split start when q_start >= seqlen_q), so these slots cost prologue only.
+    q_tiles = -(-batch["max_q"] // 256)
+    real = sum(-(-n // 256) for n in new_tokens)
     row = dict(label=label, seqs=batch["seqs"], max_q=batch["max_q"], max_kv=batch["max_kv"],
                new_tokens=sum(new_tokens), kernel_ms=round(t_kernel, 4),
+               q_tiles=q_tiles, real_slices=real, padded_slices=q_tiles * batch["seqs"] - real,
                tflops=round(flops / t_kernel / 1e9, 2), kv_gbs=round(kv_bytes(prefixes) / t_kernel / 1e6, 1),
                splits=attempt,
                ref_ms=None if t_ref is None else round(t_ref, 4),
@@ -160,9 +174,48 @@ def run_shape(label, new_tokens, prefixes, kernel, check=False, ref=True, force_
     print("ROW " + json.dumps(row), flush=True)
 
 
+def occupancy(labels):
+    """Achieved occupancy of the uneven mix against four even requests, when the counter tool exists.
+
+    ncu replays the kernel in its own process; this bench reruns with FP8KV_ONLY set to one arm. If
+    the counters are not permitted on this host the raw output says so and is kept in the record.
+    """
+    tool = shutil.which("ncu")
+    out = {"ncu": tool}
+    if tool is None:
+        return out
+    metrics = ("gpu__time_duration.sum,sm__throughput.avg.pct_of_peak_sustained_elapsed,"
+               "sm__warps_active.avg.pct_of_peak_sustained_active,"
+               "l1tex__t_sectors_srcunit_tex_op_read.sum")
+    import time as _time
+    began = _time.monotonic()
+    for label in labels:
+        if _time.monotonic() - began > 420:
+            out[label] = dict(skipped="budget")
+            continue
+        cmd = [tool, "--csv", "--target-processes", "all", "--launch-count", "3",
+               "--kernel-name-base", "function", "--metrics", metrics, sys.executable, __file__]
+        env = dict(os.environ, FP8KV_ONLY=label, FP8KV_OUT="/tmp/fp8kv-occ.json")
+        try:
+            run = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=150)
+            text = (run.stdout or "") + (run.stderr or "")
+            keep = [line for line in text.splitlines()
+                    if "sm__" in line or "gpu__time" in line or "l1tex__" in line]
+            out[label] = dict(rc=run.returncode, lines=keep[-8:])
+            print(f"OCC {label} rc={run.returncode}", flush=True)
+            for line in keep[-8:]:
+                print("OCC " + line.strip(), flush=True)
+        except Exception as error:
+            out[label] = dict(error=repr(error))
+            print(f"OCC {label} failed {error!r}", flush=True)
+    return out
+
+
 def peaks():
     """Measured ceilings on this device, so every percentage below has a same-session floor."""
     out = {}
+    if ONLY:
+        return out
     n = 8192
     a = torch.randn(n, n, device=DEV, dtype=torch.bfloat16)
     out["bf16_ms"] = round(dist(lambda: torch.matmul(a, a)), 4)
@@ -226,22 +279,22 @@ def main():
     # were 0.248, 0.469, 0.692, 0.914 ms.
     for kv in (16384, 24576):
         run_shape(f"q8192_kv{kv}_s1", [8192], [kv], kernel)
-    # Batch shapes from the trace: 8,192 new tokens, request counts 20, 32 and 4, at the
-    # context levels the run's own request log reports (median 102K, p90 232K tokens).
-    # Batch shapes with the same 8,192 new tokens and the same cached length per request, at two
-    # depths: one request, four even requests, and the traced five-request mix, plus the mix with
-    # splits forced off so the split overhead shows up as its own difference.
+    # Same 8,192 new tokens and the same cached length per request, varying only the request split:
+    # one request, four even ones, the traced five-request mix, and the same mix with a shorter longest
+    # request (7 q-tiles instead of 14) so padded slots differ while the real work does not.
     for kv in (32768, 131072):
         run_shape(f"s1_kv{kv // 1024}k", [8192], [kv], kernel)
         run_shape(f"s4_kv{kv // 1024}k", [2048] * 4, [kv] * 4, kernel)
         run_shape(f"s5_kv{kv // 1024}k", [3584, 1152, 1152, 1152, 1152], [kv] * 5, kernel)
+        run_shape(f"s5e_kv{kv // 1024}k", [1664, 1664, 1664, 1664, 1536], [kv] * 5, kernel)
         run_shape(f"s5_kv{kv // 1024}k_s1", [3584, 1152, 1152, 1152, 1152], [kv] * 5, kernel,
                   force_splits=1)
     run_shape("s5_p300k", [3584, 1152, 1152, 1152, 1152], [300 * 1024] * 5, kernel)
 
+    results["occupancy"] = occupancy(("s5_kv128k", "s4_kv128k")) if not ONLY else {}
     results["rows"] = rows
     results["notes"] = notes
-    with open(OUT, "w") as handle:
+    with open(os.environ.get("FP8KV_OUT", OUT), "w") as handle:
         json.dump(results, handle, indent=1)
     print("WROTE " + OUT, flush=True)
 
