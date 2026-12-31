@@ -162,7 +162,7 @@ def make_ids(pattern: str, rows: int, topk: int, extent: int, device, seed: int)
 # reference + validation
 # --------------------------------------------------------------------------- #
 
-def torch_reference(q, kv_pool, ids, n_rows: int, scale: float = QK_SCALE):
+def torch_reference(q, kv_pool, ids, n_rows: int, scale: float = QK_SCALE, lens=None):
     """fp32 reference for the first n_rows rows, straight from the fp8 bytes.
 
     out[t,h] = softmax_k(scale * q[t,h] . K[id_tk]) @ K[id_tk][:512]
@@ -183,14 +183,20 @@ def torch_reference(q, kv_pool, ids, n_rows: int, scale: float = QK_SCALE):
     kf = kv_rows[row_ids].to(torch.float32)                    # [n, K, 576]
     qf = q[:n, 0].to(torch.float32)                            # [n, H, 576]
     logits = torch.einsum("nhd,nkd->nhk", qf, kf) * scale
+    if lens is not None:
+        # ladder arms give each row its own key count; the slots past seq_len
+        # are masked in the engine, so they are masked here too.
+        width = ids_n.shape[1]
+        keep = torch.arange(width, device=ids_n.device).unsqueeze(0) < lens[:n]
+        logits = logits.masked_fill(~keep.unsqueeze(1), float("-inf"))
     p = torch.softmax(logits, dim=-1)
     out = torch.einsum("nhk,nkd->nhd", p, kf[..., :H_V])
     return out.contiguous()                                    # [n, H, 512]
 
 
-def compare(out, q, kv_pool, ids, n_rows, rel_tol, abs_tol):
+def compare(out, q, kv_pool, ids, n_rows, rel_tol, abs_tol, lens=None):
     import torch
-    ref = torch_reference(q, kv_pool, ids, n_rows)
+    ref = torch_reference(q, kv_pool, ids, n_rows, lens=lens)
     got = out[: ref.shape[0], 0].to(torch.float32)
     diff = (got - ref).abs()
     ref_mag = ref.abs().mean().item()
@@ -344,6 +350,13 @@ def keys_of(slots: int) -> int:
     return slots if INDEX_UNITS == "token" else slots * PAGE
 
 
+def ladder_mean(rows: int, slots: int) -> float:
+    """Mean keys per row for the ladder arm, r + 1 capped at the width."""
+    if rows <= slots:
+        return (rows + 1) / 2.0
+    return (slots * (slots + 1) / 2.0 + (rows - slots) * slots) / rows
+
+
 def flops_of(rows: int, heads: int, topk: int) -> float:
     return rows * heads * topk * 2.0 * (H_QK + H_V)
 
@@ -366,7 +379,15 @@ def run_trtllm_arm(name, args, pool, workspace, seed):
         seq_len_value = slots
     else:
         seq_len_value = int(ids.max().item()) + 1
-    seq_lens = torch.full((rows, 1), seq_len_value, dtype=torch.int32, device=device)
+    if args.seq_len_mode == "ladder":
+        # First chunk of a conversation with no cache: row r holds token r and
+        # sees r + 1 keys, capped at the top-k width. That is the per-row shape
+        # the traced prefill call has, and it is not the flat worst case.
+        seq_lens = torch.arange(1, rows + 1, dtype=torch.int32, device=device)
+        seq_lens = seq_lens.clamp(max=slots).unsqueeze(1)
+        seq_len_value = int(seq_lens.max().item())
+    else:
+        seq_lens = torch.full((rows, 1), seq_len_value, dtype=torch.int32, device=device)
     topk_lens = (
         torch.full((rows,), slots, dtype=torch.int32, device=device)
         if args.top_k_lens
@@ -401,7 +422,8 @@ def run_trtllm_arm(name, args, pool, workspace, seed):
     torch.cuda.synchronize()
 
     validation = compare(out, q, pool, ids, args.validate_rows,
-                         args.val_rel_tol, args.val_abs_tol)
+                         args.val_rel_tol, args.val_abs_tol,
+                         lens=None if args.seq_len_mode != "ladder" else seq_lens)
     record = {
         "arm": name,
         "kernel": "trtllm-gen",
@@ -641,7 +663,8 @@ def main() -> int:
         default="page",
         help="what a block-table entry means: a page id of PAGE rows, or one token location",
     )
-    ap.add_argument("--seq-len-mode", choices=["ids", "topk"], default="ids")
+    ap.add_argument("--seq-len-mode", choices=["ids", "topk", "ladder"], default="ids",
+                    help="ladder = per-row r+1 keys capped at the top-k width")
     ap.add_argument("--max-seq-len", type=int, default=0, help="0 = per-arm seq_len")
     ap.add_argument("--top-k-lens", action="store_true",
                     help="pass sparse_mla_top_k_lens = topk (image leaves it None)")
@@ -698,6 +721,7 @@ def main() -> int:
         "input_q_scale": args.q_scale,
         "skip_softmax_threshold_scale_factor": args.skip_softmax,
         "seq_len_mode": args.seq_len_mode,
+        "keys_per_row_mean": ladder_mean(rows, slots),
         "input_kv_scale": args.kv_scale,
         "geometry": {"qk": H_QK, "nope": H_NOPE, "rope": H_ROPE, "v": H_V},
         "args": {k: v for k, v in vars(args).items()},

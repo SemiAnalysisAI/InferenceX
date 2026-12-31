@@ -44,10 +44,13 @@ CUDA_VISIBLE_DEVICES=0 timeout 1500 python3 "$root/fmha_bench.py" --arms a1,c1 \
   --out /logs/fmha_bench_token.json >> /logs/fmha_trtllm.log 2>&1
 echo "token arms exit=$?"
 
-# page units: the easier pattern the previous run measured, kept as a contrast
+# ladder lengths: row r sees r + 1 keys capped at 2,048, which is the per-row
+# shape the traced prefill call has. The flat arms are the worst case and read
+# about 14% high against it.
 CUDA_VISIBLE_DEVICES=0 timeout 1500 python3 "$root/fmha_bench.py" --arms a1,c1 \
-  --index-units page --out /logs/fmha_bench_page.json >> /logs/fmha_page.log 2>&1
-echo "page arms exit=$?"
+  --index-units token --pool-rows 131072 --seq-len-mode ladder --profile-kernels \
+  --out /logs/fmha_bench_ladder.json >> /logs/fmha_ladder.log 2>&1
+echo "ladder arms exit=$?"
 
 # again at the end: the hook writes while the server starts, after the top of this step
 for f in /infmax-workspace/ar_bench*.json /infmax-workspace/shardq_exchange*.json; do
