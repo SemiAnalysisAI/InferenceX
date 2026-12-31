@@ -60,9 +60,8 @@ else
   unset NCCL_NET
   echo "bench: no net plugin found, NCCL will fall back to sockets and the hop cannot compare"
 fi
-export NCCL_CUMEM_ENABLE=1
-export NCCL_DEBUG=INFO
-export NCCL_DEBUG_SUBSYS=INIT,NET,TUNING,ENV
+export NCCL_DEBUG=WARN
+export NCCL_DEBUG_SUBSYS=INIT,NET
 
 echo "== env"
 env | grep -E '^(HEAD_NODE_IP|SLURM_JOB_ID|FI_|NCCL_|VLLM_NCCL_|LD_LIBRARY_PATH)=' | sort
@@ -88,8 +87,8 @@ import torch.distributed as dist
 PHASE = sys.argv[1] if len(sys.argv) > 1 else "safe"
 ROWS, HIDDEN = 18, 8192
 ELEMS = {288: ROWS * HIDDEN, 36: ROWS * HIDDEN // 8}
-ITERS = int(os.environ.get("AR_ITERS", "100"))
-WARM = 20
+ITERS = int(os.environ.get("AR_ITERS", "20"))
+WARM = 5
 OUT = {"phase": PHASE}
 RANK = None
 
@@ -131,11 +130,14 @@ def summarize(times):
 
 def aligned(fn, iters=ITERS, warm=WARM):
     """Barrier, one call, one event pair. Every rank enters the call from the same line."""
+    rec("aligned_step", "warm")
     for _ in range(warm):
         fn()
     torch.cuda.synchronize()
+    rec("aligned_step", "warm_barrier")
     dist.barrier()
     torch.cuda.synchronize()
+    rec("aligned_step", "loop")
     times = []
     start = torch.cuda.Event(enable_timing=True)
     end = torch.cuda.Event(enable_timing=True)
@@ -148,6 +150,29 @@ def aligned(fn, iters=ITERS, warm=WARM):
         times.append(start.elapsed_time(end) * 1e3)
     dist.barrier()
     return summarize(times)
+
+
+def back_to_back(fn, iters=ITERS, warm=WARM):
+    """No cross-rank barrier: issue the call iters times, time the whole run, divide.
+
+    The engine issues these back to back inside a graph, so this is the closest eager
+    analogue, and unlike a barrier-per-call loop it cannot deadlock a rank.
+    """
+    for _ in range(warm):
+        fn()
+    torch.cuda.synchronize()
+    dist.barrier()
+    torch.cuda.synchronize()
+    start = torch.cuda.Event(enable_timing=True)
+    end = torch.cuda.Event(enable_timing=True)
+    start.record()
+    for _ in range(iters):
+        fn()
+    end.record()
+    torch.cuda.synchronize()
+    dist.barrier()
+    return {"median_us": round(start.elapsed_time(end) * 1e3 / iters, 1),
+            "n": iters, "mode": "back_to_back"}
 
 
 def in_graph(fn, inner=10, outer=10, warm=3):
@@ -182,6 +207,17 @@ def in_graph(fn, inner=10, outer=10, warm=3):
     dist.barrier()
     out = summarize(times)
     out["inner_per_graph"] = inner
+    return out
+
+
+def both(fn, iters=ITERS):
+    """Back-to-back first, then with a barrier per call, so a barrier hang costs only the second."""
+    out = {}
+    rec("aligned_step", "back_to_back")
+    out["back_to_back"] = back_to_back(fn, iters=iters)
+    rec("aligned_step", "aligned_start")
+    out["aligned"] = aligned(fn, iters=iters)
+    rec("aligned_step", "done")
     return out
 
 
@@ -271,16 +307,22 @@ def main():
 
     if PHASE == "safe":
         arms = {}
-        arms["c_nccl16_288k"] = aligned(lambda: dist.all_reduce(big))
-        rec("arms", arms)
+        plan = [
+            ("c_nccl16_288k", lambda: dist.all_reduce(big)),
+            ("a_nccl8_288k", lambda: dist.all_reduce(big, group=nccl_group)),
+            ("b_hop_36k", lambda: hop(small, out36)),
+            ("b_hop_288k", lambda: hop(big, out288)),
+        ]
+        # Back-to-back and graph first: they cannot deadlock, so the numbers exist before any
+        # barrier-per-call loop runs.
+        for name, fn in plan:
+            arms[name] = {"back_to_back": back_to_back(fn)}
+            rec("arms", arms)
         arms["c_nccl16_288k_graph"] = in_graph(lambda: dist.all_reduce(big))
         rec("arms", arms)
-        arms["a_nccl8_288k"] = aligned(lambda: dist.all_reduce(big, group=nccl_group))
-        rec("arms", arms)
-        arms["b_hop_36k"] = aligned(lambda: hop(small, out36))
-        rec("arms", arms)
-        arms["b_hop_288k"] = aligned(lambda: hop(big, out288))
-        rec("arms", arms)
+        for name, fn in plan:
+            arms.setdefault(name, {})["aligned"] = aligned(fn)
+            rec("arms", arms)
         medians = [None] * world
         dist.all_gather_object(medians, arms.get("c_nccl16_288k", {}).get("median_us"))
         got = [m for m in medians if isinstance(m, (int, float))]
@@ -296,15 +338,19 @@ def main():
             tiny = torch.zeros(512, dtype=torch.bfloat16, device=device)
             ref = tiny.clone()
             dist.all_reduce(ref, group=nccl_group)
-            arms["probe_512"] = aligned(lambda: comm.all_reduce(tiny), iters=20)
+            arms["probe_512"] = {"back_to_back": back_to_back(lambda: comm.all_reduce(tiny), iters=20)}
             rec("probe_512_ok", True)
             got = comm.all_reduce(tiny)
             torch.cuda.synchronize()
             rec("probe_512_matches_nccl", bool(torch.equal(got, ref)))
             rec("arms", arms)
-            arms["a_custom8_288k"] = aligned(lambda: comm.all_reduce(big))
+            arms["a_custom8_288k"] = {"back_to_back": back_to_back(lambda: comm.all_reduce(big))}
             rec("arms", arms)
-            arms["a_custom8_36k"] = aligned(lambda: comm.all_reduce(small))
+            arms["a_custom8_36k"] = {"back_to_back": back_to_back(lambda: comm.all_reduce(small))}
+            rec("arms", arms)
+            arms["probe_512"]["aligned"] = aligned(lambda: comm.all_reduce(tiny), iters=10)
+            rec("arms", arms)
+            arms["a_custom8_288k"]["aligned"] = aligned(lambda: comm.all_reduce(big))
             rec("arms", arms)
         else:
             rec("arms", {"custom_unavailable": True})
@@ -324,7 +370,7 @@ def main():
                 hop(small, out36)
                 comm.custom_all_reduce(small)
 
-            arms["b_chain"] = aligned(chain, iters=max(20, ITERS // 2))
+            arms["b_chain"] = {"back_to_back": back_to_back(chain, iters=max(10, ITERS // 2))}
             rec("arms", arms)
             try:
                 with comm.capture():
@@ -342,7 +388,12 @@ def main():
             hop(small, out36)
             dist.all_reduce(small, group=nccl_group)
 
-        arms["b_chain_nccl8"] = aligned(chain_nccl, iters=max(20, ITERS // 2))
+        arms["b_chain_nccl8"] = {"back_to_back": back_to_back(chain_nccl, iters=max(10, ITERS // 2))}
+        rec("arms", arms)
+        if usable:
+            arms["b_chain"]["aligned"] = aligned(chain, iters=max(10, ITERS // 2))
+            rec("arms", arms)
+        arms["b_chain_nccl8"]["aligned"] = aligned(chain_nccl, iters=max(10, ITERS // 2))
         rec("arms", arms)
 
         # The bracket itself is two phases wide (best case from this phase, worst case from
@@ -367,7 +418,7 @@ echo "bench: master ${master}"
 run_phase() {
   local phase=$1
   echo "bench: phase ${phase} starting $(date -u +%H:%M:%S)"
-  timeout 600 torchrun --nnodes=2 --nproc-per-node=8 \
+  timeout 240 torchrun --nnodes=2 --nproc-per-node=8 \
     --rdzv-backend=c10d --rdzv-id="h100arhier-${SLURM_JOB_ID:-0}-${phase}" \
     --rdzv-endpoint="${master}:29523" --max-restarts=0 /tmp/h100_ar_hier.py "${phase}" \
     >> "/logs/bench/ar-hier-${phase}.log" 2>&1
