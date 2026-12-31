@@ -355,6 +355,12 @@ def main() -> int:
             if "mega" in low and callable(getattr(module, name, None)):
                 cands.append((module, name))
     report["mega_entry_points"] = sorted({n for _, n in cands})
+    with contextlib.suppress(Exception):
+        report["c_entry_points"] = sorted(
+            n for n in dir(dg._C) if "mega" in n.lower()
+        )
+    with contextlib.suppress(Exception):
+        report["mega_py_src"] = inspect.getsource(dg.mega.fp8_fp4_mega_moe)
 
     vllm_config = SimpleNamespace(
         scheduler_config=SimpleNamespace(max_num_batched_tokens=ROWS),
@@ -449,6 +455,10 @@ def main() -> int:
             report["block_m_table"][str(hint)] = int(experts.get_block_m(hint))
     log(f"kernel used: {real_name}, accepts hint: {accepts_hint}")
     log(f"mega entry points: {report['mega_entry_points']}")
+    log(f"c entry points: {report.get('c_entry_points')}")
+    for line in str(report.get("mega_py_src", "")).splitlines():
+        if "_C." in line or "arch" in line.lower() or line.strip().startswith("def "):
+            log(f"mega.py| {line.strip()}")
     log(f"block_m table: {report['block_m_table']}")
 
     hidden = torch.randn(ROWS, HIDDEN).bfloat16().cuda()
