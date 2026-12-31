@@ -365,14 +365,23 @@ def main() -> int:
         report["mega_sig"] = str(inspect.signature(dg.mega.fp8_fp4_mega_moe))
     with contextlib.suppress(Exception):
         report["dg_name"] = dg.__name__
-    with contextlib.suppress(Exception):
-        import importlib
+    import importlib
 
+    try:
         standalone = importlib.import_module("deep_gemm")
         report["standalone_dg"] = {
             "name": standalone.__name__,
             "path": getattr(standalone, "__file__", None),
             "same_object": standalone is dg,
+        }
+    except Exception as exc:  # noqa: BLE001
+        report["standalone_dg"] = f"{type(exc).__name__}: {exc}"
+    with contextlib.suppress(Exception):
+        report["c_sm90_names"] = [n for n in dir(dg._C) if "sm90" in n.lower()]
+    with contextlib.suppress(Exception):
+        report["kernel_kwargs"] = {
+            k: (v if isinstance(v, (int, float, str, bool, type(None))) else str(type(v)))
+            for k, v in dict(experts._kernel_kwargs).items()
         }
 
     vllm_config = SimpleNamespace(
@@ -473,9 +482,10 @@ def main() -> int:
     log(f"mega signature: {report.get('mega_sig')}")
     for line in str(report.get("mega_py_src", "")).splitlines():
         log(f"mega.py| {line.rstrip()}")
+    log(f"c sm90 names: {report.get('c_sm90_names')}")
+    log(f"kernel kwargs: {report.get('kernel_kwargs')}")
     for line in report["forward_src"].splitlines():
-        if any(k in line for k in ("dg.", "getattr", "mega", "kernel", "sm90")):
-            log(f"fwd| {line.strip()}")
+        log(f"fwd| {line.rstrip()}")
     log(f"block_m table: {report['block_m_table']}")
 
     hidden = torch.randn(ROWS, HIDDEN).bfloat16().cuda()
