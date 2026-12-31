@@ -1,13 +1,21 @@
 """Runtime compatibility hooks for lm-eval 0.4.9.2."""
 
 import json
+import os
 from typing import Any
 
+from lm_eval.models import api_models
 from lm_eval.models.openai_completions import LocalChatCompletion
 
 
+class _Reply(str):
+    """A reply's text with the ``usage`` and finish reason its response reported."""
+
+    __slots__ = ("finish_reason", "usage")
+
+
 def _parse_generations(outputs: Any, **kwargs: Any) -> list[Any]:  # noqa: ARG001
-    """Return the text of every choice in chat completion outputs.
+    """Return the text of every choice in chat completion outputs, as ``_Reply``.
 
     Falls back to reasoning_content when content is empty.
     """
@@ -24,7 +32,9 @@ def _parse_generations(outputs: Any, **kwargs: Any) -> list[Any]:  # noqa: ARG00
                 content = message.get("content")
                 if content in (None, "", []):
                     content = message.get("reasoning_content") or ""
-                parsed[index] = content
+                parsed[index] = reply = _Reply(content)
+                reply.usage = output.get("usage") or {}
+                reply.finish_reason = choice.get("finish_reason")
         except Exception:  # noqa: BLE001
             parsed = [""]
         results.extend(parsed)
@@ -32,6 +42,49 @@ def _parse_generations(outputs: Any, **kwargs: Any) -> list[Any]:  # noqa: ARG00
 
 
 LocalChatCompletion.parse_generations = staticmethod(_parse_generations)
+_generate_until = LocalChatCompletion.generate_until
+
+
+def _generate_by_task(self: Any, requests: list[Any], disable_tqdm: bool = False) -> list[str]:
+    """Send one task's requests after the other's and record the tokens of every reply.
+
+    A call mixing text and image requests would drop the images: lm-eval reads the request kind
+    from the first one.
+    """
+    by_task: dict[str, list[int]] = {}
+    for index, request in enumerate(requests):
+        by_task.setdefault(request.task_name, []).append(index)
+    replies = [""] * len(requests)
+    with open(os.environ["LM_EVAL_OUTPUT_TOKENS"], "a") as record:
+        for task, indices in by_task.items():
+            batch = [requests[index] for index in indices]
+            for index, reply in zip(
+                indices, _generate_until(self, batch, disable_tqdm=disable_tqdm), strict=True
+            ):
+                replies[index] = reply
+                usage = getattr(reply, "usage", {})
+                row = {
+                    "task": task,
+                    "doc_id": requests[index].doc_id,
+                    "prompt_tokens": usage.get("prompt_tokens"),
+                    "output_tokens": usage.get("completion_tokens"),
+                    "finish_reason": getattr(reply, "finish_reason", None),
+                }
+                record.write(json.dumps(row) + "\n")
+    return replies
+
+
+LocalChatCompletion.generate_until = _generate_by_task
+_create_image_prompt = api_models.create_image_prompt
+
+
+def _image_prompt(imgs: list[Any], chat: list[dict[str, Any]], fmt: str = "PNG") -> Any:
+    """Add images to ``chat``, restoring the ``type`` that lm-eval pops and our template omits."""
+    chat[-1].setdefault("type", "text")
+    return _create_image_prompt(imgs, chat, fmt)
+
+
+api_models.create_image_prompt = _image_prompt
 
 try:
     from lm_eval.models.api_models import JsonChatStr, TemplateAPI

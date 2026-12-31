@@ -29,6 +29,11 @@ GPQA_REPORT = "gpqa_report.json"
 GPQA_MAX_OUTPUT_TOKENS = 262144
 GPQA_MIN_CONC = 16  # infx.matrix.generate.MIN_EVAL_CONC
 GPQA_TIMEOUT_S = "14400"
+MMMU_PRO_TASKS = "infx/evals/mmmu_pro_vision.yaml"
+MMMU_PRO_TASK = "mmmu_pro_vision"
+# The largest screenshots are 3968 pixels wide, about 20000 tokens at 28 pixels per patch.
+IMAGE_PROMPT_RESERVE = 32768
+OUTPUT_TOKENS = "output_tokens_results.jsonl"
 
 
 def install(environ: Mapping[str, str]) -> None:
@@ -101,9 +106,11 @@ def context_length(environ: Mapping[str, str]) -> int:
     return FALLBACK_CONTEXT
 
 
-def max_output_tokens(context: int, cap: int = MAX_OUTPUT_TOKENS) -> int:
+def max_output_tokens(
+    context: int, cap: int = MAX_OUTPUT_TOKENS, reserve: int = PROMPT_RESERVE
+) -> int:
     """Leave room for the prompt, and bound the KV cache TRT-LLM reserves per request."""
-    budget = context - PROMPT_RESERVE if context > PROMPT_RESERVE else context // 2
+    budget = context - reserve if context > reserve else context // 2
     return min(budget, cap)
 
 
@@ -189,7 +196,10 @@ def _lm_eval(
     with tempfile.TemporaryDirectory(prefix="lm-eval-patch-") as patch:
         shutil.copyfile(proc.REPO_ROOT / PATCH, Path(patch, "sitecustomize.py"))
         pythonpath = os.pathsep.join([patch, proc.pythonpath(ctx.env)])
-        environ = {**ctx.env, "PYTHONPATH": pythonpath}
+        tokens = output / OUTPUT_TOKENS
+        environ = {
+            **ctx.env, "PYTHONPATH": pythonpath, "LM_EVAL_OUTPUT_TOKENS": str(tokens.resolve()),
+        }  # fmt: skip
         # The raw dataset blobs live in the Hub cache, separately from the processed data.
         private = GPQA_TASK in task_files and environ.get("EVAL_GPQA_PRIVATE_CACHE") == "1"
         if private and not any(
@@ -204,7 +214,45 @@ def _lm_eval(
                 HF_DATASETS_CACHE=str(cache / "datasets"),
                 HF_XET_CACHE=str(cache / "xet"),
             )
-        return proc.call(argv, environ, cwd=proc.REPO_ROOT, timeout=timeout)
+        rc = proc.call(argv, environ, cwd=proc.REPO_ROOT, timeout=timeout)
+    if not rc:
+        add_token_counts(output, tokens)
+    return rc
+
+
+def token_counts(rows: list[dict[str, Any]]) -> dict[str, float]:
+    """Mean, nearest-rank percentiles and maximum of the output tokens the server reported.
+
+    Reasoning counts as output. ``output_truncated`` is the share of replies that hit their limit.
+    """
+    output = sorted(row["output_tokens"] for row in rows if row["output_tokens"] is not None)
+    prompt = [row["prompt_tokens"] for row in rows if row["prompt_tokens"] is not None]
+    if not output or not prompt:
+        return {}
+    ranks = {f"output_tokens_p{p}": output[-(-p * len(output) // 100) - 1] for p in (50, 90, 99)}
+    return {
+        "output_tokens_mean": sum(output) / len(output),
+        **ranks,
+        "output_tokens_max": output[-1],
+        "output_truncated": sum(row["finish_reason"] == "length" for row in rows) / len(rows),
+        "prompt_tokens_mean": sum(prompt) / len(prompt),
+    }
+
+
+def add_token_counts(output: Path, tokens: Path) -> None:
+    """Add every task's token counts to its metrics in the lm-eval result under ``output``."""
+    if not tokens.is_file():
+        print("WARN: lm-eval recorded no output tokens", file=sys.stderr)
+        return
+    by_task: dict[str, list[dict[str, Any]]] = {}
+    for line in tokens.read_text().splitlines():
+        row = json.loads(line)
+        by_task.setdefault(row["task"], []).append(row)
+    [source] = output.rglob("results*.json")
+    result = json.loads(source.read_text())
+    for task, rows in by_task.items():
+        result["results"][task].update(token_counts(rows))
+    source.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
 
 
 def gpqa_sampling(prefix: str, golden_dir: Path | None = None) -> dict[str, Any] | None:
@@ -262,15 +310,24 @@ def generation_kwargs(task_yaml: str) -> dict[str, Any]:
 
 
 def with_gpqa(ctx: EvalContext, max_tokens: int, report: dict[str, Any], timeout: int) -> int:
-    """Run GSM8K and GPQA Diamond in one lm-eval call; fill ``report`` and return its rc."""
+    """Run GSM8K, GPQA Diamond and, with ``EVAL_IMAGES=1``, MMMU-Pro in one lm-eval call.
+
+    Fills ``report`` with GPQA's outcome and returns the call's rc.
+    """
     gsm8k = {**generation_kwargs(DEFAULT_TASKS), "max_tokens": max_tokens, "temperature": 0}
     gpqa = {**generation_kwargs(GPQA_TASKS), **report["gen_kwargs"]}
+    runs = [("gsm8k", DEFAULT_TASKS, gsm8k), (GPQA_TASK, GPQA_TASKS, gpqa)]
+    if ctx.env.get("EVAL_IMAGES") == "1":
+        length = ctx.context_length
+        mmmu_pro = {
+            **generation_kwargs(MMMU_PRO_TASKS), **report["gen_kwargs"],
+            "max_tokens": max_output_tokens(length, length, IMAGE_PROMPT_RESERVE),
+        }  # fmt: skip
+        runs.append((MMMU_PRO_TASK, MMMU_PRO_TASKS, mmmu_pro))
     with tempfile.TemporaryDirectory(prefix="gpqa-") as scratch:
         # --gen_kwargs would apply to every task, so each task gets its own from a derived YAML.
         # Tasks in --include_path override lm-eval's built-in ones of the same name.
-        for task, task_yaml, kwargs in (
-            ("gsm8k", DEFAULT_TASKS, gsm8k), (GPQA_TASK, GPQA_TASKS, gpqa)
-        ):  # fmt: skip
+        for task, task_yaml, kwargs in runs:
             derived = {
                 "include": str(proc.REPO_ROOT / task_yaml), "task": task, "generation_kwargs": kwargs,
             }  # fmt: skip
@@ -278,7 +335,7 @@ def with_gpqa(ctx: EvalContext, max_tokens: int, report: dict[str, Any], timeout
         # lm-eval sends one task's requests after the other's, at num_concurrent each. A
         # 262144-token reply can outlast 1800 s, and lm-eval aborts once its retries time out.
         rc = _lm_eval(
-            ctx, ["gsm8k", GPQA_TASK], ctx.results_dir, ["--include_path", scratch],
+            ctx, [task for task, _, _ in runs], ctx.results_dir, ["--include_path", scratch],
             timeout, request_timeout=timeout,
         )  # fmt: skip
     if rc:

@@ -112,6 +112,12 @@ _PARALLELISM_SIZE_KEYS = (
 )  # fmt: skip
 
 
+OUTPUT_TOKEN_KEYS = (
+    "output_tokens_mean", "output_tokens_p50", "output_tokens_p90", "output_tokens_p99",
+    "output_tokens_max", "output_truncated", "prompt_tokens_mean",
+)  # fmt: skip
+
+
 def _finite_number(value: object) -> bool:
     """Return whether ``value`` is a finite int or float, excluding booleans."""
     return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
@@ -224,6 +230,7 @@ def extract_metrics(data: dict[str, Any], *, source: str) -> list[dict[str, Any]
             metrics["n_eff"] = 0
         else:
             metrics.update(_configured_scores(task_results, task_config))
+            metrics.update({k: task_results[k] for k in OUTPUT_TOKEN_KEYS if k in task_results})
         extracted.append(metrics)
     return extracted
 
@@ -303,6 +310,8 @@ def build_row(meta: dict[str, Any], m: dict[str, Any]) -> dict[str, Any]:
     for key in _PARALLELISM_SIZE_KEYS:
         if key in meta:
             row[key] = as_int(meta[key], 1)
+
+    row.update({key: m[key] for key in OUTPUT_TOKEN_KEYS if key in m})
 
     primary = _primary_metric(m)
     row["score"] = m[primary] if primary is not None else None

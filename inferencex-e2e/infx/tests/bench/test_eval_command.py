@@ -23,8 +23,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 STUBS = {
     "lm_eval/__init__.py": "",
     "lm_eval/models/__init__.py": "",
-    "lm_eval/models/openai_completions.py": "class LocalChatCompletion:\n    pass\n",
-    "lm_eval/models/api_models.py": "class JsonChatStr(str):\n    pass\n\n\nclass TemplateAPI:\n    pass\n",
+    "lm_eval/models/openai_completions.py": "class LocalChatCompletion:\n    def generate_until(self, requests, disable_tqdm=False):\n        pass\n",
+    "lm_eval/models/api_models.py": "class JsonChatStr(str):\n    pass\n\n\nclass TemplateAPI:\n    pass\n\n\ndef create_image_prompt(imgs, chat, fmt):\n    pass\n",
     "lm_eval/__main__.py": """
 import json, os, sys, time, urllib.request
 from pathlib import Path
@@ -680,3 +680,41 @@ def test_gpqa_is_gated_by_its_threshold_in_score_validation(
     assert validate_scores_main() == rc
     captured = capsys.readouterr()
     assert verdict in captured.out + captured.err
+
+
+@pytest.mark.parametrize(("context", "max_tokens"), [("40000", 40000 - 32768), ("1048576", 1048576 - 32768)])
+def test_images_add_mmmu_pro_limited_only_by_the_context(agentic_env, openai, tmp_path, context, max_tokens):
+    environ = {**agentic_env, "EVAL_IMAGES": "1", "EVAL_MAX_MODEL_LEN": context}
+
+    assert evaluate(openai.url, "16", tmp_path / "out", environ=environ) == 0
+
+    [run] = trace(tmp_path / "lm_eval.jsonl")
+    assert run["tasks"] == ["gsm8k", "gpqa_diamond", "mmmu_pro_vision"]
+    assert run["derived"]["mmmu_pro_vision"]["generation_kwargs"] == {
+        **lm_eval.generation_kwargs("infx/evals/mmmu_pro_vision.yaml"),
+        **lm_eval.gpqa_sampling("qwen3.5"),
+        "max_tokens": max_tokens,
+    }
+
+
+def test_token_counts_land_in_each_tasks_metrics(tmp_path):
+    counts = {"a": [(10, "stop"), (20, "stop"), (30, "stop"), (100, "length")], "b": [(None, None)]}
+    tokens = tmp_path / "tokens.jsonl"
+    tokens.write_text("".join(
+        json.dumps({"task": task, "prompt_tokens": 5, "output_tokens": n, "finish_reason": reason}) + "\n"
+        for task, rows in counts.items() for n, reason in rows
+    ))  # fmt: skip
+    (tmp_path / "model").mkdir()
+    source = tmp_path / "model" / "results_x.json"
+    source.write_text(json.dumps({"results": {"a": {"exact_match,strict-match": 1.0}, "b": {}}}))
+
+    lm_eval.add_token_counts(tmp_path, tokens)
+
+    assert json.loads(source.read_text())["results"] == {
+        "a": {
+            "exact_match,strict-match": 1.0, "output_tokens_mean": 40.0, "output_tokens_p50": 20,
+            "output_tokens_p90": 100, "output_tokens_p99": 100, "output_tokens_max": 100,
+            "output_truncated": 0.25, "prompt_tokens_mean": 5.0,
+        },
+        "b": {},
+    }  # fmt: skip
