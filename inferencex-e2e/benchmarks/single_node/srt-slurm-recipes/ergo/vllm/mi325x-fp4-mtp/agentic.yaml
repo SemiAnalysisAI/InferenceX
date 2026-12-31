@@ -234,7 +234,7 @@ override_tp8_moe_sweep:
 # has one exact product to compare against. Answers whether a table that differs
 # from today's output is also less accurate than today's output.
 override_tp8_moe_fp64:
-  setup_script: mi325x_moe_sweep.sh
+  setup_script: mi325x_moe_fp64.sh
   roles:
     agg:
       args:
@@ -242,8 +242,6 @@ override_tp8_moe_fp64:
   benchmark:
     env:
       CONC: '16'
-      SWEEP_MINUTES: '14'
-      SWEEP_ARGS: '--fp64-only'
 
 # Diagnostic, no timing claim: prints the block_m vLLM hands to aiter for the
 # MoE GEMM once per new (tokens, block_m), from both aiter MXFP4 routing helpers,
