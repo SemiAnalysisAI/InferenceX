@@ -5,10 +5,12 @@
 # Why: the MoE GEMM reads its tile row from aiter's shipped table, keyed
 # bm<block_m>_n<N>_k<K> where block_m is fixed by routing. At prefill that key is
 # bm128_n4096_k8192 (gate|up) and bm128_n8192_k4096 (down). With no row the kernel falls
-# back to a hardcoded tile; the row under test is a microbenchmark winner on MI325X.
-# MOE_ROW=fallback removes the rows, so both arms run the same image and the same script.
+# back to a hardcoded tile. MOE_ROW=fallback removes both rows, MOE_ROW=tuned writes the
+# MI325X microbenchmark winner (bit-identical to that fallback), MOE_ROW=upstream writes
+# ROCm/aiter #10343's row (not bit-identical, no engine result yet). Every arm runs the
+# same image and the same script, and every arm records the rows it left in the table.
 set -eo pipefail
-MOE_ROW="${MOE_ROW:?MOE_ROW must be set to tuned or fallback}"
+MOE_ROW="${MOE_ROW:?MOE_ROW must be set to fallback, tuned or upstream}"
 mkdir -p /logs/profile
 cp "${BASH_SOURCE[0]}" /logs/profile/setup_script.sh
 
@@ -20,8 +22,8 @@ import sys
 import aiter
 
 arm = sys.argv[1]
-if arm not in ("tuned", "fallback"):
-    sys.exit(f"MOE_ROW must be tuned or fallback, got {arm!r}")
+if arm not in ("fallback", "tuned", "upstream"):
+    sys.exit(f"MOE_ROW must be fallback, tuned or upstream, got {arm!r}")
 
 target = os.path.join(
     os.path.dirname(aiter.__file__),
@@ -30,25 +32,40 @@ target = os.path.join(
 if not os.path.exists(target):
     sys.exit(f"no aiter A16W4 table at {target}")
 
-# block_m 128, block_n 256, block_k 128, one pipeline stage, 8 warps, 2 waves per EU,
-# kpack 1, 16x16 matrix instruction. group_m 4 and xcd_swizzle 8 are fixed in the kernel.
-row = {
-    "BLOCK_SIZE_K": 128,
-    "BLOCK_SIZE_N": 256,
-    "matrix_instr_nonkdim": 16,
-    "num_stages": 1,
-    "num_warps": 8,
-    "waves_per_eu": 2,
-    "kpack": 1,
+# group_m 4 and xcd_swizzle 8 are fixed in the kernel, so a row only sets these fields.
+# tuned is the MI325X microbenchmark winner: block_n 256, 16x16 matrix instruction, one
+# stage, 8 warps, 2 waves per EU, kpack 1. It matches the hardcoded fallback bit for bit.
+# upstream is ROCm/aiter #10343 as committed: block_n 128, 32x32 matrix instruction, one
+# stage, 4 warps, no wave hint, kpack 2. It was 2.1% faster across the two projections in
+# the same-process kernel test and is not bit-identical to the fallback.
+rows = {
+    "tuned": {
+        "BLOCK_SIZE_K": 128,
+        "BLOCK_SIZE_N": 256,
+        "matrix_instr_nonkdim": 16,
+        "num_stages": 1,
+        "num_warps": 8,
+        "waves_per_eu": 2,
+        "kpack": 1,
+    },
+    "upstream": {
+        "BLOCK_SIZE_K": 128,
+        "BLOCK_SIZE_N": 128,
+        "matrix_instr_nonkdim": 32,
+        "num_stages": 1,
+        "num_warps": 4,
+        "waves_per_eu": 0,
+        "kpack": 2,
+    },
 }
 keys = ("bm128_n4096_k8192", "bm128_n8192_k4096")
 
 with open(target) as handle:
     data = json.load(handle)
 before = {key: data.get(key) for key in keys}
-if arm == "tuned":
+if arm in rows:
     for key in keys:
-        data[key] = dict(row)
+        data[key] = dict(rows[arm])
 else:
     for key in keys:
         data.pop(key, None)
@@ -61,7 +78,6 @@ with open("/logs/profile/moe_row.json", "w") as handle:
 print(f"aiter {getattr(aiter, '__version__', 'unknown')} table {target}")
 print(f"MOE_ROW {arm}: {before} -> {report['after']}")
 PY
-
 # The profiler has to run while the server is loaded; the plugin arms it through the API.
 if [ -n "${PROFILE_PLUGIN_DIR:-}" ]; then
     export PYTHONPATH="${PROFILE_PLUGIN_DIR}${PYTHONPATH:+:$PYTHONPATH}"

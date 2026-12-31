@@ -150,6 +150,19 @@ override_tp8_c16_row_tuned:
     env:
       CONC: '16'
 
+# Same c16 shape, third arm: ROCm/aiter #10343's own row values, not the tuned row above.
+override_tp8_c16_row_upstream:
+  setup_script: mi325x_moe_row.sh
+  environment:
+    MOE_ROW: upstream
+  roles:
+    agg:
+      args:
+        max-num-seqs: 32
+  benchmark:
+    env:
+      CONC: '16'
+
 override_tp8_c32_row_fallback:
   setup_script: mi325x_moe_row.sh
   environment:
