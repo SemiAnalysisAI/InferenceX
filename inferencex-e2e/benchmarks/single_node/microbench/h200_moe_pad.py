@@ -379,10 +379,8 @@ def main() -> int:
     with contextlib.suppress(Exception):
         report["c_sm90_names"] = [n for n in dir(dg._C) if "sm90" in n.lower()]
     with contextlib.suppress(Exception):
-        report["kernel_kwargs"] = {
-            k: (v if isinstance(v, (int, float, str, bool, type(None))) else str(type(v)))
-            for k, v in dict(experts._kernel_kwargs).items()
-        }
+        kk = experts._kernel_kwargs
+        report["kernel_kwargs_desc"] = f"{type(kk).__name__}: {kk!r}"[:600]
 
     vllm_config = SimpleNamespace(
         scheduler_config=SimpleNamespace(max_num_batched_tokens=ROWS),
@@ -452,9 +450,10 @@ def main() -> int:
     )
     report["kernel_accepts_hint"] = bool(accepts_hint)
     report["kernel_signature"] = str(params)[:2000]
-    state = {"hint": None, "seen": []}
+    state = {"hint": None, "seen": [], "override": {}}
 
     def kernel_proxy(*kargs, **kwargs):
+        kwargs.update(state["override"])
         if accepts_hint and state["hint"] is not None:
             kwargs["num_tokens_for_block_m"] = state["hint"]
         state["seen"].append(kwargs.get("num_tokens_for_block_m"))
@@ -483,7 +482,8 @@ def main() -> int:
     for line in str(report.get("mega_py_src", "")).splitlines():
         log(f"mega.py| {line.rstrip()}")
     log(f"c sm90 names: {report.get('c_sm90_names')}")
-    log(f"kernel kwargs: {report.get('kernel_kwargs')}")
+    log(f"kernel kwargs: {report.get('kernel_kwargs_desc')}")
+    log(f"expert attrs: {[k for k in vars(experts) if any(t in k for t in ('kernel', 'recipe', 'fast', 'activat'))]}")
     for line in report["forward_src"].splitlines():
         log(f"fwd| {line.rstrip()}")
     log(f"block_m table: {report['block_m_table']}")
@@ -536,6 +536,47 @@ def main() -> int:
             f"hint seen {seen} rows/expert {record['rows_per_expert_mean']:.0f}"
         )
         return out
+
+    # Smoke: find the argument set that lets the SM90 build run at all. The plain
+    # call asserts arch_major == 10, so one of the recipe or flag values the
+    # wrapper passes is being read as the SM100 path.
+    routes[(ROWS, "even")] = routing("even", ROWS)
+    _smoke_w, _smoke_ids = routes[(ROWS, "even")]
+    smoke = []
+    for variant in (
+        {},
+        {"recipe": (1, 1, 128)},
+        {"fast_math": False},
+        {"recipe": (1, 1, 128), "fast_math": False},
+        {"post_expert_norm_scales": None, "post_expert_norm_eps": 0.0},
+        {"x_bf16": None},
+    ):
+        state["override"] = variant
+        try:
+            experts(hidden, _smoke_w, _smoke_ids)
+            torch.cuda.synchronize()
+            smoke.append({"override": str(variant), "ok": True})
+            log(f"smoke ok: {variant}")
+        except Exception as exc:  # noqa: BLE001
+            smoke.append(
+                {"override": str(variant), "ok": False, "error": f"{type(exc).__name__}: {exc}"[:220]}
+            )
+            log(f"smoke failed: {variant} -> {type(exc).__name__}: {str(exc)[:120]}")
+        finally:
+            state["override"] = {}
+    report["smoke"] = smoke
+    working = [row for row in smoke if row["ok"]]
+    report["smoke_working"] = working[0]["override"] if working else None
+    if not working:
+        RESULT.mkdir(parents=True, exist_ok=True)
+        Path(args.json_out).write_text(json.dumps(report, indent=1))
+        log("no argument set ran the SM90 kernel; wrote the probe report")
+        return 3
+    state["override"] = (
+        eval(working[0]["override"])  # noqa: S307 - our own literal
+        if working[0]["override"] != "{}"
+        else {}
+    )
 
     # A: the hint sweep at the production row count.
     for route_name in ROUTINGS:
