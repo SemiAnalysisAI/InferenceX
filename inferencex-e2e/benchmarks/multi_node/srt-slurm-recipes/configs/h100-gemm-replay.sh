@@ -5,10 +5,16 @@
 # separate), and what the MoE prologue/epilogue kernels cost, including a two-pass
 # hidden-split finalize against the one-program-per-token kernel. Runs on every node that
 # gets the script, writes /logs/bench/gemm-replay-<host>.json, never fails the job.
-set -u
-mkdir -p /logs/bench
+set +u
+set +e
+mkdir -p /logs/bench 2>/dev/null
 LOG="/logs/bench/gemm-replay-setup-$$.log"
-exec >"${LOG}" 2>&1
+if ( : >"${LOG}" ) 2>/dev/null; then
+  exec > >(tee -a "${LOG}") 2>&1
+else
+  LOG="/tmp/gemm-replay-setup-$$.log"
+  echo "bench: /logs/bench is not writable, logging to the service log only"
+fi
 set -x
 
 echo "== env"
@@ -349,3 +355,6 @@ PYEOF
 
 python3 /tmp/h100_gemm_replay.py || echo "bench: replay exited non-zero"
 echo "bench: done"
+
+set +e
+exit 0
