@@ -14,6 +14,7 @@ import ast
 import hashlib
 import json
 import re
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
@@ -94,12 +95,15 @@ _SAMPLING = re.compile(r"^\[[^\]\n]*\] Sampling params:\n((?:[ \t]+\w+: .*\n)*)"
 _FIELD = re.compile(r"^[ \t]+(\w+): (.*)$", re.M)
 _PROGRESS = re.compile(r"(\d+)/(\d+) \[")
 _STAGE = re.compile(r"\[(\w+)\] finished in (\d+\.\d+) seconds")
-# SGLang builds with request privacy (sgl-project/sglang#51786) no longer log output_file_path,
-# so a Sampling params block does not name its job. The client polling the job it created is
-# then the only line that does; it follows the block until the next request's block.
-_POLLED_JOB = re.compile(
-    r"GET /v1/videos/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:/\w+)? HTTP"
+# SGLang builds with request privacy (sgl-project/sglang#51786) log no output_file_path; there
+# --log-requests names each job on a line before its Sampling params block and one after its work.
+_JOB = r"obj=\{'request_id': '([0-9a-f-]{36})'"
+_RECEIVED_JOB = re.compile(rf"^\[[^\]\n]*\] Receive: {_JOB}", re.M)
+_SERVED_JOB = re.compile(
+    rf"{_SAMPLING.pattern}((?s:.*?))^\[[^\]\n]*\] Finish: {_JOB}(?:(?!'error':).)*'error': None\}}$",
+    re.M,
 )
+_REQUEST_EVENT = re.compile(r"Sampling params:|Finish: obj=")
 # Logged sampling field -> plan.generation key; the seed comes from the client record.
 _PLAN_FIELDS = {
     "width": "width",
@@ -322,19 +326,29 @@ Served = dict[str, list[tuple[dict, str, tuple[str, ...]]]]
 
 
 def _sglang_served(text: str) -> Served:
-    blocks = list(_SAMPLING.finditer(text))
     by_job: Served = {}
+    _, *received = _RECEIVED_JOB.split(text)
+    # A Receive line logged during a progress bar does not start its line, so no span is sure.
+    if text.count("Receive: obj=") != len(received) // 2:
+        return by_job
+    times_received = Counter(received[::2])
+    for job, span in zip(received[::2], received[1::2], strict=True):
+        # Any other event in the span is an overlapping, repeated or failed request.
+        alone = _REQUEST_EVENT.findall(span) == ["Sampling params:", "Finish: obj="]
+        served = _SERVED_JOB.search(span) if alone and times_received[job] == 1 else None
+        if not served or served[3] != job:
+            continue
+        fields = dict(_FIELD.findall(served[1]))
+        if PurePosixPath(fields.get("output_file_path", "")).stem in ("", job):
+            by_job[job] = [(fields, served[2], ())]
+    if received:
+        return by_job
+    blocks = list(_SAMPLING.finditer(text))
     for index, block in enumerate(blocks):
         fields = dict(_FIELD.findall(block.group(1)))
         end = blocks[index + 1].start() if index + 1 < len(blocks) else len(text)
-        region = text[block.end() : end]
         job = PurePosixPath(fields.get("output_file_path", "")).stem
-        if not job:
-            # Bind by polling only when exactly one job is polled in the region, so
-            # overlapping requests stay unbound and fail instead of being guessed.
-            polled = set(_POLLED_JOB.findall(region))
-            job = polled.pop() if len(polled) == 1 else ""
-        by_job.setdefault(job, []).append((fields, region, ()))
+        by_job.setdefault(job, []).append((fields, text[block.end() : end], ()))
     return by_job
 
 
