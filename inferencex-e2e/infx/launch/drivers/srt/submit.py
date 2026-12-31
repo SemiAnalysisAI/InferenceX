@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from infx import yamlio
 from infx.bench.proc import echo
 from infx.launch.context import LaunchError
 from infx.srt_slurm import al_gate
@@ -84,6 +85,16 @@ def request_al_gate(run: SrtRun) -> None:
     if dataset and request.framework not in al_gate.EXEMPT_FRAMEWORKS:
         raise LaunchError(f"blocking AL gate requires staged SPEED-Bench prompts at {dataset!r}")
     write_al_gate(run, al_gate.skipped(f"no SPEED-Bench prompts at {dataset!r}", run.env))
+
+
+def request_image_eval(run: SrtRun, recipe: Path) -> None:
+    """Hand the bound recipe's ``benchmark.env.EVAL_IMAGES`` to the eval.
+
+    srt-slurm gives ``benchmark.env`` to the benchmark client only.
+    """
+    benchmark = yamlio.safe_load(recipe.read_text()).get("benchmark") or {}
+    if images := (benchmark.get("env") or {}).get("EVAL_IMAGES"):
+        run.env["EVAL_IMAGES"] = str(images)
 
 
 def write_al_gate(run: SrtRun, document: Mapping[str, object]) -> None:
