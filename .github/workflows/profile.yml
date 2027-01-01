@@ -75,6 +75,11 @@ jobs:
           persist-credentials: false
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Scan changes for security problems
+        uses: $/.github/actions/security-scan
+        with:
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }} # zizmor: ignore[secrets-outside-env]
+          github-token: ${{ github.token }}
       - name: Classify priority criteria
         id: priority-criteria
         if: vars.PRIORITY_SCHEDULER_ENABLED == 'true' && !inputs.moe-debug

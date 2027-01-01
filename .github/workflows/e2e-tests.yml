@@ -116,6 +116,7 @@ jobs:
         outputs:
             benchmark-ref: ${{ steps.checkout-ref.outputs.commit || steps.checkout-default.outputs.commit }}
             tooling-ref: ${{ steps.tooling.outputs.result }}
+            security-report: ${{ steps.security-scan.outputs.report }}
             single-node-config: ${{ steps.get-jobs.outputs.single-node-config }}
             multi-node-config: ${{ steps.get-jobs.outputs.multi-node-config }}
             eval-config: ${{ steps.get-jobs.outputs.eval-config }}
@@ -169,6 +170,12 @@ jobs:
                 persist-credentials: false
 
             - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+            - name: Scan changes for security problems
+              id: security-scan
+              uses: $/.github/actions/security-scan
+              with:
+                  anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }} # zizmor: ignore[secrets-outside-env]
+                  github-token: ${{ github.token }}
             - name: Classify priority criteria
               id: priority-criteria
               if: vars.PRIORITY_SCHEDULER_ENABLED == 'true' && !inputs.background
@@ -348,6 +355,24 @@ jobs:
                   name: changelog-metadata
                   path: ${{ runner.temp }}/changelog_metadata.json
                   if-no-files-found: error
+
+    cancel-blocked-sweep:
+        name: cancel-blocked-sweep
+        needs: get-jobs
+        if: ${{ failure() && needs.get-jobs.outputs.security-report != '' && inputs.source-pr-number != '' }}
+        runs-on: ubuntu-latest
+        permissions:
+            actions: write # Cancel this run.
+            pull-requests: write # Publish PR feedback.
+        steps:
+            - name: Comment on the PR and cancel the run
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  PR_NUMBER: ${{ inputs.source-pr-number }}
+                  REPORT: ${{ needs.get-jobs.outputs.security-report }}
+              run: |
+                  gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -f body="$REPORT" --silent
+                  gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" --silent
 
     test-sweep-multi-node:
         needs: get-jobs

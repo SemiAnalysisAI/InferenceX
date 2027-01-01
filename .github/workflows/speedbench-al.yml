@@ -114,14 +114,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { clean: true, persist-credentials: false }
-      - name: Checkout the measured revision's launcher
-        if: ${{ inputs.ref && inputs.ref != '' }}
+      - name: Checkout the measured revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || github.sha }}
           path: .measured
-          sparse-checkout: inferencex-e2e/infx/launch
+          fetch-depth: 0
           persist-credentials: false
+      - name: Scan changes for security problems
+        uses: $/.github/actions/security-scan
+        with:
+          path: .measured
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }} # zizmor: ignore[secrets-outside-env]
+          github-token: ${{ github.token }}
       - name: Require the Python launcher
         if: ${{ inputs.ref && inputs.ref != '' }}
         run: python3 -P -m infx.workflows.require_launcher .measured

@@ -232,6 +232,21 @@ cancels siblings within each matrix family, not every independent family.
 Find the first actual failure before treating a cancelled run as a flake.
 Manual `e2e-tests.yml` has no canary and defaults `fail-fast` to false.
 
+## Security scan
+
+`run-sweep.yml`, `e2e-tests.yml`, `profile.yml`, `speedbench-al.yml`,
+`collectivex-sweep.yml` and `operatorx-sweep.yml` scan the revision under test
+with the [`security-scan`](../actions/security-scan/action.yml) action, in their
+`setup` or `get-jobs` job. It reviews the changes against `main`; a revision
+without any passes directly.
+
+Cluster jobs start only after that job succeeds. A finding fails it, and the job
+summary lists each file, line and problem. On PR sweeps, including trusted
+external ones, the bot also posts the list on the PR and cancels the run. Push a
+fix to start a new sweep; external PRs also need their primary label removed and
+re-added. The job fails as well when the scan returns no result. Re-run it in
+that case.
+
 ## Speculative acceptance gate
 
 AgentX throughput forces speculative acceptance to the committed golden acceptance length (AL). The acceptance gate, milestone M1 of [#1651](https://github.com/SemiAnalysisAI/InferenceX/issues/1651), measures each agentic speculative eval's real AL on the eval's own server, in the same Slurm job, before the eval runs. `run-sweep.yml` and `e2e-tests.yml` call [`al-gate-prompts.yml`](al-gate-prompts.yml) for the SPEED-Bench prompts before their agentic eval jobs, and `collect-evals.yml` tabulates the verdicts. The gate is report-only: a verdict, a skipped gate or a failed measurement never fails the eval or the run. See [the speculative acceptance gate](../../inferencex-e2e/infx/evals/EVALS.md#speculative-acceptance-gate) for how it is planned, run, and skipped.
