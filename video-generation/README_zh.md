@@ -4,7 +4,7 @@
 
 本目录是 `video-generation` 基准场景的客户端与服务端。每个任务中：
 
-- 一个 diffusion 引擎在单节点上为模型（MiniMax-H3 或 Wan2.2）提供服务；
+- 一个 diffusion 引擎在单节点或双节点上为模型（MiniMax-H3 或 Wan2.2）提供服务。
 - 选定的冻结 YAML 工作负载按部署 `conc-list` 中的每个并发度发送（当前所有部署均为 C1）；
 - 每段生成的视频都会被解码并校验；
 - 每个单元的测量窗口会发布给 srt-slurm 的原生 GPU 功耗遥测。
@@ -138,6 +138,6 @@ PYTHONPATH=../inferencex-e2e uv run --no-project --python 3.12 \
 
 ## 提交部署
 
-- [`STANDARD.md`](STANDARD.md)（英文）写明结果计入 VideoGenX v0.1 须满足的规则、
+- [`STANDARD.md`](STANDARD.md)（英文）写明结果计入 VideoGenX v0.2 须满足的规则、
   BF16 精度规则，以及 `main` 上的代码检查到哪一步。
 - 新增或修改部署的步骤见 [`SUBMITTING.md`](SUBMITTING.md)（英文）。
