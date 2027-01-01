@@ -15636,6 +15636,6 @@
     - glm5.4-fp8-h200-sglang-agentic-mtp
   scenario-type: [agentic-coding]
   description:
-    - "Run GLM-5.4 AgentX on one eight-GPU H200 node with SGLang TP8 at concurrency 1, 2, 3, 4, 6 and 8."
+    - "Run the 256K AgentX corpus (semianalysis_cc_traces_weka_062126_256k) on one eight-GPU H200 node with SGLang TP8 at concurrency 1, 2, 3, 4, 6 and 8, with 16,384-token prefill chunks."
     - "Use zai-org/GLM-5.4-FP8 with 128x128 block FP8 weights, native MTP (K=3), FlashMLA sparse attention and FP8 E4M3 KV in GPU memory."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6111
