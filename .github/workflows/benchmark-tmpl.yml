@@ -145,6 +145,7 @@ env:
   VIDEO_SPEC: ${{ inputs.scenario-type == 'video-generation' && fromJSON(inputs.config).spec || '' }}
   VIDEO_SET: ${{ inputs.scenario-type == 'video-generation' && fromJSON(inputs.config).set || '' }}
   VIDEO_GPUS: ${{ inputs.scenario-type == 'video-generation' && fromJSON(inputs.config).gpus || '' }}
+  VIDEO_NODES: ${{ inputs.scenario-type == 'video-generation' && (fromJSON(inputs.config).node-count || 1) || '' }}
   VIDEO_CONC_LIST: ${{ inputs.scenario-type == 'video-generation' && join(fromJSON(inputs.config).conc-list, ' ') || '' }}
   AIPERF_FAILED_REQUEST_THRESHOLD: '0.10'
   RESULT_DIR: /workspace/results
@@ -173,7 +174,7 @@ jobs:
         format(
           '["self-hosted",{0},{1},{2},{3}]',
           toJSON(inputs.runner),
-          '"nodes:1"',
+          toJSON(format('nodes:{0}', inputs.scenario-type == 'video-generation' && fromJSON(inputs.config).node-count || 1)),
           toJSON(format('ci-job-{0}', inputs.queue-token)),
           toJSON(format('ci-attempt-{0}', github.run_attempt))
         ) ||
@@ -302,6 +303,7 @@ jobs:
           export RESULT_FILENAME
           if [[ "$SCENARIO_TYPE" == video-generation ]]; then
             export GPU_COUNT="$VIDEO_GPUS"
+            export NODE_COUNT="$VIDEO_NODES"
             export CONC_LIST="$VIDEO_CONC_LIST"
             echo "CONC_LIST=${CONC_LIST}" >> "$GITHUB_ENV"
             echo "GPU_COUNT=${GPU_COUNT}" >> "$GITHUB_ENV"

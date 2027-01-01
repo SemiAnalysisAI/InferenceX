@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 import yaml
 
+from infx.launch import artifacts
 from infx.launch.drivers.srt import collect
 from infx.launch.drivers.srt.config import EXPORTER_PROVENANCE
 from infx.launch.lifecycle import Lifecycle
@@ -178,3 +179,12 @@ def test_video_identity_refuses_a_spec_without_a_size_or_edited_after_binding(
 
     with pytest.raises(ValueError, match=message):
         collect.stage_video_identity(run, bound)
+
+
+def test_a_two_node_video_bundle_reads_the_log_of_the_node_that_serves(tmp_path):
+    assert artifacts._video_server_log(tmp_path) == tmp_path / "service_video-server.out"
+    server = tmp_path / "video/server"
+    server.mkdir(parents=True)
+    nodes = [{"hostname": "node-b"}, {"hostname": "node-a"}]
+    (server / "launch.json").write_text(json.dumps({"nodes": nodes}))
+    assert artifacts._video_server_log(tmp_path) == tmp_path / "service_video-server_node-b.out"

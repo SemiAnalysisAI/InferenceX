@@ -198,12 +198,17 @@ def write_single_node_job(
     time_limit: str,
     **fields: Any,
 ) -> None:
-    """Write the single-node srtslurm.yaml; ``fields`` are the job's own SrtJob inputs."""
+    """Write the job's srtslurm.yaml; ``fields`` are the job's own SrtJob inputs."""
+    nodes = request.node_count if isinstance(request, VideoRequest) else 1
+    single_node = nodes == 1
+    exclusive = run.srt.single_node_exclusive if single_node else run.backend.settings.exclusive
     job_mib = (
         0
-        if run.srt.single_node_exclusive
+        if exclusive
         else gpu_share_mib(
-            run.cluster.available_cpu_dram_mib, request.gpu_count, run.cluster.gpus_per_node
+            run.cluster.available_cpu_dram_mib,
+            request.gpu_count // nodes,
+            run.cluster.gpus_per_node,
         )
     )
     job_config = config.SrtJob(
@@ -211,8 +216,9 @@ def write_single_node_job(
         workspace=run.workspace,
         time_limit=time_limit,
         image=request.image,
-        container=run.backend.stage_image(request.image, single_node=True).reference,
-        single_node=True,
+        model=request.model,
+        container=run.backend.stage_image(request.image, single_node=single_node).reference,
+        single_node=single_node,
         account=run.account,
         mem_mib=job_mib,
         **fields,
