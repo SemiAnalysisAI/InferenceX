@@ -15631,3 +15631,15 @@
     - "Start the smg router with --parser symphony on throughput launches, so smg 1.13.0 accepts the plain parser table that turns reasoning and tool-call parsing off. Rerun the curve with parsers off."
     - "Lower the Host L2 pool from 236 GB to 108 GB so it fits the 241 GB per-GPU worker memory limit from #4754 next to the offloaded PLE table."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6096
+
+- config-keys:
+    - wan22-bf16-h200-vllm-omni-video
+    - wan22-bf16-b200-vllm-omni-video
+    - wan22-fp8-b200-vllm-omni-video
+    - wan22-bf16-b300-vllm-omni-video
+    - wan22-fp8-b300-vllm-omni-video
+    - wan22-bf16-h100-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Upgrade Wan2.2-T2V-A14B to vLLM-Omni v0.36.0 on H100, H200, B200 and B300."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
