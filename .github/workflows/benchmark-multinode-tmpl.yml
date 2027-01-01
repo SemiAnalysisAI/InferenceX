@@ -3,7 +3,7 @@ name: Template - Multi-Node Benchmark
 on:
   workflow_call:
     secrets:
-      INFERENCEX_OFFICIAL_RO_HF_TOKEN:
+      HF_TOKEN:
         required: true
     inputs:
       config:
@@ -113,7 +113,7 @@ env:
   SALLOC_TIME_LIMIT: '480'
   IS_MULTINODE: 'true'
   RANDOM_RANGE_RATIO: 0.8
-  HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+  HF_TOKEN: ${{ secrets.HF_TOKEN }}
   EXP_NAME: ${{ fromJSON(inputs.config).exp-name }}
   RECIPE_FINGERPRINT: ${{ fromJSON(inputs.config)['recipe-fingerprint'] || '' }}
   SRT_RECIPE: ${{ fromJSON(inputs.config)['srt-recipe'] || '' }}
