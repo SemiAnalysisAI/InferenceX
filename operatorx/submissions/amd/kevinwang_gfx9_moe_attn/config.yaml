@@ -1,4 +1,4 @@
-image: kevinwanggfx9/kevinwang-gfx9:20270101b-moe-attn@sha256:3a93f88c385cd38dd186dccd0659e4f4cd24207832055467a4e6bd4f834cf243
+image: kevinwanggfx9/kevinwang-gfx9:20270103-moe-attn@sha256:f2b03e1f755d765f0fbe41e8bd7ca381f658ede467d420ea7d13932785110ab6
 runners:
   - mi300x-amd
 testlists:
