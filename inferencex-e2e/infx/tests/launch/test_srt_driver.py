@@ -1409,6 +1409,20 @@ def test_video_startup_failure_keeps_a_failed_bundle_without_client_results(harn
     assert (bundle / "SHA256SUMS").is_file()
 
 
+def test_a_failed_video_model_download_keeps_a_failed_bundle(harness):
+    fakes = Path(harness.env["PATH"].split(os.pathsep)[0])
+    uv = (fakes / "uv").read_text()
+    replace_fake(fakes, "uv", uv + '[[ "$1 $2" != "tool run" ]]\n')
+    env = video_env(harness, "h100-dsxe")
+    result = launch(env, harness.config, harness.workspace)
+    assert result.returncode == 1
+    assert "could not download MiniMaxAI/MiniMax-H3" in job_event(harness.workspace)["error"]["message"]
+    assert not srtctl_calls(harness.logs)
+    bundle = harness.workspace / "h3-results"
+    assert json.loads((bundle / "serving-smoke.json").read_text())["status"] == "failed"
+    assert (bundle / "SHA256SUMS").is_file()
+
+
 def test_launch_cpu_expectation_reaches_fixed_sequence_processor(harness, monkeypatch):
     from infx.results.fixed_sequence import aggregate_power_result
     from infx.tests.results.power.test_aggregate_power_multinode import (

@@ -154,12 +154,12 @@ def run_video(launch: Launch) -> int:
         selected, bound, runtime_args = submit.bound_arguments(root / "arguments")
         event.set(recipe=selected.removeprefix(f"{run.workspace}/"))
         plan = collect.stage_video_identity(run, Path(bound))
-        models.download_video_model(
-            run.cluster, run.env, hf_cache, request.model, plan["model_revision"]
-        )
         fetched = root / "fetched-outputs"
         submitted = submit.Submitted(manifest=run.workspace / submit.VIDEO_SUBMISSION)
         run.life.callback(collect.finish_video, run, submitted, fetched)
+        models.download_video_model(
+            run.cluster, run.env, hf_cache, request.model, plan["model_revision"]
+        )
         image, reference = config.stage_gpu_exporter(run, single_node=True)
         write_single_node_job(
             run,
