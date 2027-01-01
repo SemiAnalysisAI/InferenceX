@@ -221,6 +221,10 @@ GPU that generated it:
   has a Hopper set generated on H100 and a Blackwell set generated on B200.
 - B300 was not probed. It uses the B200 set because B200's references score B300
   vLLM-Omni clips at a median 16.7 dB, against 16.6 dB for B200's own clips.
+- GB200 and GB300 matched on all 20 input noise hashes. Their five distinct
+  draws differed from B200's. The [GB300 pilot](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/53074127157)
+  rendered only `rainy-crosswalk` at seed 47. Its [81-frame comparison](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/53110648676)
+  with the GB200 reference measured 21.89 dB PSNR.
 - Each descriptor lists the runner SKUs it covers in `hardware`. A Wan2.2 run on any
   other GPU has no reference.
 
@@ -267,5 +271,8 @@ SHA256:
   release `wan22-v2-release-v1-rubin-references`, quality artifact `wan22-v2-rubin-quality`.
   The [public render](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/52979286062)
   records the 20 references and weight hashes.
+- [`wan22-v2-gb.json`](wan22-v2-gb.json) covers GB200 and GB300 for
+  `wan22-v2.yaml` `release-v1`. The scorer downloads the [20 GB200 clips](https://github.com/SemiAnalysisAI/InferenceX/releases/tag/wan22-v2-release-v1-gb-references)
+  and uploads `wan22-v2-gb-quality`.
 
 H3 draws its noise from a CPU generator, so one H3 set covers every GPU.

@@ -172,6 +172,9 @@ jobs:
           - workload: wan22-v2 release-v1 Rubin
             descriptor: wan22-v2-rubin.json
             artifact: wan22-v2-rubin-quality
+          - workload: wan22-v2 release-v1 GB200 and GB300
+            descriptor: wan22-v2-gb.json
+            artifact: wan22-v2-gb-quality
     env:
       DESCRIPTOR: ${{ matrix.descriptor }}
     steps:
