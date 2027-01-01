@@ -173,6 +173,24 @@ def test_scores_each_measured_clip_against_its_own_reference(scored):
         assert 0 < changed["comparison"]["metrics"]["video_psnr_db"] < 15
 
 
+def test_reference_check_rejects_a_duplicate_that_replaces_another_case(scored):
+    from reference.check_gb import checked_pairs
+
+    pairs = json.loads((scored / "first/quality.json").read_bytes())["pairs"]
+    report = {"pairs": pairs, "unreadable": [], "unscored": []}
+    frames = pairs[0]["comparison"]["metrics"]["video_total_frames"]
+    cases = {SAME, CHANGED}
+    assert set(checked_pairs(report, {7, 8}, cases, frames)) == {
+        (7, SAME),
+        (7, CHANGED),
+        (8, SAME),
+        (8, CHANGED),
+    }
+    pairs[-1] = pairs[0]
+    with pytest.raises(ValueError, match="duplicate"):
+        checked_pairs(report, {7, 8}, cases, frames)
+
+
 def test_reports_a_clip_generated_with_other_settings_instead_of_scoring_it(scored):
     quality = json.loads((scored / "first/quality.json").read_bytes())
     assert [
