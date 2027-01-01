@@ -132,8 +132,8 @@
     },
     {
       "name": "private worker address with a rank kept",
-      "input": "workers: [\"http://10.24.112.109:8010@1\", \"http://172.16.5.4:8020@12\"] prefill=http://192.168.1.9:8010@7 rank",
-      "output": "workers: [\"http://10.24.112.109:8010@1\", \"http://172.16.5.4:8020@12\"] prefill=http://192.168.1.9:8010@7 rank"
+      "input": "workers: [\"http://10.0.0.5:8010@1\", \"http://172.16.5.4:8020@12\"] prefill=http://192.168.1.9:8010@7 rank",
+      "output": "workers: [\"http://10.0.0.5:8010@1\", \"http://172.16.5.4:8020@12\"] prefill=http://192.168.1.9:8010@7 rank"
     },
     {
       "name": "public worker address with a rank",
