@@ -49,6 +49,9 @@ services:
       - "false"
       - --dit-cpu-offload
       - "false"
+      # Nightlies after v1.0.1 cache AdaLN outputs across requests by default.
+      - --minimax-h3-adaln-online
+      - "false"
     env:
       VIDEO_RUNTIME_REVISION: 2e17320e18093edbbc6f501ae5afb0f4637410de
     readiness:
