@@ -158,5 +158,5 @@ sweep artifacts are the acceptance evidence.
 ## Submit a deployment
 
 - [`STANDARD.md`](STANDARD.md) holds the rules a result must meet to count toward
-  VideoGenX v0.2, its BF16 precision rule, and what the code on `main` checks.
+  VideoGenX v0.1, its BF16 precision rule, and what the code on `main` checks.
 - [`SUBMITTING.md`](SUBMITTING.md) walks through adding or changing a deployment.

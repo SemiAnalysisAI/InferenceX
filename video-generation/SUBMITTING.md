@@ -2,7 +2,7 @@
 
 Follow these steps to add or change a VideoGenX deployment, from choosing a
 config to a published result. Every deployment must meet
-[VideoGenX Standard v0.2](STANDARD.md). This guide covers the
+[VideoGenX Standard v0.1](STANDARD.md); this guide covers the
 mechanics. Each step links the section that holds its detail.
 [Native video delivery](../inferencex-e2e/docs/video-generation.md) explains how the
 sweep runs, what a result bundle contains, and how reuse is validated.
