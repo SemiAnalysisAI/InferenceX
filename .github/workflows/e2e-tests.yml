@@ -97,7 +97,7 @@ on: # zizmor: ignore[concurrency-limits]
                 default: false
     workflow_call:
         secrets:
-          INFERENCEX_OFFICIAL_RO_HF_TOKEN:
+          HF_TOKEN:
             required: true
           ANTHROPIC_API_KEY:
             required: false
@@ -359,7 +359,7 @@ jobs:
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.multi-node-config) }}
         secrets: &hf-token-secret
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+            HF_TOKEN: ${{ secrets.HF_TOKEN }}
         with:
             config: ${{ toJSON(matrix.config) }}
             background: ${{ inputs.background }}
