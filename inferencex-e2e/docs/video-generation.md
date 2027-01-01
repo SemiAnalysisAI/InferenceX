@@ -6,7 +6,9 @@ The VR200 recipes select 1, 2 or 4 GPUs at concurrency 1 for MiniMax-H3
 and Wan2.2-T2V-A14B in BF16 on SGLang and vLLM-Omni.
 
 The GB200 recipes select 1, 2, 4 or 8 GPUs for MiniMax-H3 in BF16 on both engines, with the
-B200 server flags and the arm64 images. The 8 GPU point runs one server over two nodes.
+arm64 images. With 1, 2 and 4 GPUs they pass the B200 server flags. The 8 GPU point runs one server
+over two nodes. vLLM-Omni uses Ray, and SGLang passes its node flags,
+`--encoder-parallel replicate` instead of `auto`, and `SGLANG_DIFFUSION_ULYSSES_PIPELINE_GROUPS=0`.
 
 The VR200 vLLM-Omni recipes install a hash-pinned Arm64 Triton 3.9 wheel
 in a temporary server directory before launch. Its LLVM and CUDA 13.4
