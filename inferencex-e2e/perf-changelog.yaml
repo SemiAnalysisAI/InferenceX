@@ -15637,5 +15637,5 @@
     - wan22-bf16-gb200-vllm-omni-video
   scenario-type: [video-generation]
   description:
-    - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB200 GPUs with SGLang and vLLM-Omni in BF16. The 8 GPU point runs one server on two nodes."
+    - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB200 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6084
