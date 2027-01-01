@@ -690,6 +690,7 @@ def test_images_add_mmmu_pro_limited_only_by_the_context(agentic_env, openai, tm
 
     [run] = trace(tmp_path / "lm_eval.jsonl")
     assert run["tasks"] == ["gsm8k", "gpqa_diamond", "mmmu_pro_vision"]
+    assert "timeout=25200" in model_args(run)
     assert run["derived"]["mmmu_pro_vision"]["generation_kwargs"] == {
         **lm_eval.generation_kwargs("infx/evals/mmmu_pro_vision.yaml"),
         **lm_eval.gpqa_sampling("qwen3.5"),
