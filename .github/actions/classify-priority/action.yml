@@ -121,7 +121,7 @@ runs:
               path_to_claude_code_executable: ${{ steps.claude_cli.outputs.path }}
               github_token: ${{ inputs.github-token }}
               anthropic_api_key: ${{ inputs.anthropic-api-key }}
-              allowed_bots: github-actions
+              allowed_bots: '*'
               track_progress: false
               settings: |
                   {"fastMode": true}
