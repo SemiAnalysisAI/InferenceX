@@ -152,40 +152,46 @@ the warmup case `bike-repair`, which no descriptor scores.
 
 ### Generate a candidate set in GitHub Actions
 
-In **Video Quality**, leave the source run and attempt empty. Set `render=wan22-v2-rubin`
-and run `selection=pilot` first. Normal scoring requests leave
-`render` empty and keep their original source run and attempt.
+For normal **Video Quality** scoring, leave `render` empty and keep the
+original run and attempt. For generation, leave both source fields empty
+and start with `selection=pilot` on the PR branch.
 
-For a new GB200 or GB300 runner use `render=wan22-v2-gb200` or
-`render=wan22-v2-gb300` with `selection=pilot` on the PR branch.
-Both use the [Arm CUDA 12.8 lock](requirements-gb.txt), PyTorch 2.10.0
-and torchvision 0.25.0. Each pilot renders `rainy-crosswalk` at seed 47.
-The receipt records the SHA-256 of the float32 noise drawn by
-`WanPipeline.prepare_latents` for each measured case. The actual pilot
-input must match its recorded draw. Compare the case hashes, checkpoints,
-settings and decoded pilot frames before sharing a reference set across SKUs.
-The pilot cannot produce a release descriptor.
+#### GB200 and GB300
 
-For a full GB set, keep the same branch and target. Set `selection=full`
-and `pilot_run` to that machine's successful pilot run ID. The job checks
-the artifact, plan, GPU and dependency lock before it requests a node.
-One Slurm task on an idle node assigns each worker one GPU by UUID and
-16 distinct CPUs before it imports the model. Each of the four workers
-checks its assignment and the pilot noise before denoising. The packager
-rechecks isolation and restores the frozen case order.
+Use `render=wan22-v2-gb200` or `render=wan22-v2-gb300`. Both use the
+[Arm CUDA 12.8 lock](requirements-gb.txt) with PyTorch 2.10.0 and torchvision 0.25.0.
 
-To evaluate an unpublished GB set, leave `render` empty. Supply the original
-sweep's `run_id` and `run_attempt`, the full `reference_run`, and the target
-machine's `pilot_run`. Use one SKU and workload per preview. GitHub-hosted
-CPU jobs verify the initial noise, compare the same-case pilot, then score
-all retained clips. Inspect the framing and motion before extending coverage
-to a second SKU. A `reference-preview` artifact never becomes a release or
-a dashboard attachment.
+1. Check the `rainy-crosswalk` pilot at seed 47. The receipt hashes every
+   measured case's float32 noise from `WanPipeline.prepare_latents` with SHA-256.
+   The actual pilot input must match its recorded draw.
+2. Compare the hashes, checkpoint, settings and decoded pilot frames with any
+   existing reference set. Reuse a set only after verifying compatibility.
+3. If a set is missing, keep the branch and target. Set `selection=full`
+   and `pilot_run` to that GPU's successful pilot run ID. The job checks the
+   artifact, plan, GPU and dependency lock before requesting a node.
 
-The Rubin pilot renders the 1280×720 `pottery-wheel` case on VR200.
+One Slurm task on an idle node assigns each of four workers a distinct GPU
+by UUID and 16 dedicated CPUs. Each worker verifies its assignment before
+loading the model and its noise before denoising. The packager rechecks
+isolation and restores case order.
+
+To preview an unpublished set, use one GPU model and workload per request.
+
+- Leave `render` empty. Supply the sweep's `run_id` and `run_attempt`, the
+  full `reference_run` and the target GPU's `pilot_run`.
+- GitHub-hosted CPU jobs verify the noise, compare the pilot and score all
+  retained clips. Inspect framing and motion before sharing across GPUs.
+- A `reference-preview` artifact stays separate from releases and dashboard
+  attachments.
+
+#### Rubin
+
+Set `render=wan22-v2-rubin` to render the 1280×720 `pottery-wheel` pilot on VR200.
 Rubin uses the [ARM64 lock](requirements-rubin.txt) with PyTorch 2.15.0 and
 torchvision 0.29.2 for CUDA 13.4. The job uses the pinned Diffusers archive
 and loads the frozen snapshot from the cluster cache in offline mode.
+
+#### Verify a generated set
 
 The background job requests one scheduler lease. Slurm must grant an exclusive
 node within 15 seconds. Rubin uses one GPU for its cases. If admission fails,

@@ -201,19 +201,20 @@ names the score artifacts.
 
 ### Adding hardware
 
-Include reference coverage with a new runner SKU. Use existing approved results and
-check the plan, sample inputs and hardware coverage before scheduling new work.
+Include reference coverage in the public PR for each new GPU model. Check existing
+results, the plan and sample inputs first. Use GitHub Actions on approved idle
+capacity for missing references. Keep the original benchmark clips.
 
 - Reuse a matching reference when its initial noise and a same-case Diffusers
   sample agree. Compare both video and audio inputs when the workload has audio.
   A shared GPU family name or seed alone cannot establish this.
 - For an uncovered Wan2.2 target, use the [720p reference workflow](reference/README.md#generate-a-candidate-set-in-github-actions)
-  in the hardware PR. Check the pilot before rendering missing cases on idle capacity.
-  Keep candidate clips separate from reference clips and release them only after review.
+  to check a pilot before rendering the full set. Publish the reference clips only
+  after review.
 - Match every measured slot in each deployment to its score or a recorded reason.
   The coverage job checks mixed runs one bundle at a time. Missing scores
-  fail Video Quality independently of the benchmark. It checks coverage, not
-  the PSNR value. Retired Wan 480p data stays outside this check.
+  fail Video Quality independently of the benchmark. No PSNR threshold applies.
+  Retired Wan 480p data stays outside this check.
 
 ### Recover missing scores
 
