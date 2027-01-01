@@ -17,6 +17,10 @@ base:
         revision: 71be587564e3239426c8e2aa674a4aae3b70006b
         trust-remote-code: true
         tensor-parallel-size: 8
+        expert-parallel-size: 1
+        chunked-prefill-size: 16384
+        cuda-graph-max-bs-prefill: 8192
+        max-running-requests: 32
         kv-cache-dtype: fp8_e4m3
         dsa-prefill-backend: flashmla_sparse
         dsa-decode-backend: flashmla_sparse
@@ -39,13 +43,21 @@ base:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
 
 zip_override_tp8:
-  roles:
-    agg:
-      args:
-        expert-parallel-size: 1
-        chunked-prefill-size: 16384
-        cuda-graph-max-bs-prefill: 8192
-        max-running-requests: 32
   benchmark:
     env:
       CONC: ['1', '2', '3', '4', '6', '8']
+
+override_hicache:
+  roles:
+    agg:
+      args:
+        enable-hierarchical-cache: true
+        hicache-size: 160
+        hicache-write-policy: write_back
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+  benchmark:
+    env:
+      KV_OFFLOADING: dram
+      # Eight ranks each hold 160 GB of full and window KV plus about 8.67 GB of DSA index keys.
+      KV_OFFLOAD_DRAM_SIZE: '1349GB'
