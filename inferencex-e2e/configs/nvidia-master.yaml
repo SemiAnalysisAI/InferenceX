@@ -9351,7 +9351,7 @@ h3-bf16-vr200-sglang-video:
             conc-list: [1]
 
 h3-bf16-rtx6000pro-sglang-video:
-  image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
+  image: lmsysorg/sglang-nightly:nightly-dev-20270101-2e17320e@sha256:11e75980fd16886ad48a7c82da5f9aa69b921edb7e6d13e9fda104b1a9c3dcd5
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:rtx6000pro-cw
@@ -9762,7 +9762,7 @@ wan22-bf16-vr200-sglang-video:
             conc-list: [1]
 
 wan22-bf16-rtx6000pro-sglang-video:
-  image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
+  image: lmsysorg/sglang-nightly:nightly-dev-20270101-2e17320e@sha256:11e75980fd16886ad48a7c82da5f9aa69b921edb7e6d13e9fda104b1a9c3dcd5
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:rtx6000pro-cw
