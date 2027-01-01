@@ -59,6 +59,8 @@ services:
       - --dit-layerwise-resident-layers
       - '8'
     env:
+      # Without it, unused cached blocks grow to 10 GiB and a clip runs out of GPU memory.
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
       VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
     readiness:
       timeout_seconds: 3600
