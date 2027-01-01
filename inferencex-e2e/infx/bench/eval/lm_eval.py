@@ -29,8 +29,6 @@ GPQA_REPORT = "gpqa_report.json"
 GPQA_MAX_OUTPUT_TOKENS = 262144
 GPQA_MIN_CONC = 16  # infx.matrix.generate.MIN_EVAL_CONC
 GPQA_TIMEOUT_S = "14400"
-# MMMU-Pro took 0.55 to 0.76 times as long as GPQA on GLM-5.4, unless one reply ran away.
-IMAGE_TIMEOUT_S = "25200"
 MMMU_PRO_TASKS = "infx/evals/mmmu_pro_vision.yaml"
 MMMU_PRO_TASK = "mmmu_pro_vision"
 # The largest screenshots are 3968 pixels wide, about 20000 tokens at 28 pixels per patch.
@@ -289,9 +287,8 @@ def gpqa_request(ctx: EvalContext) -> tuple[dict[str, Any], int]:
     if sampling is None:
         reason = reason or f"no thinking_on sampling for {prefix}"
         return {"task": GPQA_TASK, "status": "skipped", "reason": reason}, 0
-    default = IMAGE_TIMEOUT_S if ctx.env.get("EVAL_IMAGES") == "1" else GPQA_TIMEOUT_S
     timeout = env.parse_positive_int(
-        "EVAL_GPQA_TIMEOUT_S", ctx.env.get("EVAL_GPQA_TIMEOUT_S") or default
+        "EVAL_GPQA_TIMEOUT_S", ctx.env.get("EVAL_GPQA_TIMEOUT_S") or GPQA_TIMEOUT_S
     )
     gen_kwargs = {
         **sampling,
