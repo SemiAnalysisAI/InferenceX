@@ -25,7 +25,7 @@ services:
       - fl2va
       - --num-gpus
       - "{gpus_per_node}"
-      # H3 does not fit one 80 GB GPU, and Ulysses replicates the DiT on every rank.
+      # H3 does not fit one 96 GB GPU, and Ulysses replicates the DiT on every rank.
       - --tensor-parallel-size
       - "2"
       - --usp
