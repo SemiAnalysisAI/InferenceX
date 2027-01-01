@@ -1,7 +1,22 @@
 # Native video delivery
 
-The `video-generation` scenario schedules one server job per deployment. SGLang
-selects C1 deployments on 1, 2, 4 and 8 B200, H200 or MI355X GPUs (Ulysses
+The `video-generation` scenario schedules one server job per deployment.
+
+The VR200 recipes select 1, 2 or 4 GPUs at concurrency 1 for MiniMax-H3
+and Wan2.2-T2V-A14B in BF16 on SGLang and vLLM-Omni.
+
+The VR200 vLLM-Omni recipes install a hash-pinned Arm64 Triton 3.9 wheel
+in a temporary server directory before launch. Its LLVM and CUDA 13.4
+assembler support Rubin's `sm_107a` target.
+
+Wan uses FlashInfer attention on vLLM-Omni because the default TensorRT-LLM
+backend lacks a Rubin kernel for this model.
+The [Omni fix](https://github.com/vllm-project/vllm-omni/pull/10856)
+packs the value tensor into contiguous memory before calling FlashInfer.
+Without that copy, the one- and two-GPU deployments can return striped
+frames even when encoding and decoding succeed.
+
+For MiniMax-H3, SGLang selects C1 deployments on 1, 2, 4 and 8 B200, H200 or MI355X GPUs (Ulysses
 across all GPUs) and on 2, 4 and 8 H100 or A100 GPUs (TP2, since the model does
 not fit one 80 GB GPU), and vLLM-Omni the same B200, H200, H100, A100 and MI355X deployments, all using
 `h3-v2.yaml` `release-v2`: 20 distinct measured prompts, a separate warmup, 49 denoising
@@ -37,6 +52,18 @@ be verified there before execution. On the clusters in `HUB_DOWNLOAD_CLUSTERS`
 ([`models.py`](../infx/launch/drivers/srt/models.py)) the launcher downloads the
 snapshot, without the Ref2VA weights, into that cache before it submits. Historical artifacts remain evidence of their
 original workloads.
+
+A row with `node-count: 2` runs one server over two nodes; `gpus` stays the total and must divide
+evenly. Its recipe passes `--num-gpus` as a literal, because `{gpus_per_node}` is one node's share,
+and the flags `_node_flags` in [`video.py`](../infx/srt_slurm/video.py) requires: SGLang's
+`--nnodes 2 --node-rank {index} --dist-init-addr {pool_ip}:20000`, or vLLM-Omni's
+`--distributed-executor-backend ray`. The vLLM-Omni images ship no Ray, so
+[`ray-omni.sh`](../benchmarks/single_node/ray-omni.sh) installs a hash-pinned arm64 wheel on each
+node, and node 0 starts vLLM-Omni once Ray lists both nodes with all GPUs, or fails after 900 s.
+Each node publishes its GPU UUIDs under `video/server/` and waits for the other. Node 0 alone
+serves HTTP and writes `spec.json` and `launch.json`, which list every GPU; `launch.json` `nodes`
+maps them to hosts. The launcher's probe reads each node's log, and the client then waits for
+`/health` before its first request. The aggregate records `is_multinode` and `num_nodes`.
 
 Each video service uses `command: [python3, -m, infx.bench, video, serve]`.
 Its `args` select `--model-view snapshot` or `--model-view h3-fl2va`, followed
@@ -90,7 +117,9 @@ checks the assigned UUID order before importing its engine. The previous B200
 The App shows their four-sample cells in History, below its ten-valid-sample chart
 floor.
 Each recipe's `readiness.timeout_seconds` sets how long the server may load and
-warm up.
+warm up. A two-node server has two separate time budgets: `readiness.timeout_seconds`
+until every node's log reports a started server, then 1800 s in the client until
+`/health` answers.
 
 The shared [`configs/srt-recipes/video.yaml`](../configs/srt-recipes/video.yaml)
 block runs `python3 -m infx.bench video client` as the custom benchmark for every

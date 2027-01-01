@@ -9,8 +9,8 @@ on:
         description: "Benchmark configuration as JSON"
         required: true
         type: string
-      klaud-run:
-        description: "Run at background priority, for Klaud Cold runs and low-priority sweeps"
+      background:
+        description: "Run at background priority: behind all other work, preemptible"
         required: false
         type: boolean
         default: false
@@ -145,6 +145,7 @@ env:
   VIDEO_SPEC: ${{ inputs.scenario-type == 'video-generation' && fromJSON(inputs.config).spec || '' }}
   VIDEO_SET: ${{ inputs.scenario-type == 'video-generation' && fromJSON(inputs.config).set || '' }}
   VIDEO_GPUS: ${{ inputs.scenario-type == 'video-generation' && fromJSON(inputs.config).gpus || '' }}
+  VIDEO_NODES: ${{ inputs.scenario-type == 'video-generation' && (fromJSON(inputs.config).node-count || 1) || '' }}
   VIDEO_CONC_LIST: ${{ inputs.scenario-type == 'video-generation' && join(fromJSON(inputs.config).conc-list, ' ') || '' }}
   AIPERF_FAILED_REQUEST_THRESHOLD: '0.10'
   RESULT_DIR: /workspace/results
@@ -173,7 +174,7 @@ jobs:
         format(
           '["self-hosted",{0},{1},{2},{3}]',
           toJSON(inputs.runner),
-          '"nodes:1"',
+          toJSON(format('nodes:{0}', inputs.scenario-type == 'video-generation' && fromJSON(inputs.config).node-count || 1)),
           toJSON(format('ci-job-{0}', inputs.queue-token)),
           toJSON(format('ci-attempt-{0}', github.run_attempt))
         ) ||
@@ -181,7 +182,7 @@ jobs:
       ) }}
     timeout-minutes: ${{ inputs.scenario-type == 'video-generation' && 315 || inputs.runner == 'cluster:h200-dgxc' && fromJSON(inputs.config).model-prefix == 'dsv41flash' && fromJSON(inputs.config).framework == 'sglang' && inputs.scenario-type == 'agentic-coding' && !inputs.eval-only && fromJSON(inputs.config).conc >= 64 && 1470 || 500 }}
     name: >-
-      ${{ inputs.klaud-run && 'klaud | ' || '' }}${{ fromJSON(inputs.config).model-prefix }} ${{ fromJSON(inputs.config).precision }} ${{ inputs.runner }} ${{ fromJSON(inputs.config).framework == 'sglang' && 'sgl' || fromJSON(inputs.config).framework == 'dynamo-sglang' && 'dyn-sgl' || fromJSON(inputs.config).framework == 'sglang-disagg' && 'sgl-disagg' || fromJSON(inputs.config).framework }}
+      ${{ inputs.background && 'background | ' || '' }}${{ fromJSON(inputs.config).model-prefix }} ${{ fromJSON(inputs.config).precision }} ${{ inputs.runner }} ${{ fromJSON(inputs.config).framework == 'sglang' && 'sgl' || fromJSON(inputs.config).framework == 'dynamo-sglang' && 'dyn-sgl' || fromJSON(inputs.config).framework == 'sglang-disagg' && 'sgl-disagg' || fromJSON(inputs.config).framework }}
       ${{ inputs.scenario-type == 'video-generation' && format('{0} GPU', fromJSON(inputs.config).gpus) || format('TP{0}', fromJSON(inputs.config).tp) }}${{ format('{0}', fromJSON(inputs.config).pp) != '' && format('{0}', fromJSON(inputs.config).pp) != '1' && format('/PP{0}', fromJSON(inputs.config).pp) || '' }}${{ format('{0}', fromJSON(inputs.config).dcp-size) != '' && format('{0}', fromJSON(inputs.config).dcp-size) != '1' && format('/DCP{0}', fromJSON(inputs.config).dcp-size) || '' }}${{ format('{0}', fromJSON(inputs.config).pcp-size) != '' && format('{0}', fromJSON(inputs.config).pcp-size) != '1' && format('/PCP{0}', fromJSON(inputs.config).pcp-size) || '' }}${{ format('{0}', fromJSON(inputs.config).ep) != '' && format('{0}', fromJSON(inputs.config).ep) != '1' && format('/EP{0}', fromJSON(inputs.config).ep) || '' }}${{ inputs.dp-attn && '/DPA' || '' }}
       ${{ fromJSON(inputs.config).spec-decoding != 'none' && fromJSON(inputs.config).spec-decoding || '' }}
       ${{ inputs.scenario-type == 'agentic-coding' && format('{0}', fromJSON(inputs.config).kv-offloading) != '' && fromJSON(inputs.config).kv-offloading != 'none' && format('{0} KV offload', fromJSON(inputs.config).kv-offloading) || '' }}
@@ -302,6 +303,7 @@ jobs:
           export RESULT_FILENAME
           if [[ "$SCENARIO_TYPE" == video-generation ]]; then
             export GPU_COUNT="$VIDEO_GPUS"
+            export NODE_COUNT="$VIDEO_NODES"
             export CONC_LIST="$VIDEO_CONC_LIST"
             echo "CONC_LIST=${CONC_LIST}" >> "$GITHUB_ENV"
             echo "GPU_COUNT=${GPU_COUNT}" >> "$GITHUB_ENV"
