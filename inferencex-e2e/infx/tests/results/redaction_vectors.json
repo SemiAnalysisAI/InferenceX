@@ -379,6 +379,261 @@
       "name": "bearer token with slashes and digits",
       "input": "Bearer abcdefghijklmnop/qrst1234",
       "output": "Bearer ***REDACTED***"
+    },
+    {
+      "name": "prefixed token id assignment",
+      "input": "SERVICE_TOKEN_ID=xy-FAKEfake0000FAKEfake00",
+      "output": "SERVICE_TOKEN_ID=***REDACTED***"
+    },
+    {
+      "name": "prefixed token secret assignment",
+      "input": "SERVICE_TOKEN_SECRET=zq-FAKEfake0000FAKEfake00",
+      "output": "SERVICE_TOKEN_SECRET=***REDACTED***"
+    },
+    {
+      "name": "prefixed tokens in a python dict",
+      "input": "env={'SERVICE_TOKEN_ID': 'xy-FAKEfake0000FAKEfake00', 'SERVICE_TOKEN_SECRET': 'zq-FAKEfake0000FAKEfake00'}",
+      "output": "env={'SERVICE_TOKEN_ID': '***REDACTED***', 'SERVICE_TOKEN_SECRET': '***REDACTED***'}"
+    },
+    {
+      "name": "prefixed tokens in json",
+      "input": "{\"SERVICE_TOKEN_ID\":\"xy-FAKEfake0000FAKEfake00\",\"SERVICE_TOKEN_SECRET\":\"zq-FAKEfake0000FAKEfake00\"}",
+      "output": "{\"SERVICE_TOKEN_ID\":\"***REDACTED***\",\"SERVICE_TOKEN_SECRET\":\"***REDACTED***\"}"
+    },
+    {
+      "name": "prefixed tokens in container flags",
+      "input": "docker run -e SERVICE_TOKEN_ID=xy-FAKEfake0000FAKEfake00 -e SERVICE_TOKEN_SECRET=zq-FAKEfake0000FAKEfake00 image",
+      "output": "docker run -e SERVICE_TOKEN_ID=***REDACTED*** -e SERVICE_TOKEN_SECRET=***REDACTED*** image"
+    },
+    {
+      "name": "prefixed token in an exported variable",
+      "input": "declare -x SERVICE_TOKEN_ID=\"xy-FAKEfake0000FAKEfake00\"",
+      "output": "declare -x SERVICE_TOKEN_ID=\"***REDACTED***\""
+    },
+    {
+      "name": "bare prefixed tokens in prose",
+      "input": "logged in with xy-FAKEfake0000FAKEfake00 and zq-FAKEfake0000FAKEfake00.",
+      "output": "logged in with ***REDACTED*** and ***REDACTED***."
+    },
+    {
+      "name": "prefixed tokens with an underscore and three letters",
+      "input": "ids xyz_FAKEfake0000FAKEfake00 xy_FAKEfake0000FAKEfake00 xyz-FAKEfake0000FAKEfake00",
+      "output": "ids ***REDACTED*** ***REDACTED*** ***REDACTED***"
+    },
+    {
+      "name": "prefixed tokens with 20 and 64 characters",
+      "input": "ids xy-fakefakefakefakeFAKE zq-FAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKE0000",
+      "output": "ids ***REDACTED*** ***REDACTED***"
+    },
+    {
+      "name": "prefixed tokens after escapes keep the escape",
+      "input": "b'line\\nxy-FAKEfake0000FAKEfake00\\rzq-FAKEfake0000FAKEfake00\\txy-FAKEfake0000FAKEfake00\\nxyz-FAKEfake0000FAKEfake00\\tok'",
+      "output": "b'line\\n***REDACTED***\\r***REDACTED***\\t***REDACTED***\\n***REDACTED***\\tok'"
+    },
+    {
+      "name": "prefixed tokens after ansi codes keep the code",
+      "input": "\u001b[0mxy-FAKEfake0000FAKEfake00 \u001b[mxy-FAKEfake0000FAKEfake00 \u001b[0;mzq-FAKEfake0000FAKEfake00 '\\x1b[mxy-FAKEfake0000FAKEfake00'",
+      "output": "\u001b[0m***REDACTED*** \u001b[m***REDACTED*** \u001b[0;m***REDACTED*** '\\x1b[m***REDACTED***'"
+    },
+    {
+      "name": "short prefixes in ordinary text kept",
+      "input": "an in-depth, up-to-date and on-premises setup, by-product of xy-47",
+      "output": "an in-depth, up-to-date and on-premises setup, by-product of xy-47"
+    },
+    {
+      "name": "prefixed body inside longer identifiers kept",
+      "input": "wxyz-FAKEfake0000FAKEfake00 a_xy-FAKEfake0000FAKEfake00 1xy-FAKEfake0000FAKEfake00 task-xy-FAKEfake0000FAKEfake00 XY-FAKEfake0000FAKEfake00",
+      "output": "wxyz-FAKEfake0000FAKEfake00 a_xy-FAKEfake0000FAKEfake00 1xy-FAKEfake0000FAKEfake00 task-xy-FAKEfake0000FAKEfake00 XY-FAKEfake0000FAKEfake00"
+    },
+    {
+      "name": "prefixed body that continues kept",
+      "input": "xy-FAKEfake0000FAKEfake00-x zq-FAKEfake0000FAKEfake00_x",
+      "output": "xy-FAKEfake0000FAKEfake00-x zq-FAKEfake0000FAKEfake00_x"
+    },
+    {
+      "name": "prefixed body with 19 or 65 characters kept",
+      "input": "xy-FAKEfake0000FAKEfak zq-FAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKE00000",
+      "output": "xy-FAKEfake0000FAKEfak zq-FAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKE00000"
+    },
+    {
+      "name": "prefixed lower-case hex digest kept",
+      "input": "xy-0123456789abcdef0123456789abcdef zq_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "output": "xy-0123456789abcdef0123456789abcdef zq_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    {
+      "name": "prefixed all-lower-case body kept",
+      "input": "xy-fakefakefakefakefakefake zq_fakefakefakefakefakefake",
+      "output": "xy-fakefakefakefakefakefake zq_fakefakefakefakefakefake"
+    },
+    {
+      "name": "prefixed body without lower case kept",
+      "input": "xy-FAKE0000FAKE0000FAKE0000",
+      "output": "xy-FAKE0000FAKE0000FAKE0000"
+    },
+    {
+      "name": "prefixed body with three upper-case letters and no digit kept",
+      "input": "xy-fakefakefakefakefakeFAK",
+      "output": "xy-fakefakefakefakefakeFAK"
+    },
+    {
+      "name": "request-style ids kept",
+      "input": "req-FAKEfake0000FAKEfake00 req_FAKEfake0000FAKEfake00 msg-FAKEfake0000FAKEfake00 msg_FAKEfake0000FAKEfake00 run-FAKEfake0000FAKEfake00 run_FAKEfake0000FAKEfake00 job-FAKEfake0000FAKEfake00 job_FAKEfake0000FAKEfake00 b'\\nreq-FAKEfake0000FAKEfake00'",
+      "output": "req-FAKEfake0000FAKEfake00 req_FAKEfake0000FAKEfake00 msg-FAKEfake0000FAKEfake00 msg_FAKEfake0000FAKEfake00 run-FAKEfake0000FAKEfake00 run_FAKEfake0000FAKEfake00 job-FAKEfake0000FAKEfake00 job_FAKEfake0000FAKEfake00 b'\\nreq-FAKEfake0000FAKEfake00'"
+    },
+    {
+      "name": "tokens with longer prefixes and separators in the body",
+      "input": "pypi-FAKE-fake_0000-FAKEfake tskey-FAKE-fake_0000-FAKEfake xapp-FAKE-fake_0000-FAKEfake sk-or-v1-FAKE-fake_0000-FAKEfake sk_live_FAKE-fake_0000-FAKEfake rk_live_FAKE-fake_0000-FAKEfake sk_test_FAKE-fake_0000-FAKEfake dckr_pat_FAKE-fake_0000-FAKEfake dop_v1_FAKE-fake_0000-FAKEfake tgp_v1_FAKE-fake_0000-FAKEfake glsa_FAKE-fake_0000-FAKEfake lin_api_FAKE-fake_0000-FAKEfake shpat_FAKE-fake_0000-FAKEfake hvs.FAKE-fake_0000-FAKEfake",
+      "output": "***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED***"
+    },
+    {
+      "name": "tokens with word-like prefixes",
+      "input": "pplx-fakefake0000fakefake xai-fakefake0000fakefake csk-fakefake0000fakefake npm_fakefake0000fakefake e2b_fakefake0000fakefake dtn_fakefake0000fakefake r8_fakefake0000fakefake rpa_fakefake0000fakefake gsk_fakefake0000fakefake fw_fakefake0000fakefake napi_fakefake0000fakefake sbp_fakefake0000fakefake phx_fakefake0000fakefake ntn_fakefake0000fakefake",
+      "output": "***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED***"
+    },
+    {
+      "name": "tokens with dotted and base64 bodies",
+      "input": "ya29.a0FAKE-fake_0000-FAKEfake ya29.c.FAKE-fake_0000-FAKEfake whsec_FAKE+fake/0000FAKEfake00== sntrys_FAKEfake0000FAKEfake=_FAKEfake0000FAKEfake ops_eyJFAKEfake0000FAKEfake=",
+      "output": "***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED***"
+    },
+    {
+      "name": "token with two segments",
+      "input": "SG.FAKEfake0000FAKE.FAKEfake0000fake",
+      "output": "***REDACTED***"
+    },
+    {
+      "name": "prefixes opening with n, r or t after an escape keep the escape",
+      "input": "b'\\nnpm_FAKEfake0000FAKEfake\\rrpa_FAKEfake0000FAKEfake\\ttskey-FAKE-fake_0000-FAKEfake' \u001b[mnpm_FAKEfake0000FAKEfake",
+      "output": "b'\\n***REDACTED***\\r***REDACTED***\\t***REDACTED***' \u001b[m***REDACTED***"
+    },
+    {
+      "name": "identifiers and model names with token prefixes kept",
+      "input": "npm_config_registry_something napi_get_value_string_utf8_v2 fw_update_controller_settings_v2 pplx-embed-context-v1-large-int8 xai-example-model-20b-instruct-fp8 sk_test_some_long_identifier_name r8_abcdefghijklmnopqrstuvwxyz",
+      "output": "npm_config_registry_something napi_get_value_string_utf8_v2 fw_update_controller_settings_v2 pplx-embed-context-v1-large-int8 xai-example-model-20b-instruct-fp8 sk_test_some_long_identifier_name r8_abcdefghijklmnopqrstuvwxyz"
+    },
+    {
+      "name": "short and embedded token prefixes kept",
+      "input": "glpat-FAKE0000 hvs.short0 SG.short.short0 AIzaFAKE0000 my_npm_FAKEfake0000FAKEfake models--xai-FAKEfake0000FAKEfake xwhsec_FAKEfake0000FAKEfake",
+      "output": "glpat-FAKE0000 hvs.short0 SG.short.short0 AIzaFAKE0000 my_npm_FAKEfake0000FAKEfake models--xai-FAKEfake0000FAKEfake xwhsec_FAKEfake0000FAKEfake"
+    },
+    {
+      "name": "private key block",
+      "input": "key:\n-----BEGIN RSA PRIVATE KEY-----\nFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfake\nFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfake\nFAKE==\n-----END RSA PRIVATE KEY-----\ndone",
+      "output": "key:\n-----BEGIN RSA PRIVATE KEY-----\n***REDACTED***\n***REDACTED***\n***REDACTED***\n-----END RSA PRIVATE KEY-----\ndone"
+    },
+    {
+      "name": "indented private key block with headers and carriage returns",
+      "input": "  -----BEGIN PRIVATE KEY-----\r\n  FAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfake\r\n  -----END PRIVATE KEY-----\r\n-----BEGIN EC PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0000\n\nFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfake\n-----END EC PRIVATE KEY-----",
+      "output": "  -----BEGIN PRIVATE KEY-----\r\n  ***REDACTED***\r\n  -----END PRIVATE KEY-----\r\n-----BEGIN EC PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0000\n\n***REDACTED***\n-----END EC PRIVATE KEY-----"
+    },
+    {
+      "name": "private key block cut before its end",
+      "input": "-----BEGIN PRIVATE KEY-----\nFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfake\nFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfake\nINFO server ready",
+      "output": "-----BEGIN PRIVATE KEY-----\n***REDACTED***\n***REDACTED***\nINFO server ready"
+    },
+    {
+      "name": "private key on one line",
+      "input": "{\"pem\": \"-----BEGIN PRIVATE KEY-----\\nFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfake\\nFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfake\\nFAKE==\\n-----END PRIVATE KEY-----\\n\"} KEY='-----BEGIN PRIVATE KEY----- FAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfake FAKE== -----END PRIVATE KEY-----' -----BEGIN PRIVATE KEY-----FAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfake-----END PRIVATE KEY-----",
+      "output": "{\"pem\": \"-----BEGIN PRIVATE KEY-----\\n***REDACTED***\\n-----END PRIVATE KEY-----\\n\"} KEY='-----BEGIN PRIVATE KEY----- ***REDACTED*** -----END PRIVATE KEY-----' -----BEGIN PRIVATE KEY-----***REDACTED***-----END PRIVATE KEY-----"
+    },
+    {
+      "name": "public key, certificate and key markers in code kept",
+      "input": "-----BEGIN PUBLIC KEY-----\nFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfake\n-----END PUBLIC KEY-----\n-----BEGIN CERTIFICATE-----\nFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfake\n-----END CERTIFICATE-----\nif text.startswith('-----BEGIN PRIVATE KEY-----') and text.endswith('-----END PRIVATE KEY-----'):",
+      "output": "-----BEGIN PUBLIC KEY-----\nFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfake\n-----END PUBLIC KEY-----\n-----BEGIN CERTIFICATE-----\nFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfakeFAKEfake\n-----END CERTIFICATE-----\nif text.startswith('-----BEGIN PRIVATE KEY-----') and text.endswith('-----END PRIVATE KEY-----'):"
+    },
+    {
+      "name": "webhook urls keep the host",
+      "input": "https://hooks.example.com/services/T000/B000/FAKEfake0000 https://chat.example.com/api/webhooks/000000000000000001/FAKEfake0000FAKEfake \"https:\\/\\/hooks.example.com\\/services\\/T000\\/B000\\/FAKEfake0000\"",
+      "output": "https://hooks.example.com/services/***REDACTED*** https://chat.example.com/api/webhooks/000000000000000001/***REDACTED*** \"https:\\/\\/hooks.example.com\\/services\\/***REDACTED***\""
+    },
+    {
+      "name": "other service and webhook paths kept",
+      "input": "https://hooks.example.com/services/ https://example.com/services/inference/deployments https://example.com/api/webhooks/list react/hooks.ts",
+      "output": "https://hooks.example.com/services/ https://example.com/services/inference/deployments https://example.com/api/webhooks/list react/hooks.ts"
+    },
+    {
+      "name": "signed url parameters",
+      "input": "https://files.example.com/a.tar?X-Amz-Credential=FAKEfake0000%2F20260101%2Fus-east-1&X-Amz-Date=20260101T000000Z&X-Amz-Security-Token=FAKEfake0000FAKEfake0000%3D&X-Amz-Signature=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nhttps://files.example.com/b?X-Goog-Credential=fake%40example%2F20260101%2Fauto\\u0026X-Goog-Signature=0123456789abcdef0123456789abcdef",
+      "output": "https://files.example.com/a.tar?X-Amz-Credential=***REDACTED***&X-Amz-Date=20260101T000000Z&X-Amz-Security-Token=***REDACTED***&X-Amz-Signature=***REDACTED***\nhttps://files.example.com/b?X-Goog-Credential=***REDACTED***\\u0026X-Goog-Signature=***REDACTED***"
+    },
+    {
+      "name": "url signature parameters",
+      "input": "https://files.example.com/a?sv=2026-01-01&sig=FAKEfake0000FAKEfake0000%2Ffake%3D&se=2026 https://files.example.com/b?Signature=FAKEfake0000FAKEfake0000~fake_&Key-Pair-Id=K0 <a href=\"/c?x=1&amp;sig=FAKEfake0000FAKEfake0000\">",
+      "output": "https://files.example.com/a?sv=2026-01-01&sig=***REDACTED***&se=2026 https://files.example.com/b?Signature=***REDACTED***&Key-Pair-Id=K0 <a href=\"/c?x=1&amp;sig=***REDACTED***\">"
+    },
+    {
+      "name": "short or non-url signatures kept",
+      "input": "/a?sig=abc123 sig=0123456789abcdef0123456789abcdef Signature=0123456789abcdef0123456789abcdef X-Amz-Date=20260101T000000Z X-Amz-Algorithm=AWS4-HMAC-SHA256",
+      "output": "/a?sig=abc123 sig=0123456789abcdef0123456789abcdef Signature=0123456789abcdef0123456789abcdef X-Amz-Date=20260101T000000Z X-Amz-Algorithm=AWS4-HMAC-SHA256"
+    },
+    {
+      "name": "storage connection strings",
+      "input": "DefaultEndpointsProtocol=https;AccountName=fake;AccountKey=FAKEfake0000FAKEfake0000+/fake==;EndpointSuffix=example.com Endpoint=sb://example.com/;SharedAccessKeyName=fake-policy-name-00001;SharedAccessKey=FAKEfake0000FAKEfake0000=",
+      "output": "DefaultEndpointsProtocol=https;AccountName=fake;AccountKey=***REDACTED***;EndpointSuffix=example.com Endpoint=sb://example.com/;SharedAccessKeyName=fake-policy-name-00001;SharedAccessKey=***REDACTED***"
+    },
+    {
+      "name": "secret assignments with a suffix",
+      "input": "SERVICE_TOKEN_ID=fakefake00000000 DB_PASSWORD_2=FAKEfake0000!fake SIGNING_SECRET_BASE64: FAKEfake0000/fake+fake= 'MY_PRIVATE_KEY_B64': 'FAKEfake0000FAKEfake0000' -e JOB_PASSPHRASE_VALUE=FAKEfake0000FAKEfake0000 \\\"APP_CREDENTIAL_JSON\\\":\\\"FAKEfake0000FAKEfake0000\\\" X_AUTH_KEY_1=FAKEfake0000FAKEfake0000",
+      "output": "SERVICE_TOKEN_ID=***REDACTED*** DB_PASSWORD_2=***REDACTED*** SIGNING_SECRET_BASE64: ***REDACTED*** 'MY_PRIVATE_KEY_B64': '***REDACTED***' -e JOB_PASSPHRASE_VALUE=***REDACTED*** \\\"APP_CREDENTIAL_JSON\\\":\\\"***REDACTED***\\\" X_AUTH_KEY_1=***REDACTED***"
+    },
+    {
+      "name": "suffixed assignments without a secret kept",
+      "input": "EOS_TOKEN_ID=128001 eos_token_id=128001 PAD_TOKEN_ID=12345678901234567890 MAX_TOKENS=16384 TOKENIZER_ID=example-org/model-v2-instruct TOKEN_ID=$SERVICE_TOKEN_ID1 APP_CREDENTIAL_JSON=/run/secrets/fake-0001.json DB_PASSWORD_JSON=config/fake-0001-login.json API_KEY_VALUE=https://example.com/keys/0001 SERVICE_TOKEN_ID=00000000-0000-4000-8000-00000000000a API_KEY_ID=short-0001 SECRET_ID=only-letters-in-this-name",
+      "output": "EOS_TOKEN_ID=128001 eos_token_id=128001 PAD_TOKEN_ID=12345678901234567890 MAX_TOKENS=16384 TOKENIZER_ID=example-org/model-v2-instruct TOKEN_ID=$SERVICE_TOKEN_ID1 APP_CREDENTIAL_JSON=/run/secrets/fake-0001.json DB_PASSWORD_JSON=config/fake-0001-login.json API_KEY_VALUE=https://example.com/keys/0001 SERVICE_TOKEN_ID=00000000-0000-4000-8000-00000000000a API_KEY_ID=short-0001 SECRET_ID=only-letters-in-this-name"
+    },
+    {
+      "name": "passphrase, key and credential assignments",
+      "input": "SIGNING_PASSPHRASE=fake0000 DB_PASSWD=fake0000 'MESH_AUTH_KEY': 'FAKEfake0000FAKEfake0000' PRIVATE_KEY=FAKEfake0000FAKEfake0000 APP_CREDENTIAL=FAKEfake0000FAKEfake0000 export APP_CREDENTIALS=\"FAKEfake0000FAKEfake0000\"",
+      "output": "SIGNING_PASSPHRASE=***REDACTED*** DB_PASSWD=***REDACTED*** 'MESH_AUTH_KEY': '***REDACTED***' PRIVATE_KEY=***REDACTED*** APP_CREDENTIAL=***REDACTED*** export APP_CREDENTIALS=\"***REDACTED***\""
+    },
+    {
+      "name": "passphrase, key and credential assignments without a secret kept",
+      "input": "APPLICATION_CREDENTIALS=/run/secrets/fake-key-0001.json APP_CREDENTIALS=https://example.com/credentials/0001 SIGNING_PASSPHRASE=$SIGNING_PASSPHRASE_1 KEY_PASSPHRASE=fake000 MESH_AUTH_KEY=fakefake0000000 PRIVATE_KEY=00000000-0000-4000-8000-00000000000a APP_CREDENTIAL=12345678901234567890 PRIVATE_KEY_PATH=fakefake00000000",
+      "output": "APPLICATION_CREDENTIALS=/run/secrets/fake-key-0001.json APP_CREDENTIALS=https://example.com/credentials/0001 SIGNING_PASSPHRASE=$SIGNING_PASSPHRASE_1 KEY_PASSPHRASE=fake000 MESH_AUTH_KEY=fakefake0000000 PRIVATE_KEY=00000000-0000-4000-8000-00000000000a APP_CREDENTIAL=12345678901234567890 PRIVATE_KEY_PATH=fakefake00000000"
+    },
+    {
+      "name": "package registry credentials",
+      "input": "//registry.example.com/:_authToken=fakefake-0000 //registry.example.com/:_password=\"ZmFrZWZha2U=\"",
+      "output": "//registry.example.com/:_authToken=***REDACTED*** //registry.example.com/:_password=\"***REDACTED***\""
+    },
+    {
+      "name": "package registry placeholder kept",
+      "input": "//registry.example.com/:_authToken=${REGISTRY_TOKEN}",
+      "output": "//registry.example.com/:_authToken=${REGISTRY_TOKEN}"
+    },
+    {
+      "name": "netrc line",
+      "input": "machine git.example.com login fake-user password fake-pass",
+      "output": "machine git.example.com login fake-user password ***REDACTED***"
+    },
+    {
+      "name": "password in prose kept",
+      "input": "the machine asks for a login and a password before it starts",
+      "output": "the machine asks for a login and a password before it starts"
+    },
+    {
+      "name": "container registry auth",
+      "input": "{\"auths\": {\"registry.example.com\": {\"auth\": \"ZmFrZS11c2VyOmZha2UtcGFzc3dvcmQ=\"}}} {\\\"auth\\\":\\\"ZmFrZS11c2VyOmZha2UtcGFzc3dvcmQ=\\\"}",
+      "output": "{\"auths\": {\"registry.example.com\": {\"auth\": \"***REDACTED***\"}}} {\\\"auth\\\":\\\"***REDACTED***\\\"}"
+    },
+    {
+      "name": "other auth values kept",
+      "input": "{\"auth\": \"disabled\"} {\"auth\": \"proxymodev01\"} {\"auth\": \"FAKEfake0000FAKEfake0000\"}",
+      "output": "{\"auth\": \"disabled\"} {\"auth\": \"proxymodev01\"} {\"auth\": \"FAKEfake0000FAKEfake0000\"}"
+    },
+    {
+      "name": "cookie headers",
+      "input": "Cookie: session=fake0000; theme=dark\nset-cookie: id=fake0000; Path=/; HttpOnly\n{'Cookie': 'session=fake0000', 'Accept': '*/*'} curl -H \"Cookie: a=fake\" http://10.0.0.1",
+      "output": "Cookie: ***REDACTED***\nset-cookie: ***REDACTED***\n{'Cookie': '***REDACTED***', 'Accept': '*/*'} curl -H \"Cookie: ***REDACTED***\" http://10.0.0.1"
+    },
+    {
+      "name": "cookie in prose kept",
+      "input": "cookie: disabled, cookie_name=session, Cookie: none",
+      "output": "cookie: disabled, cookie_name=session, Cookie: none"
+    },
+    {
+      "name": "digests, commits, uuids and names kept",
+      "input": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef commit 0123456789abcdef0123456789abcdef01234567 00000000-0000-4000-8000-00000000000a example-org/Model-V2-20B-Instruct-FP8 gpu-node-0001.cluster.internal /opt/models/example-v2",
+      "output": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef commit 0123456789abcdef0123456789abcdef01234567 00000000-0000-4000-8000-00000000000a example-org/Model-V2-20B-Instruct-FP8 gpu-node-0001.cluster.internal /opt/models/example-v2"
     }
   ]
 }
