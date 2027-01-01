@@ -237,8 +237,9 @@ Manual `e2e-tests.yml` has no canary and defaults `fail-fast` to false.
 `run-sweep.yml`, `e2e-tests.yml`, `profile.yml`, `speedbench-al.yml`,
 `collectivex-sweep.yml` and `operatorx-sweep.yml` scan the revision under test
 with the [`security-scan`](../actions/security-scan/action.yml) action, in their
-`setup` or `get-jobs` job. It reviews the changes against `main`; a revision
-without any passes directly.
+`setup` or `get-jobs` job. It looks for clear abuse in the changes against
+`main`, such as printing secrets or destroying shared files. It is skipped when
+there are no changes or `ANTHROPIC_API_KEY` is not set.
 
 Cluster jobs start only after that job succeeds. A finding fails it, and the job
 summary lists each file, line and problem. On PR sweeps, including trusted

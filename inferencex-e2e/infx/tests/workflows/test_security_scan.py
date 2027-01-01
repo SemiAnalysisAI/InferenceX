@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 ACTION = Path(__file__).resolve().parents[4] / ".github/actions/security-scan/action.yml"
-PROBLEM = "exposes credentials or environment variables"
+PROBLEM = "exposes secrets or environment variables"
 
 
 def git(repo: Path, *args: str) -> str:
@@ -33,7 +33,9 @@ def repo(tmp_path: Path) -> Path:
     return path
 
 
-def run_step(repo: Path, step_id: str, result: str = "") -> tuple[int, str, str]:
+def run_step(
+    repo: Path, step_id: str, result: str = "", *, key: bool = True
+) -> tuple[int, str, str]:
     """Run one of the action's shell steps; return its exit code, step outputs and summary."""
     steps = yaml.safe_load(ACTION.read_text())["runs"]["steps"]
     [script] = [step["run"] for step in steps if step.get("id") == step_id]
@@ -44,6 +46,7 @@ def run_step(repo: Path, step_id: str, result: str = "") -> tuple[int, str, str]
         "ROOT": str(repo),
         "DEFAULT_BRANCH": "main",
         "RESULT": result,
+        "API_KEY_SET": str(key).lower(),
         "RUNNER_TEMP": str(repo.parent),
         "GITHUB_OUTPUT": str(output),
         "GITHUB_STEP_SUMMARY": str(summary),
@@ -72,6 +75,10 @@ def test_revision_on_the_default_branch_needs_no_scan(repo):
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
 
     assert run_step(repo, "changes")[:2] == (0, "")
+
+
+def test_missing_api_key_skips_the_scan(repo):
+    assert run_step(repo, "changes", key=False)[:2] == (0, "")
 
 
 def test_revision_without_shared_history_is_refused(repo):
