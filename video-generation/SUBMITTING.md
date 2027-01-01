@@ -211,8 +211,9 @@ check the plan, sample inputs and hardware coverage before scheduling new work.
   in the hardware PR. Check the pilot before rendering missing cases on idle capacity.
   Keep candidate clips separate from reference clips and release them only after review.
 - Match every measured slot in each deployment to its score or a recorded reason.
-  Check mixed runs one bundle at a time. A successful workflow with no matching
-  artifact leaves the deployment uncovered. Retry scoring from retained bundles.
+  The coverage job checks mixed runs one bundle at a time. Missing scores
+  fail Video Quality independently of the benchmark. It checks coverage, not
+  the PSNR value. Retired Wan 480p data stays outside this check.
 
 ### Recover missing scores
 

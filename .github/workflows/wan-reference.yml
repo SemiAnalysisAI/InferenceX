@@ -6,6 +6,9 @@ on:
       family:
         required: true
         type: string
+      pilot_run:
+        type: string
+        required: false
       selection:
         required: true
         type: string
@@ -16,12 +19,16 @@ permissions:
 jobs:
   plan:
     name: Prepare the Wan reference lease
+    permissions:
+      contents: read
+      actions: read # Read the matching pilot artifact for this branch.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       runner: ${{ steps.plan.outputs.runner }}
       token: ${{ steps.plan.outputs.token }}
       lock: ${{ steps.plan.outputs.lock }}
+      noise: ${{ steps.plan.outputs.noise }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,6 +39,8 @@ jobs:
         env:
           FAMILY: ${{ inputs.family }}
           SELECTION: ${{ inputs.selection }}
+          GH_TOKEN: ${{ github.token }}
+          PILOT_RUN: ${{ inputs.pilot_run }}
           PRIORITY_ENABLED: ${{ vars.PRIORITY_SCHEDULER_ENABLED }}
           PYTHONPATH: ${{ github.workspace }}/inferencex-e2e
         run: |
@@ -40,14 +49,19 @@ jobs:
           check_env_vars FAMILY SELECTION PRIORITY_ENABLED
           [[ "$PRIORITY_ENABLED" == true && "$SELECTION" =~ ^(pilot|full)$ ]]
           uv run --no-project --python 3.12 --with pyyaml==6.0.3 python - <<'PY'
-          import json, os
+          import hashlib, json, os
           from pathlib import Path
-          from evaluator.wan_reference import TARGETS
+          from evaluator.wan_reference import TARGETS, read_render
+          from specs import video_spec
           from infx.workflows.scheduler_facts import SchedulingContext, annotate_jobs, run_facts
 
-          target = TARGETS[os.environ["FAMILY"]]
-          if target.sku != "vr200" and os.environ["SELECTION"] != "pilot":
-              raise ValueError("GB references require a pilot first")
+          family = os.environ["FAMILY"]
+          target = TARGETS[family]
+          if target.sku != "vr200" and os.environ["SELECTION"] == "full":
+              record, _ = read_render(family, "pilot", os.environ["PILOT_RUN"])
+              noise = video_spec.canonical_json_bytes(record["initial_noise_sha256"])
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  print("noise=" + hashlib.sha256(noise).hexdigest(), file=out)
           context = SchedulingContext("workflow_dispatch", os.environ["GITHUB_RUN_ID"], frozenset())
           job, jobs = annotate_jobs({"runner": "cluster:" + target.cluster, "framework": "diffusers"}, context)
           Path(os.environ["RUNNER_TEMP"], "scheduling-facts.json").write_text(json.dumps(run_facts(context, jobs)))
@@ -80,6 +94,7 @@ jobs:
           FAMILY: ${{ inputs.family }}
           SELECTION: ${{ inputs.selection }}
           LOCK: ${{ needs.plan.outputs.lock }}
+          PILOT_NOISE: ${{ needs.plan.outputs.noise }}
           UV_CACHE_DIR: ${{ github.workspace }}/../.infx-uv-cache
           UV_PYTHON_INSTALL_DIR: ${{ github.workspace }}/../.infx-uv-python
           PYTHONPATH: ${{ github.workspace }}/inferencex-e2e

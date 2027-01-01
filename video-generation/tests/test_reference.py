@@ -226,3 +226,50 @@ def test_gb_probe_requires_the_requested_gpu_and_all_measured_noise(tmp_path: Pa
     wan_reference.package(target, False, tmp_path)
     assert (tmp_path / "bundle/rainy-crosswalk.mp4").read_bytes() == b"reference"
     assert not list((tmp_path / "bundle").glob("wan22-*.json"))
+
+
+def test_full_render_recovers_plan_order_and_checks_worker_isolation(tmp_path: Path) -> None:
+    from evaluator import wan_reference
+
+    cases = [{"case_id": str(i)} for i in range(8)]
+    for rank in range(4):
+        folder = tmp_path / f"part-{rank}"
+        folder.mkdir()
+        shard = cases[rank::4]
+        record = {
+            "status": "selection_complete",
+            "selection": [case["case_id"] for case in shard],
+            "cases": shard,
+            "binding": {"device": str(rank), "cpus": [rank]},
+            "model_snapshot": {"weight_sha256": {"a": "frozen"}} if rank == 0 else {},
+        }
+        (folder / "reference.json").write_text(json.dumps(record))
+    receipt = wan_reference.collect(tmp_path, cases, 4)
+    assert receipt["selection"] == [str(i) for i in range(8)]
+    assert receipt["cases"] == cases
+    assert receipt["model_snapshot"]["weight_sha256"] == {"a": "frozen"}
+    record["binding"]["cpus"] = [0]
+    (folder / "reference.json").write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="binding"):
+        wan_reference.collect(tmp_path, cases, 4)
+    record["binding"]["cpus"] = [3]
+    record["selection"] = ["1", "5"]
+    (folder / "reference.json").write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="selection"):
+        wan_reference.collect(tmp_path, cases, 4)
+
+
+def test_same_seed_on_a_peer_with_different_noise_blocks_reuse() -> None:
+    from reference.preview import match_inputs
+
+    reference = {
+        "plan_sha256": "same-plan",
+        "initial_noise_sha256": {"rainy-crosswalk": "first-draw"},
+        "reference_contract": {},
+        "runtime": {},
+        "schedule": {},
+        "model_snapshot": {"metadata_sha256": {}},
+    }
+    peer = {**reference, "initial_noise_sha256": {"rainy-crosswalk": "other-draw"}}
+    with pytest.raises(ValueError, match="initial_noise"):
+        match_inputs(reference, peer)

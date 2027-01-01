@@ -337,6 +337,13 @@ def _load_wan22(
                 initial(generator).cpu().numpy().tobytes()
             ).hexdigest()
 
+        if args.wan_workers > 1:
+            if (
+                hashlib.sha256(video_spec.canonical_json_bytes(noise)).hexdigest()
+                != os.environ["PILOT_NOISE"]
+            ):
+                raise ValueError("initial noise differs from the approved pilot")
+
     def render(case: dict, generator: Any) -> tuple[np.ndarray, None]:
         with torch.inference_mode():
             latents = initial(generator) if noise is not None else None
@@ -439,6 +446,12 @@ def generate(args: argparse.Namespace, plan: dict, cases: list[dict], identity: 
     }
     if wan22:
         record["reference_contract"] = contract
+    if wan22 and args.wan_gpu and args.wan_workers > 1:
+        # The packager verifies isolation and drops these node-local identifiers.
+        record["binding"] = {
+            "device": str(torch.cuda.get_device_properties(args.device).uuid),
+            "cpus": sorted(os.sched_getaffinity(0)),
+        }
     receipt = args.output / "reference.json"
     receipt.write_text(json.dumps(record, indent=2) + "\n")
     try:
@@ -517,6 +530,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path)
     parser.add_argument("--device")
     parser.add_argument("--wan-gpu", choices=["gb200", "gb300"])
+    parser.add_argument("--wan-workers", type=int, default=1)
     parser.add_argument("--dtype", choices=["bfloat16"], default="bfloat16")
     parser.add_argument("--attention-backend", choices=["native"], default="native")
     parser.add_argument("--offload-reserve")
@@ -575,6 +589,18 @@ def main() -> None:
         or (args.audio_bitrate is not None and args.audio_bitrate < 1)
     ):
         parser.error("use a CUDA device and positive encoder settings")
+    if args.wan_workers != 1:
+        rank = int(os.environ["SLURM_LOCALID"])
+        if not (
+            args.wan_gpu
+            and 0 <= rank < args.wan_workers <= len(cases)
+            and int(os.environ["SLURM_NTASKS"]) == args.wan_workers
+            and int(os.environ["SLURM_NNODES"]) == 1
+        ):
+            parser.error("expected one Slurm node with one task per worker")
+        cases = cases[rank :: args.wan_workers]
+        args.output /= f"part-{rank}"
+        args.record_weight_hashes = args.record_weight_hashes and rank == 0
     generate(args, plan, cases, identity)
 
 

@@ -1,6 +1,7 @@
 name: Video Quality
 run-name: >-
-  ${{ inputs.render && format('Wan references - {0} {1}', inputs.render, inputs.selection)
+  ${{ inputs.reference_run && format('Video reference preview - run {0} attempt {1}', inputs.run_id, inputs.run_attempt)
+      || inputs.render && format('Wan references - {0} {1}', inputs.render, inputs.selection)
       || format('Video quality - run {0} attempt {1}', inputs.run_id || github.event.workflow_run.id,
       inputs.run_attempt || github.event.workflow_run.run_attempt) }}
 
@@ -14,6 +15,14 @@ on:
         description: Leave empty for scoring, or render wan22-v2-rubin, wan22-v2-gb200 or wan22-v2-gb300
         type: string
         required: false
+      pilot_run:
+        description: Successful pilot run of the target GPU for a full GB render or CPU preview
+        required: false
+        type: string
+      reference_run:
+        description: Optional full reference run for a CPU preview with run_id, run_attempt and pilot_run
+        required: false
+        type: string
       selection:
         description: Reference generation only
         type: choice
@@ -31,7 +40,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: video-quality-${{ inputs.render || inputs.run_id || github.event.workflow_run.id }}-${{ inputs.run_attempt || github.event.workflow_run.run_attempt }}
+  group: video-quality-${{ inputs.reference_run && format('preview-{0}', inputs.run_id) || inputs.render || inputs.run_id || github.event.workflow_run.id }}-${{ inputs.run_attempt || github.event.workflow_run.run_attempt }}
   cancel-in-progress: false
 
 env:
@@ -43,18 +52,22 @@ jobs:
     if: >-
       github.repository == 'SemiAnalysisAI/InferenceX'
       && github.event_name == 'workflow_dispatch' && inputs.render != ''
+      && inputs.reference_run == '' && inputs.run_id == '' && inputs.run_attempt == ''
     permissions:
       contents: read
+      actions: read # Read the matching pilot artifact for this branch.
     uses: $/.github/workflows/wan-reference.yml
     with:
       family: ${{ inputs.render }}
       selection: ${{ inputs.selection }}
+      pilot_run: ${{ inputs.pilot_run }}
 
   find:
     name: Find h3-results artifacts
     # Fork runs are scored only by an explicit dispatch.
     if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.render == '')
+      (github.event_name == 'workflow_dispatch'
+      && (inputs.render == '' || inputs.reference_run != '' || inputs.run_id != '' || inputs.run_attempt != ''))
       || (github.repository == 'SemiAnalysisAI/InferenceX'
       && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
@@ -68,8 +81,15 @@ jobs:
         id: list
         env:
           GH_TOKEN: ${{ github.token }}
+          RENDER: ${{ inputs.render }}
+          PREVIEW: ${{ inputs.reference_run }}
+          PILOT: ${{ inputs.pilot_run }}
         run: |
           set -eo pipefail
+          if [[ -n "$RENDER" || ( -n "$PREVIEW" && -z "$PILOT" ) || ( -z "$PREVIEW" && -n "$PILOT" ) ]]; then
+            echo "::error::Separate a GPU render from scoring. CPU previews need both reference and pilot run IDs."
+            exit 1
+          fi
           [[ "$RUN_ID" =~ ^[0-9]+$ && "$RUN_ATTEMPT" =~ ^[0-9]+$ ]] || {
             echo "::error::run_id and run_attempt must be numeric"
             exit 1
@@ -86,10 +106,42 @@ jobs:
           echo "artifacts=$artifacts" >> "$GITHUB_OUTPUT"
           [[ "$artifacts" != "[]" ]] || echo "Run $RUN_ID has no h3-results artifacts; nothing to score."
 
+  preview:
+    name: Check the candidate on retained clips
+    needs: find
+    if: >-
+      github.repository == 'SemiAnalysisAI/InferenceX'
+      && github.event_name == 'workflow_dispatch' && inputs.reference_run != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: read # Read the render, pilot and original measured bundles.
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Compare the target pilot and score against the unpublished set
+        working-directory: video-generation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PILOT_RUN: ${{ inputs.pilot_run }}
+          REFERENCE_RUN: ${{ inputs.reference_run }}
+          ARTIFACTS: ${{ needs.find.outputs.artifacts }}
+        run: |
+          uv run --no-project --python 3.12 --with 'av==16.1.0' --with 'numpy==2.3.5' \
+            --with 'pyyaml==6.0.3' python -m reference.preview
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-preview-${{ env.RUN_ID }}-${{ env.RUN_ATTEMPT }}
+          path: ${{ runner.temp }}/preview
+          if-no-files-found: error
+
   score:
     name: Score ${{ matrix.workload }} clips against references
     needs: find
-    if: needs.find.outputs.artifacts != '[]'
+    if: needs.find.outputs.artifacts != '[]' && !inputs.reference_run
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -161,3 +213,40 @@ jobs:
           name: ${{ matrix.artifact }}-${{ env.RUN_ID }}-${{ env.RUN_ATTEMPT }}
           path: ${{ runner.temp }}/quality
           if-no-files-found: error
+      # One leg already has every ZIP, including hardware that no descriptor claims.
+      - name: Record the expected measurements before filtering by GPU
+        if: strategy.job-index == 0
+        working-directory: video-generation
+        env:
+          ARTIFACTS: ${{ needs.find.outputs.artifacts }}
+        run: |
+          uv run --no-project --python 3.12 --with 'av==16.1.0' --with 'numpy==2.3.5' \
+            --with 'pyyaml==6.0.3' python -m reference.coverage plan
+      - if: strategy.job-index == 0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: measurements-${{ env.RUN_ID }}-${{ env.RUN_ATTEMPT }}
+          path: ${{ runner.temp }}/measurements.json
+          if-no-files-found: error
+
+  coverage:
+    name: Check reference coverage
+    needs: [find, score]
+    if: needs.find.outputs.artifacts != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-${{ env.RUN_ID }}-${{ env.RUN_ATTEMPT }}'
+          path: ${{ runner.temp }}/reports
+      - name: Match every measured clip to a full comparison
+        working-directory: video-generation
+        env:
+          ARTIFACTS: ${{ needs.find.outputs.artifacts }}
+        run: python3 -m reference.coverage check

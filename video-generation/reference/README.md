@@ -166,13 +166,28 @@ input must match its recorded draw. Compare the case hashes, checkpoints,
 settings and decoded pilot frames before sharing a reference set across SKUs.
 The pilot cannot produce a release descriptor.
 
+For a full GB set, keep the same branch and target. Set `selection=full`
+and `pilot_run` to that machine's successful pilot run ID. The job checks
+the artifact, plan, GPU and dependency lock before it requests a node.
+It distributes the measured cases across four Slurm tasks on one idle
+node. Each task checks its draws against the pilot before denoising.
+The packager verifies the bindings and restores the frozen case order.
+
+To evaluate an unpublished GB set, leave `render` empty. Supply the original
+sweep's `run_id` and `run_attempt`, the full `reference_run`, and the target
+machine's `pilot_run`. Use one SKU and workload per preview. GitHub-hosted
+CPU jobs verify the initial noise, compare the same-case pilot, then score
+all retained clips. Inspect the framing and motion before extending coverage
+to a second SKU. A `reference-preview` artifact never becomes a release or
+a dashboard attachment.
+
 The Rubin pilot renders the 1280×720 `pottery-wheel` case on VR200.
 Rubin uses the [ARM64 lock](requirements-rubin.txt) with PyTorch 2.15.0 and
 torchvision 0.29.2 for CUDA 13.4. The job uses the pinned Diffusers archive
 and loads the frozen snapshot from the cluster cache in offline mode.
 
 The background job requests one scheduler lease. Slurm must grant an exclusive
-node within 15 seconds. One GPU renders the cases in order. If admission fails,
+node within 15 seconds. Rubin uses one GPU for its cases. If admission fails,
 leave queued benchmarks alone and try again when capacity is available.
 The launcher stops its own step if it sees no startup receipt in five minutes.
 

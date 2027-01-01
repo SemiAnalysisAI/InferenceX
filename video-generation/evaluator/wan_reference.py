@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import json
 import os
 import platform
@@ -8,6 +10,7 @@ import re
 import shutil
 import subprocess
 import time
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,6 +29,7 @@ class Target:
     lock: str
     capability: tuple[int, int]
     pilot: str
+    workers: int = 1
 
 
 TARGETS = {
@@ -33,10 +37,10 @@ TARGETS = {
         "vr200", "vr200-nv", "requirements-rubin.txt", (10, 7), "pottery-wheel"
     ),
     "wan22-v2-gb200": Target(
-        "gb200", "gb200-nv", "requirements-gb.txt", (10, 0), "rainy-crosswalk"
+        "gb200", "gb200-nv", "requirements-gb.txt", (10, 0), "rainy-crosswalk", 4
     ),
     "wan22-v2-gb300": Target(
-        "gb300", "gb300-nv", "requirements-gb.txt", (10, 3), "rainy-crosswalk"
+        "gb300", "gb300-nv", "requirements-gb.txt", (10, 3), "rainy-crosswalk", 4
     ),
 }
 
@@ -66,8 +70,9 @@ def command(target: Target, full: bool, python: Path, output: Path) -> list[str]
     gres = scheduler.gres_for(1)
     if not cache or not scheduler.account or (target.sku == "vr200" and not gres):
         raise ValueError("missing Slurm GPU, account or model cache")
-    if full and target.sku != "vr200":
-        raise ValueError("GB references require a pilot first")
+    tasks = target.workers if full else 1
+    if tasks > cluster.gpus_per_node:
+        raise ValueError("reference needs more GPUs than one node")
     plan = workload()
     snapshot = (
         cache
@@ -81,7 +86,8 @@ def command(target: Target, full: bool, python: Path, output: Path) -> list[str]
     return [
         "srun",
         "--nodes=1",
-        "--ntasks=1",
+        f"--ntasks={tasks}",
+        *(["--cpu-bind=cores", "--kill-on-bad-exit=1"] if tasks > 1 else []),
         "--input=none",
         "--export=ALL",
         *(["--exclude=" + ",".join(exclude)] if exclude else []),
@@ -89,7 +95,7 @@ def command(target: Target, full: bool, python: Path, output: Path) -> list[str]
         "--immediate=15",
         "--nice=10000",
         "--cpus-per-task=16",
-        "--mem=128G",
+        f"--mem={128 * tasks}G",
         "--time=04:00:00" if full else "--time=00:30:00",
         f"--partition={scheduler.partition}",
         f"--account={scheduler.account}",
@@ -114,16 +120,54 @@ def command(target: Target, full: bool, python: Path, output: Path) -> list[str]
         str(output),
         *(["--wan-gpu", target.sku] if target.sku != "vr200" else []),
         *(["--record-weight-hashes"] if full else []),
+        *(["--wan-workers", str(tasks)] if tasks > 1 else []),
         *(arg for case in cases for arg in ("--case", case["case_id"])),
     ]
 
 
-def package(target: Target, full: bool, output: Path) -> None:
+def collect(output: Path, cases: list[dict], workers: int) -> dict:
+    """Reassemble strided workers, rejecting any change to the common render inputs."""
+    if workers == 1:
+        return json.loads((output / "reference.json").read_bytes())
+
+    devices, cpus = set(), set()
+    results = {}
+    shared = None
+    for rank in range(workers):
+        record = json.loads((output / f"part-{rank}/reference.json").read_bytes())
+        binding = record.pop("binding")
+        if (
+            not binding["cpus"]
+            or cpus.intersection(binding["cpus"])
+            or binding["device"] in devices
+        ):
+            raise ValueError("overlapping CPU or GPU binding")
+        devices.add(binding["device"])
+        cpus.update(binding["cpus"])
+
+        ids = [case["case_id"] for case in cases[rank::workers]]
+        measured = record.pop("cases")
+        if record.pop("selection") != ids or [c["case_id"] for c in measured] != ids:
+            raise ValueError("unexpected reference worker selection")
+        results.update(zip(ids, measured, strict=True))
+        if rank == 0:
+            # All workers read the same immutable snapshot. Hash its weights only once.
+            weights = record["model_snapshot"].pop("weight_sha256")
+            shared = record
+        elif record != shared:
+            raise ValueError("reference workers disagree on runtime, schedule or noise")
+
+    shared["model_snapshot"]["weight_sha256"] = weights
+    shared["selection"] = [case["case_id"] for case in cases]
+    shared["cases"] = [results[key] for key in shared["selection"]]
+    return shared
+
+
+def validate(target: Target, full: bool, record: dict) -> None:
     plan = workload()
-    record = json.loads((output / "reference.json").read_bytes())
+    cases = selected(plan, target, full)
     plan_hash = video_spec.plan_sha256(plan)
     lock = reference.digest(reference.REFERENCE / target.lock)
-    cases = selected(plan, target, full)
     if (
         record["status"] != "selection_complete"
         or record["plan"] != plan
@@ -145,6 +189,82 @@ def package(target: Target, full: bool, output: Path) -> None:
         ):
             raise ValueError("missing initial noise for a measured case")
 
+    for case, measured in zip(cases, record["cases"], strict=True):
+        if any(measured[key] != value for key, value in case.items()):
+            raise ValueError("case differs from the frozen plan")
+
+
+def read_render(family: str | None, selection: str, run_id: str) -> tuple[dict, dict[str, bytes]]:
+    """Use the matching artifact of a successful dispatch on this branch, never a fork."""
+    if not re.fullmatch("[1-9][0-9]*", run_id):
+        raise ValueError("expected a reference run ID")
+    base = "repos/SemiAnalysisAI/InferenceX/actions"
+
+    def get(path: str) -> bytes:
+        return subprocess.check_output(["gh", "api", f"{base}/{path}"], timeout=180)
+
+    run = json.loads(get(f"runs/{run_id}"))
+    if family is None:
+        (family,) = [
+            name
+            for name, value in TARGETS.items()
+            if value.sku != "vr200"
+            and run["display_title"] == f"Wan references - {name} {selection}"
+        ]
+    target = TARGETS[family]
+    if (
+        run["path"] != ".github/workflows/video-quality.yml"
+        or run["event"] != "workflow_dispatch"
+        or run["head_repository"]["full_name"] != "SemiAnalysisAI/InferenceX"
+        or run["head_branch"] != os.environ["GITHUB_REF_NAME"]
+        or run["conclusion"] != "success"
+        or run["display_title"] != f"Wan references - {family} {selection}"
+    ):
+        raise ValueError("expected a successful reference dispatch on this branch")
+    name = f"{family}-{selection}-{run_id}-{run['run_attempt']}"
+    entries = json.loads(get(f"runs/{run_id}/artifacts?name={name}"))["artifacts"]
+    (artifact,) = [a for a in entries if a["name"] == name and not a["expired"]]
+    data = get(f"artifacts/{artifact['id']}/zip")
+    if "sha256:" + hashlib.sha256(data).hexdigest() != artifact["digest"]:
+        raise ValueError("reference artifact digest mismatch")
+    with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+        raw = bundle.read("reference.json")
+        receipt = json.loads(raw)
+        validate(target, selection == "full", receipt)
+        media = {}
+        for case in receipt["cases"]:
+            clip = case["case_id"] + ".mp4"
+            media[clip] = bundle.read(clip)
+            if hashlib.sha256(media[clip]).hexdigest() != case["sha256"]["reference.mp4"]:
+                raise ValueError("reference media digest mismatch")
+        if selection == "full":
+            descriptor = bundle.read(family + ".json")
+            spec = json.loads(descriptor)
+            if (
+                spec["hardware"] != [target.sku]
+                or spec["requirements_lock_sha256"] != receipt["runtime"]["linux_lock_sha256"]
+                or [c["case_id"] for c in spec["cases"]] != receipt["selection"]
+                or any(
+                    case["receipt_sha256"] != hashlib.sha256(raw).hexdigest()
+                    or case["plan_sha256"] != receipt["plan_sha256"]
+                    or case["asset"] != case["case_id"] + ".mp4"
+                    for case in spec["cases"]
+                )
+            ):
+                raise ValueError("descriptor differs from the selected render")
+            media[family + ".json"] = descriptor
+    return receipt, media
+
+
+def package(target: Target, full: bool, output: Path) -> None:
+    plan = workload()
+    cases = selected(plan, target, full)
+    workers = target.workers if full else 1
+    record = collect(output, cases, workers)
+    validate(target, full, record)
+    plan_hash = record["plan_sha256"]
+    lock = record["runtime"]["linux_lock_sha256"]
+
     # The receipt names the runner's cache. Keep the public copy relative to the model revision.
     record["model_snapshot"]["path"] = plan["model_revision"]
     bundle = output / "bundle"
@@ -153,10 +273,9 @@ def package(target: Target, full: bool, output: Path) -> None:
     receipt.write_text(json.dumps(record, indent=2) + "\n")
     receipt_hash = reference.digest(receipt)
     entries = []
-    for case, measured in zip(cases, record["cases"], strict=True):
-        if any(measured[key] != value for key, value in case.items()):
-            raise ValueError("case differs from the frozen plan")
-        mp4 = output / case["case_id"] / "reference.mp4"
+    for index, (case, measured) in enumerate(zip(cases, record["cases"], strict=True)):
+        folder = output if workers == 1 else output / f"part-{index % workers}"
+        mp4 = folder / case["case_id"] / "reference.mp4"
         digest = reference.digest(mp4)
         if digest != measured["sha256"]["reference.mp4"] or not mp4.stat().st_size:
             raise ValueError("reference MP4 does not match its receipt")
@@ -173,8 +292,7 @@ def package(target: Target, full: bool, output: Path) -> None:
             }
         )
     if full:
-        if target.sku != "vr200":
-            raise ValueError("unverified GB reference family")
+        family = "rubin" if target.sku == "vr200" else target.sku
         contract = record["reference_contract"]
         schedule = record["schedule"]["video"]
         descriptor = {
@@ -183,10 +301,10 @@ def package(target: Target, full: bool, output: Path) -> None:
             "set": SET,
             "release": {
                 "repository": "SemiAnalysisAI/InferenceX",
-                "tag": f"wan22-v2-{SET}-rubin-references",
+                "tag": f"wan22-v2-{SET}-{family}-references",
             },
             "requirements_lock_sha256": lock,
-            "hardware": ["vr200"],
+            "hardware": [target.sku],
             "model_id": plan["model_id"],
             "model_revision": plan["model_revision"],
             "generation": plan["generation"],
@@ -202,7 +320,7 @@ def package(target: Target, full: bool, output: Path) -> None:
             },
             "cases": entries,
         }
-        (bundle / "wan22-v2-rubin.json").write_text(json.dumps(descriptor, indent=2) + "\n")
+        (bundle / f"wan22-v2-{family}.json").write_text(json.dumps(descriptor, indent=2) + "\n")
     checksums = "".join(f"{reference.digest(p)}  {p.name}\n" for p in sorted(bundle.iterdir()))
     (bundle / "SHA256SUMS").write_text(checksums)
 
@@ -231,7 +349,8 @@ def main() -> None:
     target = TARGETS[os.environ["FAMILY"]]
     launch = command(target, full, args.python, args.output)
     print(f"Requesting a single idle node for {target.sku}", flush=True)
-    run_step(launch, args.output)
+    starter = args.output / "part-0" if full and target.workers > 1 else args.output
+    run_step(launch, starter)
     package(target, full, args.output)
 
 

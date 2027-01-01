@@ -173,6 +173,25 @@ def test_scores_each_measured_clip_against_its_own_reference(scored):
         assert 0 < changed["comparison"]["metrics"]["video_psnr_db"] < 15
 
 
+def test_coverage_rejects_a_skipped_runner_and_an_equal_size_duplicate(scored):
+    from reference.coverage import check, inventory
+
+    sources = {key: scored / "bundle.zip" for key in (7, 8)}
+    schedule = inventory(sources)
+    # The tiny media fixture records only three cases of the frozen plan. Its final
+    # case deliberately used a different seed, so only two pairs exist per runner.
+    report = json.loads((scored / "first/quality.json").read_bytes())
+    for row in schedule.values():
+        row["slots"] = row["slots"][:2]
+        row["frames"] = report["pairs"][0]["comparison"]["metrics"]["video_total_frames"]
+    pairs = report["pairs"]
+    assert check(schedule, [pairs]) == 4
+    with pytest.raises(ValueError, match="8.*0/2"):
+        check(schedule, [[p for p in pairs if p["candidate"]["artifact_id"] == 7]])
+    with pytest.raises(ValueError, match="duplicate"):
+        check(schedule, [pairs[:-1] + pairs[:1]])
+
+
 def test_reports_a_clip_generated_with_other_settings_instead_of_scoring_it(scored):
     quality = json.loads((scored / "first/quality.json").read_bytes())
     assert [
