@@ -382,7 +382,9 @@ _REVIEWED = {
         env={
             "HF_HUB_OFFLINE": None,
             "TRANSFORMERS_OFFLINE": None,
-            "PYTORCH_CUDA_ALLOC_CONF": frozenset({"pinned_max_round_threshold_mb:16"}),
+            "PYTORCH_CUDA_ALLOC_CONF": frozenset(
+                {"expandable_segments:True", "pinned_max_round_threshold_mb:16"}
+            ),
             "PYTHONPATH": None,
             "PYTHONUNBUFFERED": None,
             "ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),

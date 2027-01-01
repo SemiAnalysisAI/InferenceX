@@ -61,6 +61,8 @@ services:
       - --dit-layerwise-residency-policy
       - strided
     env:
+      # Clips already peak near 30 of 32 GB, mostly cached blocks; keep them from fragmenting.
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
       VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
     readiness:
       timeout_seconds: 3600
