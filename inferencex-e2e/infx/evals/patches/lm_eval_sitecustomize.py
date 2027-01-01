@@ -55,7 +55,8 @@ def _generate_by_task(self: Any, requests: list[Any], disable_tqdm: bool = False
     for index, request in enumerate(requests):
         by_task.setdefault(request.task_name, []).append(index)
     replies = [""] * len(requests)
-    with open(os.environ["LM_EVAL_OUTPUT_TOKENS"], "a") as record:
+    # Line-buffered, so a run stopped at its deadline keeps the finished tasks.
+    with open(os.environ["LM_EVAL_OUTPUT_TOKENS"], "a", buffering=1) as record:
         for task, indices in by_task.items():
             batch = [requests[index] for index in indices]
             for index, reply in zip(

@@ -14,10 +14,13 @@ def test_lm_eval_sitecustomize_hooks(monkeypatch, tmp_path):
     api_models = types.ModuleType("lm_eval.models.api_models")
 
     calls = []
+    recorded = []
+    record = tmp_path / "tokens.jsonl"
 
     class LocalChatCompletion:
         def generate_until(self, requests, disable_tqdm=False):
             calls.append([request.task_name for request in requests])
+            recorded.append(len(record.read_text().splitlines()))
             return [
                 reply
                 for request in requests
@@ -73,7 +76,6 @@ def test_lm_eval_sitecustomize_hooks(monkeypatch, tmp_path):
         {"role": "user", "content": ["png", "hi"]}
     ]
 
-    record = tmp_path / "tokens.jsonl"
     monkeypatch.setenv("LM_EVAL_OUTPUT_TOKENS", str(record))
     requests = [
         types.SimpleNamespace(task_name=task, doc_id=doc_id, text=text)
@@ -81,6 +83,7 @@ def test_lm_eval_sitecustomize_hooks(monkeypatch, tmp_path):
     ]
     assert LocalChatCompletion().generate_until(requests) == ["a", "bb", "ccc"]
     assert calls == [["text", "text"], ["image"]]
+    assert recorded == [0, 2]
     rows = [json.loads(line) for line in record.read_text().splitlines()]
     assert [(row["task"], row["doc_id"], row["output_tokens"]) for row in rows] == [
         ("text", 0, 1), ("text", 1, 3), ("image", 0, 2),

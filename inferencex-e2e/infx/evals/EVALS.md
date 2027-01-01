@@ -650,12 +650,12 @@ that fails or times out fails the eval, and the `exact_match,strict-match` score
 
 ### Agentic MMMU-Pro vision
 
-With `EVAL_IMAGES=1`, the GPQA call also runs `infx/evals/mmmu_pro_vision.yaml`: the same 10
-questions from each of the 30 subjects of MMMU-Pro's `vision` config (300 requests). Each is one
+With `EVAL_IMAGES=1`, the GPQA call also runs `infx/evals/mmmu_pro_vision.yaml`: the same 13
+questions from each of the 30 subjects of MMMU-Pro's `vision` config (390 requests). Each is one
 screenshot holding the question and up to 10 options; the text prompt only asks for an answer, so
 a server that drops or garbles images scores near chance. It uses GPQA's sampling, is skipped
-whenever GPQA is, and shares its deadline. `max_tokens` is the request context less 32768 for the
-image, with no other cap.
+whenever GPQA is, and shares its deadline, whose default rises to 25200 seconds. `max_tokens` is
+the request context less 32768 for the image, with no other cap.
 
 ### Workflow structure
 - `e2e-tests.yml`: `test-sweep-evals` (single-node fixed-seq-len), `test-sweep-multi-node-evals`
@@ -736,7 +736,7 @@ attempt cannot replace a newer failed retry.
 | `EVAL_MAX_MODEL_LEN` | unset | Explicit lm-eval request budget. Unset means `MAX_MODEL_LEN` capped at the model's native maximum, or 16384 when neither is known |
 | `EVAL_CONC` | Workflow-selected; srt-slurm falls back to the highest benchmark concurrency | Multi-node eval concurrency, passed as `--concurrency`. A space-separated list enables sequential batched evals against one live engine |
 | `EVAL_GPQA_PRIVATE_CACHE` | unset | Set to `1` on GB200 so online GPQA calls download Hub blobs and processed datasets into temporary storage writable by the eval process. GSM8K in the same call shares that storage. Offline calls retain their preloaded caches. The model server keeps its existing checkpoint. |
-| `EVAL_GPQA_TIMEOUT_S` | `14400` | Deadline of the agentic lm-eval call that runs GSM8K, GPQA Diamond and MMMU-Pro |
+| `EVAL_GPQA_TIMEOUT_S` | `14400`, or `25200` with `EVAL_IMAGES=1` | Deadline of the agentic lm-eval call that runs GSM8K, GPQA Diamond and MMMU-Pro |
 | `EVAL_IMAGES` | unset | Set to `1` in the recipe of a server that accepts images to add MMMU-Pro vision to agentic evals |
 | `EVAL_LIMIT` | empty | Limit eval to first N instances (smoke tests). Empty means the full set |
 

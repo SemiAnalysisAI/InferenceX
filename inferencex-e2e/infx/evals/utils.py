@@ -44,7 +44,7 @@ def process_docs(
 
 
 def mmmu_pro_docs(
-    dataset: datasets.Dataset, per_subject: int = 10, seed: int = 3407
+    dataset: datasets.Dataset, per_subject: int = 13, seed: int = 3407
 ) -> datasets.Dataset:
     """Return the same per_subject questions of every subject each time; a larger count adds to them."""
     by_subject: dict[str, list[int]] = {}
