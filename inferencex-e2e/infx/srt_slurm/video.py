@@ -452,7 +452,13 @@ class _ReviewedModel:
 _REVIEWED_MODELS = {
     "MiniMaxAI/MiniMax-H3": _ReviewedModel(
         # The pipeline the spec's workload names.
-        flags={"sglang": {"--model-variant": frozenset({"fl2va"})}, "vllm-omni": {}},
+        flags={
+            "sglang": {
+                "--model-variant": frozenset({"fl2va"}),
+                "--minimax-h3-adaln-online": frozenset({"false"}),
+            },
+            "vllm-omni": {},
+        },
         vllm_omni_default_on=("minimax_h3_adaln_cache",),
     ),
 }

@@ -80,7 +80,10 @@ SGLANG = Policy(
     # What SGLang logs when it mounts cache-dit on one transformer or on two.
     # SGLANG_CACHE_DIT_ENABLED and per-request cache-dit leave server_args.cache_dit_config
     # null, so the log line is the only evidence.
-    optimizations={"cache-dit": re.compile(r"Enabling cache-dit on ")},
+    optimizations={
+        "cache-dit": re.compile(r"Enabling cache-dit on "),
+        "h3-adaln-cache": re.compile(r"Auto-enabled MiniMax H3 online AdaLN rebuild"),
+    },
 )
 # SGLang's log grammar. A progress fragment cannot span a line break, so interleaved
 # access-log lines split the denoise bar without corrupting any "<step>/<total> [" match.
