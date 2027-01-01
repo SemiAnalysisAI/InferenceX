@@ -654,8 +654,8 @@ With `EVAL_IMAGES=1`, the GPQA call also runs `infx/evals/mmmu_pro_vision.yaml`:
 questions from each of the 30 subjects of MMMU-Pro's `vision` config (390 requests). Each is one
 screenshot holding the question and up to 10 options; the text prompt only asks for an answer, so
 a server that drops or garbles images scores near chance. It uses GPQA's sampling, is skipped
-whenever GPQA is, and shares its deadline, whose default rises to 25200 seconds. `max_tokens` is the request context less 32768 for the
-image, with no other cap.
+whenever GPQA is, and shares its deadline, whose default rises to 25200 seconds. `max_tokens` is
+the request context less 32768 for the image, with no other cap.
 
 ### Workflow structure
 - `e2e-tests.yml`: `test-sweep-evals` (single-node fixed-seq-len), `test-sweep-multi-node-evals`
