@@ -343,8 +343,15 @@ _PLACEHOLDER = re.compile(
 _LETTER = re.compile("[A-Za-z]")
 _DIGIT = re.compile("[0-9]")
 _URL_SEPARATOR = re.compile(r":(?://|\\/\\/)")
+# A router's `private-ip:port@rank` worker address, which is not a login.
+_WORKER_RANK = (
+    r"(?:10|127|192\.168|172\.(?:1[6-9]|2[0-9]|3[01])|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))"
+    r"(?:\.[0-9]{1,3}){2,3}:[0-9]{1,5}@[0-9]{1,4}(?![A-Za-z0-9_.:-])"
+)
 _URL_PASSWORD = re.compile(
-    rf"(?P<userinfo>:(?://|\\/\\/)[^{_SPACE}:/@\"',;<>\\]*:)[^{_SPACE}@/\"',;<>]+@", re.ASCII
+    rf"(?P<userinfo>:(?://|\\/\\/)(?!{_WORKER_RANK})[^{_SPACE}:/@\"',;<>\\]*:)"
+    rf"[^{_SPACE}@/\"',;<>]+@",
+    re.ASCII,
 )
 _SCHEME_WINDOW = 64
 _SCHEME_BEFORE = re.compile(

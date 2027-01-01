@@ -131,6 +131,21 @@
       "output": "postgres://reader:***REDACTED***@10.1.2.3:5432/db"
     },
     {
+      "name": "private worker address with a rank kept",
+      "input": "workers: [\"http://10.24.112.109:8010@1\", \"http://172.16.5.4:8020@12\"] prefill=http://192.168.1.9:8010@7 rank",
+      "output": "workers: [\"http://10.24.112.109:8010@1\", \"http://172.16.5.4:8020@12\"] prefill=http://192.168.1.9:8010@7 rank"
+    },
+    {
+      "name": "public worker address with a rank",
+      "input": "prefill=http://203.0.113.7:8010@1 rank",
+      "output": "prefill=http://***REDACTED***:***REDACTED***@1 rank"
+    },
+    {
+      "name": "numeric url password before a host",
+      "input": "http://10.0.0.5:8010@10.1.2.3/x http://10.0.0.5:8010@7.example.com http://admin:8010@1",
+      "output": "http://10.0.0.5:***REDACTED***@10.1.2.3/x http://10.0.0.5:***REDACTED***@7.example.com http://admin:***REDACTED***@1"
+    },
+    {
       "name": "url password with empty user",
       "input": "redis://:s3cret@10.1.2.4:6379",
       "output": "redis://:***REDACTED***@10.1.2.4:6379"
