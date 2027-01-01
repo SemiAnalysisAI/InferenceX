@@ -457,8 +457,11 @@ Benchmark, multi-node, SpeedBench AL, profile, CollectiveX and OperatorX jobs ru
 `Redact stored artifacts` (`python -m infx.results.redact`) on the files they upload, right
 before the first upload. Profile traces are redacted before they are uploaded or pushed to the
 trace storage repository. The rules are the app's `log-redaction.ts`, and both repositories test
-them against the same vectors. The `h3-results` video bundle is not redacted, because its
-`SHA256SUMS` and evidence digests seal every file.
+them against the same vectors. A file or archive that cannot be redacted is deleted with a warning
+and the rest still upload. If the step itself does not succeed, the uploads of the files it covers
+are skipped. A file whose digest a JSON `sha256` field records is uploaded unchanged. The
+`h3-results` video bundle is not redacted, because its `SHA256SUMS` and evidence digests seal every
+file.
 
 ## Repository Scope
 
