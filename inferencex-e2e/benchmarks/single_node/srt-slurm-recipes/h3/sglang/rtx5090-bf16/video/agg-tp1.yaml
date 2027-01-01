@@ -49,11 +49,13 @@ services:
       - --attention-backend
       - torch_sdpa
       - --layerwise-offload-components
-      - dit,text_encoder
+      - dit,text_encoder,vae
       - --dit-offload-prefetch-size
       - '1'
       - --dit-layerwise-resident-layers
-      - '0'
+      - '14'
+      - --layerwise-resident-layers
+      - video_vae=36
     env:
       VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
     readiness:

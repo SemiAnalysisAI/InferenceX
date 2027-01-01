@@ -1,0 +1,60 @@
+schema: 2
+name: wan22-sglang-agg-tp2
+
+resources:
+  gpu_type: rtx5090
+
+services:
+  - name: video-server
+    args:
+      - --model-view
+      - snapshot
+      - --
+      - /opt/sglang/bin/python3
+      - -m
+      - evaluator.srt_selected
+      - serve
+      - --model-type
+      - diffusion
+      - --model-path
+      - '{model_path}'
+      - --model-id
+      - '{model_id}'
+      - --revision
+      - '{model_revision}'
+      - --num-gpus
+      - '{gpus_per_node}'
+      - --cfg-parallel-size
+      - '1'
+      - --ulysses-degree
+      - '1'
+      - --tp-size
+      - '2'
+      - --encoder-parallel
+      - auto
+      - --flow-shift
+      - '12.0'
+      - --warmup-resolutions
+      - 1280x720
+      - --disable-conditioning-cache
+      - --log-requests
+      - --log-requests-level
+      - '1'
+      - --performance-mode
+      - memory
+      - --host
+      - 172.17.0.1
+      - --port
+      - '30283'
+      - --enable-torch-compile
+      - 'false'
+      - --attention-backend
+      - torch_sdpa
+      - --warmup-num-frames
+      - '21'
+      - --layerwise-offload-components
+      - text_encoder
+    env:
+      VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
+    readiness:
+      timeout_seconds: 3600

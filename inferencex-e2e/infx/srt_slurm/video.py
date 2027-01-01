@@ -364,13 +364,16 @@ _REVIEWED = {
             "--warmup-resolutions": None,
             "--warmup-num-frames": None,
             # auto and memory pick offload and sharding from free GPU memory.
-            "--performance-mode": frozenset({"speed"}),
+            "--performance-mode": frozenset({"speed", "memory"}),
             "--enable-torch-compile": None,
             "--dit-cpu-offload": None,
             "--vae-cpu-offload": frozenset({"true"}),
-            "--layerwise-offload-components": frozenset({"dit,text_encoder"}),
+            "--layerwise-offload-components": frozenset(
+                {"dit,text_encoder", "dit,text_encoder,vae", "text_encoder"}
+            ),
+            "--layerwise-resident-layers": frozenset({"video_vae=36"}),
             "--dit-offload-prefetch-size": frozenset({"1"}),
-            "--dit-layerwise-resident-layers": frozenset({"0", "8", "20", "36"}),
+            "--dit-layerwise-resident-layers": frozenset({"0", "8", "14", "20", "36"}),
             "--dit-layerwise-residency-policy": frozenset({"strided"}),
             # The plan pins it; srt_selected and the attestation compare.
             "--flow-shift": None,
