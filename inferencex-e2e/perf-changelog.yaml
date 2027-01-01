@@ -15631,3 +15631,11 @@
     - "Start the smg router with --parser symphony on throughput launches, so smg 1.13.0 accepts the plain parser table that turns reasoning and tool-call parsing off. Rerun the curve with parsers off."
     - "Lower the Host L2 pool from 236 GB to 108 GB so it fits the 241 GB per-GPU worker memory limit from #4754 next to the offloaded PLE table."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6096
+
+- config-keys:
+    - glm5.4-fp8-h200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Run GLM-5.4 AgentX on one eight-GPU H200 node with SGLang TP8 at concurrency 1, 2, 3, 4, 6 and 8."
+    - "Use zai-org/GLM-5.4-FP8 with 128x128 block FP8 weights, native MTP (K=3), FlashMLA sparse attention and FP8 E4M3 KV in GPU memory."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
