@@ -53,6 +53,7 @@ services:
       - --minimax-h3-adaln-online
       - "false"
     env:
+      SGLANG_DIFFUSION_ULYSSES_PIPELINE_GROUPS: "0"
       VIDEO_RUNTIME_REVISION: 2e17320e18093edbbc6f501ae5afb0f4637410de
     readiness:
       timeout_seconds: 1800
