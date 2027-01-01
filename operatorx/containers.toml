@@ -11,4 +11,4 @@ image = "vllm/vllm-openai-rocm:v0.31.0@sha256:749f6f3f944f12af49966ac523c1f8573e
 
 # [amd.vllm] on a newer nightly plus one layer of prebuilt MI300X attention kernels
 [amd.kevinwang_gfx9]
-image = "kevinwanggfx9/kevinwang-gfx9:20261231-attn@sha256:439ff5b201a9f1327c8e87327b5a142fc51348805faf9b9ad6b9d2ff8b62f2d5"
+image = "kevinwanggfx9/kevinwang-gfx9:20270102-attn@sha256:a0161fe0f5cf926c63352b804637e73d2ac7efbaec81d79ef6acbff4355cfe9f"
