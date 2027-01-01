@@ -215,6 +215,7 @@ def write_single_node_job(
         workspace=run.workspace,
         time_limit=time_limit,
         image=request.image,
+        model=request.model,
         container=run.backend.stage_image(request.image, single_node=single_node).reference,
         single_node=single_node,
         account=run.account,
