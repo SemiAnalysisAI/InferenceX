@@ -228,6 +228,20 @@ def test_gb_probe_requires_the_requested_gpu_and_all_measured_noise(tmp_path: Pa
     assert not list((tmp_path / "bundle").glob("wan22-*.json"))
 
 
+def test_wan_workers_partition_the_allocated_cpus_before_loading() -> None:
+    # Slurm can expose the same node-wide mask to every task.
+    cpus = set(range(8, 152))
+    devices = ["d", "c", "a", "b"]
+    bindings = reference.worker_bindings(devices, cpus, 4)
+    assert [gpu for gpu, _ in bindings] == devices
+    assert all(len(mask) == 16 and set(mask) <= cpus for _, mask in bindings)
+    assert len(set().union(*(mask for _, mask in bindings))) == 64
+    with pytest.raises(ValueError, match="GPU"):
+        reference.worker_bindings(["a", "a", "b", "c"], cpus, 4)
+    with pytest.raises(ValueError, match="CPU"):
+        reference.worker_bindings(devices, set(range(63)), 4)
+
+
 def test_full_render_recovers_plan_order_and_checks_worker_isolation(tmp_path: Path) -> None:
     from evaluator import wan_reference
 

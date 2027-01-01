@@ -8,7 +8,9 @@ import importlib.metadata
 import json
 import os
 import platform
+import subprocess
 import sys
+import time
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
@@ -19,6 +21,7 @@ if TYPE_CHECKING:
 
 from specs import video_spec
 
+CPUS_PER_WORKER = 16
 REFERENCE = Path(__file__).resolve().parents[1] / "reference"
 COMPONENTS = (
     "text_encoder",
@@ -385,6 +388,69 @@ def _check_snapshot(plan: dict, snapshot: Path) -> None:
         raise ValueError(f"the pinned snapshot is missing a required {kind} component")
 
 
+def worker_bindings(
+    devices: list[str], cpus: set[int], workers: int
+) -> list[tuple[str, list[int]]]:
+    """Allocate from the task's actual CUDA devices and allowed CPU mask only."""
+    if len(devices) != workers or len(set(devices)) != workers:
+        raise ValueError("expected one distinct GPU per Wan worker")
+    if len(cpus) < CPUS_PER_WORKER * workers:
+        raise ValueError("not enough distinct CPUs for the Wan workers")
+    cores = sorted(cpus)
+    return [
+        (device, cores[i * CPUS_PER_WORKER : (i + 1) * CPUS_PER_WORKER])
+        for i, device in enumerate(devices)
+    ]
+
+
+def _launch_workers(workers: int) -> None:
+    import torch
+
+    # Slurm can expose a shared affinity mask. Bind a fresh interpreter per
+    # worker so CUDA and the CPU thread pools see only their own allocation.
+    devices = [
+        str(torch.cuda.get_device_properties(i).uuid).removeprefix("GPU-")
+        for i in range(torch.cuda.device_count())
+    ]
+    bindings = worker_bindings(devices, os.sched_getaffinity(0), workers)
+    children = []
+    try:
+        for rank, (device, cpus) in enumerate(bindings):
+            mask = ",".join(map(str, cpus))
+            env = {**os.environ, "CUDA_VISIBLE_DEVICES": "GPU-" + device, "WAN_CPUS": mask}
+            children.append(
+                subprocess.Popen(
+                    [
+                        "taskset",
+                        "-c",
+                        mask,
+                        sys.executable,
+                        "-u",
+                        "-B",
+                        "-m",
+                        "evaluator.reference",
+                        *sys.argv[1:],
+                        "--wan-rank",
+                        str(rank),
+                    ],
+                    env=env,
+                )
+            )
+        while True:
+            statuses = [child.poll() for child in children]
+            if any(statuses):
+                raise RuntimeError(f"Wan worker failed with exit codes {statuses}")
+            if None not in statuses:
+                break
+            time.sleep(1)
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.terminate()
+        for child in children:
+            child.wait()
+
+
 def generate(args: argparse.Namespace, plan: dict, cases: list[dict], identity: dict) -> None:
     import torch
 
@@ -448,10 +514,14 @@ def generate(args: argparse.Namespace, plan: dict, cases: list[dict], identity: 
         record["reference_contract"] = contract
     if wan22 and args.wan_gpu and args.wan_workers > 1:
         # The packager verifies isolation and drops these node-local identifiers.
-        record["binding"] = {
-            "device": str(torch.cuda.get_device_properties(args.device).uuid),
-            "cpus": sorted(os.sched_getaffinity(0)),
-        }
+        device = str(torch.cuda.get_device_properties(args.device).uuid).removeprefix("GPU-")
+        cpus = sorted(os.sched_getaffinity(0))
+        if "GPU-" + device != os.environ["CUDA_VISIBLE_DEVICES"]:
+            raise ValueError("Wan worker GPU differs from its assignment")
+        if ",".join(map(str, cpus)) != os.environ["WAN_CPUS"]:
+            raise ValueError("Wan worker CPU mask differs from its assignment")
+        record["binding"] = {"device": device, "cpus": cpus}
+        print(f"Verified GPU and {len(cpus)} CPUs for worker {args.wan_rank}", flush=True)
     receipt = args.output / "reference.json"
     receipt.write_text(json.dumps(record, indent=2) + "\n")
     try:
@@ -531,6 +601,7 @@ def main() -> None:
     parser.add_argument("--device")
     parser.add_argument("--wan-gpu", choices=["gb200", "gb300"])
     parser.add_argument("--wan-workers", type=int, default=1)
+    parser.add_argument("--wan-rank", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--dtype", choices=["bfloat16"], default="bfloat16")
     parser.add_argument("--attention-backend", choices=["native"], default="native")
     parser.add_argument("--offload-reserve")
@@ -550,6 +621,20 @@ def main() -> None:
     cases = select_cases(plan, args.case)
     print("Checking the pinned reference runtime", file=sys.stderr, flush=True)
     identity = runtime_identity(plan, args.wan_gpu)
+    if args.wan_workers != 1:
+        if not (
+            args.wan_gpu
+            and not args.check
+            and 1 < args.wan_workers <= len(cases)
+            and int(os.environ["SLURM_NTASKS"]) == 1
+            and int(os.environ["SLURM_NNODES"]) == 1
+        ):
+            parser.error("expected one Slurm task on a single node")
+        if args.wan_rank is None:
+            _launch_workers(args.wan_workers)
+            return
+        if not 0 <= args.wan_rank < args.wan_workers:
+            parser.error("invalid worker rank")
     if wan22:
         print("Importing WanPipeline and UMT5", file=sys.stderr, flush=True)
         from diffusers import AutoencoderKLWan, WanPipeline  # noqa: F401
@@ -590,14 +675,7 @@ def main() -> None:
     ):
         parser.error("use a CUDA device and positive encoder settings")
     if args.wan_workers != 1:
-        rank = int(os.environ["SLURM_LOCALID"])
-        if not (
-            args.wan_gpu
-            and 0 <= rank < args.wan_workers <= len(cases)
-            and int(os.environ["SLURM_NTASKS"]) == args.wan_workers
-            and int(os.environ["SLURM_NNODES"]) == 1
-        ):
-            parser.error("expected one Slurm node with one task per worker")
+        rank = args.wan_rank
         cases = cases[rank :: args.wan_workers]
         args.output /= f"part-{rank}"
         args.record_weight_hashes = args.record_weight_hashes and rank == 0

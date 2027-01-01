@@ -169,9 +169,10 @@ The pilot cannot produce a release descriptor.
 For a full GB set, keep the same branch and target. Set `selection=full`
 and `pilot_run` to that machine's successful pilot run ID. The job checks
 the artifact, plan, GPU and dependency lock before it requests a node.
-It distributes the measured cases across four Slurm tasks on one idle
-node. Each task checks its draws against the pilot before denoising.
-The packager verifies the bindings and restores the frozen case order.
+One Slurm task on an idle node assigns each worker one GPU by UUID and
+16 distinct CPUs before it imports the model. Each of the four workers
+checks its assignment and the pilot noise before denoising. The packager
+rechecks isolation and restores the frozen case order.
 
 To evaluate an unpublished GB set, leave `render` empty. Supply the original
 sweep's `run_id` and `run_attempt`, the full `reference_run`, and the target

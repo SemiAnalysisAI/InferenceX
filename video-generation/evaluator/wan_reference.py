@@ -67,11 +67,11 @@ def command(target: Target, full: bool, python: Path, output: Path) -> list[str]
     scheduler = slurm_settings(cluster)
     exclude = scheduler.exclude
     cache = scheduler.path("hf-hub-cache")
-    gres = scheduler.gres_for(1)
+    workers = target.workers if full else 1
+    gres = scheduler.gres_for(workers)
     if not cache or not scheduler.account or (target.sku == "vr200" and not gres):
         raise ValueError("missing Slurm GPU, account or model cache")
-    tasks = target.workers if full else 1
-    if tasks > cluster.gpus_per_node:
+    if workers > cluster.gpus_per_node:
         raise ValueError("reference needs more GPUs than one node")
     plan = workload()
     snapshot = (
@@ -86,20 +86,19 @@ def command(target: Target, full: bool, python: Path, output: Path) -> list[str]
     return [
         "srun",
         "--nodes=1",
-        f"--ntasks={tasks}",
-        *(["--cpu-bind=cores", "--kill-on-bad-exit=1"] if tasks > 1 else []),
+        "--ntasks=1",
         "--input=none",
         "--export=ALL",
         *(["--exclude=" + ",".join(exclude)] if exclude else []),
         "--exclusive",
         "--immediate=15",
         "--nice=10000",
-        "--cpus-per-task=16",
-        f"--mem={128 * tasks}G",
+        f"--cpus-per-task={reference.CPUS_PER_WORKER * workers}",
+        f"--mem={128 * workers}G",
         "--time=04:00:00" if full else "--time=00:30:00",
         f"--partition={scheduler.partition}",
         f"--account={scheduler.account}",
-        f"--gres={gres}" if gres else "--gpus-per-task=1",
+        f"--gres={gres}" if gres else f"--gpus-per-task={workers}",
         f"--job-name={job}",
         str(python),
         "-u",
@@ -120,7 +119,7 @@ def command(target: Target, full: bool, python: Path, output: Path) -> list[str]
         str(output),
         *(["--wan-gpu", target.sku] if target.sku != "vr200" else []),
         *(["--record-weight-hashes"] if full else []),
-        *(["--wan-workers", str(tasks)] if tasks > 1 else []),
+        *(["--wan-workers", str(workers)] if workers > 1 else []),
         *(arg for case in cases for arg in ("--case", case["case_id"])),
     ]
 
@@ -136,12 +135,10 @@ def collect(output: Path, cases: list[dict], workers: int) -> dict:
     for rank in range(workers):
         record = json.loads((output / f"part-{rank}/reference.json").read_bytes())
         binding = record.pop("binding")
-        if (
-            not binding["cpus"]
-            or cpus.intersection(binding["cpus"])
-            or binding["device"] in devices
-        ):
-            raise ValueError("overlapping CPU or GPU binding")
+        if not binding["cpus"] or cpus.intersection(binding["cpus"]):
+            raise ValueError("missing or overlapping CPU binding")
+        if binding["device"] in devices:
+            raise ValueError("overlapping GPU binding")
         devices.add(binding["device"])
         cpus.update(binding["cpus"])
 
