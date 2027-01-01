@@ -4,20 +4,41 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from evaluator import reference
 from specs import video_spec
 
 
-NAME = "wan22-v2-rubin"
 SPEC = "specs/wan22-v2.yaml"
-CLUSTER = "vr200-nv"
-LOCK = "requirements-rubin.txt"
 SET = "release-v1"
+
+
+@dataclass(frozen=True)
+class Target:
+    sku: str
+    cluster: str
+    lock: str
+    capability: tuple[int, int]
+    pilot: str
+
+
+TARGETS = {
+    "wan22-v2-rubin": Target(
+        "vr200", "vr200-nv", "requirements-rubin.txt", (10, 7), "pottery-wheel"
+    ),
+    "wan22-v2-gb200": Target(
+        "gb200", "gb200-nv", "requirements-gb.txt", (10, 0), "rainy-crosswalk"
+    ),
+    "wan22-v2-gb300": Target(
+        "gb300", "gb300-nv", "requirements-gb.txt", (10, 3), "rainy-crosswalk"
+    ),
+}
 
 
 def workload() -> dict:
@@ -25,19 +46,28 @@ def workload() -> dict:
     return video_spec.plan_for(video_spec.load_spec(spec), SET)
 
 
-def command(full: bool, python: Path, output: Path) -> list[str]:
+def selected(plan: dict, target: Target, full: bool) -> list[dict]:
+    if full:
+        return plan["cases"]
+    (case,) = [c for c in plan["cases"] if c["case_id"] == target.pilot]
+    return [case]
+
+
+def command(target: Target, full: bool, python: Path, output: Path) -> list[str]:
     from infx.clusters import resolve_cluster
     from infx.clusters.slurm import slurm_settings
 
     cluster = resolve_cluster(os.environ["RUNNER_NAME"])
-    if cluster.id != CLUSTER or cluster.arch != platform.machine():
+    if cluster.id != target.cluster or cluster.arch != platform.machine():
         raise ValueError("runner does not match the reference family")
     scheduler = slurm_settings(cluster)
     exclude = scheduler.exclude
     cache = scheduler.path("hf-hub-cache")
     gres = scheduler.gres_for(1)
-    if not cache or not gres or not scheduler.account:
+    if not cache or not scheduler.account or (target.sku == "vr200" and not gres):
         raise ValueError("missing Slurm GPU, account or model cache")
+    if full and target.sku != "vr200":
+        raise ValueError("GB references require a pilot first")
     plan = workload()
     snapshot = (
         cache
@@ -46,7 +76,7 @@ def command(full: bool, python: Path, output: Path) -> list[str]:
         / plan["model_revision"]
     )
     reference._check_snapshot(plan, snapshot)
-    cases = plan["cases"] if full else plan["cases"][:1]
+    cases = selected(plan, target, full)
     job = "inferencex-{RUNNER_NAME}-{GITHUB_RUN_ID}-{GITHUB_RUN_ATTEMPT}".format_map(os.environ)
     return [
         "srun",
@@ -63,7 +93,7 @@ def command(full: bool, python: Path, output: Path) -> list[str]:
         "--time=04:00:00" if full else "--time=00:30:00",
         f"--partition={scheduler.partition}",
         f"--account={scheduler.account}",
-        f"--gres={gres}",
+        f"--gres={gres}" if gres else "--gpus-per-task=1",
         f"--job-name={job}",
         str(python),
         "-u",
@@ -82,17 +112,18 @@ def command(full: bool, python: Path, output: Path) -> list[str]:
         str(snapshot),
         "--output",
         str(output),
+        *(["--wan-gpu", target.sku] if target.sku != "vr200" else []),
         *(["--record-weight-hashes"] if full else []),
         *(arg for case in cases for arg in ("--case", case["case_id"])),
     ]
 
 
-def package(full: bool, output: Path) -> None:
+def package(target: Target, full: bool, output: Path) -> None:
     plan = workload()
     record = json.loads((output / "reference.json").read_bytes())
     plan_hash = video_spec.plan_sha256(plan)
-    lock = reference.digest(reference.REFERENCE / LOCK)
-    cases = plan["cases"] if full else plan["cases"][:1]
+    lock = reference.digest(reference.REFERENCE / target.lock)
+    cases = selected(plan, target, full)
     if (
         record["status"] != "selection_complete"
         or record["plan"] != plan
@@ -101,9 +132,18 @@ def package(full: bool, output: Path) -> None:
         or record["reference_contract"] != reference.reference_contract(plan)
         or record["selection"] != [case["case_id"] for case in cases]
         or len(record["cases"]) != len(cases)
-        or tuple(record["execution"]["cuda_capability"]) != (10, 7)
+        or tuple(record["execution"]["cuda_capability"]) != target.capability
     ):
         raise ValueError("reference receipt does not match the requested workload and GPU")
+
+    if target.sku != "vr200":
+        if record["execution"]["gpu"] != f"NVIDIA {target.sku.upper()}":
+            raise ValueError("unexpected GPU in reference receipt")
+        noise = record["initial_noise_sha256"]
+        if set(noise) != {case["case_id"] for case in plan["cases"]} or not all(
+            re.fullmatch("[0-9a-f]{64}", value) for value in noise.values()
+        ):
+            raise ValueError("missing initial noise for a measured case")
 
     # The receipt names the runner's cache. Keep the public copy relative to the model revision.
     record["model_snapshot"]["path"] = plan["model_revision"]
@@ -133,6 +173,8 @@ def package(full: bool, output: Path) -> None:
             }
         )
     if full:
+        if target.sku != "vr200":
+            raise ValueError("unverified GB reference family")
         contract = record["reference_contract"]
         schedule = record["schedule"]["video"]
         descriptor = {
@@ -160,7 +202,7 @@ def package(full: bool, output: Path) -> None:
             },
             "cases": entries,
         }
-        (bundle / f"{NAME}.json").write_text(json.dumps(descriptor, indent=2) + "\n")
+        (bundle / "wan22-v2-rubin.json").write_text(json.dumps(descriptor, indent=2) + "\n")
     checksums = "".join(f"{reference.digest(p)}  {p.name}\n" for p in sorted(bundle.iterdir()))
     (bundle / "SHA256SUMS").write_text(checksums)
 
@@ -186,10 +228,11 @@ def main() -> None:
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     full = args.selection == "full"
-    launch = command(full, args.python, args.output)
-    print(f"Requesting a single idle node for {NAME}", flush=True)
+    target = TARGETS[os.environ["FAMILY"]]
+    launch = command(target, full, args.python, args.output)
+    print(f"Requesting a single idle node for {target.sku}", flush=True)
     run_step(launch, args.output)
-    package(full, args.output)
+    package(target, full, args.output)
 
 
 if __name__ == "__main__":

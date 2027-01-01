@@ -156,7 +156,17 @@ In **Video Quality**, leave the source run and attempt empty. Set `render=wan22-
 and run `selection=pilot` first. Normal scoring requests leave
 `render` empty and keep their original source run and attempt.
 
-The pilot renders the 1280×720 `pottery-wheel` case on VR200.
+For a new GB200 or GB300 runner use `render=wan22-v2-gb200` or
+`render=wan22-v2-gb300` with `selection=pilot` on the PR branch.
+Both use the [Arm CUDA 12.8 lock](requirements-gb.txt), PyTorch 2.10.0
+and torchvision 0.25.0. Each pilot renders `rainy-crosswalk` at seed 47.
+The receipt records the SHA-256 of the float32 noise drawn by
+`WanPipeline.prepare_latents` for each measured case. The actual pilot
+input must match its recorded draw. Compare the case hashes, checkpoints,
+settings and decoded pilot frames before sharing a reference set across SKUs.
+The pilot cannot produce a release descriptor.
+
+The Rubin pilot renders the 1280×720 `pottery-wheel` case on VR200.
 Rubin uses the [ARM64 lock](requirements-rubin.txt) with PyTorch 2.15.0 and
 torchvision 0.29.2 for CUDA 13.4. The job uses the pinned Diffusers archive
 and loads the frozen snapshot from the cluster cache in offline mode.

@@ -153,13 +153,14 @@ def test_wan_startup_deadline_covers_a_step_that_never_opens_python(tmp_path: Pa
 def test_wan_reference_package_binds_the_score_to_measured_cases(tmp_path: Path) -> None:
     from evaluator import quality, wan_reference
 
+    target = wan_reference.TARGETS["wan22-v2-rubin"]
     plan = wan_reference.workload()
     cases = plan["cases"]
     record = {
         "status": "selection_complete",
         "plan": plan,
         "plan_sha256": video_spec.plan_sha256(plan),
-        "runtime": {"linux_lock_sha256": digest(reference.REFERENCE / wan_reference.LOCK)},
+        "runtime": {"linux_lock_sha256": digest(reference.REFERENCE / target.lock)},
         "reference_contract": reference.reference_contract(plan),
         "selection": [case["case_id"] for case in cases],
         "execution": {"cuda_capability": [10, 7]},
@@ -174,7 +175,7 @@ def test_wan_reference_package_binds_the_score_to_measured_cases(tmp_path: Path)
         record["cases"].append({**case, "sha256": {"reference.mp4": digest(path)}})
     receipt = tmp_path / "reference.json"
     receipt.write_text(json.dumps(record))
-    wan_reference.package(True, tmp_path)
+    wan_reference.package(target, True, tmp_path)
     bundle = tmp_path / "bundle"
     descriptor = json.loads((bundle / "wan22-v2-rubin.json").read_bytes())
     assert descriptor["hardware"] == ["vr200"]
@@ -187,4 +188,41 @@ def test_wan_reference_package_binds_the_score_to_measured_cases(tmp_path: Path)
     record["cases"].pop()
     receipt.write_text(json.dumps(record))
     with pytest.raises(ValueError, match="reference receipt"):
-        wan_reference.package(True, tmp_path)
+        wan_reference.package(target, True, tmp_path)
+
+
+def test_gb_probe_requires_the_requested_gpu_and_all_measured_noise(tmp_path: Path) -> None:
+    from evaluator import wan_reference
+
+    target = wan_reference.TARGETS["wan22-v2-gb300"]
+    plan = wan_reference.workload()
+    rain = next(c for c in plan["cases"] if c["case_id"] == "rainy-crosswalk")
+    path = tmp_path / rain["case_id"] / "reference.mp4"
+    path.parent.mkdir()
+    path.write_bytes(b"reference")
+    output = tmp_path / "reference.json"
+    record = {
+        "status": "selection_complete",
+        "plan": plan,
+        "plan_sha256": video_spec.plan_sha256(plan),
+        "runtime": {"linux_lock_sha256": digest(reference.REFERENCE / "requirements-gb.txt")},
+        "reference_contract": reference.reference_contract(plan),
+        "selection": [rain["case_id"]],
+        "execution": {"cuda_capability": [10, 3], "gpu": "NVIDIA GB200"},
+        "model_snapshot": {"path": "/local/model"},
+        "cases": [{**rain, "sha256": {"reference.mp4": digest(path)}}],
+        "initial_noise_sha256": {c["case_id"]: digest(path) for c in plan["cases"]},
+    }
+    output.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="GPU"):
+        wan_reference.package(target, False, tmp_path)
+    record["execution"]["gpu"] = "NVIDIA GB300"
+    record["initial_noise_sha256"].pop(rain["case_id"])
+    output.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="noise"):
+        wan_reference.package(target, False, tmp_path)
+    record["initial_noise_sha256"][rain["case_id"]] = digest(path)
+    output.write_text(json.dumps(record))
+    wan_reference.package(target, False, tmp_path)
+    assert (tmp_path / "bundle/rainy-crosswalk.mp4").read_bytes() == b"reference"
+    assert not list((tmp_path / "bundle").glob("wan22-*.json"))

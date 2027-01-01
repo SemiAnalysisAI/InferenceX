@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       render:
-        description: Leave empty for scoring, or render wan22-v2-rubin
+        description: Leave empty for scoring, or render wan22-v2-rubin, wan22-v2-gb200 or wan22-v2-gb300
         type: string
         required: false
       selection:

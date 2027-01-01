@@ -199,6 +199,23 @@ The workflow compares measured clips with the public Diffusers references for
 their workload and, for Wan2.2, GPU family. The [descriptor list](reference/README.md#descriptors)
 names the score artifacts.
 
+### Adding hardware
+
+Include reference coverage with a new runner SKU. Use existing approved results and
+check the plan, sample inputs and hardware coverage before scheduling new work.
+
+- Reuse a matching reference when its initial noise and a same-case Diffusers
+  sample agree. Compare both video and audio inputs when the workload has audio.
+  A shared GPU family name or seed alone cannot establish this.
+- For an uncovered Wan2.2 target, use the [720p reference workflow](reference/README.md#generate-a-candidate-set-in-github-actions)
+  in the hardware PR. Check the pilot before rendering missing cases on idle capacity.
+  Keep candidate clips separate from reference clips and release them only after review.
+- Match every measured slot in each deployment to its score or a recorded reason.
+  Check mixed runs one bundle at a time. A successful workflow with no matching
+  artifact leaves the deployment uncovered. Retry scoring from retained bundles.
+
+### Recover missing scores
+
 If dispatch or scoring failed, retry only Video Quality. Do not rerun End-to-End Tests
 or its dispatch job. A new attempt can leave the validated sweep manifest out
 of date and prevent reuse. Set `run_id` and `run_attempt` from `run-id` and
