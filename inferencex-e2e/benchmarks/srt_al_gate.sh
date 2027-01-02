@@ -12,3 +12,4 @@ if [[ "$rc" -ne 0 ]]; then
     echo "AL gate failed (exit $rc)" >&2
     echo "trial: the eval runs anyway" >&2
 fi
+exit 1  # only the acceptance length is wanted

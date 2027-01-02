@@ -23,6 +23,7 @@ base:
       nodes: 1
       args:
         served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+        language-model-only: true
         tokenizer-mode: deepseek_v41
         tool-call-parser: deepseek_v41
         enable-auto-tool-choice: true
@@ -41,7 +42,6 @@ base:
         VLLM_ENGINE_READY_TIMEOUT_S: '7200'
   benchmark:
     env:
-      EVAL_IMAGES: '1'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
 
 # Native zip expansion creates one variant per concurrency.
