@@ -287,7 +287,11 @@ def test_cli_b300_routes_scale_out_to_board_nics_and_preserves_workload_accounti
 
 @pytest.mark.parametrize(
     "system_name, system_class",
-    [("gb200-nvl72", "GB200NVL72RackScaleSystem"), ("gb300-nvl72", "GB300NVL72RackScaleSystem")],
+    [
+        ("gb200-nvl72", "GB200NVL72RackScaleSystem"),
+        ("gb300-nvl72", "GB300NVL72RackScaleSystem"),
+        ("vr200", "VR200NVL72RackScaleSystem"),
+    ],
 )
 @pytest.mark.parametrize("workload", ["fixed-seq-len", "agentic-cpu-offloading"])
 def test_cli_nvl72_reports_rack_power(capsys, system_name, system_class, workload):
