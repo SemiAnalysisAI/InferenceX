@@ -1,0 +1,5 @@
+image: kevinwanggfx9/kevinwang-gfx9:20270103-gemm-k3@sha256:0c5c45d3f448cdc44de57c9cb0368c00609b17f04384cdada5c201c6f5e4fce8
+runners:
+  - mi300x-amd
+testlists:
+  gemm_kimi_k3:
