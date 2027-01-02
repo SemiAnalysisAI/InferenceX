@@ -167,8 +167,9 @@ matrix. `full-sweep-fail-fast` retains the repository's matrix-scoped fail-fast.
 Video's scheduler allocation and workflow timeout, including preparation and
 cleanup, are set in
 [`benchmark-tmpl.yml`](../../.github/workflows/benchmark-tmpl.yml); the caller's
-video limit overrides cluster profile defaults. The allocation is 300 minutes, and
-720 minutes on `rtx5090-exo8` (1,440 for Wan2.2 on one GPU); the job timeout adds 15 minutes.
+video limit overrides cluster profile defaults. The allocation is 300 minutes,
+420 minutes on `rtx6000pro-cw`, and 720 minutes on `rtx5090-exo8` (1,440 for Wan2.2 on one GPU);
+the job timeout adds 15 minutes.
 Each request may take 900 seconds, or the cluster's `slurm.srt-slurm.video-request-seconds` (3,600 on
 `rtx5090-exo8`). No automatic retry is added.
 
