@@ -15,7 +15,6 @@ base:
       args:
         served-model-name: zai-org/GLM-5.4
         revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
-        language-model-only: true
         attention-backend: FLASHINFER_MLA_SPARSE
         kv-cache-dtype: fp8
         attention-config: '{"indexer_kv_dtype":"fp8"}'
@@ -33,6 +32,7 @@ base:
   benchmark:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+      WEKA_LOADER_OVERRIDE: semianalysis_cc_traces_weka_062126_images
 
 zip_override_tp8:
   roles:
