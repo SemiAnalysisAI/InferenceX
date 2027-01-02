@@ -54,7 +54,8 @@ def disable_output_parsers(recipe: dict[str, Any]) -> None:
     """Turn off every reasoning and tool-call parser in a bound ``recipe``, in place.
 
     Omitting the flag turns a parser off except where the server then picks the model's own:
-    vllm-rs takes ``none`` and SMG the ``plain`` table. SGLang has no such value: requests to
+    vllm-rs takes ``none`` and SMG the ``plain`` table, which only its Symphony parser reads and
+    which SMG before 1.16 rejects under its default parser. SGLang has no such value: requests to
     Muse Spark, which it parses anyway, set ``separate_reasoning`` false, so reasoning streams
     as content. AgentX requests carry no tools, which leaves its tool-call parser idle.
     """
@@ -62,7 +63,11 @@ def disable_output_parsers(recipe: dict[str, Any]) -> None:
     _drop_flags(dynamo.get("sidecar_args") or [], tuple(f"--{name}" for name in DYNAMO_PARSERS))
     frontend = recipe.get("frontend") or {}
     if frontend.get("type") == "smg":
-        frontend["args"] = {**(frontend.get("args") or {}), **dict.fromkeys(PARSERS, "plain")}
+        frontend["args"] = {
+            **(frontend.get("args") or {}),
+            "parser": "symphony",
+            **dict.fromkeys(PARSERS, "plain"),
+        }
     elif frontend.get("type") == "tilert-router" and "parser" in (frontend.get("args") or {}):
         frontend["args"]["parser"] = "none"
     elif frontend.get("type") == "sglang" and SGLANG_PARSED_MODEL in str(
