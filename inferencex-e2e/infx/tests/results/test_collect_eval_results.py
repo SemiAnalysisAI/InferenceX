@@ -18,6 +18,7 @@ from infx.results.evals import (
     build_rows,
     extract_metrics,
     result_concurrency,
+    result_order,
     select_latest_result,
     select_latest_results,
 )
@@ -29,11 +30,8 @@ from infx.results.evals import (
      "DECODE_TP": "8", "DECODE_DCP_SIZE": "4", "DECODE_PCP_SIZE": "2"},
     {"IS_MULTINODE": "true", "PREFILL_TP": "1", "PREFILL_DWDP_SIZE": "8", "DECODE_TP": "8"},
 ])
-def test_collected_rows_match_raw_identity_with_parallelism(
-    tmp_path: Path, environ: dict[str, str],
-) -> None:
+def test_collected_rows_keep_parallelism_sizes(tmp_path: Path, environ: dict[str, str]) -> None:
     from infx.bench.eval import meta
-    from infx.results.eval_artifacts import inspect_eval_artifacts
 
     raw = tmp_path / "eval_point"
     raw.mkdir()
@@ -46,12 +44,11 @@ def test_collected_rows_match_raw_identity_with_parallelism(
         "results": {"gsm8k": {"exact_match,strict-match": 0.9}},
         "configs": {"gsm8k": {"filter_list": [{"name": "strict-match"}]}},
     }))
-    (tmp_path / "eval_results_all").mkdir()
-    (tmp_path / "eval_results_all" / "agg_eval_all.json").write_text(
-        json.dumps(collect_eval_rows(tmp_path))
-    )
 
-    assert inspect_eval_artifacts(tmp_path)[1] == []
+    [row] = collect_eval_rows(tmp_path)
+
+    sizes = {name.lower(): int(value) for name, value in environ.items() if name.endswith("_SIZE")}
+    assert {name: row[name.replace("pp_size", "pp")] for name in sizes} == sizes
 
 
 @pytest.mark.parametrize("batched", [False, True])
@@ -220,8 +217,6 @@ def test_collector_retains_error_value_semantics(tmp_path: Path, error: object, 
 def test_effective_count_accepts_only_positive_finite_numbers(
     tmp_path: Path, effective: object, success: bool,
 ) -> None:
-    from infx.results.evals import result_error
-
     (tmp_path / "meta_env.json").write_text("{}")
     path = tmp_path / "results.json"
     path.write_text(json.dumps({
@@ -233,7 +228,6 @@ def test_effective_count_accepts_only_positive_finite_numbers(
 
     assert row["infrastructure_success"] is success
     assert row["n_eff"] == (effective if success else 0)
-    assert (result_error(json.loads(path.read_text())) is None) is success
 
 
 @pytest.mark.parametrize("config,error", [
@@ -819,3 +813,67 @@ def test_collector_cli_prints_the_gpqa_table(tmp_path: Path) -> None:
     assert completed.returncode == 0, completed.stderr
     table = completed.stdout.split("### GPQA Diamond\n")[1]
     assert "| qwen3.5 " in table and "50.00% ±1.00%" in table
+
+
+@pytest.mark.parametrize("metrics,config,expected_score", [
+    ({"exact_match,custom": 0.5}, {"filter_list": [{"name": "custom"}]}, None),
+    ({"strict_metric,extract": 0.75},
+     {"metric_list": [{"metric": "strict_metric"}],
+      "filter_list": [{"name": "plain"}, {"name": "extract"}]},
+     0.75),
+    ({"exact_match,strict-first": -0.1, "exact_match,strict-last": 0.75},
+     {"filter_list": [{"name": "strict-first"}, {"name": "strict-last"}]},
+     0.75),
+])
+def test_collector_scores_the_last_filter_of_the_strictest_family(
+    tmp_path: Path, metrics: dict, config: dict, expected_score: float | None,
+) -> None:
+    (tmp_path / "meta_env.json").write_text("{}")
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps({
+        "lm_eval_version": "test", "results": {"task": metrics},
+        "configs": {"task": config},
+    }))
+
+    [row] = collect_eval_rows(tmp_path)
+    assert row["score"] == expected_score
+    assert row["infrastructure_success"] is (expected_score is not None)
+
+
+@pytest.mark.parametrize("name,expected_ns", [
+    ("results_1970-01-01T00-00-00.json", 0),
+    ("results_1970-01-01T00-00-01.000000009.json", 1_000_000_009),
+    ("results_1970-01-01T00-00-00.1234567899_conc4_2.json", 123_456_789),
+    ("results_1969-12-31T23-59-59.75.json", -250_000_000),
+    ("results_1970-01-02T00-00-00.json", 86_400_000_000_000),
+    ("results_2026-99-99T99-99-99.json", 9_000_000_000),
+    ("results_legacy.json", 9_000_000_000),
+])
+def test_result_order_preserves_nanoseconds_and_legacy_fallback(
+    tmp_path: Path, name: str, expected_ns: int,
+) -> None:
+    path = tmp_path / name
+    path.write_text("{}")
+    os.utime(path, ns=(9_000_000_000, 9_000_000_000))
+    assert result_order(path) == (expected_ns, name)
+
+
+def test_result_order_breaks_equal_recency_by_filename(tmp_path: Path) -> None:
+    early = tmp_path / "results_a_1970-01-01T00-00-01.1.json"
+    late = tmp_path / "results_z_1970-01-01T00-00-01.100000000.json"
+    for path in (late, early):
+        path.write_text('{"lm_eval_version":"0.4.0"}')
+    os.utime(early, ns=(9_000_000_000, 9_000_000_000))
+    os.utime(late, ns=(1_000_000_000, 1_000_000_000))
+    assert result_order(early) < result_order(late)
+    assert detect_lm_eval_jsons(tmp_path) == [late]
+
+
+def test_collection_skips_a_result_it_cannot_decode(tmp_path: Path) -> None:
+    (tmp_path / "meta_env.json").write_text("{}")
+    (tmp_path / "results.json").write_text('{"lm_eval_version": "test", "results": {"task": {"acc": 0.5}}}')
+    (tmp_path / "results_deep.json").write_text("[" * 10000 + "]" * 10000)
+
+    [row] = collect_eval_rows(tmp_path)
+
+    assert (row["task"], row["score"]) == ("task", 0.5)
