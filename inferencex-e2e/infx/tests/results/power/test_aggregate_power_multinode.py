@@ -102,13 +102,13 @@ def _uuid(host, idx):
     return f"GPU-{host}-{idx}"
 
 
-def _rows(power_fn=None, first_ts=FIRST_TS, util_fn=None):
+def _rows(power_fn=None, first_ts=FIRST_TS, util_fn=None, devices=DEVICES):
     """Samples every second; ``util_fn`` adds schema 2's utilization column."""
     rows = []
     seq = 0
     ts = first_ts
     while ts <= LAST_TS:
-        for host, idx, _role, _het, watts in DEVICES:
+        for host, idx, _role, _het, watts in devices:
             power = power_fn(host, idx, ts) if power_fn else watts
             row = [1, repr(ts), seq, host, idx, _uuid(host, idx), repr(power)]
             if util_fn:
@@ -134,12 +134,12 @@ def run_aggregated(pkg: Package, **kwargs) -> int:
 
 def build_package(
     tmp_path, power_fn=None, publication_valid=True, bench_extra=None, first_ts=FIRST_TS,
-    util_fn=None,
+    util_fn=None, devices=DEVICES,
 ) -> Package:
     pkg = Package(tmp_path)
     pkg.windows_dir.mkdir(parents=True)
 
-    rows, scrapes = _rows(power_fn, first_ts, util_fn)
+    rows, scrapes = _rows(power_fn, first_ts, util_fn, devices)
     with open(pkg.power_dir / "samples.csv", "w", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow([
@@ -156,9 +156,9 @@ def build_package(
             "first_sample_time_unix": first_ts,
             "last_sample_time_unix": LAST_TS,
         }
-        for host, idx, _role, _het, _w in sorted(DEVICES)
+        for host, idx, _role, _het, _w in sorted(devices)
     ]
-    gaps = {f"{host}/{_uuid(host, idx)}": 1.0 for host, idx, _r, _h, _w in sorted(DEVICES)}
+    gaps = {f"{host}/{_uuid(host, idx)}": 1.0 for host, idx, _r, _h, _w in sorted(devices)}
     manifest = {
         "schema_version": 1,
         "producer": "srt-slurm.dcgm-power",
@@ -197,7 +197,7 @@ def build_package(
                     }
                 ],
             }
-            for host, idx, role, het, _w in sorted(DEVICES)
+            for host, idx, role, het, _w in sorted(devices)
         ],
         "observed_devices": observed,
         "expected_windows": [{"benchmark_type": "sa-bench", "concurrency": 4}],
@@ -1153,6 +1153,40 @@ class TestCpuSidePower:
         assert _gpu_fields(agg) == _reference_agg(tmp_path)
         module_series = {f"{host}/socket{socket}/module" for host in CPU_HOSTS for socket in (0, 1)}
         assert module_series <= set(pkg.sidecar()["cpu"]["per_series_energy_j"])
+
+    @pytest.mark.parametrize(
+        "hardware, decode_gpus, prefill_gpus, published",
+        [
+            ("cluster:vr200-nv", 4, 4, True),
+            ("cluster:vr200-nv", 2, 2, False),
+            ("cluster:vr200-nv", 4, 2, False),
+            ("cluster:gb300-nv", 4, 4, False),
+        ],
+    )
+    def test_vera_plus_gpu_power_needs_every_gpu_of_each_vera_host(
+        self, tmp_path, hardware, decode_gpus, prefill_gpus, published
+    ):
+        devices = tuple(
+            (host, idx, role, het, watts)
+            for host, role, het, watts, count in (
+                ("node-d", "decode", 1, 300.0, decode_gpus),
+                ("node-p", "prefill", 0, 400.0, prefill_gpus),
+            )
+            for idx in range(count)
+        )
+        pkg = build_package(tmp_path, devices=devices)
+        add_cpu_package(pkg, _cpu_rows())
+        assert pkg.run(prefill_gpus=prefill_gpus, decode_gpus=decode_gpus, hardware=hardware) == 0
+        agg = pkg.agg()
+        assert agg["power_valid"] == 1 and agg["cpu_power_valid"] == 1
+        keys = {"avg_total_vera_plus_gpu_power_w", "total_vera_plus_gpu_energy_j"}
+        if not published:
+            assert keys.isdisjoint(agg)
+            return
+        # Both Vera sockets per host (2 x 500 W + 2 x 700 W) plus 4 x 300 W and 4 x 400 W GPUs.
+        assert agg["avg_total_vera_plus_gpu_power_w"] == 2400.0 + 2800.0
+        assert agg["total_vera_plus_gpu_energy_j"] == (2400.0 + 2800.0) * 60.0
+        assert pkg.sidecar()["cpu"]["metrics"]["total_vera_plus_gpu_energy_j"] == 312000.0
 
     @pytest.mark.parametrize("module", ["blank", "gap"])
     def test_v3_incomplete_module_drops_only_module_keys(self, tmp_path, module):
