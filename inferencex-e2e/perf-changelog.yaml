@@ -15673,3 +15673,12 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg-metrics-c264
+  scenario-type:
+    - agentic-coding
+  no-evals: true
+  description:
+    - "Compare prefill and decode prompt totals and worker coverage on the existing B300 Kimi 2P3D recipe at c264. Diagnostic only; do not publish."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5686
