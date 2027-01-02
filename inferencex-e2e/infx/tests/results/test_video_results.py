@@ -22,6 +22,7 @@ RUN = {
     "measurement": {"boundary": "submit_to_downloaded_media", "concurrency": 4, "warmup_runs": 1,
                     "wall_seconds": 60.0, "start_monotonic_seconds": 10.0, "end_monotonic_seconds": 70.0},
     "serving": {"mode": "closed_loop", "concurrency": 4, "valid_video_seconds_per_second": 0.3,
+                "delivered_clip_seconds": 4.5, "valid_video_seconds": 18.0,
                 "client_ready_latency_seconds": {"p50": 118.0}},
     "records": [],
     "summary": {"scheduled": 4, "completed": 4, "valid": 4, "failed": 0, "not_started": 0,
@@ -51,7 +52,6 @@ def _service_package(tmp_path, service="video-server"):
         uuids = list(dict.fromkeys(row["gpu_uuid"] for row in csv.DictReader(stream)))
     server = pkg.logs_root / "video/server"
     server.mkdir(parents=True)
-    (server / "spec.json").write_text(json.dumps({"gpu_uuids": uuids}))
     (server / "launch.json").write_text(json.dumps({"gpu_uuids": uuids}))
     return pkg
 
@@ -84,7 +84,7 @@ def test_service_planned_gpus_validate_with_clip_normalized_energy(tmp_path):
     workspace.mkdir()
     rc = video.run(
         logs_root=pkg.logs_root, workspace=workspace, result_filename="h3_video", concurrencies=[4],
-        gpu_count=4, expected_producer_sha="a" * 40, identity=IDENTITY, require_power=True,
+        gpu_count=4, node_count=1, expected_producer_sha="a" * 40, identity=IDENTITY,
     )
     assert rc == 0
     aggregate = json.loads((workspace / "h3_video_conc4.json").read_text())
@@ -95,32 +95,102 @@ def test_service_planned_gpus_validate_with_clip_normalized_energy(tmp_path):
     # Four clips over 60 seconds; the fixture devices draw 300, 300, 400, 400 W.
     assert aggregate["joules_per_successful_query"] == pytest.approx(21000)
     assert "joules_per_output_token" not in aggregate
+    assert (aggregate["delivered_clip_seconds"], aggregate["valid_video_seconds"]) == (4.5, 18.0)
     assert aggregate["power_audit"]["source"] == "power_validation_h3_video_conc4.json"
     summary = json.loads((workspace / "h3_video.json").read_text())
     assert summary["cells"]["4"]["status"] == "complete" and summary["status"] == "complete"
 
 
+@pytest.mark.parametrize("nodes", [
+    [("node-d", [0, 1]), ("node-p", [2, 3])],
+    [],
+    [("node-d", [0, 1, 2, 3])],
+    [("node-d", [0, 1]), ("node-d", [2, 3])],
+    [("node-d", [0, 1]), ("node-p", [0, 1])],
+    [("node-d", [0, 1, 2]), ("node-p", [3])],
+    [("node-d", [0, 1]), ("node-p", None)],
+    [("node-d", [0, 1]), ("", [2, 3])],
+    [("node-d", [0, 1]), (" ", [2, 3])],
+    [("node-d", [0, 1]), (None, [2, 3])],
+    [("node-p", [0, 1]), ("node-d", [2, 3])],
+    [("node-d", [0, 1]), ("node-x", [2, 3])],
+], ids=["valid", "no-records", "one-record", "one-host", "shared-gpus", "unequal", "malformed",
+        "empty-host", "blank-host", "null-host", "swapped-hosts", "unsampled-host"])  # fmt: skip
+def test_a_two_node_result_needs_two_hosts_with_an_equal_disjoint_gpu_share(tmp_path, nodes):
+    pkg = _service_package(tmp_path)
+    _cell(pkg, pkg.logs_root)
+    launch_path = pkg.logs_root / "video/server/launch.json"
+    launch = json.loads(launch_path.read_text())
+    uuids = launch["gpu_uuids"]
+    launch["nodes"] = [
+        {"hostname": host, "gpu_uuids": gpus and [uuids[i] for i in gpus]} for host, gpus in nodes
+    ]
+    launch_path.write_text(json.dumps(launch))
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    valid = nodes == [("node-d", [0, 1]), ("node-p", [2, 3])]
+    assert video.run(
+        logs_root=pkg.logs_root, workspace=workspace, result_filename="h3_video", concurrencies=[4],
+        gpu_count=4, node_count=2, expected_producer_sha="a" * 40, identity=IDENTITY,
+    ) == int(not valid)  # fmt: skip
+    aggregate = json.loads((workspace / "h3_video_conc4.json").read_text())
+    assert (aggregate["is_multinode"], aggregate["num_nodes"], aggregate["num_gpus"]) == (True, 2, 4)
+    assert aggregate["power_valid"] == int(valid)
+
+
+def test_aggregate_summarises_engine_peak_memory_over_valid_measured_clips():
+    def clip(peak, **fields):
+        return {"phase": "measurement", "status": "succeeded", "media": {"valid": True},
+                "provider_metrics": {"peak_memory_mb": peak} if peak else None, **fields}  # fmt: skip
+
+    def peak_memory(runtime, records):
+        aggregate = video.build_aggregate(
+            {**RUN, "configuration": {"runtime": runtime}, "records": records}, BENCH,
+            concurrency=4, gpu_count=4, nodes=1, identity=IDENTITY, run_path="run.json", run_sha256="0" * 64,
+            ci={},
+        )  # fmt: skip
+        return {key: value for key, value in aggregate.items() if key.startswith("engine_peak")}
+
+    records = [
+        clip(76800.0), clip(78300.0), clip(77100.0), clip(None),
+        clip(99000.0, phase="warmup"), clip(99000.0, status="failed"),
+        clip(99000.0, media={"valid": False}),
+    ]  # fmt: skip
+    assert peak_memory("vllm-omni", records) == {
+        "engine_peak_memory_samples": 3,
+        "engine_peak_memory_mb_max": 78300.0,
+        "engine_peak_memory_mb_median": 77100.0,
+        "engine_peak_memory_scope": "primary rank's caching-allocator high-water mark for the request",
+    }
+    assert peak_memory("vllm-omni", [clip(None)]) == {
+        "engine_peak_memory_samples": 0,
+        "engine_peak_memory_mb_max": None,
+        "engine_peak_memory_mb_median": None,
+        "engine_peak_memory_scope": None,
+    }
+    with pytest.raises(ValueError, match="'other-engine' reports peak memory with no recorded scope"):
+        peak_memory("other-engine", records)
+
+
 @pytest.mark.parametrize('fault', [
     "disjoint",
-    "launch_mismatch",
-], ids=['disjoint', 'launch_mismatch'])
+    "short",
+], ids=['disjoint', 'short'])
 def test_video_power_rejects_unjoined_server_gpu_identity(tmp_path, fault):
     pkg = _service_package(tmp_path)
     _cell(pkg, pkg.logs_root)
-    server = pkg.logs_root / "video/server"
-    spec_path, launch_path = server / "spec.json", server / "launch.json"
-    spec = json.loads(spec_path.read_text())
+    launch_path = pkg.logs_root / "video/server/launch.json"
+    uuids = json.loads(launch_path.read_text())["gpu_uuids"]
     if fault == "disjoint":
-        spec["gpu_uuids"] = [f"GPU-other-{index}" for index in range(4)]
-        launch_path.write_text(json.dumps(spec))
-        spec_path.write_text(json.dumps(spec))
+        uuids = [f"GPU-other-{index}" for index in range(4)]
     else:
-        launch_path.write_text(json.dumps({"gpu_uuids": [*spec["gpu_uuids"][:-1], "GPU-other"]}))
+        uuids = uuids[:-1]
+    launch_path.write_text(json.dumps({"gpu_uuids": uuids}))
     workspace = tmp_path / "ws"
     workspace.mkdir()
     assert video.run(
         logs_root=pkg.logs_root, workspace=workspace, result_filename="h3_video", concurrencies=[4],
-        gpu_count=4, expected_producer_sha="a" * 40, identity=IDENTITY, require_power=True,
+        gpu_count=4, node_count=1, expected_producer_sha="a" * 40, identity=IDENTITY,
     ) == 1
     aggregate = json.loads((workspace / "h3_video_conc4.json").read_text())
     sidecar = json.loads((workspace / "power_validation_h3_video_conc4.json").read_text())

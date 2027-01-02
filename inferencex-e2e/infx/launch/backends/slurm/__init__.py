@@ -2,20 +2,19 @@
 
 A container runs as one ``srun`` step in a one-node ``salloc`` allocation that is cancelled
 when the launch ends. The checkout and volumes are bind-mounted, so outputs need no
-copying, and steps inherit the whole launching environment (``srun --export=ALL``). Jobs
-are named after the runner, or :func:`srtctl_job_name` when srtctl submits them, which is
-how :meth:`SlurmBackend.cleanup` finds leftovers. srt-slurm also uses
-the Slurm-only operations below the generic ones.
+copying, and steps inherit the whole launching environment (``srun --export=ALL``). CI jobs
+carry the runner, run ID and attempt so a different pool's runner-only cleanup misses them.
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, override
@@ -34,6 +33,7 @@ from infx.launch.backends.base import (
 )
 from infx.launch.backends.slurm import cli
 from infx.launch.backends.slurm.squash import (
+    ImageError,
     ensure_image,
     registry_reference,
     reuse_or_registry,
@@ -51,13 +51,16 @@ CANCEL_POLL_S = 10.0
 _LOST_STATES = frozenset({"BOOT_FAIL", "CANCELLED", "NODE_FAIL", "PREEMPTED"})
 
 
-def srtctl_job_name(runner: str) -> str:
-    """What the jobs srtctl submits for ``runner`` are named.
-
-    Other repositories share the physical runner names and cancel jobs by them, so these
-    long jobs carry a prefix that only this repository's cleanup cancels.
-    """
-    return f"inferencex-{runner}"
+def _ci_job_name(runner: str, env: Mapping[str, str]) -> str | None:
+    """Namespace Slurm jobs without changing the physical runner used to resolve the cluster."""
+    run_id = env.get("GITHUB_RUN_ID")
+    attempt = env.get("GITHUB_RUN_ATTEMPT")
+    if not run_id and not attempt and env.get("GITHUB_ACTIONS") != "true":
+        return None
+    for key, value in (("GITHUB_RUN_ID", run_id), ("GITHUB_RUN_ATTEMPT", attempt)):
+        if not value or not value.isascii() or not value.isdecimal():
+            raise RequestError(f"{key} must be a numeric ID for Slurm job cleanup")
+    return f"inferencex-{runner}-{run_id}-{attempt}"
 
 
 @dataclass(frozen=True)
@@ -94,6 +97,9 @@ class SlurmBackend(Backend):
         """Serve ``request`` on the Slurm ``cluster``."""
         super().__init__(cluster, request, life)
         self.settings = slurm_settings(cluster)
+        ci_name = _ci_job_name(request.runner_name, request.env)
+        self.job_name = ci_name or request.runner_name
+        self.srtctl_job_name = ci_name or f"inferencex-{request.runner_name}"
 
     @override
     def prepare_image(self, image: str) -> Image:
@@ -152,14 +158,12 @@ class SlurmBackend(Backend):
     def stream_logs(self, job: Job) -> None:
         """Follow the job's log file; a container step already streams to our output."""
         job = _slurm_job(job)
-        event = self.life.event
-        if job.step is not None:
-            with event.stage("run"):
-                job.step.wait()
-        elif job.log is None:
+        if job.step is None and job.log is None:
             raise BackendError(f"Slurm job {job.id} has no log to follow")
-        else:
-            with event.stage("run"):
+        with self.life.event.stage("run"):
+            if job.step is not None:
+                job.step.wait()
+            else:
                 cli.wait_for_log(job, job.log)
                 cli.follow_log(job, job.log)
 
@@ -260,7 +264,13 @@ class SlurmBackend(Backend):
         if shutil.which("squeue") is None:
             print(f"No Slurm scheduler here; nothing to clean up for {runner}")
             return
-        names = (runner, srtctl_job_name(runner))
+        # A measured ref may still submit either runner-only name.
+        names = [runner, f"inferencex-{runner}"]
+        if os.environ.get("INFX_CLEANUP_PHASE") == "post":
+            if current := _ci_job_name(runner, os.environ):
+                names.append(current)
+        else:
+            names.extend(cli.runner_jobs(runner))
         print(f"[Slurm] Cleaning up jobs named {' and '.join(names)}")
         cli.cancel_named(names)
 
@@ -279,8 +289,12 @@ class SlurmBackend(Backend):
         allocation: images on node-local storage are handed to Pyxis by registry
         reference. Images are imported first only where ``squash.single-node-import``
         (single-node jobs) or ``squash.multi-node-import`` (multi-node jobs) says so;
-        otherwise a valid squash is reused or Pyxis imports the image in the job. An
-        ``unchecked`` image is handed over as its squash path, untouched.
+        otherwise a valid squash is reused or Pyxis imports the image in the job. The GPU
+        exporter is always imported first: every job starts the same small image, and an
+        in-job pull that fails, such as a rate-limited one, leaves the job without GPU
+        power. A failed exporter import falls back to that in-job pull: at worst the job
+        loses its power, and points that require power fail on that. An ``unchecked`` image
+        is handed over as its squash path, untouched.
         """
         squash = self.settings.squash
         if squash is None:
@@ -288,11 +302,30 @@ class SlurmBackend(Backend):
         policy = squash.helper_policy(helper) if helper else squash.policy(framework, model_prefix)
         if policy.import_mode == "unchecked":
             return Image(image, str(squash_path(image, policy)))
-        if not (squash.single_node_import if single_node else squash.multi_node_import):
+        imports_first = helper == "dcgm-exporter" or (
+            squash.single_node_import if single_node else squash.multi_node_import
+        )
+        if not imports_first:
             return Image(image, reuse_or_registry(image, policy))
         if policy.visibility == "node-local":
             return Image(image, registry_reference(image))
-        return Image(image, self._ensure(image, policy))
+        try:
+            return Image(image, self._ensure(image, policy))
+        except ImageError as error:
+            if helper != "dcgm-exporter":
+                raise
+            print(f"WARNING: {error}; the job pulls {image} itself", file=sys.stderr, flush=True)
+            return Image(image, reuse_or_registry(image, policy))
+
+    def check_container_start(self, image: str) -> None:
+        """Verify GPU visibility in the staged image before scheduling a long benchmark."""
+        args = self._resources(gpus=1, time_min=2).args()
+        args.append("--ntasks=1")
+        if self.settings.exclusive:
+            args.append("--exclusive")
+        args.extend(cli.ContainerSpec(image=image, workdir="/").srun_args())
+        if cli.srun(None, ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], extra=args):
+            raise cli.SlurmError("GPU container startup check failed before benchmark submission")
 
     def image_provenance(self, image: Image) -> str:
         """What exactly jobs started from ``image`` run, for audit records.
@@ -380,7 +413,7 @@ class SlurmBackend(Backend):
             partition=settings.partition,
             account=settings.account,
             time_min=time_min,
-            job_name=self.request.runner_name,
+            job_name=self.job_name,
             gres=settings.gres_for(gpus),
             exclude=self._exclude(),
         )
@@ -399,7 +432,7 @@ class SlurmBackend(Backend):
         def cancel_unreturned() -> None:
             """Cancel the runner's queued request by name if ``salloc`` never returned a job."""
             if not returned:
-                cli.cancel_named([self.request.runner_name], wait=False)
+                cli.cancel_named([self.job_name], wait=False)
 
         self.life.callback(cancel_unreturned)
         try:
@@ -425,7 +458,7 @@ class SlurmBackend(Backend):
         args = [f"--partition={settings.partition}"]
         if settings.account:
             args.append(f"--account={settings.account}")
-        args += [f"--time={minutes}", f"--job-name={self.request.runner_name}"]
+        args += [f"--time={minutes}", f"--job-name={self.job_name}"]
         if settings.exclude:
             args.append("--exclude=" + ",".join(settings.exclude))
         squash_args = settings.squash.import_step_args if settings.squash else ()

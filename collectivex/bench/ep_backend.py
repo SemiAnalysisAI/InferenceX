@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import abc
 import os
+import sys
 import types
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -34,7 +35,6 @@ class RankInputs:
     routing statistics and input snapshots.
     """
 
-    tokens_per_rank: int
     topk_idx: "torch.Tensor"
     topk_weights: "torch.Tensor"
     activations: "torch.Tensor"
@@ -44,18 +44,11 @@ class RankInputs:
 
 @dataclass
 class WorkloadSpec:
-    """Numeric shape + materialised inputs for one fully-specified sweep line.
-
-    Fully default-constructible so make_inputs can early-return a tensor-free
-    spec (ok=False + rc) on an empty ladder; the driver prints message and
-    returns rc
-    """
+    """Sweep inputs, or a tensor-free failure carrying rc and message."""
 
     ok: bool = True
     rc: int = 0
     message: str = ""
-    ep_size: int = 0
-    experts_per_rank: int = 0
     cap: "int | None" = None
     dropped: list = field(default_factory=list)
     max_tokens_per_rank: int = 0
@@ -68,10 +61,9 @@ FP8_BLOCK = 128
 
 
 def blockwise_fp8_codec(fp8_dtype, fp8_max):
-    """(quantize, dequantize) for per-1x128 FP8 with row-major FP32 scales [m, n // 128]: vLLM's
-    `per_token_group_quant_fp8(x, 128)` layout: flashinfer-ep and mori quantize with it, and
-    nccl-ep's oracle models its kernel with it. deepep-v2 and uccl-ep keep copies that match their
-    own kernels' bits."""
+    """(quantize, dequantize) for per-1x128 FP8 with row-major FP32 scales [m, n // 128], in the
+    DeepEP Python helper's arithmetic (amax floored at 1e-4). No timed dispatch quantizes with it any
+    more; adapters take its dequantize, which is values x scales for every scale form here."""
     import torch
 
     def quantize(x):
@@ -87,6 +79,173 @@ def blockwise_fp8_codec(fp8_dtype, fp8_max):
         return (blocks * scales.view(m, -1, 1)).view(m, n).to(torch.bfloat16)
 
     return quantize, dequantize
+
+
+# The floor both engine quantizers seed a block's absolute maximum with (vLLM
+# per_token_group_quant_fp8 `eps`, AITER kAmaxFloor), as the float32 the kernels hold.
+ENGINE_AMAX_FLOOR = 1e-10
+
+
+def vllm_fp8_reference(fp8_dtype, fp8_max, ue8m0):
+    """Pure-PyTorch model of vLLM's native `per_token_group_quant_fp8(x, 128)` kernel
+    (csrc/quantization/w8a8/fp8/per_token_group_quant.cu), for the oracle only; never timed.
+
+    Per 128-channel block: amax floored at 1e-10, scale = amax / fp8_max as one float32 division,
+    values = x / scale clamped to +-fp8_max. `ue8m0` (vLLM's is_deep_gemm_e8m0_used()) first rounds
+    the scale UP to a power of two by exponent arithmetic; the scales stay FP32 either way. Both
+    divisions are tensor by tensor: torch turns a division by a Python scalar into a multiply by its
+    reciprocal, one ulp off the kernel in about a quarter of blocks, which moves activations that
+    sit on an FP8 rounding midpoint. `fp8_max` is vLLM's: 448, or 224 for e4m3fnuz."""
+    import torch
+
+    def quantize(x):
+        m, n = x.shape
+        blocks = x.float().view(m, n // FP8_BLOCK, FP8_BLOCK)
+        amax = blocks.abs().amax(dim=2).clamp(min=ENGINE_AMAX_FLOOR)
+        scale = amax / torch.full_like(amax, fp8_max)
+        if ue8m0:
+            bits = scale.clamp(min=ENGINE_AMAX_FLOOR).view(torch.int32)
+            exponent = ((bits >> 23) & 0xFF) + ((bits & 0x7FFFFF) != 0).to(torch.int32)
+            scale = (exponent << 23).view(torch.float32)
+        values = (blocks / scale.unsqueeze(2)).clamp(-fp8_max, fp8_max).to(fp8_dtype).view(m, n)
+        return values, scale
+
+    return quantize
+
+
+def aiter_fp8_reference(fp8_dtype, fp8_max):
+    """Pure-PyTorch model of AITER's `get_hip_quant(QuantType.per_1x128)` group kernel
+    (csrc/kernels/quant_kernels.cu, dynamic_per_group_scaled_quant_kernel), for the oracle only.
+
+    Per 128-channel block: amax floored at 1e-10, scale = amax times the float32 reciprocal of
+    fp8_max, values = x times the float32 reciprocal of that scale. `fp8_max` is the dtype's own
+    (240 for e4m3fnuz, 448 for e4m3fn), not vLLM's 224. Read from AITER main; the image's build may
+    differ, which the per-shape bit compare against the timed operator reports."""
+    import torch
+
+    def quantize(x):
+        m, n = x.shape
+        blocks = x.float().view(m, n // FP8_BLOCK, FP8_BLOCK)
+        amax = blocks.abs().amax(dim=2).clamp(min=ENGINE_AMAX_FLOOR)
+        scale = amax * torch.tensor(1.0 / fp8_max, dtype=torch.float32)
+        inverse = torch.ones_like(scale) / scale
+        values = (blocks * inverse.unsqueeze(2)).clamp(-fp8_max, fp8_max).to(fp8_dtype).view(m, n)
+        return values, scale
+
+    return quantize
+
+
+def vllm_timed_quantizer():
+    """(quantize, facts): vLLM's own `per_token_group_quant_fp8(x, 128)`, the call its DeepEP and
+    FlashInfer prepare() make, bound once outside the timed window. Defaults are left alone, so the
+    dtype, the FP8 maximum and the power-of-two rounding are vLLM's for this platform; `facts`
+    reports them. Fails closed: no vLLM, or no native operator, raises instead of timing another
+    quantizer under this label."""
+    import torch
+
+    try:
+        from vllm import __version__ as vllm_version
+        from vllm.model_executor.layers.quantization.utils.fp8_utils import per_token_group_quant_fp8
+        from vllm.model_executor.layers.quantization.utils.quant_utils import get_fp8_min_max
+        from vllm.platforms import current_platform
+        from vllm.utils.deep_gemm import is_deep_gemm_e8m0_used
+    except Exception as exc:
+        raise RuntimeError(
+            "FP8 dispatch quantizes with vLLM's per_token_group_quant_fp8, which this environment "
+            f"cannot import ({exc!r}); refusing to time a different quantizer"
+        ) from exc
+    # The platform module registers vLLM's extension when it is imported; ask again explicitly so
+    # the check below reads the registry after every load vLLM itself would attempt.
+    getattr(current_platform, "import_kernels", lambda: None)()
+    native = getattr(getattr(torch.ops, "_C", None), "per_token_group_fp8_quant", None)
+    if native is None or not current_platform.is_cuda_alike():
+        # Without the operator vLLM takes its Triton fallback, which is not what an engine runs.
+        raise RuntimeError(
+            "vLLM's native per_token_group_fp8_quant operator is not registered; refusing to time "
+            "its Triton fallback as the engine quantizer"
+        )
+
+    def quantize(x):
+        return per_token_group_quant_fp8(x, FP8_BLOCK)
+
+    return quantize, {
+        "fp8_dtype": current_platform.fp8_dtype(),
+        "fp8_max": float(get_fp8_min_max()[1]),
+        "ue8m0": bool(is_deep_gemm_e8m0_used()),
+        "version": str(vllm_version),
+    }
+
+
+def aiter_timed_quantizer(fp8_dtype):
+    """(quantize, facts): AITER's `get_hip_quant(QuantType.per_1x128)` called as vLLM's MoRI
+    prepare() calls it, bound once outside the timed window. Fails closed like the vLLM binding."""
+    try:
+        import aiter
+        from aiter import QuantType, get_hip_quant
+    except Exception as exc:
+        raise RuntimeError(
+            "MoRI FP8 dispatch quantizes with AITER's per_1x128 operator, which this environment "
+            f"cannot import ({exc!r}); refusing to time a different quantizer"
+        ) from exc
+    hip_quant = get_hip_quant(QuantType.per_1x128)
+
+    def quantize(x):
+        return hip_quant(x, quant_dtype=fp8_dtype)
+
+    # The reference models AITER main; the installed build is recorded so a mismatch can be dated.
+    version = getattr(aiter, "__version__", None)
+    for distribution in ("amd-aiter", "aiter"):
+        if version:
+            break
+        try:
+            from importlib import metadata
+
+            version = metadata.version(distribution)
+        except Exception:
+            version = None
+    return quantize, {"version": str(version) if version else None}
+
+
+def venv_excludes_image_packages() -> bool:
+    """Whether this interpreter is a venv built without the image's site-packages (the AWS DeepEP
+    fork's, which pins its own torch): vLLM and its operator, built for the image's torch, cannot
+    load there. Read from the venv's own configuration, not inferred from a failed import."""
+    config = os.path.join(sys.prefix, "pyvenv.cfg")
+    if sys.prefix == sys.base_prefix or not os.path.isfile(config):
+        return False
+    with open(config, encoding="utf-8") as handle:
+        for line in handle:
+            key, _, value = line.partition("=")
+            if key.strip() == "include-system-site-packages":
+                return value.strip().lower() != "true"
+    return True
+
+
+def _vllm_e8m0_assumed(device) -> bool:
+    """vLLM's is_deep_gemm_e8m0_used() answered without vLLM, for a venv that cannot import it:
+    Hopper (9.0) or a Blackwell family (10.x, 12.x), with both switches at their defaults unless the
+    environment clears them, and DeepGEMM present as it is in the engine image."""
+    import torch
+
+    major, minor = torch.cuda.get_device_capability(device)
+    supported = (major, minor) == (9, 0) or major in (10, 12)
+    switches = all(int(os.environ.get(name, "1"))
+                   for name in ("VLLM_USE_DEEP_GEMM", "VLLM_USE_DEEP_GEMM_E8M0"))
+    return bool(supported and switches)
+
+
+def _fp8_edge_rows(torch, hidden, device):
+    """Blocks the activation lattice never produces: zero, below and around each quantizer's amax
+    floor (1e-10, 1e-4), and power-of-two and odd maxima. One magnitude per 128-channel block."""
+    magnitudes = (0.0, 1e-12, 1e-10, 3e-10, 3e-5, 1e-4, 3e-4, 0.5, 1.0, 1.7, 2.0, 448.0)
+    blocks = hidden // FP8_BLOCK
+    ramp = (torch.arange(FP8_BLOCK, dtype=torch.float32) - 64.0) / 64.0
+    ramp[0] = 1.0
+    rows = torch.stack([
+        torch.cat([ramp * magnitudes[(row + block) % len(magnitudes)] for block in range(blocks)])
+        for row in range(len(magnitudes))
+    ])
+    return rows.to(device=device, dtype=torch.bfloat16)
 
 
 class EPBackend(abc.ABC):
@@ -147,17 +306,22 @@ class EPBackend(abc.ABC):
     # adapter sends 1 byte/value plus (for a blockwise codec) per-block FP32 scales.
     dispatch_value_bytes = 2
     dispatch_scale_bytes_per_copy = 0
-    # (eager quantize, dequantize) of an adopted blockwise FP8 codec; see `_enable_fp8`.
+    # (reference quantize, dequantize) of an adopted blockwise FP8 codec; see `_enable_fp8`. The
+    # reference is eager PyTorch the oracle alone calls, never the callable the dispatch times.
     _fp8_codec = None
-    # Whether this run dispatches FP8; set from args.precision in __init__ (the class default
-    # covers partial adapters that tests build without __init__).
     _fp8 = False
+    # What quantizes an FP8 dispatch, published with its facts as `library_config`; the suffix
+    # joins `kernel_generation` (ep_harness) where the timed quantizer is not the in-kernel one.
+    fp8_quantizer: "str | None" = None
+    fp8_quantizer_suffix = ""
+    _fp8_facts: dict = {}
+    _fp8_edge_probe: "str | None" = None
     # The low-latency dispatch quantises FP8 in-kernel from BF16, so its caller-side quantize only
     # models those bits for the oracle. False where low-latency is caller-prequantized like normal.
     ll_quantizes_in_kernel = True
     # Low-latency receives are pre-allocated at a fixed per-rank slot count, so this bounds the
-    # measured ladder: every backend's LL ladder ends at the same rung. 256 is also vLLM's
-    # DEFAULT_MAX_NUM_BATCHED_TOKENS_FOR_BATCHED_DP.
+    # measured ladder. 256 is vLLM's DEFAULT_MAX_NUM_BATCHED_TOKENS_FOR_BATCHED_DP, which applies
+    # to deepep_low_latency (DeepEP, UCCL-EP); mori and nccl-ep override `buffer_cap`.
     LL_LADDER_CAP = 256
     # The expected-combine reduction the oracle holds the kernel to (see ep_oracle.combine_model);
     # published, because a backend may pick it per installed library version.
@@ -170,34 +334,16 @@ class EPBackend(abc.ABC):
     # tensor -- nccl-ep stores its own nccl.ep wrapper -- because the shared paths below
     # only ever pass it through.
 
-    # Which production FP8 consumption path the chained roundtrip models (methodology, "fp8_consume").
-    # native (default): the expert consumes the dispatched fp8 + scales directly, as SGLang and
-    # vLLM do for this workload's 128-block shape, so no conversion sits between the collectives.
-    # dequant: vLLM's quant-format-mismatch fallback, which materialises and re-quantises. It is a
-    # verification hatch, never a sweep axis: `dequant roundtrip ~= roundtrip + stage` holds within
-    # a few percent, so measure native and derive dequant. Charging stage to the fp8 roundtrip
-    # inverted the fp8-vs-bf16 verdict in 39 of 51 comparisons.
+    # Native consumes FP8 and scales directly. Dequant models a format mismatch for verification.
     fp8_consume = os.environ.get("CX_FP8_CONSUME", "native")
     if fp8_consume not in ("native", "dequant"):
         raise ValueError(f"CX_FP8_CONSUME must be 'native' or 'dequant', got {fp8_consume!r}")
 
     @property
     def stage_excluded_from_roundtrip(self) -> bool:
-        """Whether the chained roundtrip skips the per-iteration `stage()`.
+        """Hoist device work for comparable transport times except under FP8 dequant.
 
-        `roundtrip` must mean dispatch -> combine -- the transport, staging excluded -- in every
-        row or it cannot be compared across backends, so the answer is yes whenever `stage()`
-        does device work, regardless of precision. Gating on precision as well left staging
-        inside the roundtrip for MoRI BF16 scale-up and FlashInfer BF16 alone, against 800+
-        transport-only rows.
-
-        Gated on `stage_device_work` rather than applied blanket: where `stage()` is a bare
-        pointer assignment there is nothing to lift, and hoisting anyway would hand the
-        low-latency backends a view into their double-buffered receive, whose parity flips on
-        each timed re-dispatch -- combine would then read the stale-parity buffer.
-
-        `CX_FP8_CONSUME=dequant` opts an fp8 run back into the inline stage, to model a stack
-        that really does dequantise between the two collectives (see `fp8_consume`).
+        Pointer-only stages must follow each dispatch because receive buffers alternate.
         """
         if not self.stage_device_work:
             return False
@@ -223,18 +369,26 @@ class EPBackend(abc.ABC):
         exists; empty publishes null. `library_version` stays its own top-level field."""
         return {}
 
-    def fused_quantize(self, eager):
-        """The fp8 quantize the TIMED dispatch should call, keyed on mode.
+    def fp8_details(self) -> dict:
+        """The FP8 quantizer facts ep_harness merges into `implementation.library_config`."""
+        if not self._fp8:
+            return {}
+        details = {"fp8_quantizer": self.fp8_quantizer, **self._fp8_facts}
+        if self._fp8_edge_probe is not None:
+            details["fp8_quantizer_edge_probe"] = self._fp8_edge_probe
+        if self.mode == "low-latency" and hasattr(self, "_ll_ue8m0"):
+            # No expert kernel runs here, so vLLM's packed-scale choice is taken for its default one.
+            details["fp8_packed_scale_policy"] = "vllm-batched-deep-gemm-e8m0-default"
+        return details
 
-        Production quantises bf16->fp8 once per forward pass, fused, just before dispatch, so
-        the harness compiles it once outside the timed window: charging the eager 9-launch
-        composite (19.2us H100, 53.6us MI300X, against ~1.5-4.9us compiled) would publish this
-        harness's kernel count rather than production's cost and flip fp8-vs-bf16 verdicts on
-        that basis. Low-latency keeps the eager form where its dispatch quantises internally
-        (`ll_quantizes_in_kernel`) -- that cost is already in-window, and the oracle's payload gate
-        must keep matching the eager helper's bits. `dynamic=False` because a dynamic build
-        measured 6.3x slower; the cache limit is raised because ~20+ shapes exceed the default of 8
-        and overflow falls back to eager SILENTLY.
+    def fused_quantize(self, eager):
+        """The fp8 quantize a dispatch holds when no engine operator is bound (`timed_quantize`).
+
+        An in-kernel-quantising low-latency dispatch (`ll_quantizes_in_kernel`) never calls it, so
+        it stays the eager reference. Otherwise it is the reference itself compiled once outside the
+        timed window, for a venv that cannot load the engine's operator (the AWS DeepEP fork):
+        `dynamic=False` because a dynamic build measured 6.3x slower; the cache limit is raised
+        because ~20+ shapes exceed the default of 8 and overflow falls back to eager SILENTLY.
         """
         if self.mode == "low-latency" and self.ll_quantizes_in_kernel:
             return eager
@@ -242,9 +396,8 @@ class EPBackend(abc.ABC):
 
     @staticmethod
     def compiled(eager, torch=None):
-        """`eager` through torch.compile as fused_quantize builds it, unconditionally: for
-        conversions no oracle gate compares bit-for-bit (nccl-ep's received-plane dequant).
-        `torch` is the caller's module when it has one."""
+        """`eager` through torch.compile, unconditionally. `torch` is the caller's module when it
+        has one."""
         if torch is None:
             import torch
 
@@ -254,41 +407,75 @@ class EPBackend(abc.ABC):
             torch._dynamo.config.fail_on_recompile_limit_hit = True
         return torch.compile(eager, dynamic=False)
 
-    def assert_quantize_identity(self, eager, fused, x) -> None:
-        """Fail loudly, untimed, if the compiled quantize is not the eager one bit-for-bit.
-
-        The oracle's payload gate is a `torch.equal` between the sender's [T, hidden] quantize
-        and the oracle's [receive_count, hidden] one, so identity has to hold per row across
-        batch sizes, not merely deterministically. Both properties were verified on-metal for
-        e4m3fn and e4m3fnuz; this check names a future toolchain regression here instead of
-        leaving an unexplained fleet-wide payload mismatch.
-        """
-        if fused is eager:
-            return
+    @staticmethod
+    def _quantize_mismatch(reference, timed):
+        """None where two (values, scales) quantizations agree bit for bit, else what differs."""
         import torch
 
-        def bits(pair):
-            values, scales = pair
-            return values.view(torch.uint8), scales
+        (ref_values, ref_scales), (values, scales) = reference, timed
+        if values.dtype != ref_values.dtype or values.shape != ref_values.shape:
+            return (f"values are {values.dtype}{tuple(values.shape)}, the reference "
+                    f"{ref_values.dtype}{tuple(ref_values.shape)}")
+        if scales.dtype != torch.float32 or scales.shape != ref_scales.shape:
+            return (f"scales are {scales.dtype}{tuple(scales.shape)}, the reference "
+                    f"float32{tuple(ref_scales.shape)}")
+        scales = scales.contiguous()
+        bad_scales = scales.view(torch.int32) != ref_scales.contiguous().view(torch.int32)
+        bad_values = values.contiguous().view(torch.uint8) != ref_values.contiguous().view(torch.uint8)
+        if not bool(bad_scales.any().item()) and not bool(bad_values.any().item()):
+            return None
+        m, n = values.shape
+        bad_blocks = bad_scales | bad_values.view(m, n // FP8_BLOCK, FP8_BLOCK).any(dim=2)
+        row, block = (int(i) for i in bad_blocks.nonzero()[0])
+        return (
+            f"{int(bad_scales.sum().item())}/{bad_scales.numel()} scales and "
+            f"{int(bad_values.sum().item())}/{bad_values.numel()} values differ; first at row {row} "
+            f"block {block}: timed scale {float(scales[row, block].item())!r} "
+            f"(0x{int(scales.view(torch.int32)[row, block].item()) & 0xFFFFFFFF:08x}), reference "
+            f"{float(ref_scales[row, block].item())!r} "
+            f"(0x{int(ref_scales.contiguous().view(torch.int32)[row, block].item()) & 0xFFFFFFFF:08x})"
+        )
 
-        eager_values, eager_scales = bits(eager(x))
-        fused_values, fused_scales = bits(fused(x))
-        if not (torch.equal(eager_values, fused_values)
-                and torch.equal(eager_scales, fused_scales)):
+    def assert_quantize_identity(self, reference, timed, x) -> None:
+        """Fail loudly, untimed, if the quantizer the dispatch times is not the oracle's
+        independent reference bit for bit (FP8 bytes and FP32 scale bits) on this rung's input.
+
+        The oracle's payload gate is a `torch.equal` between the transported rows and the
+        reference's round trip of the regenerated source rows, so a quantizer the reference does
+        not model exactly would fail fleet-wide there; this names the cause and the first differing
+        block instead. A short prefix is compared too, since a native operator may pick its kernel
+        by row count.
+        """
+        if timed is reference:
+            return
+        whole = timed(x)
+        mismatch = self._quantize_mismatch(reference(x), whole)
+        if mismatch is None:
+            for rows in (1, 3):
+                if rows < int(x.shape[0]):
+                    part = self._quantize_mismatch(
+                        (whole[0][:rows], whole[1][:rows]), timed(x[:rows].contiguous()))
+                    if part is not None:
+                        mismatch = f"not per-row invariant at {rows} rows: {part}"
+                        break
+        if mismatch is not None:
             raise RuntimeError(
-                "compiled fp8 quantize is not bitwise identical to the eager helper; the "
-                "oracle payload gate would fail fleet-wide"
+                f"{self.name} fp8 quantizer {self.fp8_quantizer!r} is not bitwise identical to the "
+                f"oracle's reference model of it: {mismatch}"
             )
-        rows = min(int(x.shape[0]), 3)
-        if rows:
-            part_values, part_scales = bits(fused(x[:rows]))
-            whole_values, whole_scales = fused_values[:rows], fused_scales[:rows]
-            if not (torch.equal(part_values, whole_values)
-                    and torch.equal(part_scales, whole_scales)):
-                raise RuntimeError(
-                    "compiled fp8 quantize is not per-row invariant across batch sizes; the "
-                    "oracle compares a different row count than the sender quantised"
-                )
+
+    def probe_quantize_edges(self, reference, timed) -> "str | None":
+        """Untimed, once per backend: the same bit compare on blocks the lattice cannot produce
+        (zero, around each amax floor, power-of-two maxima). Recorded, not raised: no measured row
+        carries such a block, so a miss here qualifies the reference without failing the payloads
+        the per-rung compare already holds exact."""
+        if timed is reference:
+            return None
+        import torch
+
+        x = _fp8_edge_rows(torch, int(self.args.hidden), self.device)
+        mismatch = self._quantize_mismatch(reference(x), timed(x))
+        return "bit-exact" if mismatch is None else f"mismatch: {mismatch}"
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -312,9 +499,6 @@ class EPBackend(abc.ABC):
             )
         self._fp8 = self.precision == "fp8"
         self.experts_per_rank = args.experts // world_size
-        # Every adapter's FP8 stage() dequantizes the received (fp8, scale) payload to the BF16
-        # combine input -- real device work, and so a separately-timed component -- while its BF16
-        # stage() is a pointer hand-off.
         self.stage_device_work = self._fp8
 
     @staticmethod
@@ -323,8 +507,6 @@ class EPBackend(abc.ABC):
         fabric. MoRI registers it with its SHMEM runtime, UCCL-EP bootstraps its Buffer and CPU-proxy
         ranks from it, and NCCL EP uses it only to broadcast its own communicator's unique id."""
         dist.init_process_group(backend="nccl", rank=rank, world_size=world_size, device_id=device)
-
-    # ---- Abstract transport contract -------------------------------------------------
 
     @abc.abstractmethod
     def create_buffer(self, spec: WorkloadSpec):
@@ -354,8 +536,6 @@ class EPBackend(abc.ABC):
     def combine_transformed(self, problem, handle, transformed):
         """Combine an oracle-transformed payload in place of the staged input."""
 
-    # ---- Input generation (shared) ---------------------------------------------------
-
     def buffer_cap(self, args):
         """Max tokens/rank the communicator can serve, or None when unbounded."""
         return self.LL_LADDER_CAP if self.mode == "low-latency" else None
@@ -367,8 +547,6 @@ class EPBackend(abc.ABC):
         runs before create_buffer. Returns a tensor-free spec with ok=False
         when the ladder is empty.
         """
-        ep_size = self.world_size
-        experts_per_rank = args.experts // ep_size
         cap = self.buffer_cap(args)
         ladder, dropped = token_ladder(args.tokens_ladder, cap)
         if not ladder:
@@ -377,8 +555,6 @@ class EPBackend(abc.ABC):
                 message=f"empty token ladder (phase={args.phase}, cap={cap})",
             )
         spec = WorkloadSpec(
-            ep_size=ep_size,
-            experts_per_rank=experts_per_rank,
             cap=cap,
             dropped=list(dropped),
             max_tokens_per_rank=max(ladder),
@@ -396,14 +572,13 @@ class EPBackend(abc.ABC):
         ep_size = self.world_size
         global_tokens = tokens_per_rank * ep_size
         idx_g, w_g = routing.build_global_routing(
-            global_tokens, args.experts, args.topk, args.routing, args.seed
+            global_tokens, args.experts, args.topk, args.routing, args.seed, args.phase
         )
         idx_s, w_s = routing.rank_slice(idx_g, w_g, self.rank, tokens_per_rank)
         activations = routing.rank_activations(
             tokens_per_rank, args.hidden, args.seed, self.rank, self.device, torch.bfloat16
         )
         return RankInputs(
-            tokens_per_rank=tokens_per_rank,
             topk_idx=idx_s.contiguous(),
             topk_weights=w_s.contiguous(),
             activations=activations,
@@ -411,42 +586,82 @@ class EPBackend(abc.ABC):
             global_weights=w_g,
         )
 
-    def _enable_fp8(self, dispatch_dtype, quantize, dequantize):
+    def _enable_fp8(self, dispatch_dtype, quantize, dequantize, *, timed_quantize=None,
+                    quantizer="in-kernel", suffix="", facts=None):
         """Adopt a blockwise FP8 dispatch codec: 1 byte/value plus one FP32 scale per 128-value
-        block. The timed dispatch calls `self._quant`, compiled outside the window except for an
-        in-kernel-quantising low-latency dispatch (see fused_quantize)."""
+        block. `quantize` is the oracle's eager reference model. `timed_quantize` is the engine
+        operator a caller-quantizing dispatch times through `self._quant`, used exactly as bound
+        (never compiled or wrapped); without one see `fused_quantize`. `quantizer`, `suffix` and
+        `facts` label the rows (`fp8_details`, `fp8_quantizer_suffix`)."""
         self.dispatch_dtype = dispatch_dtype
         self.dispatch_value_bytes = 1
         self.dispatch_scale_bytes_per_copy = ((self.args.hidden + 127) // 128) * 4
         self._fp8_codec = (quantize, dequantize)
-        self._quant = self.fused_quantize(quantize)
+        self._quant = timed_quantize if timed_quantize is not None else self.fused_quantize(quantize)
+        self.fp8_quantizer = quantizer
+        self.fp8_quantizer_suffix = suffix
+        self._fp8_facts = dict(facts or {})
+
+    def _enable_vllm_fp8(self, dequantize, native=True):
+        """Adopt vLLM's block quantize for a caller-quantizing normal dispatch (deepep_v2,
+        deepep_ht and flashinfer_nvlink_one_sided all call per_token_group_quant_fp8(x, 128)).
+
+        `native=False` is for a venv that cannot load vLLM's operator: it times the reference
+        arithmetic compiled, under its own label, chosen by the caller's build and never by a
+        failed import."""
+        import torch
+
+        if native:
+            timed, facts = vllm_timed_quantizer()
+            fp8_dtype, fp8_max, ue8m0 = facts["fp8_dtype"], facts["fp8_max"], facts["ue8m0"]
+            quantizer, suffix, version = "vllm-per_token_group_quant_fp8", "-fp8q-vllm", facts["version"]
+        else:
+            timed, version = None, None
+            fp8_dtype, fp8_max, ue8m0 = torch.float8_e4m3fn, 448.0, _vllm_e8m0_assumed(self.device)
+            quantizer, suffix = "vllm-arithmetic-torch-compiled", "-fp8q-vllm-torch"
+        fnuz = fp8_dtype == torch.float8_e4m3fnuz
+        self._enable_fp8(
+            "fp8-e4m3fnuz" if fnuz else "fp8-e4m3fn",
+            vllm_fp8_reference(fp8_dtype, fp8_max, ue8m0), dequantize,
+            timed_quantize=timed, quantizer=quantizer, suffix=suffix,
+            facts={
+                "fp8_amax_floor": ENGINE_AMAX_FLOOR,
+                "fp8_max": fp8_max,
+                "fp8_scale_rounding": "ue8m0-pow2-ceil" if ue8m0 else "none",
+                "fp8_quantizer_version": version,
+            },
+        )
 
     def semantic_payload(self, x):
         """The BF16 values the oracle should expect for a dispatched payload.
 
-        Identity for a backend that sends x unchanged. Under an FP8 codec it is the exact
-        quant->dequant round-trip the kernel transports, through the same callable the wire uses,
-        so the dispatched-payload compare stays bit-exact and the combine gate stays tight.
+        Identity for a backend that sends x unchanged. Under an FP8 codec it is the quant->dequant
+        round trip through the eager reference model, never through the callable the dispatch
+        times, so the expectation does not depend on the implementation under test.
         """
         if self._fp8_codec is None:
             return x
-        return self._fp8_codec[1](*self._quant(x))
+        reference, dequantize = self._fp8_codec
+        return dequantize(*reference(x))
 
     def _validate_quantizer(self, x) -> None:
-        """Per-shape hook, run untimed from make_problem: under an FP8 codec, assert the compiled
-        quantizer the timed dispatch calls is bit-identical to the eager one (a no-op where
-        fused_quantize kept the eager form)."""
-        if self._fp8_codec is not None:
-            self.assert_quantize_identity(self._fp8_codec[0], self._quant, x)
+        """Per-shape hook, run untimed from make_problem: under an FP8 codec, assert the quantizer
+        the timed dispatch calls matches the reference bit for bit (a no-op where the dispatch
+        quantizes in-kernel). This call also warms the operator for the rung's shape."""
+        if self._fp8_codec is None:
+            return
+        reference = self._fp8_codec[0]
+        if self._fp8_edge_probe is None:
+            self._fp8_edge_probe = self.probe_quantize_edges(reference, self._quant)
+        self.assert_quantize_identity(reference, self._quant, x)
 
     def make_problem(self, T, idx, weights, x):
         """Assemble the per-shape problem namespace.
 
         dispatch_x is always x: every adapter quantizes INSIDE dispatch, where production
         pays it, so nothing is prequantized by the caller. oracle_x is semantic_payload(x)
-        -- identity in BF16, and the exact quant->dequant round-trip the wire performs under
-        FP8, so the combine gate stays tight without a tolerance change. Computing it here
-        also compiles this rung's quantizer shape outside the timed window.
+        -- identity in BF16, and the reference model's quant->dequant round trip under FP8, so
+        the combine gate stays tight without a tolerance change.
         """
         import torch
 
@@ -464,8 +679,6 @@ class EPBackend(abc.ABC):
         """Integer dtype the backend's kernels expect for top-k routing indices."""
         import torch
         return torch.int64
-
-    # ---- Oracle views (shared) -------------------------------------------------------
 
     def _local_id_view(self, payload, local_idx, weights, experts_per_rank):
         """Token-rank view of a receive whose top-k ids are LOCAL expert indices, -1 where the
@@ -516,8 +729,6 @@ class EPBackend(abc.ABC):
             expert_ids=self.rank * self.num_local_experts + h.slot_expert.to(torch.int64),
             local_expert_counts=counts,
         )
-
-    # ---- Timing: EagerTiming / GraphTiming (ep_timing.py) run the windows -----------------
 
     @property
     def combine_model(self):
@@ -634,6 +845,16 @@ class EPBackend(abc.ABC):
     def graph_replay_output(self, problem):
         """Graph replay's value check (GraphTiming.replay_output)."""
         return self.timing.replay_output(problem)
+
+    def poison_replay_outputs(self, handle) -> None:
+        """Poison captured-dispatch outputs the generic replay check cannot cover (those its 0xFF
+        poison would leave looking valid, and that the result does not depend on). Untimed."""
+
+    def replay_outputs_rewritten(self, problem, handle) -> bool:
+        """Whether the checked replay rewrote what `poison_replay_outputs` poisoned. Untimed, after
+        the replay has been synchronized. Returns a verdict instead of raising: the harness runs
+        a collective pair next, which every rank must reach."""
+        return True
 
     def graph_replay_restore(self, problem):
         """Undo the value check's input rescale once its drained reference has run."""

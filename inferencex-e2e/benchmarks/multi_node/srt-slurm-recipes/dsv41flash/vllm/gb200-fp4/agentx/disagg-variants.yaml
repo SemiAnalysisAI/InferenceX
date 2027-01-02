@@ -64,13 +64,14 @@ base:
       DYN_TCP_CHANNEL_BUFFER: "128"
       DYN_TCP_REQUEST_TIMEOUT: "60"
     # cache_threshold 1.0 selects the active-request cost tier.
-    worker_selection:
-      decode: decode-least-loaded
-      instances:
-        - name: decode-least-loaded
-          type: dynamo-two-tier-cost-fn
-          parameters:
-            cache_threshold: 1.0
+    router_policy_config:
+      worker_selection:
+        decode: decode-least-loaded
+        instances:
+          - name: decode-least-loaded
+            type: dynamo-two-tier-cost-fn
+            parameters:
+              cache_threshold: 1.0
   engine:
     type: vllm
     connector:

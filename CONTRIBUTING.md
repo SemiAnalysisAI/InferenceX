@@ -14,7 +14,7 @@ Lead with a short explanation of the problem, the resulting behavior, and why th
 
 Put AI disclosure, change-type lists, author checklists, and other administrative boilerplate after the summary in clearly named `<details><summary>…</summary>` blocks. Omit the `open` attribute so they are collapsed by default, and leave blank lines around the Markdown inside each block. Keep required checklist items intact; collapsing them changes presentation, not review or merge requirements.
 
-Report validation only from actual integration or end-to-end runs: keep the outcome concise and link the run when available. Put supporting validation evidence, verbose check output, and logs in a collapsed `Validation details` block, while keeping material failures and regressions visible. Substantive benchmark comparisons that explain the change, including the specialized Klaud reports, remain visible; they are not administrative boilerplate. Omit routine local-check inventories (unit-test counts, mocked checks, lint/format, schema checks, matrix generation, and changelog-byte checks), empty sections, and pending-validation boilerplate. Continue running the appropriate checks; this rule governs what belongs in the PR description and comments. If no integration or end-to-end run was performed, omit the validation section.
+Report validation only from actual integration or end-to-end runs: keep the outcome concise and link the run when available. Put supporting validation evidence, verbose check output, and logs in a collapsed `Validation details` block, while keeping material failures and regressions visible. Substantive benchmark comparisons that explain the change remain visible; they are not administrative boilerplate. Omit routine local-check inventories (unit-test counts, mocked checks, lint/format, schema checks, matrix generation, and changelog-byte checks), empty sections, and pending-validation boilerplate. Continue running the appropriate checks; this rule governs what belongs in the PR description and comments. If no integration or end-to-end run was performed, omit the validation section.
 
 Every PR description must include an **AI model disclosure** section inside a collapsed-by-default `<details><summary>AI model disclosure</summary>` block. Name the exact model/version used to prepare the PR and each model's role, including delegated agents. Tool names such as Claude Code, Cursor, or Perplexity Computer alone are insufficient. Use the identifier exposed by the runtime; never guess an unavailable identifier. If the runtime does not expose the exact model, explicitly state that it could not be verified. Human-only PRs must state `No AI used`. Update the disclosure when later edits use another model.
 
@@ -49,6 +49,8 @@ what the pinned upstream image does with it out of the box. The baseline is the
 same checkpoint loaded by the same pinned image with no draft-related settings from
 the submission. A submission is compliant when its effective draft precision matches
 that baseline. It is not compliant when it makes the draft cheaper than that baseline.
+The draft KV-cache dtype is judged only by the draft KV-cache rule below, not by this
+baseline comparison.
 
 Allowed (this is the baseline, not an exception):
 
@@ -72,6 +74,30 @@ Allowed (this is the baseline, not an exception):
   the same draft computation faster without lowering the precision of its weights or
   activations below what ships.
 
+Draft KV-cache dtype rule. Besides the framework's default draft KV-cache dtype for
+that checkpoint (allowed above), a submission may set the storage dtype of the draft's
+own KV cache to `bf16`, `fp16`, `fp32`, `fp8`, `fp8_e4m3`, or `fp8_e5m2` (or the
+pinned framework's spelling of these), even when it is below the framework default or
+differs from the target KV-cache dtype, only if all of the following hold:
+
+- It is set through launch flags or engine config fields documented by the pinned
+  image (CLI flags, `--speculative-config` JSON, srt-slurm recipe YAML), not through
+  checkpoint-file edits, patches, or undocumented environment variables.
+- For runs that use golden/synthetic acceptance, the golden AL identity used for that
+  run in `inferencex-e2e/infx/golden_al_distribution/identities.yaml` records the same
+  `draft_kv_cache_dtype`. This is a condition of the rule, checked from the committed
+  file, not an AL-based exemption.
+- It changes only the draft KV storage dtype and the attention-input cast the pinned
+  framework applies automatically to read that dtype (for example an FP8 query for
+  FP8-KV attention). It does not allow any other quantization of draft weights,
+  activations, or GEMMs, or settings that change how the draft reads the target's KV
+  pool or enable quantized draft attention compute (for example ATOM DeepSeek-V4.1
+  `DSparkConfig.draft_kv_dtype=fp8`, which reads MXFP8 windows with OPUS A8W8).
+
+Any other draft KV-cache dtype (for example `int8`, `int4`, `fp8_per_token_head`,
+MXFP8, FP4, NVFP4, MXFP4) is allowed only when it is the framework's default for that
+checkpoint. This rule does not change eval requirements.
+
 Forbidden (submission-side precision hacking of the draft):
 
 - Enabling `SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE` (`=1` or any other enabling
@@ -89,7 +115,7 @@ Forbidden (submission-side precision hacking of the draft):
   applied to a BF16 MTP head, `SGLANG_GLM_NEXTN_MOE_PTPC=1`, and an ATOM
   `--online_quant_config` whose `exclude_layer` patterns do not cover the entire draft
   head.
-- Dtype overrides aimed at the draft that lower its precision below the framework's default for that checkpoint.
+- Weight, activation, or compute dtype overrides aimed at the draft that lower its precision below the framework's default for that checkpoint, and draft KV-cache dtypes that the draft KV-cache rule above does not allow.
 - Substituting a precision-converted or differently quantized draft checkpoint, or a
   draft head taken from a different release than the served target.
 - Patching the pinned image so that it loads or computes the draft at a different
@@ -116,14 +142,13 @@ name or precision label.
 For speculative-decoding changes, the CODEOWNER's additional detail section must
 identify the draft checkpoint/revision (or embedded head), the precision it ships in,
 how the pinned upstream image handles it by default, and its effective serving
-precision, so the reviewer can confirm the last two match. If evidence is missing
+precision, including the effective draft KV-cache dtype per configuration and, for
+synthetic-acceptance runs, the golden AL identity used, so the reviewer can confirm
+the last two match apart from a draft KV-cache dtype allowed by the draft KV-cache
+rule. If evidence is missing
 or inaccessible, record the uncertainty and missing evidence instead of claiming
-verification. Check 13 reports WARN and requests human review; this does not
-establish compliance or grant an exception. A demonstrated precision violation or
-prohibited enablement still FAILs, even if another affected variant is unverified.
-An unchecked draft-precision item explained this way does not independently fail
-the checklist-format check. See the [review checklist](inferencex-e2e/docs/PR_REVIEW_CHECKLIST.md) and
-[verifier Check 13](.github/codeowner-signoff-verify-prompt.md#check-13--draft-runs-as-shipped).
+verification. Leave the draft-precision item unchecked. Ask a core maintainer to review the evidence. Missing evidence does not grant an exception. A demonstrated precision violation or prohibited enablement still blocks approval, even if another affected variant is unverified.
+See the [review checklist](inferencex-e2e/docs/PR_REVIEW_CHECKLIST.md#unverified-draft-precision).
 
 This follows the same principle as
 [MLPerf Inference Rules, Appendix C: Speculative Decoding](https://github.com/mlcommons/inference_policies/blob/ff7edba545fded369e7e7e3d5a2f0bab4a95eece/inference_rules.adoc#appendix-c-speculative-decoding),
@@ -135,45 +160,40 @@ methodology.
 
 ## The PR Review Checklist (CODEOWNER sign-off)
 
-Automated CODEOWNER verification is advisory for now. The workflow checks submitted and edited checklists and associates one verdict comment with each sign-off resource without publishing commit statuses. GitHub's separate Core-team and CODEOWNER approval requirements remain in effect unless bypassed by an authorized maintainer.
+GitHub's Core-team and CODEOWNER approval requirements remain in effect unless bypassed by an authorized maintainer. The PERF checker reviews only successfully staged runs. It does not approve PRs or verify CODEOWNER sign-offs.
 
-Sign-off is required only when a changed file has a CODEOWNER other than a repository admin or `@SemiAnalysisAI/core`. Ownership comes from the current tip of the PR target branch, resolved once and pinned to the same SHA for CODEOWNERS validation and content reads, using the last matching rule; renames check both old and new paths. The PR head and its potentially stale recorded base SHA do not supply ownership rules. A matching core owner does not exempt another owner on the same file. Individual admins must have both repository `permission: admin` and `role_name: admin`; other teams and email owners require sign-off. Missing ownership data or failed permission lookups cannot grant an exemption. Changes without a qualifying owner skip verification.
-
-One eligible CODEOWNER reviewer fills in the latest [PR_REVIEW_CHECKLIST.md](inferencex-e2e/docs/PR_REVIEW_CHECKLIST.md) template in their approval comment.
+Sign-off is required only when a changed file has a CODEOWNER other than a repository admin or `@SemiAnalysisAI/core`. Use the last matching rule in the target branch's current [CODEOWNERS](.github/CODEOWNERS). For renames, check both old and new paths. A matching core owner does not exempt another owner on the same file. Individual admins must have both repository `permission: admin` and `role_name: admin`; other teams and email owners require sign-off. Missing ownership data or failed permission lookups cannot grant an exemption.
 
 **Only one eligible CODEOWNER reviewer needs to post the checklist for each PR.** Check for an existing checklist before posting; additional reviewers do not need to post their own copies. For corrections or missing evidence, the original reviewer must **edit their existing checklist comment** instead of adding a new one. Create a replacement only if the original comment was deleted.
 
-A friendly reminder. Please follow the latest checklist template **correctly**:
-
-- Always copy the template from the **current** [inferencex-e2e/docs/PR_REVIEW_CHECKLIST.md](inferencex-e2e/docs/PR_REVIEW_CHECKLIST.md) on `main`. The checklist evolves, and a sign-off made from a stale copy will be flagged as missing items.
+- Always copy the latest [PR_REVIEW_CHECKLIST.md](inferencex-e2e/docs/PR_REVIEW_CHECKLIST.md) template from `main`.
 - Keep the template's opening phrase intact:
 
   > As a PR reviewer and CODEOWNER, I have reviewed this and have:
-
-  Our CI verification workflow, [`codeowner-signoff-verify.yml`](https://github.com/SemiAnalysisAI/InferenceX/blob/main/.github/workflows/codeowner-signoff-verify.yml), triggers on exactly this phrase. It must open the comment, so a comment that only quotes or mentions it does not start verification. **If your approval comment does not start with that phrase, the workflow will not verify the checklist.**
 - Keep the template's `<details>` block so the checklist items render collapsed. The opening phrase, additional detail section, and signature stay outside it and remain visible.
-- The sign-off can be posted as a regular conversation comment, a review summary, or an inline review comment. All three trigger verification.
-- Submit a new checklist when the PR is open and ready. Editing that checklist triggers verification again. Pushes, reopening, and leaving draft do not trigger verification. If a review event was missed during a merge conflict, retry after resolving it using manual dispatch.
-- Starting Claude requires an eligible human actor with repository write access.
+- Post the sign-off when the PR is open and ready for review, as a conversation comment, review summary, or inline review comment. Check only items you have verified against the commit under review.
 - Fill in the "Additional detail section" with the links the checklist asks for (validation/eval workflow runs, the corresponding [vLLM recipe](https://github.com/vllm-project/recipes) / [SGLang cookbook](https://github.com/sgl-project/sglang/tree/main/docs/cookbook) PR, and any exception reasoning). Submit new SGLang cookbook PRs to `sgl-project/sglang`, under `docs/cookbook/`, which supplies the published site. The cookbook copy in `sgl-project/sgl-docs` is not the current deployment source; `sgl-project/sgl-cookbook` is archived.
-
-Once the sign-off is posted, CI independently re-verifies the review checklist claims, including CODEOWNER status, a green sweep and evals on a commit in the PR, the linked recipe, the reuse command, use of the latest checklist template, upstream [vLLM](https://hub.docker.com/u/vllm)/[SGLang](https://hub.docker.com/u/lmsysorg) images, no architecture-changing benchmark hacks, chat-template usage for speculative decoding, and unchanged draft-model/head weights and precision. While it runs, the bot adds a 👀 reaction to a sign-off posted as a conversation or inline comment and removes it when the verdict is published; review summaries cannot take reactions. It creates one verdict comment for that sign-off resource, including the SHA actually assessed. Editing the same checklist updates only its associated verdict. A replacement or additional checklist receives a separate verdict, and verdicts associated with older sign-offs remain unchanged. Failing criteria stay visible; passing and N/A criteria appear together in a collapsed section. Checkmarks are not taken on trust, so please only check items you have actually verified.
-
-The verdict records only the commit actually assessed; it does not carry approval forward to later commits. To request a new assessment after correcting the existing checklist as needed, an authorized collaborator dispatches `codeowner-signoff-verify.yml` with `pr-number` and its `comment_url` (both must identify the same PR). Manual reassessment updates the verdict associated with that sign-off resource.
 
 ## Reusing your PR's green sweep at merge with `/use`
 
 A full benchmark sweep is expensive GPU time, and the runners are shared by every open PR, so an approved PR's sweep runs only once, for PR validation. `main` never reruns it after merge; the reuse path publishes that PR sweep instead:
 
-- After your PR has an eligible green full sweep, a maintainer with write access to the repository comments `/use <run_id>` on the PR to select that run. Keep the command and run ID on the same line. The pinned run may come from any PR; if its commit is not part of this PR, reuse is still accepted but flagged as a warning.
-- External PRs sweep through `trusted-external-sweep.yml`, which dispatches `e2e-tests.yml`; pin that run explicitly with `/use <run_id>`, because automatic selection and `merge_with_reuse` only find `run-sweep.yml` runs.
+- After your PR has an eligible green full sweep, a maintainer with write access comments `/use <run_id>` on the PR, with the command and run ID on one line.
+  - `/use` accepts a run from any PR; a run whose commit is outside this PR is accepted with a warning.
+  - `merge_with_reuse` pins only a successful `run-sweep.yml` run of this PR's own branch.
+  - Any other run: squash-merge by hand with the [pin trailers](.github/workflows/README.md#reusing-an-approved-pr-full-sweep).
+- External PRs sweep through `trusted-external-sweep.yml`, which dispatches `e2e-tests.yml`.
+  - Pin that run with `/use <run_id>`; automatic selection and `merge_with_reuse` find only `run-sweep.yml` runs.
+  - `merge_with_reuse` refuses fork PRs; squash-merge them with the [pin trailers](.github/workflows/README.md#reusing-an-approved-pr-full-sweep) as the commit body.
 - `/reuse-sweep-run <run_id>` remains supported with identical behavior. Bare `/reuse-sweep-run` selects automatically; bare `/use` is rejected.
 - The merge-to-`main` run then validates and ingests the PR sweep's artifacts; `main` never re-runs the sweep itself.
-- **Reuse is mandatory.** A green sweep alone is not enough. The reuse command must be on record (the sign-off verification checks for it), otherwise the `main` run fails and the PR's results are never ingested.
+- **Reuse is mandatory.** A green sweep alone is not enough. The reuse command must be on record, and the squash commit must pin the run. `merge_with_reuse` writes that pin; a merge without it fails the `main` run and the PR's results are never ingested.
 - Retirement-only changes are the no-results exception described above: merge directly after review and required checks, without `/use`. Empty or mixed changelogs do not qualify.
 - Reuse does not require retaining a primary label, but it is rejected while the PR carries `evals-only` or `agentx-fast`, and `merge_with_reuse` refuses a PR with more than one primary label. The bot reacts to the command with 👍 when accepted or 👎 when rejected, with details in the Actions run summary, and posts a warning comment when the pinned run's commit is outside the PR; source artifacts are revalidated at merge.
-- A missing authorized reuse command produces a Check 4 **WARN**, not a rejection. The warning stays visible in the sign-off verdict; posting an authorized command is still required to reuse artifacts.
-- From the repository root, `uv run --project inferencex-e2e --extra workflows python -m infx.workflows.merge_with_reuse <pr-number>` is the supported merge path. It syncs the branch with `main`, posts the command, waits for checks, and squash-merges. See the [workflows README](.github/workflows/README.md#reusing-an-approved-pr-full-sweep) for eligibility details.
+- From the repository root, `uv run --project inferencex-e2e --extra workflows python -m infx.workflows.merge_with_reuse <pr-number>` is the supported merge path.
+  - It syncs the branch with `main`, posts the command, waits for checks, and squash-merges with the run, its attempt and the PR head pinned in the commit message.
+  - It picks a successful run on a current PR commit; after a force push removed the run's commit, pass `--run-id <run_id>` (a successful `run-sweep.yml` run of the PR's branch with reusable artifacts).
+  - Eligibility details: [workflows README](.github/workflows/README.md#reusing-an-approved-pr-full-sweep).
 
 ## Adding points to the latest curve with `append-only`
 
@@ -192,18 +212,19 @@ scenario must already exist, and every point generated at the base revision must
 remain present with the same recipe. The head may contain any additional generated
 recipes or points inside that scope, including new topology or other recipe dimensions;
 the sweep schedules the generated set difference. Additions must use the same non-null
-image and belong to an existing dashboard visual series. Each generated recipe carries
-a deterministic fingerprint so two distinct recipes at the same concurrency remain
-distinct database points without splitting the visual curve. Removing or modifying an
-existing point, or changing shared logic that can affect one, is rejected. Append-only
-entries cannot set the `all-evals`, `evals-only`, or `eval-min-prefill-ep` entry fields,
-share a sweep with regular entries, or run with the `all-evals`/`evals-only` modifiers.
-The matrix validator enforces the additive generated-matrix invariant; the human
-and AI reviewers must inspect the complete diff and verify behavioral isolation. The
-mechanical comparison renders each config revision with its own generator, validation
-code, and runner metadata. Launcher and benchmark-script changes still rely on
-complete-diff review because matrix equality alone cannot prove their runtime
-control-flow isolation.
+image and belong to an existing dashboard visual series. An AgentX curve covers its
+points with and without KV offload, so either kind can be appended to the other. Each
+generated recipe carries a deterministic fingerprint so two distinct recipes at the same
+concurrency remain distinct database points without splitting the visual curve. Removing
+or modifying an existing point, or changing shared logic that can affect one, is
+rejected. Append-only entries cannot set the `all-evals`, `evals-only`, or
+`eval-min-prefill-ep` entry fields, share a sweep with regular entries, or run with the
+`all-evals`/`evals-only` modifiers. The matrix validator enforces the additive
+generated-matrix invariant; the human and AI reviewers must inspect the complete diff
+and verify behavioral isolation. The mechanical comparison renders each config revision
+with its own generator, validation code, and runner metadata. Launcher and
+benchmark-script changes still rely on complete-diff review because matrix equality
+alone cannot prove their runtime control-flow isolation.
 
 ```yaml
 - config-keys:
@@ -251,7 +272,7 @@ append-only is the only way to sweep a subset of a curve's points.
 
 - Delete retired entries (or, for partial retirement, only the retired scenarios) from the master config; never archive. Delete recipes, setup scripts, and assets no active config uses, rather than moving them to `deprecated/`.
 - In the same PR, reconcile retirement statements in [`MODELS.md`](inferencex-e2e/docs/MODELS.md) with active configs and routing, preserving documented exceptions and planned (not completed) retirements.
-- Remove unused retired-model rows from launch workload tables (`infx/launch/policy.py`, `infx/launch/drivers/srt/{lanes,models,power}.py`) and cluster `models.entries`, and fix guidance that recommends retired coverage. Audit callers before removing shared helpers; SPEED-Bench collectors and historical readers may still need them.
+- Remove unused retired-model rows from launch workload tables (`infx/launch/policy.py`, `infx/launch/drivers/srt/{lanes,models}.py`) and cluster `models.entries`, and fix guidance that recommends retired coverage. Audit callers before removing shared helpers; SPEED-Bench collectors and historical readers may still need them.
 
 ## AMD cluster: never leave root-owned files in runner workspaces
 
