@@ -15,17 +15,22 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from infx.bench.proc import echo
-from infx.launch.backends.slurm import srtctl_job_name
 from infx.launch.context import LaunchError
 from infx.srt_slurm import al_gate
-from infx.srt_slurm.single_node import submission_fields
+from infx.srt_slurm.single_node import (
+    accepted_job_fields,
+    manifest_failures,
+    manifest_records,
+    submission_fields,
+)
 
 if TYPE_CHECKING:
+    from infx.clusters.slurm import CpuPowerSource
     from infx.launch.backends.slurm import SlurmBackend, SlurmJob
     from infx.launch.drivers.srt.checkout import Checkout
     from infx.launch.drivers.srt.lanes import SrtLane
     from infx.launch.drivers.srt.run import SrtRun
-    from infx.srt_slurm.workload import CpuPowerSource, GpuPower
+    from infx.srt_slurm.workload import GpuPower
 
 SINGLE_NODE_SUBMISSION = "srt-single-node-submission.json"
 VIDEO_SUBMISSION = "srt-video-submission.json"
@@ -46,7 +51,7 @@ WORKLOAD_ENV = (
     "TP", "EP_SIZE", "DP_ATTENTION", "PP_SIZE", "DCP_SIZE", "PCP_SIZE", "CONC",
     "PREFILL_DWDP_SIZE",
     "IS_AGENTIC", "SCENARIO_TYPE",
-    "OPENAI_API_KEY", "REQUIRE_POWER", "ENABLE_AGENTX_POWER", "VLLM_ENGINE_READY_TIMEOUT_S",
+    "OPENAI_API_KEY", "HF_TOKEN", "REQUIRE_POWER", "ENABLE_AGENTX_POWER", "VLLM_ENGINE_READY_TIMEOUT_S",
     "SGLANG_TORCH_PROFILER_DIR", "VLLM_TORCH_PROFILER_DIR",
 )  # fmt: skip
 _SHELL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -56,8 +61,9 @@ def request_al_gate(run: SrtRun) -> None:
     """Ask the planner for an agentic speculative eval's acceptance gate when its prompts are
     staged.
 
-    ``EVAL_AL_GATE`` reaches the eval through ``post_eval.passthrough_env``. Without the
-    prompts, the eval runs alone and the gate's skipped result says why.
+    ``EVAL_AL_GATE`` reaches the eval through ``post_eval.passthrough_env``. Without
+    ``AL_GATE_DATASET`` set, the eval runs alone and records ``skipped``; when a dataset path is
+    configured for a non-exempt framework but missing, submission fails before launch.
     """
     request = run.request
     if not (
@@ -75,6 +81,8 @@ def request_al_gate(run: SrtRun) -> None:
     ):
         run.env["EVAL_AL_GATE"] = "true"
         return
+    if dataset and request.framework not in al_gate.EXEMPT_FRAMEWORKS:
+        raise LaunchError(f"blocking AL gate requires staged SPEED-Bench prompts at {dataset!r}")
     write_al_gate(run, al_gate.skipped(f"no SPEED-Bench prompts at {dataset!r}", run.env))
 
 
@@ -82,7 +90,7 @@ def write_al_gate(run: SrtRun, document: Mapping[str, object]) -> None:
     """Write an acceptance gate result beside the eval's, where the workflow uploads it."""
     path = run.workspace / f"al_gate_{run.request.result_filename}.json"
     path.write_text(json.dumps(document, indent=2) + "\n")
-    print(f"AL gate (report-only): {document.get('status')}: {document.get('error')}", flush=True)
+    print(f"AL gate: {document.get('status')}: {document.get('error')}", flush=True)
 
 
 def eval_args(env: Mapping[str, str], command: str) -> list[str]:
@@ -111,7 +119,7 @@ def bind_point(
     """
     prepare = [
         str(checkout.venv / "bin/python"), "-m", "infx.srt_slurm.single_node", "prepare",
-        f"{run.workspace}/{run.request.srt_recipe}", str(arguments), *_fabric(run),
+        f"{run.workspace}/{run.request.srt_recipe}", str(arguments), *_fabric(run), *_memory(run),
     ]  # fmt: skip
     if cpu_power_source is not None:
         prepare += ["--cpu-power-source", cpu_power_source]
@@ -154,7 +162,7 @@ def bind_recipe(
         bind += ["--cpu-power-source", cpu_power_source]
     for name, value in client_env.items():
         bind += ["--client-env", f"{name}={value}"]
-    bind += _fabric(run)
+    bind += [*_fabric(run), *_memory(run)]
     return _bind(run, bind, checkout.root)
 
 
@@ -188,6 +196,19 @@ def _fabric(run: SrtRun) -> list[str]:
     return ["--fabric", json.dumps(run.srt.fabric.rendered())]
 
 
+def _memory(run: SrtRun) -> list[str]:
+    """Pass measured node capacity to the binder that resolves worker placement."""
+    available = run.cluster.available_cpu_dram_mib
+    if available is None:
+        raise LaunchError(f"cluster {run.cluster.id!r} must declare available-cpu-dram-mib")
+    return [
+        "--available-memory-mib",
+        str(available),
+        "--gpus-per-node",
+        str(run.cluster.gpus_per_node),
+    ]
+
+
 def apply(
     run: SrtRun,
     checkout: Checkout,
@@ -209,7 +230,7 @@ def apply(
         "--record", str(record), config, run.request.framework, "--",
         "--set", 'srun_options.container-workdir="/infmax-workspace"', *arguments,
     ]  # fmt: skip
-    env = {**run.env, "RUNNER_NAME": srtctl_job_name(run.request.runner_name)}
+    env = {**run.env, "RUNNER_NAME": run.backend.srtctl_job_name}
     event = run.life.event
     event.evidence(stdout)
     with event.stage("submit"):
@@ -225,7 +246,10 @@ def apply(
         if isinstance(gate, dict) and gate.get("status") == "skipped":
             write_al_gate(run, gate)
     if rc:
-        event.fail("SubmitFailed", f"srtctl apply exited {rc}")
+        failures: list[str] = []
+        with contextlib.suppress(OSError, ValueError):
+            failures = manifest_failures(manifest_records(stdout))
+        event.fail("SubmitFailed", "; ".join([f"srtctl apply exited {rc}", *failures]))
     return subprocess.CompletedProcess(argv, rc, stdout.read_text(errors="replace"), "")
 
 
@@ -253,10 +277,12 @@ class Submitted:
         return self.job
 
     def recover(self, backend: SlurmBackend) -> SlurmJob | None:
-        """The job, read from the manifest when the submission was interrupted after writing it."""
+        """The job for exit cleanup: read from the manifest when the submission was interrupted
+        after writing it, including a job Slurm accepted before the submission failed."""
         if self.job is None and self.manifest.is_file():
-            with contextlib.suppress(LaunchError):
-                self.read_manifest(backend)
+            with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+                job_id, output = accepted_job_fields(self.manifest)
+                self.job = _job(backend, job_id, Path(output))
         return self.job
 
     def cancel(self, backend: SlurmBackend) -> None:

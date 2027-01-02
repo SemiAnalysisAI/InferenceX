@@ -15,6 +15,8 @@ from typing import Annotated, Any, Self
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, model_validator
 
+from infx.core.values import POWER_FLAGS, format_concs
+
 
 class RequestError(ValueError):
     """The workflow environment lacks an input the launch path needs, or has an invalid one."""
@@ -37,7 +39,7 @@ def _int_list(value: Any) -> Any:
 
 OneFlag = Annotated[bool, _equals("1")]
 TrueFlag = Annotated[bool, _equals("true")]
-PowerFlag = Annotated[bool, _equals("1", "true", "TRUE", "yes", "YES")]
+PowerFlag = Annotated[bool, _equals(*POWER_FLAGS)]
 IntList = Annotated[list[int], BeforeValidator(_int_list)]
 
 
@@ -101,7 +103,7 @@ class LaunchRequest(BaseModel):
             raise ValueError(
                 "AgentX requires exactly one positive concurrency per server deployment; launch a "
                 f"fresh server for each concurrency (CONC={self.conc}, "
-                f"CONC_LIST={' '.join(map(str, self.conc_list))})"
+                f"CONC_LIST={format_concs(self.conc_list)})"
             )
         return self
 
@@ -190,6 +192,7 @@ class VideoRequest(SrtRequest):
     srt_recipe: str = Field(alias="SRT_RECIPE")
     model: str = Field(alias="MODEL")
     gpu_count: int = Field(alias="GPU_COUNT", gt=0)
+    node_count: int = Field(default=1, alias="NODE_COUNT", gt=0, le=2)
     conc_list: IntList = Field(alias="CONC_LIST", min_length=1)
     video_spec: str = Field(alias="VIDEO_SPEC", min_length=1)
     video_set: str = Field(alias="VIDEO_SET", min_length=1)

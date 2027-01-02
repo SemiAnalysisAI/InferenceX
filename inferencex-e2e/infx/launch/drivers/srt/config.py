@@ -6,6 +6,7 @@ Cluster facts come from the cluster record; what differs per job comes from :cla
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import shlex
 from collections.abc import Mapping, Sequence
@@ -23,13 +24,13 @@ from infx.srt_slurm.workload import NATIVE
 
 if TYPE_CHECKING:
     from infx.clusters import Cluster
-    from infx.clusters.slurm import SlurmSettings, SrtSlurmSettings
+    from infx.clusters.slurm import CpuPowerSource, SlurmSettings, SrtSlurmSettings
     from infx.launch.drivers.srt.checkout import Checkout
     from infx.launch.drivers.srt.lanes import SrtLane
     from infx.launch.drivers.srt.power import PowerDecision
     from infx.launch.drivers.srt.run import SrtRun
     from infx.launch.request import SrtRequest
-    from infx.srt_slurm.workload import CpuPowerSource, GpuPower
+    from infx.srt_slurm.workload import GpuPower
 
 NGINX_IMAGE = "nginx:1.27.4"
 EXPORTER_PROVENANCE = "exporter-image.sha256"
@@ -55,14 +56,17 @@ class SrtJob:
     workspace: Path
     time_limit: str
     image: str
+    model: str
     container: str
+    # Images the recipe's roles and frontend run besides ``image``.
+    other_images: Sequence[str] = ()
     nginx: str | None = None
     containers: Mapping[str, str] = field(default_factory=dict)
     model_paths: Mapping[str, str] = field(default_factory=dict)
     mounts: Sequence[tuple[str, str]] = ()
     single_node: bool = False
     account: str | None = None
-    mem_mib: int | None = None
+    mem_mib: int = 0
     cpu_power_source: CpuPowerSource | None = None
 
 
@@ -107,6 +111,8 @@ def volume_path(cluster: Cluster, volume: str) -> Path:
 def render(cluster: Cluster, job: SrtJob) -> dict[str, Any]:
     """The srtslurm.yaml mapping of ``job`` on ``cluster``; ``srt-slurm.extra`` only adds keys.
 
+    A cluster ``compile-cache`` appends its cache exports to ``extra``'s bash preamble.
+
     A job whose CPU power exporter reads RAPL gives the job user the RAPL counters until
     teardown.
     """
@@ -140,6 +146,11 @@ def render(cluster: Cluster, job: SrtJob) -> dict[str, Any]:
     workspace_mounts = {
         str(job.workspace / source): target for source, target in srt.workspace_mounts.items()
     }
+    if srt.compile_cache is not None:
+        cache_volume = settings.volumes.get(srt.compile_cache)
+        if cache_volume is not None and cache_volume.visibility != "shared":
+            raise LaunchError(f"compile cache volume {srt.compile_cache!r} must be shared")
+        volume_mounts[str(volume_path(cluster, srt.compile_cache))] = COMPILE_CACHE_TARGET
     mounts = _mounts({**volume_mounts, **srt.mounts, **workspace_mounts}, job.mounts)
     if mounts:
         config["default_mounts"] = mounts
@@ -152,15 +163,14 @@ def render(cluster: Cluster, job: SrtJob) -> dict[str, Any]:
     exclusive = srt.single_node_exclusive if job.single_node else settings.exclusive
     config["use_exclusive_sbatch_directive"] = exclusive
     directives: dict[str, str] = {}
-    if settings.exclude:
-        directives["exclude"] = ",".join(settings.exclude)
+    exclude = (*settings.exclude, *(() if job.single_node else srt.multi_node_exclude))
+    if exclude:
+        directives["exclude"] = ",".join(exclude)
     directives.update(settings.cpu_directives())
-    if job.mem_mib is not None:
-        directives["mem"] = f"{job.mem_mib}M" if job.mem_mib else "0"
+    directives["mem"] = f"{job.mem_mib}M" if job.mem_mib else "0"
     if srt.gpus_per_node_directive is False and (gres := settings.gres_for(cluster.gpus_per_node)):
         directives["gres"] = gres
-    if directives:
-        config["default_sbatch_directives"] = directives
+    config["default_sbatch_directives"] = directives
     if srt.host_setup is not None:
         setup = srt.host_setup
         words = [f"{name}={shlex.quote(value)}" for name, value in setup.env.items()]
@@ -178,7 +188,87 @@ def render(cluster: Cluster, job: SrtJob) -> dict[str, Any]:
     if shadowed := sorted(config.keys() & srt.extra.keys()):
         raise LaunchError(f"cluster {cluster.id!r} srt-slurm.extra sets rendered keys {shadowed}")
     config.update(srt.extra)
+    if srt.compile_cache is not None:
+        preamble = [
+            config.get("default_bash_preamble"),
+            compile_cache_preamble(job.model, job.image, *job.other_images),
+        ]
+        config["default_bash_preamble"] = "\n".join(part for part in preamble if part)
     return config
+
+
+COMPILE_CACHE_TARGET = "/infx_compile_cache"
+# All that jobs of one image and model share: FlashInfer's saved tuning, which takes most of a cold
+# start, and vLLM's model-class metadata, which vLLM works out again if it is unreadable or stale.
+# Each worker keeps its compiled kernels to itself. Engines rewrite some of those files in place or
+# hold locks over them, and upstream ROCm turned off its default kernel cache on NFS because
+# contention there can crash a process. A recipe's own env is exported after the preamble.
+# XDG_CACHE_HOME stays per job: it would also move HF_HOME and remote-code modules.
+COMPILE_CACHE_SHARED = {
+    "sglang": ("flashinfer",),
+    "tokenspeed": ("flashinfer",),
+    "vllm": ("flashinfer_autotune_cache", "modelinfos"),
+}
+
+# SGLang gives each rank 10 seconds to install its pinned Rust toolchain under a lock in
+# SGLANG_CACHE_DIR, then falls back to the Python prefix tree. Ranks that disagree can crash HiCache.
+# Installing it first keeps the download out of that limit; if it fails, this worker's ranks
+# are all told to use the Python tree. Each node decides alone, so a HiCache server that spans nodes
+# stops instead. So does one whose recipe asks for the Rust tree, which would override that; without
+# HiCache such a recipe goes on, and its ranks choose for themselves.
+# Nothing is installed in build mode "never" or without cargo, where every rank makes the same
+# choice, or for a recipe on the Python tree.
+# srt-slurm puts the recipe's env and the server command after this preamble in one bash string;
+# the bracketed letters keep the patterns from matching their own text there.
+# Workers on one node can share a container, so they take turns installing.
+SGLANG_RUST_SETUP = """\
+case "${SGLANG_RUST_BUILD_MODE-} $BASH_EXECUTION_STRING" in
+never\\ *|*SGLANG_RUST_BUILD_MODE=[n]ever*|*TREE_CORE_BACKEND=[p]ython\\ *) sglang_rust= ;;
+*) sglang_rust=$(python3 -c 'import importlib.util as u, pathlib as p
+print(p.Path(u.find_spec("sglang").origin).parents[2] / "rust")' 2>/dev/null) || sglang_rust= ;;
+esac
+if [ -n "$sglang_rust" ] && [ -f "$sglang_rust/rust-toolchain.toml" ] && command -v cargo >/dev/null && ! (
+exec 9>/tmp/infx-rust.lock && flock -w 400 9 && cd "$sglang_rust" &&
+timeout -k 10 300 cargo --version && timeout -k 10 60 rustc --version
+) >&2; then
+if [[ $BASH_EXECUTION_STRING =~ --[e]nable-hierarchical-cache ]] &&
+[[ $BASH_EXECUTION_STRING =~ --nnodes\\ ([2-9]|[1-9][0-9])|TREE_CORE_BACKEND=[r]ust ]]; then
+echo "SGLang's Rust toolchain did not install, so this HiCache server's ranks could differ: stopping" >&2
+exit 1
+fi
+echo "SGLang's Rust toolchain did not install: asking for the Python prefix tree on this worker" >&2
+export SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND=python
+fi"""
+
+
+def compile_cache_preamble(model: str, image: str, *other_images: str) -> str:
+    """Bash that gives a worker its own engine caches, linked to its images and model's shared ones.
+
+    The preamble cannot see which of a job's images it runs in, so the folder is named for them all.
+    Engines cannot tell models apart by path: srt-slurm mounts most local checkpoints at ``/model``.
+    The cluster preamble also runs in host steps, where the cache is not mounted.
+    """
+    images = sorted({image, *other_images})
+    key = hashlib.sha256("\n".join([*images, model]).encode()).hexdigest()[:16]
+    root = f"{COMPILE_CACHE_TARGET}/{key}"
+    make = ["infx_cache=$(mktemp -d /tmp/infx-cache.XXXXXX)"]
+    for engine, leaves in COMPILE_CACHE_SHARED.items():
+        shared = " ".join(shlex.quote(f"{root}/{engine}/{leaf}") for leaf in leaves)
+        make.append(
+            f'mkdir -p {shared} "$infx_cache/{engine}" && ln -s {shared} "$infx_cache/{engine}/"'
+        )
+    return f"""\
+if [ -d {shlex.quote(COMPILE_CACHE_TARGET)} ]; then
+if {" && ".join(make)}; then
+export SGLANG_CACHE_DIR="$infx_cache/sglang" VLLM_CACHE_ROOT="$infx_cache/vllm"
+export TRITON_CACHE_DIR="$infx_cache/triton" TORCHINDUCTOR_CACHE_DIR="$infx_cache/inductor"
+export AMD_COMGR_CACHE_DIR="$infx_cache/comgr"
+export TOKENSPEED_FLASHINFER_AUTOTUNE_CACHE_DIR="$infx_cache/tokenspeed/flashinfer"
+else
+echo "compile cache: no directories for this worker, using the engines' defaults" >&2
+fi
+{SGLANG_RUST_SETUP}
+fi"""
 
 
 def write(path: Path, config: Mapping[str, Any]) -> None:
@@ -196,21 +286,14 @@ def stage_gpu_exporter(run: SrtRun, *, single_node: bool = False) -> tuple[str, 
     return image, staged.reference
 
 
-def gpu_share_mib(cluster: Cluster, gpus: int) -> int | None:
-    """``gpus``' share of the node's ``available-cpu-dram-mib``; None where unmeasured."""
-    if cluster.available_cpu_dram_mib is None:
-        return None
-    return cluster.available_cpu_dram_mib * gpus // cluster.gpus_per_node
-
-
-def srun_options(settings: SlurmSettings, mem_mib: int | None) -> str | None:
-    """SRT_SRUN_OPTIONS for the single-node binder: ``slurm.srun-args`` and the step mem cap."""
+def srun_options(settings: SlurmSettings) -> str | None:
+    """Forward non-memory Slurm step settings to the single-node binder."""
     options = {}
     for arg in settings.srun_args:
         name, _, value = arg.removeprefix("--").partition("=")
+        if name in {"mem", "mem-per-cpu", "mem-per-gpu"}:
+            raise LaunchError("worker memory is derived from the cluster's available DRAM")
         options[name] = value
-    if mem_mib is not None:
-        options["mem"] = f"{mem_mib}M"
     return json.dumps(options) if options else None
 
 
@@ -223,9 +306,11 @@ def _create_dir(path: Path, *, world_writable: bool = False) -> None:
 
 
 def create_volume_mounts(run: SrtRun) -> None:
-    """Create the host side of the cluster's ``srt-slurm.volume-mounts`` before submission."""
+    """Create the host side of the cluster's ``srt-slurm.volume-mounts`` and compile cache."""
     for name in run.srt.volume_mounts:
         _create_dir(volume_path(run.cluster, name))
+    if run.srt.compile_cache is not None:
+        _create_dir(volume_path(run.cluster, run.srt.compile_cache), world_writable=True)
 
 
 def _lane_volumes(
@@ -237,7 +322,13 @@ def _lane_volumes(
         if request.is_agentic
         else []
     )
-    volumes += [(m.volume, m.target, m.world_writable) for m in lane.mounts if m.when(request)]
+    # A lane mount the cluster's agentic mounts already bind at the same target adds nothing.
+    bound = {(name, target) for name, target, _ in volumes}
+    volumes += [
+        (m.volume, m.target, m.world_writable)
+        for m in lane.mounts
+        if m.when(request) and (m.volume, m.target) not in bound
+    ]
     return volumes
 
 
@@ -286,7 +377,8 @@ def agentic_client_env(
     targets = dict(srt.volume_mounts)
     for volume, target, _ in _lane_volumes(srt, lane, request):
         targets[volume] = target or str(volume_path(cluster, volume))
-    env = {"RESULT_DIR": lane.agentic_result_dir}
+    # The power-window writer accepts results only below srt-slurm's log root, mounted at /logs.
+    env = {"RESULT_DIR": "/logs/agentic"}
     for name, (volumes, unmounted) in _CLIENT_CACHES.items():
         env[name] = next((targets[volume] for volume in volumes if volume in targets), unmounted)
     return env
@@ -319,8 +411,7 @@ def binder_inputs(
     GPU power is the DCGM block on the cluster's ``power-exporter-port`` where it declares one,
     else the cluster's own GPU exporter. The CPU source is the cluster's CPU exporter when the
     point selected cpu-power. The client marks power windows exactly when the launcher collects
-    the point's AgentX power, and fails invalid power when the workflow or the lane's power rule
-    requires it.
+    the point's AgentX power, and fails invalid power when the workflow requires it.
     """
     gpu_power: GpuPower | None = None
     if decision.dcgm:
@@ -334,8 +425,8 @@ def binder_inputs(
         {
             **agentic_client_env(cluster, srt, lane, request),
             "IS_MULTINODE": str(request.is_multinode).lower(),
-            "ENABLE_AGENTX_POWER": "1" if decision.agentx or decision.adapter else "0",
-            "REQUIRE_POWER": "1" if decision.require or request.require_power else "0",
+            "ENABLE_AGENTX_POWER": "1" if decision.agentx else "0",
+            "REQUIRE_POWER": "1" if request.require_power else "0",
         },
     )
 
@@ -346,8 +437,14 @@ def write_lane_config(
     checkout: Checkout,
     power: PowerDecision,
     model_paths: dict[str, str],
+    frontend_image: str | None = None,
+    role_images: Sequence[str] = (),
 ) -> None:
-    """Stage a multi-node job's images, create its mounts, and write its srtslurm.yaml."""
+    """Stage a multi-node job's images, create its mounts, and write its srtslurm.yaml.
+
+    ``frontend_image`` is the image of its own the recipe's frontend runs in, if any, and
+    ``role_images`` the images its roles name.
+    """
     backend, request = run.backend, run.request
     container = backend.stage_image(
         request.image, framework=request.framework, model_prefix=request.model_prefix
@@ -358,9 +455,15 @@ def write_lane_config(
         else None
     )
     containers: dict[str, str] = {}
-    if request.framework == "tilert":
+    if request.framework in ("tilert", "dynamo-tilert"):
         prefill_image = request.env["PREFILL_IMAGE"]
         containers[prefill_image] = backend.stage_image(prefill_image).reference
+    if frontend_image and frontend_image != request.image:
+        containers[frontend_image] = backend.stage_image(frontend_image).reference
+    for image in role_images:
+        if image not in containers and image != request.image:
+            containers[image] = backend.stage_image(image).reference
+    other_images = tuple(containers)
     if power.dcgm:
         image, reference = stage_gpu_exporter(run)
         containers["dcgm-exporter"] = reference
@@ -371,7 +474,9 @@ def write_lane_config(
         workspace=run.workspace,
         time_limit=srt_time_limit(run.cluster.id, request, lane, run.srt),
         image=request.image,
+        model=request.model or f"{request.model_prefix}-{request.precision}",
         container=container,
+        other_images=other_images,
         nginx=nginx,
         containers=containers,
         model_paths=model_paths,

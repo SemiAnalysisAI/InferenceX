@@ -10,6 +10,9 @@ from typing import Any
 from .cpu_side import SENSOR_KINDS
 
 _REASON_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+# Validation reasons that say the consumer found no power package, or one without a
+# manifest; every other reason describes a package that arrived invalid.
+_PACKAGE_MISSING_REASONS = frozenset({"power_artifacts_missing", "manifest_missing"})
 _CPU_COUNT_FIELDS = ("expected_sockets", "observed_sockets", "sample_row_count")
 
 
@@ -35,6 +38,25 @@ def _cpu_audit(cpu: Mapping[str, Any]) -> dict[str, Any]:
         if type(value) is int and value >= 0:
             summary[key] = value
     summary["reason_codes"] = _bounded_reasons(cpu.get("reason_codes"))
+    return summary
+
+
+def _idle_audit(idle: Mapping[str, Any]) -> dict[str, Any]:
+    """Project the idle window's bounds, sample count and reasons."""
+    summary: dict[str, Any] = {}
+    for target, original in (
+        ("idle_window_start_unix", "start_time_unix"),
+        ("idle_window_end_unix", "end_time_unix"),
+    ):
+        value = idle.get(original)
+        if type(value) in (int, float) and math.isfinite(value) and value >= 0:
+            summary[target] = value
+    counts = idle.get("per_gpu_sample_count")
+    if isinstance(counts, Mapping) and counts:
+        summary["idle_sample_count"] = sum(
+            value for value in counts.values() if type(value) is int and value >= 0
+        )
+    summary["idle_reason_codes"] = _bounded_reasons(idle.get("reason_codes"))
     return summary
 
 
@@ -82,7 +104,32 @@ def audit_summary(validation: Mapping[str, Any], source: str) -> dict[str, Any]:
     cpu = validation.get("cpu")
     if isinstance(cpu, Mapping):
         audit["cpu"] = _cpu_audit(cpu)
+    idle = validation.get("idle")
+    if isinstance(idle, Mapping):
+        audit.update(_idle_audit(idle))
+    if warnings := _bounded_reasons(validation.get("warnings")):
+        details = validation.get("warning_details")
+        audit["warnings"] = warnings
+        audit["warning_details"] = [
+            detail[:256]
+            for detail in (details if isinstance(details, list) else [])
+            if isinstance(detail, str) and detail
+        ][:32]
     return {
         "power_invalid_reasons": _bounded_reasons(validation.get("reasons", [])),
         "power_audit": audit,
     }
+
+
+def power_missing(result: Mapping[str, Any], skipped_reason: str | None = None) -> str | None:
+    """Why a result with an invalid power verdict has no usable power package, else None.
+
+    ``skipped_reason``, the launcher's reason for measuring no power, comes first, then the
+    validation reason that says no package, or one without a manifest, arrived.
+    """
+    if "power_valid" not in result or result["power_valid"] == 1:
+        return None
+    if skipped_reason:
+        return skipped_reason
+    reasons = result.get("power_invalid_reasons") or []
+    return next((reason for reason in reasons if reason in _PACKAGE_MISSING_REASONS), None)

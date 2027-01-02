@@ -17,8 +17,6 @@ base:
   roles:
     agg:
       nodes: 1
-      workers: 1
-      gpus: 4
       args:
         served-model-name: zai-org/GLM-5.3-Flash
         trust-remote-code: true
@@ -120,6 +118,8 @@ override_tp4_c40_hicache:
     env:
       CONC: '40'
       KV_OFFLOADING: dram
+      # Allocated host pools per rank: 113.10 GB KV + 66.94 GB KDA state + 7.29 GB DSA indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '749GB'
 
 override_tp4_c48_hicache:
   roles:
@@ -132,3 +132,5 @@ override_tp4_c48_hicache:
     env:
       CONC: '48'
       KV_OFFLOADING: dram
+      # Allocated host pools per rank: 113.10 GB KV + 66.94 GB KDA state + 7.29 GB DSA indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '749GB'

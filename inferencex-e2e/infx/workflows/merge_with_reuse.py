@@ -3,7 +3,9 @@
 Merge ``origin/main`` into the PR branch (a ``perf-changelog.yaml`` conflict is
 resolved by keeping main's entries and re-appending the PR's with the canonical
 PR URL), post ``/use <run_id>``, push a sync commit so the reuse gate sees
-the authorization on the new head, then squash-merge with admin bypass.
+the authorization on the new head, then squash-merge with admin bypass. The squash
+commit message pins the run, its attempt and the merged head; Merge Ingest publishes
+only that pin.
 
 From the repository root::
 
@@ -15,6 +17,7 @@ Environment variables:
 * ``CHECK_TIMEOUT_SECONDS`` -- timeout for individual check polling (default 900)
 * ``HEAD_LAG_RETRIES`` -- retries when the PR head lags after push (default 6)
 * ``HEAD_LAG_DELAY`` -- seconds between head-lag retries (default 5)
+* ``STAGING_TIMEOUT_SECONDS`` -- wait for the staging that ``/use`` starts (default 600)
 * ``GH_TOKEN`` / ``GITHUB_TOKEN`` -- GitHub personal access token
 * ``GITHUB_API_URL`` -- GitHub API base URL (default ``https://api.github.com``)
 """
@@ -33,10 +36,13 @@ from typing import TYPE_CHECKING, ClassVar
 
 from infx.config import git_repository_root, project_root
 
+from .actions import BOT_LOGIN
 from .prepare_perf_changelog_merge import (
     canonicalize_appended_links,
     resolve_conflict_bytes,
 )
+from .reuse import ReusePin, pin_message, requested_run
+from .stage_results_callback import STATUS_MARKER, stage_request
 from .sweep_runs import (
     FULL_SWEEP_LABELS,
     artifact_names,
@@ -87,6 +93,8 @@ DEFAULT_REPO = "SemiAnalysisAI/InferenceX"
 DEFAULT_CHECK_TIMEOUT = 900
 DEFAULT_HEAD_LAG_RETRIES = 6
 DEFAULT_HEAD_LAG_DELAY = 5
+DEFAULT_STAGING_TIMEOUT = 600
+STAGING_POLL_SECONDS = 15
 
 
 def changelog_path() -> str:
@@ -193,9 +201,9 @@ class GitOps:
     checkout.
     """
 
-    def __init__(self, repo: gitpython.Repo | None = None) -> None:
-        """Wrap repo, or the repository containing the current directory."""
-        self.repo = repo or gitpython.Repo(".", search_parent_directories=True)
+    def __init__(self, repo: gitpython.Repo) -> None:
+        """Wrap repo."""
+        self.repo = repo
 
     def is_clean(self) -> bool:
         """Return True if the working tree has no changes or untracked files."""
@@ -277,31 +285,111 @@ class GitOps:
             self.repo.git.merge("--abort")
 
 
+def staging_status(
+    pull: PullRequest, pin: ReusePin, request_id: int | None = None
+) -> tuple[str | None, str | None, bool]:
+    """Prefer the exact /use request. Legacy results may inform fallback but never end polling."""
+    results = []
+    for comment in pull.get_issue_comments():
+        if getattr(comment.user, "login", None) != BOT_LOGIN:
+            continue
+        body = comment.body or ""
+        marker = STATUS_MARKER.match(body)
+        if not marker or int(marker[1]) != pin.run_id:
+            continue
+        request = stage_request(body, str(pin.run_id))
+        if request and int(request[2]) != pin.run_attempt:
+            continue
+        own = request is not None and int(request[3]) == request_id
+        results.append((comment.updated_at, marker[2], comment.html_url, own))
+    results.sort(key=lambda result: result[0])
+    decisive = [result for result in results if result[1] != "failed"]
+    own = [result for result in decisive if result[3]]
+    _, status, url, _ = (own or decisive or results or [(None, None, None, None)])[-1]
+    return status, url, bool(own)
+
+
+def report_staging(
+    status: str | None, url: str | None, run_id: int, pr: int, rerun: str = ""
+) -> int:
+    """Report the staging result that decides *run_id* and return 1 when it stops the merge."""
+    if status == "rejected":
+        return die(
+            f"Staging rejected run {run_id}: its data has names InferenceX-app does not map "
+            f"({url}). Register the names in InferenceX-app, then comment "
+            f"`/stage-results {run_id}` on PR #{pr} to stage the run again.{rerun} "
+            "--skip-staging-check merges anyway."
+        )
+    if status == "failed":
+        log(f"Staging of run {run_id} failed without naming this run's data ({url})")
+    elif status is None:
+        log(f"No staging of run {run_id} has completed")
+    return 0
+
+
+def wait_for_staging(pull: PullRequest, pin: ReusePin, request_id: int, deadline: float) -> None:
+    """Poll until this /use request succeeds or is rejected.
+
+    Stops once *deadline* (monotonic) passes.
+    """
+    log(f"Waiting for the staging of run {pin.run_id} that /use started")
+    while not staging_status(pull, pin, request_id)[2]:
+        if time.monotonic() >= deadline:
+            log(f"The staging of run {pin.run_id} that /use started did not complete in time")
+            return
+        time.sleep(STAGING_POLL_SECONDS)
+
+
 def find_eligible_run(
     repo: str,
     pr: int,
     head_branch: str,
     token: str,
-) -> int | None:
+    run_id: int | None = None,
+) -> ReusePin | None:
     """Find a successful run-sweep.yml run with reusable artifacts on a PR commit.
 
-    Returns the run ID, or None if no eligible run exists.
+    With *run_id*, only that run is considered, and it may sit on a commit no
+    longer in the PR (for example after a force-pushed rebuild): it must still
+    be a successful run-sweep.yml run of this PR's branch with reusable
+    artifacts. Returns the run at its current attempt, or None if no eligible
+    run exists.
     """
-    pr_shas = pr_commit_shas(repo, pr, token)
-    if not pr_shas:
-        return None
+    pr_shas: set[str] = set()
+    if run_id is None:
+        pr_shas = set(pr_commit_shas(repo, pr, token))
+        if not pr_shas:
+            return None
 
     runs = completed_pr_runs(repo, "run-sweep.yml", head_branch, token)
     for run in runs:
+        if run_id is not None and int(run["id"]) != run_id:
+            continue
         if run.get("conclusion") != "success":
             continue
         run_sha = str(run.get("head_sha") or "")
-        if run_sha not in pr_shas:
+        if run_id is None and run_sha not in pr_shas:
             continue
         names = artifact_names(repo, int(run["id"]), token)
         if has_reusable_result_artifacts(names):
-            return int(run["id"])
+            return ReusePin.of(run)
     return None
+
+
+def default_squash_body(gh: Github, repo: str, pr: int) -> str:
+    """Return the body GitHub writes by default when squash-merging ``pr``.
+
+    Under the repository's ``COMMIT_MESSAGES`` default it holds the PR's commit messages and
+    ``Co-authored-by`` trailers, which a ``commit_message`` passed to the merge would replace.
+    """
+    owner, name = repo.split("/", 1)
+    _, data = gh.requester.graphql_query(
+        "query($owner: String!, $name: String!, $number: Int!) {"
+        " repository(owner: $owner, name: $name) {"
+        " pullRequest(number: $number) { viewerMergeBodyText(mergeType: SQUASH) } } }",
+        {"owner": owner, "name": name, "number": pr},
+    )
+    return str(data["data"]["repository"]["pullRequest"]["viewerMergeBodyText"])
 
 
 def _check_run_recency(cr: object) -> tuple:
@@ -544,21 +632,27 @@ class _MergeState:
 def merge_pr(
     pr: int,
     *,
+    git_ops: GitOps,
     repo: str = DEFAULT_REPO,
     check_timeout: int = DEFAULT_CHECK_TIMEOUT,
     head_lag_retries: int = DEFAULT_HEAD_LAG_RETRIES,
     head_lag_delay: int = DEFAULT_HEAD_LAG_DELAY,
-    _git_ops: GitOps | None = None,
+    run_id: int | None = None,
+    skip_staging_check: bool = False,
+    staging_timeout: int = DEFAULT_STAGING_TIMEOUT,
     _gh: Github | None = None,
 ) -> int:
     """Execute the full merge-with-reuse sequence.
 
-    Returns 0 on success, non-zero on failure.
-    ``_git_ops`` and ``_gh`` are test-injection seams.
+    Returns 0 on success, non-zero on failure. *run_id* pins the sweep run to
+    reuse instead of searching for one on a current PR commit. ``git_ops`` is
+    the checkout the merge is prepared in.
+    *skip_staging_check* merges even when staging rejected the reused run's data.
+    *staging_timeout* bounds the wait for the staging that ``/use`` starts.
+    ``_gh`` is a test-injection seam.
     """
     token = _resolve_token()
     gh = _gh or _make_github(token)
-    git_ops = _git_ops or GitOps()
 
     if not git_ops.is_clean():
         return die("Working tree is not clean")
@@ -583,6 +677,9 @@ def merge_pr(
             check_timeout=check_timeout,
             head_lag_retries=head_lag_retries,
             head_lag_delay=head_lag_delay,
+            run_id=run_id,
+            skip_staging_check=skip_staging_check,
+            staging_timeout=staging_timeout,
             token=token,
             gh=gh,
             git_ops=git_ops,
@@ -604,6 +701,9 @@ def _merge_pr_inner(
     check_timeout: int,
     head_lag_retries: int,
     head_lag_delay: int,
+    run_id: int | None,
+    skip_staging_check: bool,
+    staging_timeout: int,
     token: str,
     gh: Github,
     git_ops: GitOps,
@@ -642,9 +742,19 @@ def _merge_pr_inner(
             f"PR #{pr} uses {', '.join(incompatible)}, which is not eligible for artifact reuse"
         )
 
-    eligible_run = find_eligible_run(repo, pr, head_branch, token)
-    if eligible_run is None:
+    pin = find_eligible_run(repo, pr, head_branch, token, run_id=run_id)
+    if pin is None:
+        if run_id is not None:
+            return die(
+                f"Run {run_id} is not a successful run-sweep.yml run of PR #{pr}'s branch "
+                "with reusable result artifacts"
+            )
         return die(f"PR #{pr} has no successful reusable run-sweep.yml run on a current commit")
+
+    if not skip_staging_check:
+        staged, comment_url, _ = staging_status(pull, pin)
+        if report_staging(staged, comment_url, pin.run_id, pr):
+            return 1
 
     state.local_branch = f"pr-{pr}-reuse-{os.getpid()}"
     log(f"Fetching PR branch {head_branch}")
@@ -682,17 +792,21 @@ def _merge_pr_inner(
         else:
             git_ops.commit("-m", f"fix: canonicalize PR #{pr} changelog link [skip-sweep]")
 
-    if pre_merge == git_ops.rev_parse():
-        git_ops.commit(
-            "--allow-empty",
-            "-m",
-            f"chore: refresh PR #{pr} for sweep reuse [skip-sweep]",
-        )
+    # Use a dedicated head even when merging main or repairing the changelog made a commit.
+    # The gate compares this immutable request with the run selected from mutable comments.
+    git_ops.commit(
+        "--allow-empty",
+        "-m",
+        f"chore: refresh PR #{pr} for sweep reuse [skip-sweep]",
+        "-m",
+        f"Sweep-Request: {pin.run_id}/{pin.run_attempt}",
+    )
 
     post_merge = git_ops.rev_parse()
 
-    log(f"Posting /use {eligible_run} on PR #{pr}")
-    pull.create_issue_comment(f"/use {eligible_run}")
+    log(f"Posting /use {pin.run_id} on PR #{pr}")
+    use_comment = pull.create_issue_comment(f"/use {pin.run_id}")
+    staging_deadline = time.monotonic() + staging_timeout
     ok("Comment posted")
 
     log(f"Pushing prepared commit {post_merge[:8]}")
@@ -703,23 +817,53 @@ def _merge_pr_inner(
     if current_head != post_merge:
         return die(f"PR head changed to {current_head[:8]}; expected {post_merge[:8]}")
 
-    rc = wait_for_check(post_merge, "check-changelog", gh_repo, check_timeout)
-    if rc != 0:
-        return rc
+    # wait_for_checks sees only existing check runs, and video-reuse-check starts only after
+    # the reuse gate finishes, so wait for both by name; a failed gate is then reported as itself
+    # rather than as a skipped video-reuse-check.
+    for check_name in ("check-changelog", "reuse-sweep-gate", "video-reuse-check"):
+        rc = wait_for_check(post_merge, check_name, gh_repo, check_timeout)
+        if rc != 0:
+            return rc
 
     log("Waiting for all PR checks")
     rc = wait_for_checks(pull, post_merge, gh_repo, check_timeout)
     if rc != 0:
         return rc
 
+    # /use started a staging of the pinned attempt; an earlier success may be another attempt's.
+    if not skip_staging_check:
+        wait_for_staging(pull, pin, use_comment.id, staging_deadline)
+
     pull.update()
     current_head = pull.head.sha
     if current_head != post_merge:
         return die(f"PR head changed to {current_head[:8]}; expected {post_merge[:8]}")
 
-    log(f"Squash-merging PR #{pr} into main")
+    # The gate checked the sync commit. Also require the request to remain valid now.
     try:
-        merge_status = pull.merge(merge_method="squash", sha=post_merge)
+        requested = requested_run(repo, pr, token)
+    except RuntimeError as exc:
+        return die(f"PR #{pr} reuse request no longer validates: {exc}")
+    if requested is None or ReusePin.of(requested) != pin:
+        return die(
+            f"PR #{pr} reuse request no longer selects run {pin.run_id} attempt "
+            f"{pin.run_attempt}; its checks did not validate the run this merge would pin"
+        )
+
+    # Read last, so a rejection that arrived during the checks or the recheck stops the merge.
+    if not skip_staging_check:
+        staged, comment_url, _ = staging_status(pull, pin, use_comment.id)
+        rerun = " The PR branch already has the sync commit, so rerun this helper after the fix."
+        if report_staging(staged, comment_url, pin.run_id, pr, rerun):
+            return 1
+
+    log(f"Squash-merging PR #{pr} into main, pinning run {pin.run_id} attempt {pin.run_attempt}")
+    try:
+        merge_status = pull.merge(
+            merge_method="squash",
+            sha=post_merge,
+            commit_message=pin_message(default_squash_body(gh, repo, pr), pin, post_merge),
+        )
     except GithubException as exc:
         api_message = (
             exc.data.get("message", str(exc.status))
@@ -734,7 +878,7 @@ def _merge_pr_inner(
     merge_sha = merge_status.sha
     ok(
         f"PR #{pr} merged as {merge_sha[:8]} -- "
-        f"the push-to-main run will reuse the prior successful sweep."
+        f"the push-to-main run will reuse run {pin.run_id} attempt {pin.run_attempt}."
     )
     return 0
 
@@ -769,21 +913,36 @@ def main() -> int:
         print(_INSTALL_HINT, file=sys.stderr)
         return 1
 
-    if len(sys.argv) != 2 or not re.fullmatch(r"\d+", sys.argv[1]):
-        print(f"Usage: {sys.argv[0]} <pr-number>", file=sys.stderr)
+    args = sys.argv[1:]
+    skip_staging_check = "--skip-staging-check" in args
+    args = [arg for arg in args if arg != "--skip-staging-check"]
+    run_id: int | None = None
+    if len(args) == 3 and args[1] == "--run-id" and re.fullmatch(r"\d+", args[2]):
+        run_id = int(args[2])
+        args = args[:1]
+    if len(args) != 1 or not re.fullmatch(r"\d+", args[0]):
+        print(
+            f"Usage: {sys.argv[0]} <pr-number> [--run-id <run-sweep-run-id>] [--skip-staging-check]",
+            file=sys.stderr,
+        )
         return 2
-    pr = int(sys.argv[1])
+    pr = int(args[0])
     repo = os.environ.get("REPO", DEFAULT_REPO)
     check_timeout = int(os.environ.get("CHECK_TIMEOUT_SECONDS", str(DEFAULT_CHECK_TIMEOUT)))
     head_lag_retries = int(os.environ.get("HEAD_LAG_RETRIES", str(DEFAULT_HEAD_LAG_RETRIES)))
     head_lag_delay = int(os.environ.get("HEAD_LAG_DELAY", str(DEFAULT_HEAD_LAG_DELAY)))
+    staging_timeout = int(os.environ.get("STAGING_TIMEOUT_SECONDS", str(DEFAULT_STAGING_TIMEOUT)))
 
     return merge_pr(
         pr,
+        git_ops=GitOps(gitpython.Repo(".", search_parent_directories=True)),
         repo=repo,
         check_timeout=check_timeout,
         head_lag_retries=head_lag_retries,
         head_lag_delay=head_lag_delay,
+        run_id=run_id,
+        skip_staging_check=skip_staging_check,
+        staging_timeout=staging_timeout,
     )
 
 
