@@ -9,6 +9,9 @@ The RTX PRO 6000 recipes select 2, 4 or 8 GPUs at concurrency 1 for the same mod
 precision and engines. H3 uses two-way tensor parallelism and Wan2.2 uses CFG parallel 2.
 Four and eight GPUs add Ulysses 2 and 4.
 
+The RTX 5090 recipes select 1, 2, 4 or 8 GPUs at concurrency 1 for MiniMax-H3 and Wan2.2-T2V-A14B
+in BF16 on both engines. They keep part of the weights in host memory.
+
 The GB200 recipes select 1, 2, 4 or 8 GPUs for MiniMax-H3 in BF16 on both engines, with the
 arm64 images. With 1, 2 and 4 GPUs they pass the B200 server flags. The 8 GPU point runs one server
 over two nodes. vLLM-Omni uses Ray, and SGLang passes its node flags,
