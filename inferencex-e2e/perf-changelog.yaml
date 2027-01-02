@@ -15673,3 +15673,10 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - minimaxm31flash-fp4-gb300-dynamo-vllm-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun the full AgentX curve with reasoning and tool-call parsers off (#5878) and the current agentx-harness. Declare the size of the existing host KV pool. Update the vLLM image from cu134-arm64-1107-mdev to minimax-m31-flash-arm64-cu135-f900f4b."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5715
