@@ -3,8 +3,8 @@
 An agentic eval job runs it as its srt-slurm benchmark stage, against the server its eval
 then uses. The generation engine's own Prometheus counters, scraped before and after the
 replay, give ``AL = 1 + accepted draft tokens / verification steps``; the verdict compares it
-with the curve's golden AL. Report-only: every measured verdict exits 0. A measurement that could not
-run exits non-zero, and its result document records the error.
+with the curve's golden AL. Exits 0 only on ``pass``; any mismatch, missing counters,
+zero-drafting run, or measurement error exits non-zero after writing its result document.
 """
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ def run(env: Mapping[str, str], runtime: Runtime, golden_dir: Path | None = None
         "draft_tokens": int(tokens) if tokens.isdecimal() else None,
         "golden_acceptance_length": None, "acceptance_length": None, "ratio": None,
         "status": "error", "error": None, "accepted_tokens": None, "verifications": None,
-        "report_only": True,
+        "report_only": False,
     }  # fmt: skip
     try:
         rc = _measure(env, runtime, document, golden_dir)
@@ -72,7 +72,7 @@ def run(env: Mapping[str, str], runtime: Runtime, golden_dir: Path | None = None
         _write(env, document)
         raise
     _write(env, document)
-    print(f"AL gate result (report-only): {json.dumps(document)}", flush=True)
+    print(f"AL gate result: {json.dumps(document)}", flush=True)
     return rc
 
 
@@ -113,10 +113,13 @@ def _measure(
     reader = READERS.get(ENGINES.get(values["FRAMEWORK"]))
     if reader is None:
         document["status"] = "no-counters"
-        return 0
+        document["error"] = f"no speculative-decoding counter reader for {values['FRAMEWORK']}"
+        return 1
 
     renderer, kwargs = collection["renderer"], mode["chat_template_kwargs"] or {}
-    tokenizer = _tokenizer(values["MODEL"]) if renderer == "chat_template" else None
+    # Honor a recipe's local checkpoint tokenizer path before falling back to the Hub id.
+    tokenizer_source = inputs.optional("TOKENIZER", env) or values["MODEL"]
+    tokenizer = _tokenizer(tokenizer_source) if renderer == "chat_template" else None
     # vllm bench serve's SPEED-Bench loader order: random.seed(0); random.shuffle(prompts).
     random.Random(0).shuffle(prompts)  # noqa: S311
     raw = Path(values["AL_GATE_OUTPUT_DIR"]) / "al_gate"
@@ -128,7 +131,7 @@ def _measure(
     argv = [
         str(runtime.aiperf), "profile", "--endpoint-type", "completions", "--streaming",
         "--url", server, "--model", env.get("SERVED_MODEL_NAME") or values["MODEL"],
-        "--tokenizer", values["MODEL"], "--tokenizer-trust-remote-code",
+        "--tokenizer", tokenizer_source, "--tokenizer-trust-remote-code",
         "--custom-dataset-type", "single_turn", "--input-file", str(raw / "prompts.jsonl"),
         "--dataset-sampling-strategy", "sequential", "--request-count", str(len(prompts)),
         "--concurrency", str(speedbench.REPLAY_CONCURRENCY),
@@ -156,8 +159,21 @@ def _measure(
     accepted, verifications = counted or (None, None)
     # Recorded before the arithmetic, so a SIGTERM stop during it keeps the counters.
     document.update(accepted_tokens=accepted, verifications=verifications)
-    document.update(verdict(counted, golden))
-    return 0
+    result = verdict(counted, golden)
+    document.update(result)
+    status = result["status"]
+    if status == "pass":
+        return 0
+    if status in ("below", "above"):
+        document["error"] = (
+            f"measured AL {result['acceptance_length']:.4f} is {status} golden {golden:.2f} "
+            f"(ratio {result['ratio']:.4f}, allowed {MIN_RATIO:.2f}-{MAX_RATIO:.2f})"
+        )
+    elif status == "no-drafting":
+        document["error"] = "no speculative verification steps recorded"
+    else:
+        document["error"] = f"no speculative-decoding counters reported for {values['FRAMEWORK']}"
+    return 1
 
 
 def verdict(counted: tuple[float, float] | None, golden: float) -> dict[str, Any]:

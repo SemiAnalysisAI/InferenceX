@@ -10,13 +10,20 @@ from pathlib import Path
 
 from infx import yamlio
 from infx.config import MASTER_CONFIGS, RUNNER_CONFIG, git_path_at_ref
-from infx.core.scenario import AGENTIC_CODING, FIXED_SEQ_LEN, SCENARIOS, is_agentic, is_video
+from infx.core.scenario import (
+    AGENTIC_CODING,
+    FIXED_SEQ_LEN,
+    SCENARIOS,
+    VIDEO_GENERATION,
+    is_agentic,
+    is_video,
+)
 
 from .evals import EvalMode, drop_app_colliding_evals, row_identity, trim_conc
 from .fingerprint import ROW_EXCLUDED, check_kv_offload_pools, recipe_fingerprint
 from .generate import generate_config_matrix
 from .revision import GENERATOR, Revision, generator_arguments, snapshot
-from .rows import seq_len_itos
+from .rows import seq_len_itos, video_not_run
 from .validation import (
     ChangelogEntry,
     ChangelogMatrixEntry,
@@ -134,11 +141,14 @@ def get_config_keys_from_master(config_keys: list[str], master_config: dict) -> 
     return list(resolved_keys)
 
 
+def _offload_mode(entry: dict) -> str:
+    """Return whether a matrix row offloads KV cache: ``"on"`` or ``"off"``."""
+    return "off" if entry.get("kv-offloading") in (None, "", "none") else "on"
+
+
 def _matrix_visual_series_key(entry: dict) -> tuple:
     """Return the fields that place a matrix row on one visual curve of the dashboard."""
     agentic = is_agentic(entry)
-    kv_offloading = entry.get("kv-offloading", "none")
-    offload_mode = "off" if kv_offloading in (None, "", "none") else "on"
     prefill = entry.get("prefill") or {}
     decode = entry.get("decode") or {}
     return (
@@ -151,7 +161,7 @@ def _matrix_visual_series_key(entry: dict) -> tuple:
         "agentic_traces" if agentic else "single_turn",
         None if agentic else entry.get("isl"),
         None if agentic else entry.get("osl"),
-        offload_mode,
+        _offload_mode(entry),
         "" if agentic else entry.get("spec-decoding", "none"),
         prefill.get("hardware"),
         decode.get("hardware"),
@@ -174,7 +184,8 @@ def append_only_delta(base_entries: list[dict], head_entries: list[dict]) -> lis
     """Return the head rows trimmed to the concurrency points the base revision lacks.
 
     Raise ValueError when head removes base curves or points, adds nothing, or adds points to a
-    curve without exactly one unchanged image.
+    curve without exactly one unchanged image. An agentic curve spans its offload modes, so
+    points in an offload mode the base lacks must match the image of the curve's other mode.
     """
     base_groups: dict[tuple, set[int]] = defaultdict(set)
     head_groups: dict[tuple, set[int]] = defaultdict(set)
@@ -227,6 +238,11 @@ def append_only_delta(base_entries: list[dict], head_entries: list[dict]) -> lis
     for entry in delta:
         series_key = _matrix_visual_series_key(entry)
         base_images = base_images_by_series.get(series_key, set())
+        if not base_images and is_agentic(entry):
+            other_mode = _matrix_visual_series_key(
+                {**entry, "kv-offloading": "none" if _offload_mode(entry) == "on" else "dram"}
+            )
+            base_images = base_images_by_series.get(other_mode, set())
         image = entry.get("image")
         if image is None or base_images != {image}:
             raise ValueError(
@@ -441,14 +457,15 @@ def _entry_rows(
     *,
     all_evals: bool,
     evals_only: bool,
-) -> tuple[list[dict], list[dict]]:
-    """Return the benchmark rows and eval rows the entries select, in entry order.
+) -> tuple[list[dict], list[dict], list[str]]:
+    """Return the benchmark rows, eval rows and video configs the entries select, in entry order.
 
     Each config's scenario runs throughput once and evals once per selection. An append-only
     entry keeps the points ``base`` lacks and runs no evals.
     """
     benchmark_rows: list[dict] = []
     eval_rows: list[dict] = []
+    video_configs: list[str] = []
     benchmark_scenarios_seen = defaultdict(set)
     # Eval rows depend on the selection mode and EP floor, so only an equal selection is a repeat.
     eval_scenarios_seen: defaultdict[tuple[EvalMode, int | None], defaultdict[str, set[str]]]
@@ -474,6 +491,8 @@ def _entry_rows(
                         raise
                     head_results = append_only_delta(base_results, head_results)
                 benchmark_rows.extend(head_results)
+                if VIDEO_GENERATION in scenarios:
+                    video_configs.extend(benchmark_configs)
         if entry.append_only or entry.no_evals:
             continue
         mode: EvalMode = "all" if all_evals or entry.all_evals else "subset"
@@ -483,7 +502,7 @@ def _entry_rows(
         ).items():
             rows = generate(eval_configs, mode, scenarios)
             eval_rows.extend(filter_eval_rows_by_prefill_ep(rows, entry.eval_min_prefill_ep))
-    return benchmark_rows, eval_rows
+    return benchmark_rows, eval_rows, video_configs
 
 
 def build_plan(
@@ -536,12 +555,13 @@ def build_plan(
         )
 
         generate = _head_generator(master_config, config_files, runner_config, root)
-        benchmark_rows, eval_rows = _entry_rows(
+        benchmark_rows, eval_rows, video_configs = _entry_rows(
             resolved_entries, generate, base, all_evals=all_evals, evals_only=evals_only
         )
         if trim:
             benchmark_rows = trim_conc(benchmark_rows)
         plan = _placed(benchmark_rows, eval_rows, root)
+        plan["video_not_run"] = video_not_run(video_configs, master_config)
         plan["changelog_metadata"] = {
             "base_ref": base_ref,
             "head_ref": head_ref,
