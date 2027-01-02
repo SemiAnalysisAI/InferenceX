@@ -610,7 +610,9 @@ agentic evals are gated at runtime.
   recorded [collection settings](../golden_al_distribution/README.md#collection-settings),
   reads `AL = 1 + accepted draft tokens / verification steps` from the engine's own
   Prometheus counters, and writes `al_gate_<RESULT_FILENAME>.json` with `pass` (within 5% of
-  golden), `below`, `above`, `no-counters`, `no-drafting` or `error`. Only `pass` exits 0;
+  golden; above golden, within 5% of the curve's
+  [replay AL](../golden_al_distribution/README.md#replay-acceptance) when it records one),
+  `below`, `above`, `no-counters`, `no-drafting` or `error`. Only `pass` exits 0;
   any other verdict or timeout (`AL_GATE_TIMEOUT_S`, default 1800 s) exits non-zero, failing
   the job before the downstream eval runs, and the collector also enforces the staged verdict.
 - Hardware/harness exemptions are still `skipped` with their reason: TileRT (no streaming

@@ -163,7 +163,7 @@ def summarize(results: list[Mapping[str, Any]]) -> str:
         "",
         (
             "Measured with real verification on the eval's server; "
-            "`pass` is within 5% of the golden AL."
+            "`pass` is within 5% of the golden AL, or of the curve's replay AL above it."
         ),
         "",
         "| Point | Eval | Curve | Draft tokens | Golden AL | Measured AL | Ratio | Status |",

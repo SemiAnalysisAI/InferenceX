@@ -61,7 +61,8 @@ def run(env: Mapping[str, str], runtime: Runtime, golden_dir: Path | None = None
         "eval_framework": env.get("EVAL_FRAMEWORK"), "eval_suite": env.get("EVAL_SUITE"),
         "curve": env.get("AL_GATE_CURVE"), "thinking_mode": env.get("THINKING_MODE"),
         "draft_tokens": int(tokens) if tokens.isdecimal() else None,
-        "golden_acceptance_length": None, "acceptance_length": None, "ratio": None,
+        "golden_acceptance_length": None, "replay_acceptance_length": None,
+        "acceptance_length": None, "ratio": None,
         "status": "error", "error": None, "accepted_tokens": None, "verifications": None,
         "report_only": False,
     }  # fmt: skip
@@ -107,6 +108,8 @@ def _measure(
     document["golden_acceptance_length"] = golden = curve.acceptance(thinking, tokens)
     collection = curve.collection or {}
     mode = collection.get("modes", {}).get(thinking)
+    replay_al = ((collection.get("replay_acceptance") or {}).get(thinking) or {}).get(tokens)
+    document["replay_acceptance_length"] = replay_al
     if mode is None:
         raise BenchError(f"golden curve {curve.name} records no {thinking} collection to replay")
     # Only the generation engine's own counters measure its acceptance.
@@ -159,12 +162,17 @@ def _measure(
     accepted, verifications = counted or (None, None)
     # Recorded before the arithmetic, so a SIGTERM stop during it keeps the counters.
     document.update(accepted_tokens=accepted, verifications=verifications)
-    result = verdict(counted, golden)
+    result = verdict(counted, golden, replay_al)
     document.update(result)
     status = result["status"]
     if status == "pass":
         return 0
-    if status in ("below", "above"):
+    if status == "above" and replay_al is not None:
+        document["error"] = (
+            f"measured AL {result['acceptance_length']:.4f} is above {MAX_RATIO:.2f} x the "
+            f"replay AL {replay_al:.2f} (golden {golden:.2f}, ratio {result['ratio']:.4f})"
+        )
+    elif status in ("below", "above"):
         document["error"] = (
             f"measured AL {result['acceptance_length']:.4f} is {status} golden {golden:.2f} "
             f"(ratio {result['ratio']:.4f}, allowed {MIN_RATIO:.2f}-{MAX_RATIO:.2f})"
@@ -176,14 +184,21 @@ def _measure(
     return 1
 
 
-def verdict(counted: tuple[float, float] | None, golden: float) -> dict[str, Any]:
-    """The status, realized AL and golden ratio of settled ``(accepted, verifications)`` counters."""
+def verdict(
+    counted: tuple[float, float] | None, golden: float, replay_al: float | None = None
+) -> dict[str, Any]:
+    """The status, realized AL and golden ratio of settled ``(accepted, verifications)`` counters.
+
+    ``replay_al`` is the AL the gate's own prompts measured for a curve whose golden value was
+    adjusted for a different prompt selection; the upper bound then follows the higher of the two.
+    """
     accepted, verifications = counted or (None, None)
     if not verifications:
         return {"status": "no-counters" if counted is None else "no-drafting"}
     length = 1 + accepted / verifications
     ratio = round(length / golden, 4)
-    status = "below" if ratio < MIN_RATIO else "pass" if ratio <= MAX_RATIO else "above"
+    ceiling = MAX_RATIO * max(1.0, (replay_al or golden) / golden)
+    status = "below" if ratio < MIN_RATIO else "pass" if ratio <= ceiling else "above"
     return {"acceptance_length": round(length, 4), "ratio": ratio, "status": status}
 
 
