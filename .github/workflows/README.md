@@ -224,11 +224,29 @@ counts when configured through YAML or environment variables.
 The canary is the lowest-concurrency non-eval candidate among single-node
 fixed-sequence 1k/1k, 8k/1k, AgentX, or video entries (a video entry counts as
 concurrency 1), falling back to multi-node AgentX.
+Among multi-node points at the same concurrency, a prefill/decode point goes
+before an aggregated one.
 It is removed from the remaining matrix. If none qualify, fan-out proceeds
 without a canary; otherwise all matrices require canary success. Fail-fast
 cancels siblings within each matrix family, not every independent family.
 Find the first actual failure before treating a cancelled run as a flake.
 Manual `e2e-tests.yml` has no canary and defaults `fail-fast` to false.
+
+## Security scan
+
+`run-sweep.yml`, `e2e-tests.yml`, `profile.yml`, `speedbench-al.yml`,
+`collectivex-sweep.yml` and `operatorx-sweep.yml` scan the revision under test
+with the [`security-scan`](../actions/security-scan/action.yml) action, in their
+`setup` or `get-jobs` job. It looks for clear abuse in the changes against
+`main`, such as printing secrets or destroying shared files. It is skipped when
+there are no changes or `ANTHROPIC_API_KEY` is not set.
+
+Cluster jobs start only after that job succeeds. A finding fails it, and the job
+summary lists each file, line and problem. On PR sweeps, including trusted
+external ones, the bot also posts the list on the PR and cancels the run. Push a
+fix to start a new sweep; external PRs also need their primary label removed and
+re-added. The job fails as well when the scan returns no result. Re-run it in
+that case.
 
 ## Speculative acceptance gate
 
@@ -463,8 +481,11 @@ Benchmark, multi-node, SpeedBench AL, profile, CollectiveX and OperatorX jobs ru
 `Redact stored artifacts` (`python -m infx.results.redact`) on the files they upload, right
 before the first upload. Profile traces are redacted before they are uploaded or pushed to the
 trace storage repository. The rules are the app's `log-redaction.ts`, and both repositories test
-them against the same vectors. The `h3-results` video bundle is not redacted, because its
-`SHA256SUMS` and evidence digests seal every file.
+them against the same vectors. A file or archive that cannot be redacted is deleted with a warning
+and the rest still upload. If the step itself does not succeed, the uploads of the files it covers
+are skipped. A file whose digest a JSON `sha256` field records is uploaded unchanged. The
+`h3-results` video bundle is not redacted, because its `SHA256SUMS` and evidence digests seal every
+file.
 
 ## Repository Scope
 
