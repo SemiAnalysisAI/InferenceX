@@ -15677,12 +15677,16 @@
 - config-keys:
     - h3-bf16-b200-sglang-video
     - h3-fp8-b200-sglang-video
+    - h3-bf16-gb200-sglang-video
+    - h3-bf16-gb300-sglang-video
     - wan22-bf16-b200-sglang-video
     - wan22-fp8-b200-sglang-video
     - wan22-bf16-b300-sglang-video
     - wan22-fp8-b300-sglang-video
+    - wan22-bf16-gb200-sglang-video
+    - wan22-bf16-gb300-sglang-video
   scenario-type: [video-generation]
   description:
-    - "Upgrade Blackwell SGLang BF16 video sweeps (H3 B200, Wan2.2 B200/B300) to lmsysorg/sglang-nightly:nightly-dev-20261231-53c6433b (commit 53c6433b, including SM100 FlashInfer cute-dsl dense BF16 attention sglang#59780, non-uniform & varlen Ulysses head-group pipelining sglang#59781/#61606, zero-copy CUDA H3 VAE tile assembly sglang#59782, Wan2.2 online FP8 QKV fusion / shared-quant sglang#59828, SM90+ fused block-FP8 activation quantizer sglang#61599, and IPC A2A buffer allocation ordering fix sglang#62955)."
+    - "Upgrade Blackwell SGLang BF16 video sweeps (H3 B200/GB200/GB300 and Wan2.2 B200/B300/GB200/GB300, pinned to matching linux/amd64 and linux/arm64 platform digests) to lmsysorg/sglang-nightly:nightly-dev-20270102-139fc500 (commit 139fc500, including SM100 FlashInfer cute-dsl dense BF16 attention sglang#59780, SM103 B300/GB300 fast paths sglang#60613, SM10x 2-CTA CuTe-DSL fc1+SwiGLU fusion sglang#60904, SM100 QK-Norm+RoPE & zero-copy attention sglang#60899, non-uniform & varlen Ulysses head-group pipelining sglang#59781/#61606, split Ulysses H3 logits gather sglang#61050, zero-copy CUDA H3 VAE tile assembly sglang#59782, native WanCausalConv3d padding sglang#61769, Wan2.2 online FP8 QKV fusion / shared-quant sglang#59828, SM90+ fused block-FP8 activation quantizer sglang#61599, and IPC A2A buffer allocation ordering fix sglang#62955)."
     - "Add Blackwell SGLang FP8 video sweeps on B200 (H3 and Wan2.2, 1/2/4/8 GPUs) and B300 (Wan2.2, 1/2/4/8 GPUs) using online --quantization fp8 (per-channel DiT linear weights, dynamic per-token activations; attention kernels, text encoders and VAE stay BF16), and extend video.py and video-generation work attestation to validate SGLang fp8 precision and dense flashinfer_cute_dsl attention."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5975

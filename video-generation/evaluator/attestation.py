@@ -72,7 +72,7 @@ SGLANG = Policy(
         "ring_degree",
         "cfg_parallel_degree",
     ),
-    # AttentionBackendEnum at sgl-project/sglang@6af44a321b9abc1199461f1805ef71d3927eb194
+    # AttentionBackendEnum at sgl-project/sglang@139fc500f8fe11ef40c0a19b97292aa991e479f1
     # (python/sglang/multimodal_gen/runtime/platforms/interface.py) less its sparse,
     # SageAttention, FP8 and no-attention members.
     dense_attention=frozenset(

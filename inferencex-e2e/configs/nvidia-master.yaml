@@ -9300,7 +9300,7 @@ h3-bf16-h200-vllm-omni-video:
             conc-list: [1]
 
 h3-bf16-b200-sglang-video:
-  image: lmsysorg/sglang-nightly:nightly-dev-20261231-53c6433b@sha256:3841a2ab8445a7eceffbb330689ed8767629937432109fd270b9d96dabd49d3e
+  image: lmsysorg/sglang-nightly:nightly-dev-20270102-139fc500@sha256:69007eb17bb8026bd8afe07f5b5f113449bf186b9ebb5eb16c17037f41e2a474
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:b200-nscale
@@ -9327,7 +9327,7 @@ h3-bf16-b200-sglang-video:
             conc-list: [1]
 
 h3-fp8-b200-sglang-video:
-  image: lmsysorg/sglang-nightly:nightly-dev-20261231-53c6433b@sha256:3841a2ab8445a7eceffbb330689ed8767629937432109fd270b9d96dabd49d3e
+  image: lmsysorg/sglang-nightly:nightly-dev-20270102-139fc500@sha256:69007eb17bb8026bd8afe07f5b5f113449bf186b9ebb5eb16c17037f41e2a474
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:b200-nscale
@@ -9354,7 +9354,7 @@ h3-fp8-b200-sglang-video:
             conc-list: [1]
 
 h3-bf16-gb300-sglang-video:
-  image: lmsysorg/sglang:v1.0.1@sha256:f5dadc3465011967c98900d007ee02ae39e760fe1f79c788dfeebc9f4ca41af3
+  image: lmsysorg/sglang-nightly:nightly-dev-20270102-139fc500@sha256:da1dbf0f477428444d7454d0448cf58d42d242635ef101cb2339b3a12b0ce6ee
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:gb300-nv
@@ -9382,7 +9382,7 @@ h3-bf16-gb300-sglang-video:
             conc-list: [1]
 
 h3-bf16-gb200-sglang-video:
-  image: lmsysorg/sglang:v1.0.1@sha256:f5dadc3465011967c98900d007ee02ae39e760fe1f79c788dfeebc9f4ca41af3
+  image: lmsysorg/sglang-nightly:nightly-dev-20270102-139fc500@sha256:da1dbf0f477428444d7454d0448cf58d42d242635ef101cb2339b3a12b0ce6ee
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:gb200-nv
@@ -9906,7 +9906,7 @@ wan22-bf16-h100-sglang-video:
             conc-list: [1]
 
 wan22-bf16-b200-sglang-video:
-  image: lmsysorg/sglang-nightly:nightly-dev-20261231-53c6433b@sha256:3841a2ab8445a7eceffbb330689ed8767629937432109fd270b9d96dabd49d3e
+  image: lmsysorg/sglang-nightly:nightly-dev-20270102-139fc500@sha256:69007eb17bb8026bd8afe07f5b5f113449bf186b9ebb5eb16c17037f41e2a474
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:b200-nscale
@@ -9933,7 +9933,7 @@ wan22-bf16-b200-sglang-video:
             conc-list: [1]
 
 wan22-fp8-b200-sglang-video:
-  image: lmsysorg/sglang-nightly:nightly-dev-20261231-53c6433b@sha256:3841a2ab8445a7eceffbb330689ed8767629937432109fd270b9d96dabd49d3e
+  image: lmsysorg/sglang-nightly:nightly-dev-20270102-139fc500@sha256:69007eb17bb8026bd8afe07f5b5f113449bf186b9ebb5eb16c17037f41e2a474
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:b200-nscale
@@ -9960,7 +9960,7 @@ wan22-fp8-b200-sglang-video:
             conc-list: [1]
 
 wan22-bf16-gb300-sglang-video:
-  image: lmsysorg/sglang:v1.0.1@sha256:f5dadc3465011967c98900d007ee02ae39e760fe1f79c788dfeebc9f4ca41af3
+  image: lmsysorg/sglang-nightly:nightly-dev-20270102-139fc500@sha256:da1dbf0f477428444d7454d0448cf58d42d242635ef101cb2339b3a12b0ce6ee
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:gb300-nv
@@ -9988,7 +9988,7 @@ wan22-bf16-gb300-sglang-video:
             conc-list: [1]
 
 wan22-bf16-gb200-sglang-video:
-  image: lmsysorg/sglang:v1.0.1@sha256:f5dadc3465011967c98900d007ee02ae39e760fe1f79c788dfeebc9f4ca41af3
+  image: lmsysorg/sglang-nightly:nightly-dev-20270102-139fc500@sha256:da1dbf0f477428444d7454d0448cf58d42d242635ef101cb2339b3a12b0ce6ee
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:gb200-nv
@@ -10068,7 +10068,7 @@ wan22-bf16-rtx6000pro-sglang-video:
             note: About 1,400 s per clip, estimated as twice the 2 GPU median, against a 900 s limit
 
 wan22-bf16-b300-sglang-video:
-  image: lmsysorg/sglang-nightly:nightly-dev-20261231-53c6433b@sha256:3841a2ab8445a7eceffbb330689ed8767629937432109fd270b9d96dabd49d3e
+  image: lmsysorg/sglang-nightly:nightly-dev-20270102-139fc500@sha256:69007eb17bb8026bd8afe07f5b5f113449bf186b9ebb5eb16c17037f41e2a474
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:b300-dsxe
@@ -10095,7 +10095,7 @@ wan22-bf16-b300-sglang-video:
             conc-list: [1]
 
 wan22-fp8-b300-sglang-video:
-  image: lmsysorg/sglang-nightly:nightly-dev-20261231-53c6433b@sha256:3841a2ab8445a7eceffbb330689ed8767629937432109fd270b9d96dabd49d3e
+  image: lmsysorg/sglang-nightly:nightly-dev-20270102-139fc500@sha256:69007eb17bb8026bd8afe07f5b5f113449bf186b9ebb5eb16c17037f41e2a474
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:b300-dsxe
