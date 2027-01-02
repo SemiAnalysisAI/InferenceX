@@ -31,11 +31,14 @@ from infx.golden_al_distribution.identity import (
     normalize_method,
 )
 from infx.srt_slurm.synthetic_acceptance import (
+    TOKENSPEED_VERSION,
     atom_flag_env,
+    generation_role,
     is_adaptive,
     is_integer,
     sglang_env_bool,
     spec_parameters,
+    tokenspeed_draft_sample,
     verifier,
 )
 
@@ -190,13 +193,7 @@ def _atom(role: Mapping[str, Any], spec: Mapping[str, Any], method: str) -> dict
 
 
 def _tokenspeed(role: Mapping[str, Any], args: Mapping[str, Any]) -> dict[str, Fact]:
-    sampled = args.get("enable-speculative-sampling")
-    if sampled is True:
-        draft_sample = Fact("probabilistic", "explicit")
-    elif sampled is False:
-        draft_sample = Fact("greedy", "explicit")
-    else:
-        draft_sample = Fact("greedy", "documented")
+    draft_sample = tokenspeed_draft_sample(role)
     if is_adaptive(role, "tokenspeed"):
         adaptive = Fact(True, "explicit")
     elif args.get("enable-dsv41-adaptive-dspark") is False:
@@ -366,8 +363,7 @@ def snapshot(matrix: list[Mapping[str, Any]], root: Path) -> list[dict[str, Any]
         if row.get("spec-decoding", "none") == "none":
             continue
         _, recipe = bound_variant(row, point_environment(row), root, expand=expand_variants)
-        roles = recipe.get("roles") or {}
-        role = roles.get("decode", roles.get("agg", {}))
+        role = generation_role(recipe)
         args = spec_arguments(role)
         env = spec_env(role)
         case: dict[str, Any] = {
@@ -377,6 +373,8 @@ def snapshot(matrix: list[Mapping[str, Any]], root: Path) -> list[dict[str, Any]
         }
         if env:
             case["env"] = env
+        if TOKENSPEED_VERSION in role:
+            case[TOKENSPEED_VERSION] = role[TOKENSPEED_VERSION]
         key = json.dumps(case, sort_keys=True)
         if key not in cases:
             cases[key] = {**case, "recipes": set(), "rows": 0}
@@ -387,6 +385,8 @@ def snapshot(matrix: list[Mapping[str, Any]], root: Path) -> list[dict[str, Any]
         role = {"args": case["args"]}
         if "env" in case:
             role["env"] = case["env"]
+        if TOKENSPEED_VERSION in case:
+            role[TOKENSPEED_VERSION] = case[TOKENSPEED_VERSION]
         expected = audit(case["model_prefix"], role, case["framework"])
         result.append({**case, "recipes": sorted(case["recipes"]), "expected": expected})
     return sorted(

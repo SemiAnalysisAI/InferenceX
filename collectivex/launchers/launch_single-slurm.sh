@@ -11,31 +11,25 @@ source "$HERE/../runtime/common.sh"
 
 RUNNER="${COLLX_SHARD_SKU:-}"
 ALLOC_EXTRA=(); SRUN_EXTRA=(); LOCAL_IMPORT=0
+DEFAULT_TIME=45
 case "$RUNNER" in
-  h100-dgxc)
-    # AWS p5.48xlarge on EFA, laid out like the b300 dsxe pool, so it takes the same Slurm and
-    # pyxis flags and imports the image on the login node.
-    DEFAULT_TIME=45; REQUIRE_ACCOUNT=1
+  h100-dgxc|b300)
+    # Both AWS EFA pools take the same Slurm and pyxis flags and import the image on the login node.
+    REQUIRE_ACCOUNT=1
+    # -N 1 here would block two-node B300 jobs.
     ALLOC_EXTRA=(--mem=0)
     SRUN_EXTRA=(--mpi=none --container-remap-root)
     LOCAL_IMPORT=1
     ;;
   h200-dgxc)
-    DEFAULT_TIME=45; REQUIRE_ACCOUNT=0
+    REQUIRE_ACCOUNT=0
     SRUN_EXTRA=(--container-remap-root)
     ;;
   b200-nscale)
     # Bare-metal B200 (nsc): native IB rails + gdrdrv make the deepep low-latency EP16 rows
     # dispatchable. 45 min covers first-run backend builds.
-    DEFAULT_TIME=45; REQUIRE_ACCOUNT=1
+    REQUIRE_ACCOUNT=1
     ALLOC_EXTRA=(--mem=0)
-    ;;
-  b300)
-    DEFAULT_TIME=45; REQUIRE_ACCOUNT=1
-    # -N 1 here would block two-node B300 jobs.
-    ALLOC_EXTRA=(--mem=0)
-    SRUN_EXTRA=(--mpi=none --container-remap-root)
-    LOCAL_IMPORT=1
     ;;
   *) collx_die "COLLX_SHARD_SKU is not a registered NVIDIA SKU" ;;
 esac

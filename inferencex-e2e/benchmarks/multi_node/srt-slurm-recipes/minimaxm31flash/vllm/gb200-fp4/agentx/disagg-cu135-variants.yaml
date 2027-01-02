@@ -269,6 +269,10 @@ override_2p1d_dep8_dep32_c940:
         max-num-seqs: 14
         max-cudagraph-capture-size: 112
         eplb-config: '{"communicator":"symm_mem","num_redundant_experts":0,"window_size":1000,"step_interval":3000,"use_async":true,"log_balancedness":true,"log_balancedness_interval":3000}'
+  benchmark:
+    env:
+      # Embedded Mooncake store: one 188.875 GiB segment per DP rank (GB read as GiB), 16 prefill and 32 decode ranks.
+      KV_OFFLOAD_DRAM_SIZE: '9066GiB'
 
 override_2p1d_dep8_dep16_c800:
   name: minimaxm31flash-gb200-disagg-mooncake-cu135-2p1d-dep8-dep16-c800
@@ -296,6 +300,10 @@ override_2p1d_dep8_dep16_c800:
         max-num-seqs: 24
         max-cudagraph-capture-size: 192
         eplb-config: '{"communicator":"symm_mem","num_redundant_experts":16,"window_size":1000,"step_interval":3000,"use_async":true,"log_balancedness":true,"log_balancedness_interval":3000}'
+  benchmark:
+    env:
+      # Embedded Mooncake store: one 188.875 GiB segment per DP rank (GB read as GiB), 16 prefill and 16 decode ranks.
+      KV_OFFLOAD_DRAM_SIZE: '6044GiB'
 
 override_1p1d_dep8_dep32_c460:
   name: minimaxm31flash-gb200-disagg-mooncake-cu135-1p1d-dep8-dep32-c460
@@ -326,3 +334,7 @@ override_1p1d_dep8_dep32_c460:
         max-num-seqs: 6
         max-cudagraph-capture-size: 48
         eplb-config: '{"communicator":"symm_mem","num_redundant_experts":0,"window_size":1000,"step_interval":3000,"use_async":true,"log_balancedness":true,"log_balancedness_interval":3000}'
+  benchmark:
+    env:
+      # Embedded Mooncake store: one 188.875 GiB segment per DP rank (GB read as GiB), 8 prefill and 32 decode ranks.
+      KV_OFFLOAD_DRAM_SIZE: '7555GiB'
