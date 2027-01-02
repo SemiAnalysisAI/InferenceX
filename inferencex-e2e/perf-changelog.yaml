@@ -15673,3 +15673,11 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - dsv41flash-fp4-gb200-dynamo-vllm-agentic-dspark-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Enable rejection_sample_method: block in speculative-config for prefill and decode in dsv41flash/vllm/gb200-fp4/agentx/disagg-variants.yaml to match the DeepSeek-V4.1-Flash probabilistic-block golden AL curve and the B300/agg vLLM recipes, and declare KV_OFFLOAD_DRAM_SIZE per deployment."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5635
