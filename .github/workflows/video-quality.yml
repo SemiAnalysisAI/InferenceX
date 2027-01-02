@@ -1,6 +1,6 @@
 name: Video Quality
 run-name: >-
-  Video quality - run ${{ inputs.run_id || github.event.workflow_run.id }}
+  ${{ inputs.check-gb-references && 'Wan GB reference check' || 'Video quality' }} - run ${{ inputs.run_id || github.event.workflow_run.id }}
   attempt ${{ inputs.run_attempt || github.event.workflow_run.run_attempt }}
 
 on:
@@ -17,11 +17,15 @@ on:
         description: Attempt that names the quality artifact
         type: string
         required: true
+      check-gb-references:
+        description: Compare a GB200 or GB300 Wan 720p run without publishing quality scores
+        type: boolean
+        default: false
 
 permissions: {}
 
 concurrency:
-  group: video-quality-${{ inputs.run_id || github.event.workflow_run.id }}-${{ inputs.run_attempt || github.event.workflow_run.run_attempt }}
+  group: ${{ inputs.check-gb-references && 'wan-gb-check' || 'video-quality' }}-${{ inputs.run_id || github.event.workflow_run.id }}-${{ inputs.run_attempt || github.event.workflow_run.run_attempt }}
   cancel-in-progress: false
 
 env:
@@ -68,7 +72,7 @@ jobs:
   score:
     name: Score ${{ matrix.workload }} clips against references
     needs: find
-    if: needs.find.outputs.artifacts != '[]'
+    if: needs.find.outputs.artifacts != '[]' && !inputs.check-gb-references
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -136,4 +140,54 @@ jobs:
         with:
           name: ${{ matrix.artifact }}-${{ env.RUN_ID }}-${{ env.RUN_ATTEMPT }}
           path: ${{ runner.temp }}/quality
+          if-no-files-found: error
+
+  compare-gb:
+    name: Check GB200 and GB300 clips against both Wan 720p reference sets
+    needs: find
+    if: github.event_name == 'workflow_dispatch' && inputs.check-gb-references
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: read # Read the source archives and their digests.
+      contents: read # Check out the scorer and read both reference releases.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Download the source bundles and two reference releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACTS: ${{ needs.find.outputs.artifacts }}
+        run: |
+          set -eo pipefail
+          source inferencex-e2e/benchmarks/check_env.sh
+          check_env_vars ARTIFACTS GH_TOKEN GITHUB_REPOSITORY RUNNER_TEMP
+          jq -e 'length > 0' <<< "$ARTIFACTS"
+          mkdir "$RUNNER_TEMP/bundles"
+          for id in $(jq -r '.[]' <<< "$ARTIFACTS"); do
+            path="repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            digest=$(gh api "$path" --jq .digest)
+            file="$RUNNER_TEMP/bundles/$id.zip"
+            gh api "$path/zip" > "$file"
+            printf '%s  %s\n' "${digest#sha256:}" "$file" | sha256sum --check
+          done
+          for family in blackwell hopper; do
+            tag=$(jq -er .release.tag "video-generation/reference/wan22-v2-$family.json")
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.mp4' \
+              --dir "$RUNNER_TEMP/$family"
+          done
+      - name: Compare the same candidates against B200 and H100
+        working-directory: video-generation
+        run: |
+          set -eo pipefail
+          source ../inferencex-e2e/benchmarks/check_env.sh
+          check_env_vars RUNNER_TEMP RUN_ID GITHUB_SHA GITHUB_STEP_SUMMARY
+          uv run --no-project --python 3.12 --with 'av==16.1.0' --with 'numpy==2.3.5' \
+            --with 'pyyaml==6.0.3' python -m reference.check_gb | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wan-gb-check-${{ env.RUN_ID }}-${{ env.RUN_ATTEMPT }}
+          path: ${{ runner.temp }}/comparison
           if-no-files-found: error
