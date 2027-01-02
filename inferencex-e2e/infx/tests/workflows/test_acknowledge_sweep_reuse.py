@@ -25,10 +25,10 @@ def make_request_case(monkeypatch) -> dict:
     case = {
         "comment": comment,
         "comments": [comment],
-        "pr": {"state": "open", "labels": [], "head": {"ref": "feature"}},
+        "pr": {"state": "open", "labels": [], "head": {"ref": "feature", "sha": "a" * 40}},
         "run": {"id": 123, "event": "pull_request", "status": "completed",
                 "conclusion": "success", "path": ".github/workflows/run-sweep.yml",
-                "head_sha": "tested-sha"},
+                "head_sha": "tested-sha", "run_attempt": 3},
         "commits": [{"sha": "tested-sha"}],
         "artifacts": [{"name": "results_bmk", "expired": False}],
         "reactions": [], "writes": [], "posted": [],
@@ -96,6 +96,7 @@ def make_request_case(monkeypatch) -> dict:
         return subprocess.CompletedProcess(args, 0, json.dumps(response), "")
 
     monkeypatch.setattr(acknowledgment.github.subprocess, "run", run)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     return case
 
@@ -294,3 +295,14 @@ def test_unrelated_activity_preserves_existing_reactions(request_case, change):
     assert acknowledgment.acknowledge("example/project", event, "test-token") == 0
     assert request_case["writes"] == []
     assert bot_status(request_case) == ["+1"]
+
+
+def test_approval_records_reviewed_head_and_attempt(request_case, tmp_path, monkeypatch):
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    assert acknowledgment.acknowledge("example/project", event_for(request_case), "test-token") == 0
+    assert bot_status(request_case) == []
+    assert (tmp_path / "outputs").read_text() == "approved=true\n"
+    assert (tmp_path / "reuse-pin.txt").read_text() == (
+        "PR #7\n\nReuse-Run-Id: 123\nReuse-Run-Attempt: 3\nReuse-Head-Sha: " + "a" * 40
+    )

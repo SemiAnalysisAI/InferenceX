@@ -181,16 +181,15 @@ A full benchmark sweep is expensive GPU time, and the runners are shared by ever
 - After your PR has an eligible green full sweep, a maintainer with write access comments `/use <run_id>` on the PR, with the command and run ID on one line.
   - `/use` accepts a run from any PR; a run whose commit is outside this PR is accepted with a warning.
   - `merge_with_reuse` pins only a successful `run-sweep.yml` run of this PR's own branch.
-  - Any other run: squash-merge by hand with the [pin trailers](.github/workflows/README.md#reusing-an-approved-pr-full-sweep).
 - External PRs sweep through `trusted-external-sweep.yml`, which dispatches `e2e-tests.yml`.
   - Pin that run with `/use <run_id>`; automatic selection and `merge_with_reuse` find only `run-sweep.yml` runs.
-  - `merge_with_reuse` refuses fork PRs; squash-merge them with the [pin trailers](.github/workflows/README.md#reusing-an-approved-pr-full-sweep) as the commit body.
+  - Use GitHub Squash and merge for fork PRs.
 - `/reuse-sweep-run <run_id>` remains supported with identical behavior. Bare `/reuse-sweep-run` selects automatically; bare `/use` is rejected.
 - The merge-to-`main` run then validates and ingests the PR sweep's artifacts; `main` never re-runs the sweep itself.
-- **Reuse is mandatory.** A green sweep alone is not enough. The reuse command must be on record, and the squash commit must pin the run. `merge_with_reuse` writes that pin; a merge without it fails the `main` run and the PR's results are never ingested.
+- **Reuse is mandatory.** Post `/use <run_id>` on the final PR head. Wait for the Acknowledge Sweep Reuse workflow to succeed for that request, verify staging and required checks, then use GitHub **Squash and merge** with the default message. Repeat the request after a push or source rerun. [How Merge Ingest verifies approval](.github/workflows/README.md#reusing-an-approved-pr-full-sweep).
 - Retirement-only changes are the no-results exception described above: merge directly after review and required checks, without `/use`. Empty or mixed changelogs do not qualify.
 - Reuse does not require retaining a primary label, but it is rejected while the PR carries `evals-only` or `agentx-fast`, and `merge_with_reuse` refuses a PR with more than one primary label. The bot reacts to the command with 👍 when accepted or 👎 when rejected, with details in the Actions run summary, and posts a warning comment when the pinned run's commit is outside the PR; source artifacts are revalidated at merge.
-- From the repository root, `uv run --project inferencex-e2e --extra workflows python -m infx.workflows.merge_with_reuse <pr-number>` is the supported merge path.
+- From the repository root, `uv run --project inferencex-e2e --extra workflows python -m infx.workflows.merge_with_reuse <pr-number>` is also supported.
   - It syncs the branch with `main`, posts the command, waits for checks, and squash-merges with the run, its attempt and the PR head pinned in the commit message.
   - It picks a successful run on a current PR commit; after a force push removed the run's commit, pass `--run-id <run_id>` (a successful `run-sweep.yml` run of the PR's branch with reusable artifacts).
   - Eligibility details: [workflows README](.github/workflows/README.md#reusing-an-approved-pr-full-sweep).

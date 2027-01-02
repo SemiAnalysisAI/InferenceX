@@ -549,7 +549,7 @@ def test_main_ignores_a_reuse_comment_posted_after_the_merge(monkeypatch, tmp_pa
 
 
 def test_main_refuses_a_pinned_run_that_was_rerun(monkeypatch, tmp_path) -> None:
-    with pytest.raises(RuntimeError, match="at attempt 3, but the merge commit pinned attempt 2"):
+    with pytest.raises(RuntimeError, match="at attempt 3, but the approval pinned attempt 2"):
         run_merge_ingest(monkeypatch, tmp_path, {
             "/pulls/1321": merged_pr(),
             "/commits/merge-sha": squash_commit(25763404168, 2),
@@ -792,12 +792,13 @@ def test_main_no_arg_picks_run_for_older_pr_commit(monkeypatch, tmp_path) -> Non
     assert outputs["reuse-source-head-sha"] == "f6b43f745a7df3653d677b30372b05d3bec6f153"
 
 
-def test_main_publishes_nothing_when_the_squash_commit_has_no_pin(monkeypatch, tmp_path) -> None:
+def test_main_publishes_nothing_without_squash_or_approval_pin(monkeypatch, tmp_path) -> None:
     outputs = run_merge_ingest(monkeypatch, tmp_path, {
         "/pulls/1321": merged_pr(),
         "/commits/merge-sha": {"commit": {"message": "Add a config (#1321)"}},
         "/actions/runs/25763404168": SWEEP_RUN,
     }, {
+        "/actions/artifacts": [],
         **SWEEP_PAGES,
         "/issues/1321/comments": [{
             "created_at": "2026-05-13T00:00:00Z", "user": {"login": "maintainer"},
@@ -937,3 +938,53 @@ def test_sync_gate_rejects_changed_selection_even_if_use_is_restored(monkeypatch
             reuse.decide(args, "token")
         result = reuse.decide(args, "token")
     assert (result["reuse-source-run-id"], result["reuse-source-run-attempt"]) == ("101", "1")
+
+
+@pytest.mark.parametrize("change", [
+    "default", "wrong-head", "rerun", "expired", "failed", "untrusted", "late", "wrong-pr",
+])
+def test_default_squash_uses_only_trusted_premerge_approval(monkeypatch, tmp_path, change):
+    artifact = {
+        "name": "reuse-pin-pr-1321", "id": 81, "workflow_run": {"id": 42},
+        "created_at": "2026-05-13T00:00:30Z", "expired": change == "expired",
+    }
+    if change == "late":
+        artifact["created_at"] = "2026-05-13T00:03:00Z"
+    producer = {
+        "path": ".github/workflows/reuse-sweep-comment.yml", "head_branch": "main",
+        "event": "pull_request" if change == "untrusted" else "issue_comment",
+        "display_title": "Check sweep reuse for PR #1321",
+        "conclusion": "failure" if change == "failed" else "success",
+    }
+    api = {
+        "/pulls/1321": merged_pr(),
+        "/commits/merge-sha": {"commit": {"message": "Add a config (#1321)"}},
+        "/actions/runs/42": producer,
+        "/actions/runs/25763404168": SWEEP_RUN,
+    }
+    pages = {**SWEEP_PAGES, "/actions/artifacts": [artifact]}
+    pin = reuse.ReusePin(25763404168, 2 if change == "rerun" else 3)
+    message = reuse.pin_message(
+        "PR #9" if change == "wrong-pr" else "PR #1321", pin,
+        "f" * 40 if change == "wrong-head" else HEAD,
+    )
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("reuse-pin.txt", message)
+
+    def download(repo, path, token):
+        assert path == "/actions/artifacts/81/zip"
+        return archive.getvalue()
+
+    monkeypatch.setattr(reuse.github, "download", download)
+    if change in {"wrong-head", "expired", "failed", "rerun", "wrong-pr"}:
+        with pytest.raises(RuntimeError, match="PR merged|expired|pinned attempt|Invalid reuse"):
+            run_merge_ingest(monkeypatch, tmp_path, api, pages)
+        return
+    outputs = run_merge_ingest(monkeypatch, tmp_path, api, pages)
+    if change in {"untrusted", "late"}:
+        assert outputs["reuse-enabled"] == "false"
+        return
+    assert outputs["reuse-enabled"] == "true"
+    payload = dispatched_ingest(outputs, "false")["client_payload"]
+    assert (payload["source-run-id"], payload["source-run-attempt"]) == ("25763404168", "3")

@@ -95,7 +95,7 @@ jobs:
               env:
                   REASON: ${{ steps.reuse.outputs.reuse-reason }}
               run: |
-                  echo "::error::Nothing is published: $REASON. Pushes to main never run sweeps, and Merge Ingest publishes only the run the squash commit pins. Merge with infx.workflows.merge_with_reuse, which writes the pin; recover this merge with .claude/commands/recover-failed-ingest.md."
+                  echo "::error::Nothing is published: $REASON. Pushes to main never run sweeps, and Merge Ingest requires a squash pin or a successful reuse acknowledgment for the merged PR head; recover this merge with .claude/commands/recover-failed-ingest.md."
                   exit 1
 
             - name: Summarize reused source
@@ -171,11 +171,13 @@ jobs:
             - name: Require the pinned attempt after the download
               if: steps.plan.outputs.video == 'true'
               env:
+                  EXPECTED_RUN: ${{ steps.reuse.outputs.reuse-source-run-id }}
+                  EXPECTED_ATTEMPT: ${{ steps.reuse.outputs.reuse-source-run-attempt }}
                   GH_TOKEN: ${{ github.token }}
                   PULL_REQUEST: ${{ steps.merged.outputs.number }}
               run: |
                   source "$GITHUB_WORKSPACE/inferencex-e2e/benchmarks/check_env.sh"
-                  check_env_vars GITHUB_REPOSITORY GITHUB_SHA GITHUB_EVENT_NAME GITHUB_REF RUNNER_TEMP PULL_REQUEST
+                  check_env_vars GITHUB_REPOSITORY GITHUB_SHA GITHUB_EVENT_NAME GITHUB_REF RUNNER_TEMP PULL_REQUEST EXPECTED_RUN EXPECTED_ATTEMPT
                   python3 -m infx.workflows.reuse \
                     --repo "${GITHUB_REPOSITORY}" \
                     --commit-sha "${GITHUB_SHA}" \
@@ -184,6 +186,8 @@ jobs:
                     --workflow-id "run-sweep.yml" \
                     --pr-number "${PULL_REQUEST}" \
                     --github-output "$RUNNER_TEMP/reuse-recheck"
+                  grep -Fxq "reuse-source-run-id=$EXPECTED_RUN" "$RUNNER_TEMP/reuse-recheck"
+                  grep -Fxq "reuse-source-run-attempt=$EXPECTED_ATTEMPT" "$RUNNER_TEMP/reuse-recheck"
                   grep -qx 'reuse-enabled=true' "$RUNNER_TEMP/reuse-recheck"
 
             - name: Validate reused video coverage

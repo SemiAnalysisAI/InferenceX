@@ -1,17 +1,19 @@
 """Find an approved pull-request sweep run that can be reused after merge.
 
 The ``run-sweep.yml`` PR reuse gate reads the PR's ``/use <run_id>`` comment.
-``merge-ingest.yml`` on push to main reads only the squash commit's pin trailers, so a
+``merge-ingest.yml`` on push to main uses a squash pin or a trusted pre-merge approval, so a
 comment posted after the merge cannot change which run is published.
 """
 
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
 import sys
+import zipfile
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
@@ -370,6 +372,35 @@ def _pull_request_outputs(args: argparse.Namespace, token: str) -> dict[str, str
     )
 
 
+def approved_pin(repo: str, number: int, pr: dict[str, Any], token: str) -> ReusePin | None:
+    """Read the last trusted approval before merge, independent of live PR comments."""
+    name = f"reuse-pin-pr-{number}"
+    artifacts = github.paginate(repo, "/actions/artifacts", token, "artifacts", {"name": name})
+    for artifact in sorted(artifacts, key=lambda row: int(row["id"]), reverse=True):
+        if artifact["name"] != name or artifact["created_at"] > pr["merged_at"]:
+            continue
+        # PR workflows can upload a file with the same name.
+        run_id = int(artifact["workflow_run"]["id"])
+        producer = github.api(repo, f"/actions/runs/{run_id}", token)
+        if (
+            producer["event"] != "issue_comment"
+            or producer["path"] != ".github/workflows/reuse-sweep-comment.yml"
+            or producer["head_branch"] != "main"
+            or producer["display_title"] != f"Check sweep reuse for PR #{number}"
+        ):
+            continue
+        if artifact["expired"] or producer["conclusion"] != "success":
+            raise RuntimeError(f"Reuse approval {run_id} expired or did not succeed.")
+        archive = github.download(repo, f"/actions/artifacts/{int(artifact['id'])}/zip", token)
+        with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+            message = bundle.read("reuse-pin.txt").decode()
+        pin = read_pin(message, pr["head"]["sha"])
+        if pin is None or message != pin_message(f"PR #{number}", pin, pr["head"]["sha"]):
+            raise RuntimeError(f"Invalid reuse approval for PR #{number}.")
+        return pin
+    return None
+
+
 def _push_outputs(args: argparse.Namespace, token: str) -> dict[str, str]:
     """Return the merge ingest outputs for the merge commit of PR ``args.pr_number`` on main."""
     if args.pr_number is None:
@@ -380,6 +411,8 @@ def _push_outputs(args: argparse.Namespace, token: str) -> dict[str, str]:
         raise RuntimeError(f"Commit {args.commit_sha} is not the merge commit of PR #{pr_number}.")
     commit = github.api(args.repo, f"/commits/{args.commit_sha}", token)
     pin = read_pin(str(commit["commit"]["message"]), str(pr["head"]["sha"]))
+    if pin is None:
+        pin = approved_pin(args.repo, pr_number, pr, token)
     if pin is None:
         return result(
             enabled=False,
@@ -398,7 +431,7 @@ def _push_outputs(args: argparse.Namespace, token: str) -> dict[str, str]:
     )
     if ReusePin.of(run) != pin:
         raise RuntimeError(
-            f"Run {pin.run_id} is at attempt {run['run_attempt']}, but the merge commit pinned "
+            f"Run {pin.run_id} is at attempt {run['run_attempt']}, but the approval pinned "
             f"attempt {pin.run_attempt}; results of a later attempt are not published."
         )
     run_id = int(run["id"])
