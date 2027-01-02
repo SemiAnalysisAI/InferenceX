@@ -204,6 +204,8 @@ class SrtSlurmSettings(Record):
     gpus_per_node_directive: bool | None = Field(default=None, alias="gpus-per-node-directive")
     segment_directive: bool | None = Field(default=None, alias="segment-directive")
     single_node_exclusive: bool = Field(default=True, alias="single-node-exclusive")
+    # Run nvidia-smi in the staged image on one GPU before a video job is submitted.
+    video_container_check: bool = Field(default=False, alias="video-container-check")
     multi_node_exclude: tuple[str, ...] = Field(default=(), alias="multi-node-exclude")
     container_aliases: tuple[str, ...] = Field(default=(), alias="container-aliases")
     nginx_aliases: tuple[str, ...] = Field(default=(), alias="nginx-aliases")
@@ -218,7 +220,7 @@ class SrtSlurmSettings(Record):
     )
     mounts: dict[str, str] = Field(default_factory=dict)
     # A shared volume where engine JIT and compile caches persist across jobs, one directory
-    # per serving image. Unset keeps each job's caches inside its own container.
+    # per serving image and model. Unset keeps each job's caches inside its own container.
     compile_cache: str | None = Field(default=None, alias="compile-cache")
     workspace_mounts: dict[str, str] = Field(default_factory=dict, alias="workspace-mounts")
     power_exporter_port: int | None = Field(default=None, alias="power-exporter-port", gt=0)

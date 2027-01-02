@@ -43,7 +43,7 @@ Every AgentX (`agentic-coding`) point that a PR adds or reruns must run with an 
 
 AgentX metrics are client-side. A response shorter than the stream interval can reach the client as a single chunk, so TTFT absorbs decode time and interactivity becomes meaningless. Many AgentX responses are short; at an interval of 100, about 30% of a MiniMax M3 workload was affected. Capping intervals at 60 limits buffering but does not guarantee that every response spans multiple chunks. The value of 20 adopted in [PR #2685](https://github.com/SemiAnalysisAI/InferenceX/pull/2685) was a TRT-LLM CPU-overhead tradeoff, not a universal minimum for all engines.
 
-Existing points above 60 are not retroactively rejected, but a PR that reruns them must lower them to 60 or below. `append-only: true` is not allowed for an AgentX config or scenario whose existing points run above 60, because the published curve would mix compliant and noncompliant intervals; rerun the whole curve at 60 or below instead. Klaud image refreshes follow the same rule. There are no per-submission exceptions; changing the ceiling requires changing this section. Fixed-sequence (non-AgentX) scenarios are not covered by this rule.
+Existing points above 60 are not retroactively rejected, but a PR that reruns them must lower them to 60 or below. `append-only: true` is not allowed for an AgentX config or scenario whose existing points run above 60, because the published curve would mix compliant and noncompliant intervals; rerun the whole curve at 60 or below instead. Image bumps follow the same rule. There are no per-submission exceptions; changing the ceiling requires changing this section. Fixed-sequence (non-AgentX) scenarios are not covered by this rule.
 
 ## Unverified draft precision
 
