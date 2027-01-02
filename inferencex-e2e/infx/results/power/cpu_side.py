@@ -22,19 +22,21 @@ leg; the caller decides whether an invalid leg fails the job.
 from __future__ import annotations
 
 import csv
-import itertools
 import math
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from infx.core.cluster import hardware_family
+
 from .common import (
     MAX_SAMPLE_GAP_SECONDS,
     _append_reason,
-    _bracketing_sequence,
     _integrate_device,
     audit_metrics,
+    max_sample_gap,
 )
 
 CPU_DIRNAME = "cpu"
@@ -62,28 +64,36 @@ _SCHEMA_VERSION_BY_HEADER = {
 
 # Two sockets per worker host: a GB200/GB300 compute tray or a dual AMD EPYC host.
 SOCKETS_PER_HOST = 2
+# A Vera Rubin host: two Vera sockets with two Rubin GPUs each.
+VERA_HOST_GPUS = 4
 
 
 class SocketMeter(NamedTuple):
     """The headline per-socket meter of one exporter source.
 
     srt-slurm names its rows ``CPU<socket>:<sensor_suffix>`` (cpu_rails.SENSOR_SUFFIXES).
+    ``sensor_kind`` is None when the run's hardware decides it (``ACPI_SOCKET_KINDS``).
     """
 
     sensor_suffix: str
-    sensor_kind: str
+    sensor_kind: str | None
 
 
 SENSOR_GRACE = "grace_socket"
+SENSOR_VERA = "vera_socket"
 SENSOR_RAPL = "rapl_package"
-# srt-slurm cpu_sample.PRIMARY_KIND_BY_SOURCE. ACPI reads "Grace Power Socket N", the whole
-# socket (CPU rail, SysIO, LPDDR5X and regulator loss); RAPL reads the AMD package energy
-# counter, which the kernel gives no DRAM domain.
+# srt-slurm cpu_sample.PRIMARY_KIND_BY_SOURCE. ACPI reads the socket total envelope, whose
+# CPU the rows do not name; RAPL reads the AMD package energy counter, which the kernel gives
+# no DRAM domain.
 SOCKET_METERS = {
-    "acpi": SocketMeter("cpuSidePowerUsageW", SENSOR_GRACE),
+    "acpi": SocketMeter("cpuSidePowerUsageW", None),
     "rapl": SocketMeter("packagePowerUsageW", SENSOR_RAPL),
 }
-SENSOR_KINDS = frozenset(meter.sensor_kind for meter in SOCKET_METERS.values())
+# Hardware family -> ACPI socket kind. "Grace Power Socket N" covers the CPU rail, SysIO,
+# LPDDR5X and regulator loss; Vera's "Total Input Power in uW socket N" reads 68-110 W
+# above its CPU, SOC and DRAM inputs at idle, a remainder no published source attributes.
+ACPI_SOCKET_KINDS = {"gb200": SENSOR_GRACE, "gb300": SENSOR_GRACE, "vr200": SENSOR_VERA}
+SENSOR_KINDS = frozenset({SENSOR_RAPL, *ACPI_SOCKET_KINDS.values()})
 # Wide-format rail column -> published rail family: "CPU Power Socket N" (cores,
 # no SysIO), "SysIO Power Socket N" and the v3 NVML superchip module. dram_w
 # stays blank on NVL72 firmware; module_w is blank when NVML is unavailable.
@@ -212,8 +222,18 @@ def read_cpu_samples(path: Path) -> tuple[tuple[CpuSampleRow, ...], tuple[str, .
 
 
 SocketKey = tuple[str, int]
+# Series key of the socket meter itself, renamed to the sensor kind once the leg is judged.
+_SOCKET_FAMILY = "socket"
 # (host, socket) -> family -> {timestamp: watts}; the socket meter and its rails.
 SocketSeries = dict[SocketKey, dict[str, dict[float, float]]]
+
+
+def socket_sensor_kind(source: str, hardware: str | None) -> str | None:
+    """The kind of ``source``'s socket meter on ``hardware``; None when no rule names it."""
+    kind = SOCKET_METERS[source].sensor_kind
+    if kind is None and hardware:
+        kind = ACPI_SOCKET_KINDS.get(hardware_family(hardware))
+    return kind
 
 
 def _socket_series(rows: Iterable[CpuSampleRow]) -> tuple[SocketSeries, set[str], bool]:
@@ -226,7 +246,7 @@ def _socket_series(rows: Iterable[CpuSampleRow]) -> tuple[SocketSeries, set[str]
         if meter is None or row.sensor.partition(":")[2] != meter.sensor_suffix:
             continue
         by_family = series.setdefault((row.hostname, row.socket_id), {})
-        points = by_family.setdefault(meter.sensor_kind, {})
+        points = by_family.setdefault(_SOCKET_FAMILY, {})
         if row.timestamp_unix in points:
             duplicate = True
         points[row.timestamp_unix] = row.power_w
@@ -236,19 +256,12 @@ def _socket_series(rows: Iterable[CpuSampleRow]) -> tuple[SocketSeries, set[str]
     return series, sources, duplicate
 
 
-def _max_sample_gap(samples: list[tuple[float, float]], start: float, end: float) -> float | None:
-    """The widest gap between the samples bracketing ``[start, end]``; None when not bracketed."""
-    sequence = _bracketing_sequence(tuple(t for t, _ in samples), start, end)
-    if sequence is None:
-        return None
-    return max((later - earlier for earlier, later in itertools.pairwise(sequence)), default=0.0)
-
-
 def validate_cpu_leg(
     cpu_dir: Path,
     *,
     window: tuple[float, float] | None,
     expected_hosts: Iterable[str],
+    hardware: str | None,
     expected: bool = False,
 ) -> CpuPowerAudit | None:
     """Validate and integrate the CPU sub-package; None when the run carried none.
@@ -282,7 +295,13 @@ def validate_cpu_leg(
         audit.invalidate("cpu_socket_count_mismatch")
         return audit
     audit.source = next(iter(sources))
-    kind = audit.sensor_kind = SOCKET_METERS[audit.source].sensor_kind
+    kind = audit.sensor_kind = socket_sensor_kind(audit.source, hardware)
+    # An ACPI meter on hardware no rule names fails closed: a Vera total is no Grace socket.
+    if kind is None:
+        audit.invalidate("cpu_socket_kind_unknown")
+        return audit
+    for by_family in series.values():
+        by_family[kind] = by_family.pop(_SOCKET_FAMILY)
 
     # A rail is published only when every socket reports it, gap-free; the socket
     # meter must be gap-free on every socket or the whole leg is invalid.
@@ -298,7 +317,7 @@ def validate_cpu_leg(
         for family in families:
             samples = sorted(by_family[family].items())
             label = f"{host}/socket{socket}/{family}"
-            gap = _max_sample_gap(samples, start, end)
+            gap = max_sample_gap([timestamp for timestamp, _ in samples], start, end)
             if gap is not None:
                 audit.per_series_max_sample_gap_s[label] = gap
             if gap is None or gap > MAX_SAMPLE_GAP_SECONDS:
@@ -309,6 +328,13 @@ def validate_cpu_leg(
                 else:
                     audit.invalidate("cpu_sample_gap_exceeded")
                 continue
+            # A RAPL 0 W is a real counter average, so it stays; 0 W past the gap limit is a dead meter.
+            if family == kind:
+                powered = [timestamp for timestamp, watts in samples if watts > 0]
+                powered_gap = max_sample_gap(powered, start, end)
+                if powered_gap is None or powered_gap > MAX_SAMPLE_GAP_SECONDS:
+                    audit.invalidate("cpu_zero_power_reading")
+                    continue
             joules = _integrate_device(samples, start_unix=start, end_unix=end)
             audit.per_series_energy_j[label] = joules
             energy[family] = energy.get(family, 0.0) + joules
@@ -332,3 +358,23 @@ def validate_cpu_leg(
     audit.metrics = metrics
     audit.valid = True
     return audit
+
+
+def vera_plus_gpu_metrics(
+    cpu: CpuPowerAudit | None, per_gpu_energy_j: Mapping[str, float], duration_s: float
+) -> dict[str, float]:
+    """Vera total input plus GPU energy (``host/uuid`` keys) when every host has all its GPUs.
+
+    NVIDIA's per-socket stand-in for module power on Rubin, summed per host so no
+    GPU-to-socket map is needed; a partly used host has no such sum.
+    """
+    if cpu is None or not cpu.valid or cpu.sensor_kind != SENSOR_VERA:
+        return {}
+    gpus_per_host = Counter(label.partition("/")[0] for label in per_gpu_energy_j)
+    if not gpus_per_host or set(gpus_per_host.values()) != {VERA_HOST_GPUS}:
+        return {}
+    energy = cpu.metrics["total_cpu_energy_j"] + sum(per_gpu_energy_j.values())
+    return {
+        "avg_total_vera_plus_gpu_power_w": energy / duration_s,
+        "total_vera_plus_gpu_energy_j": energy,
+    }

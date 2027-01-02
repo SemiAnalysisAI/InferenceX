@@ -2,9 +2,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from hypothesis import given, settings, strategies as st
 
-from infx.launch.resources import WorkerResources
-from infx.srt_slurm.memory import bind_memory
+from infx.srt_slurm.memory import bind_memory, gpu_share_mib
+from infx.srt_slurm.resources import WorkerResources
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "utils/srt-slurm/src"))
@@ -171,3 +172,101 @@ def test_shadow_engines_cannot_each_duplicate_the_logical_worker_budget():
 def test_fractional_mib_share_cannot_become_unlimited_slurm_memory():
     with pytest.raises(ValueError, match="less than one MiB"):
         bind_memory(recipe({"agg": {}}), 1, 8, {"agg": WorkerResources(1, 1)})
+
+
+@settings(max_examples=40, deadline=None)
+@given(nodes=st.integers(1, 3), workers=st.integers(1, 6), gpus=st.sampled_from([1, 2, 4, 8, 16, 24]))
+def test_a_recipe_binds_only_when_its_nodes_hold_every_requested_worker(nodes, workers, gpus):
+    item = recipe({"agg": {"nodes": nodes}})
+    request = {"agg": WorkerResources(workers, gpus)}
+    if workers * gpus > nodes * 8:
+        with pytest.raises(ValueError, match=f"reserves {nodes} node"):
+            bind_memory(item, 8000, 8, request)
+        return
+    roles = bind_memory(item, 8000, 8, request)["roles"]
+    assert (roles["agg"]["nodes"], roles["agg"]["workers"], roles["agg"]["gpus"]) == (nodes, workers, gpus)
+
+
+def test_a_share_is_at_most_the_whole_node_and_more_gpus_than_it_has_are_refused():
+    assert gpu_share_mib(8001, 8, 8) == 8001
+    with pytest.raises(ValueError, match="exceed the physical node"):
+        gpu_share_mib(8001, 9, 8)
+
+
+def test_shared_host_memory_role_inherits_the_job_allocation():
+    item = recipe(
+        {
+            "agg": {
+                "shared_host_memory": True,
+                "args": {
+                    "tensor-parallel-size": 1,
+                    "data-parallel-size": 4,
+                    "enable-expert-parallel": True,
+                },
+            }
+        },
+        engine={"type": "vllm", "dp_launch_mode": "per_gpu"},
+        frontend={"type": "dynamo"},
+    )
+    item["resources"]["gpus_per_node"] = 4
+    result = bind_memory(item, 8000, 4, {"agg": WorkerResources(1, 4)})
+    assert "mem" not in result["roles"]["agg"]["srun_options"]
+    assert "shared_host_memory" not in result["roles"]["agg"]
+    assert result["sbatch_directives"]["mem"] == "8000M"
+    assert result["benchmark"]["env"]["INFERENCEX_WORKER_MEMORY_MIB"] == "8000"
+
+
+def test_shared_host_memory_leaves_sibling_roles_on_the_gpu_share():
+    item = recipe({"prefill": {"shared_host_memory": True}, "decode": {}})
+    item["resources"]["gpus_per_node"] = 4
+    result = bind_memory(
+        item, 8000, 4, {"prefill": WorkerResources(1, 4), "decode": WorkerResources(1, 4)}
+    )
+    assert "mem" not in result["roles"]["prefill"]["srun_options"]
+    assert "shared_host_memory" not in result["roles"]["prefill"]
+    assert result["roles"]["decode"]["srun_options"]["mem"] == "8000M"
+    assert result["benchmark"]["env"]["INFERENCEX_WORKER_MEMORY_MIB"] == "16000"
+
+
+def test_shared_host_memory_requires_a_full_node():
+    item = recipe({"agg": {"shared_host_memory": True}})
+    with pytest.raises(ValueError, match="requires owning every GPU"):
+        bind_memory(item, 8000, 8, {"agg": WorkerResources(1, 1)})
+
+
+def test_shared_host_memory_overrides_sbatch_memory_directives():
+    item = recipe(
+        {"agg": {"shared_host_memory": True}},
+        sbatch_directives={"mem": "0", "mem-per-gpu": "100G"},
+    )
+    item["resources"]["gpus_per_node"] = 4
+    result = bind_memory(item, 8000, 4, {"agg": WorkerResources(1, 4)})
+    assert result["sbatch_directives"] == {"mem": "8000M"}
+
+
+def test_shared_host_memory_rejects_a_colocated_sibling():
+    item = recipe(
+        {"prefill": {"shared_host_memory": True}, "decode": {"nodes": "colocate"}}
+    )
+    item["resources"]["gpus_per_node"] = 4
+    with pytest.raises(ValueError, match="requires owning every GPU"):
+        bind_memory(
+            item,
+            8000,
+            4,
+            {"prefill": WorkerResources(1, 2), "decode": WorkerResources(1, 2)},
+        )
+
+
+def test_shared_host_memory_must_be_boolean():
+    item = recipe({"agg": {"shared_host_memory": "yes"}})
+    with pytest.raises(ValueError, match="must be true or false"):
+        bind_memory(item, 8000, 8, {"agg": WorkerResources(1, 4)})
+
+
+def test_shared_host_memory_false_keeps_the_gpu_share():
+    item = recipe({"agg": {"shared_host_memory": False}})
+    result = bind_memory(item, 8000, 8, {"agg": WorkerResources(1, 4)})
+    assert result["roles"]["agg"]["srun_options"]["mem"] == "4000M"
+    assert "shared_host_memory" not in result["roles"]["agg"]
+    assert result["benchmark"]["env"]["INFERENCEX_WORKER_MEMORY_MIB"] == "4000"

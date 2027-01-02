@@ -54,7 +54,13 @@ SRT_LANES: dict[tuple[str, LaunchPath], SrtLane] = {
     ),
     ("gb200-nv", LaunchPath.SRT_MULTI): SrtLane(
         frameworks=any_of(
-            "dynamo-sglang", "dynamo-trt", "dynamo-vllm", "llmd-vllm", "sglang", "vllm"
+            "dynamo-sglang",
+            "dynamo-trt",
+            "dynamo-vllm",
+            "llmd-vllm",
+            "sglang",
+            "tokenspeed",
+            "vllm",
         ),
         setup_scripts={"dynamo-sglang": "install-torchao.sh"},
         mounts=(
@@ -67,12 +73,21 @@ SRT_LANES: dict[tuple[str, LaunchPath], SrtLane] = {
         ),
         shared_run_root=(
             Match(any_of("kimik3.1", "glm5.2")),
-            Match(any_of("dsv41flash"), frameworks=any_of("dynamo-vllm")),
+            Match(any_of("dsv41flash"), frameworks=any_of("dynamo-vllm", "tokenspeed")),
         ),
     ),
+    ("gb200-nv-new", LaunchPath.SRT_MULTI): SrtLane(),
     ("gb300-nv", LaunchPath.SRT_MULTI): SrtLane(
         real_verification=Match(frameworks=any_of("dynamo-trt"), agentic=True),
         write_eval_meta=True,
+        time_limit="4:00:00",
+    ),
+    ("h100-dsxe", LaunchPath.SRT_MULTI): SrtLane(
+        frameworks=any_of("vllm"),
+        mounts=(
+            LaneMount(Match(agentic=True), "hf-hub-cache", "/hf_hub_cache"),
+            LaneMount(Match(agentic=True), "aiperf-cache", "/aiperf_mmap_cache"),
+        ),
         time_limit="4:00:00",
     ),
     ("h200-dgxc", LaunchPath.SRT_MULTI): SrtLane(
@@ -89,7 +104,11 @@ SRT_LANES: dict[tuple[str, LaunchPath], SrtLane] = {
             "roles.decode.args.ep-dispatch-algorithm",
         ),
         time_limit="01:00:00",
+        # An agentic eval runs GSM8K and GPQA Diamond in one call of up to EVAL_GPQA_TIMEOUT_S (2 h).
+        long_time_limit="03:00:00",
+        long_time=Match(agentic=True),
     ),
+    ("vr200-nv", LaunchPath.SRT_MULTI): SrtLane(),
 }
 
 

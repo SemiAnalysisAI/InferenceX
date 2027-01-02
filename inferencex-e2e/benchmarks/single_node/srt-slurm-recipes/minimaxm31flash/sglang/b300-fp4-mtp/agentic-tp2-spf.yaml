@@ -73,6 +73,8 @@ zip_override_tp2_hicache_spf:
     env:
       CONC: ['40', '44', '48', '52', '56']
       KV_OFFLOADING: dram
+      # hicache-size 370 GB per TP rank, two ranks.
+      KV_OFFLOAD_DRAM_SIZE: '740GB'
 
 # A longer decode interval trades TTFT for interactivity at the same conc.
 override_tp2_c48_spf_interval32:
@@ -95,3 +97,5 @@ override_tp2_c48_spf_interval32:
     env:
       CONC: '48'
       KV_OFFLOADING: dram
+      # hicache-size 370 GB per TP rank, two ranks.
+      KV_OFFLOAD_DRAM_SIZE: '740GB'
