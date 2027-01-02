@@ -342,6 +342,16 @@ class SlurmBackend(Backend):
             print(f"WARNING: {error}; the job pulls {image} itself", file=sys.stderr, flush=True)
             return Image(image, reuse_or_registry(image, policy))
 
+    def check_container_start(self, image: str) -> None:
+        """Verify GPU visibility in the staged image before scheduling a long benchmark."""
+        args = self._resources(gpus=1, time_min=2).args()
+        args.append("--ntasks=1")
+        if self.settings.exclusive:
+            args.append("--exclusive")
+        args.extend(cli.ContainerSpec(image=image, workdir="/").srun_args())
+        if cli.srun(None, ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], extra=args):
+            raise cli.SlurmError("GPU container startup check failed before benchmark submission")
+
     def image_provenance(self, image: Image) -> str:
         """What exactly jobs started from ``image`` run, for audit records.
 
