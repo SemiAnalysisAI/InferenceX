@@ -15673,3 +15673,11 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - ergo-fp4-mi325x-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Add nine measured points to the MI325X Ergo AgentX curve: TP8 c1_i16, c4_i16, c8_i32 and c8_i64, and TP4/EP4 c2_i16, c4_i16, c8_i16, c10 and c12. TP4 c12 has the highest total throughput (input plus output tokens) on the curve, 7,947.08 tok/s/GPU at 72.20 s P90 E2E latency. TP4 c10 has a lower P90 E2E latency of 70.85 s, so it remains on the E2E latency Pareto curve, while c12 is ahead of it on the interactivity Pareto curve. The new points use prefill-schedule-interval 16, 32, 64 or 128. The TP8 points keep max-num-batched-tokens 16384, the TP4/EP4 points set max-num-batched-tokens 32768 and DBO thresholds 2048/65536, TP4 c2/c4/c8_i16 use max-num-seqs 16 and TP4 c10/c12 use max-num-seqs 24. The recipe uses AiterW4A16Experts (W4A16 kernel with MXFP4 weights and BF16 kernel inputs), with expert activations rounded to MXFP8 values via qat_activation_key, BF16 query and sliding-window KV, native BF16 DSpark draft, and VLLM_ROCM_QUICK_REDUCE_QUANTIZATION NONE. The golden-AL connector injects synthetic 4.28 acceptance at launch. Each point comes from one full-hour run with 0 request errors. TP8 c8_i16 is excluded because its measured run had 1/971 request error."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5988
+  append-only: true

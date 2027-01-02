@@ -105,6 +105,84 @@ override_tp8_c32:
     env:
       CONC: '32'
 
+# Prefill-schedule-interval 16, 32 and 64 variants add measured points to the
+# existing interval 128 curve without changing its points.
+override_tp8_c1_i16:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+        prefill-schedule-interval: 16
+  benchmark:
+    env:
+      CONC: '1'
+
+override_tp8_c4_i16:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+        prefill-schedule-interval: 16
+  benchmark:
+    env:
+      CONC: '4'
+
+override_tp8_c8_i32:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+        prefill-schedule-interval: 32
+  benchmark:
+    env:
+      CONC: '8'
+
+override_tp8_c8_i64:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+        prefill-schedule-interval: 64
+  benchmark:
+    env:
+      CONC: '8'
+
+# TP4/EP4 uses 4 GPUs. Keep the other half of the node idle, because a TP4 server has failed at startup with a hipIpcGetMemHandle invalid argument error while another TP4 server ran on the same node.
+override_tp4_c2:
+  resources:
+    gpus_per_node: 4
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        max-num-seqs: 16
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 16
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+  benchmark:
+    env:
+      CONC: '2'
+
+override_tp4_c4:
+  resources:
+    gpus_per_node: 4
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        max-num-seqs: 16
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 16
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+  benchmark:
+    env:
+      CONC: '4'
+
+
 override_tp4_c8:
   resources:
     gpus_per_node: 4
@@ -121,3 +199,54 @@ override_tp4_c8:
   benchmark:
     env:
       CONC: '8'
+
+override_tp4_c8_i16:
+  resources:
+    gpus_per_node: 4
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        max-num-seqs: 16
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 16
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+  benchmark:
+    env:
+      CONC: '8'
+
+override_tp4_c10:
+  resources:
+    gpus_per_node: 4
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        max-num-seqs: 24
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 128
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+  benchmark:
+    env:
+      CONC: '10'
+
+override_tp4_c12:
+  resources:
+    gpus_per_node: 4
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        max-num-seqs: 24
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 128
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+  benchmark:
+    env:
+      CONC: '12'
