@@ -1,0 +1,97 @@
+apiVersion: smg.policy/v1
+generation: 1
+view:
+  headers:
+  - x-dynamo-parent-session-id
+  - x-smg-routing-key
+  - x-correlation-id
+  - x-session-id
+  boundaries: []
+  max_block_hashes: 256
+  routing_key:
+    sources:
+    - header: x-dynamo-parent-session-id
+    - header: x-smg-routing-key
+    - header: x-correlation-id
+    - header: x-session-id
+profiles:
+  cache_aware:
+    filter:
+    - healthy
+    - not-overloaded
+    - not-tried
+    score:
+    - warmup-slice:
+        weight: 8.0
+    - prefix-affinity:
+        weight: 4.0
+    - kv-pressure
+    - least-load
+    pick:
+      best:
+        sample: 24
+  decode:
+    filter:
+    - healthy
+    - not-overloaded
+    - has-room
+    - not-tried
+    score:
+    - least-cost:
+        unreported: missing-as-zero
+        terms:
+          load.running: 2.5
+          load.queued: 5.0
+          sent.requests: 2.5
+          load.resident_tokens: 0.000020
+          sent.tokens: 0.000020
+    pick:
+      best:
+        sample: 28
+  prefill:
+    filter:
+    - healthy
+    - not-overloaded
+    - has-capacity
+    - not-tried
+    score:
+    - fewest-sessions:
+        weight: 3.0
+    - least-cost:
+        weight: 1.0
+        unreported: missing-as-zero
+        terms:
+          load.waiting_uncached_tokens: 0.00001
+          load.queued: 1.0
+          load.kv_usage_permille: 0.05
+          sent.tokens: 0.00001
+    pick:
+      best:
+        sample: 24
+sessions:
+  manual:
+    ttl_s: 14400
+    sweep_s: 120
+    assignment: delegate
+    inflight_cap: 65535
+    issue_session_id: false
+    recovery: original
+    sides:
+    - prefill
+bindings:
+- match:
+    model: '*'
+  profile:
+    decode: decode
+    prefill: prefill
+  plan: pd-pair
+  overload:
+    enabled: false
+    shed_when_all_vetoed: false
+  sessions: manual
+- match:
+    model: '*'
+  profile: cache_aware
+  overload:
+    enabled: false
+    shed_when_all_vetoed: false
