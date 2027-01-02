@@ -322,8 +322,9 @@ def _failure(slurm_job: dict, server_log: Path, runs: dict[int, dict]) -> dict:
     raw = slurm_job["raw"]
     if slurm_class := _SLURM_FAILURES.get(raw.partition("|")[0]):
         return {"class": slurm_class, "evidence": f"slurm state {raw}"}
-    if line := _first_line(server_log, "out of memory"):
-        return {"class": "out-of-memory", "evidence": f"{server_log.name}: {line}"}
+    for log in (server_log, *sorted(server_log.parent.glob("service_video-server_*.out"))):
+        if line := _first_line(log, "out of memory"):
+            return {"class": "out-of-memory", "evidence": f"{log.name}: {line}"}
     sweep_log = server_log.with_name(f"sweep_{slurm_job['job_id']}.log")
     for message, start_class in _START_FAILURES.items():
         if line := _first_line(sweep_log, "services[video-server]", message):

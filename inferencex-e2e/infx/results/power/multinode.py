@@ -165,6 +165,7 @@ def validate_and_integrate(
     expected_producer_sha: str | None,
     service_gpus: Mapping[str, int] | None = None,
     server_gpu_uuids: Sequence[str] | None = None,
+    server_gpu_hosts: Mapping[str, str] | None = None,
     expected_cpu: bool = False,
     declared_gpus: Mapping[str, int] | None = None,
     hardware: str | None = None,
@@ -188,6 +189,8 @@ def validate_and_integrate(
     workers (a diffusion server started as a generic service); each is a role the
     producer plans by the service's name, with the given GPU count.
     ``server_gpu_uuids`` binds native samples to that service's actual GPU assignment.
+    ``server_gpu_hosts`` maps each of those GPUs to the host the server found it on, for a
+    service that spans nodes; the samples must place every GPU on the same host.
     """
     audit = _validate_gpu_leg(
         power_dir=power_dir,
@@ -200,6 +203,7 @@ def validate_and_integrate(
         expected_producer_sha=expected_producer_sha,
         service_gpus=dict(service_gpus or {}),
         server_gpu_uuids=server_gpu_uuids,
+        server_gpu_hosts=server_gpu_hosts,
         declared_gpus=declared_gpus,
         hardware=hardware,
     )
@@ -228,6 +232,7 @@ def _validate_gpu_leg(
     expected_producer_sha: str | None,
     service_gpus: dict[str, int],
     server_gpu_uuids: Sequence[str] | None,
+    server_gpu_hosts: Mapping[str, str] | None,
     declared_gpus: Mapping[str, int] | None,
     hardware: str | None,
 ) -> MultinodePowerAudit:
@@ -254,7 +259,7 @@ def _validate_gpu_leg(
         audit, expected_devices, roles, row_gpus, service_gpus, declared_gpus
     )
     uuid_label, samples_are_the_servers = _record_gpu_identity(
-        audit, expected_devices, observed, roles, server_gpu_uuids
+        audit, expected_devices, observed, roles, server_gpu_uuids, server_gpu_hosts
     )
     window = _select_window_for_result(
         audit, parsed_windows, logs_root, bench_result_path, benchmark
@@ -501,6 +506,7 @@ def _record_gpu_identity(
     observed: list[ObservedDevice],
     roles: dict[tuple[str, int], str],
     server_gpu_uuids: Sequence[str] | None,
+    server_gpu_hosts: Mapping[str, str] | None,
 ) -> tuple[dict[tuple[str, int], str], bool]:
     """Record GPU counts, roles and worker indices, and check the server's GPU UUIDs.
 
@@ -529,6 +535,11 @@ def _record_gpu_identity(
             bool(server_gpu_uuids)
             and len(observed_uuids) == len(server_gpu_uuids)
             and set(observed_uuids) == set(server_gpu_uuids)
+            and (
+                server_gpu_hosts is None
+                or server_gpu_hosts
+                == {uuid: device.hostname for device in observed for uuid in device.gpu_uuids}
+            )
         )
         if not server_gpu_uuids:
             _add_reason(audit, "server_gpu_identity_missing", "server GPU UUIDs are missing")
@@ -536,7 +547,7 @@ def _record_gpu_identity(
             _add_reason(
                 audit,
                 "server_power_gpu_mismatch",
-                "server GPU UUIDs differ from native power samples",
+                "server GPUs differ from native power samples",
             )
     return uuid_label, samples_are_the_servers
 
@@ -875,6 +886,7 @@ def run(
     aggregate_gpus: int = 0,
     service_gpus: Mapping[str, int] | None = None,
     server_gpu_uuids: Sequence[str] | None = None,
+    server_gpu_hosts: Mapping[str, str] | None = None,
     validation_result: Path | None = None,
     require_power: bool = False,
     expected_cpu: bool = False,
@@ -905,6 +917,7 @@ def run(
         expected_producer_sha=expected_producer_sha,
         service_gpus=service_gpus,
         server_gpu_uuids=server_gpu_uuids,
+        server_gpu_hosts=server_gpu_hosts,
         expected_cpu=expected_cpu,
         declared_gpus=declared_gpus,
         hardware=hardware,
