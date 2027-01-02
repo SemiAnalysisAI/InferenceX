@@ -153,13 +153,14 @@ def test_wan_startup_deadline_covers_a_step_that_never_opens_python(tmp_path: Pa
 def test_wan_reference_package_binds_the_score_to_measured_cases(tmp_path: Path) -> None:
     from evaluator import quality, wan_reference
 
+    target = wan_reference.TARGETS["wan22-v2-rubin"]
     plan = wan_reference.workload()
     cases = plan["cases"]
     record = {
         "status": "selection_complete",
         "plan": plan,
         "plan_sha256": video_spec.plan_sha256(plan),
-        "runtime": {"linux_lock_sha256": digest(reference.REFERENCE / wan_reference.LOCK)},
+        "runtime": {"linux_lock_sha256": digest(reference.REFERENCE / target.lock)},
         "reference_contract": reference.reference_contract(plan),
         "selection": [case["case_id"] for case in cases],
         "execution": {"cuda_capability": [10, 7]},
@@ -174,7 +175,7 @@ def test_wan_reference_package_binds_the_score_to_measured_cases(tmp_path: Path)
         record["cases"].append({**case, "sha256": {"reference.mp4": digest(path)}})
     receipt = tmp_path / "reference.json"
     receipt.write_text(json.dumps(record))
-    wan_reference.package(True, tmp_path)
+    wan_reference.package(target, True, tmp_path)
     bundle = tmp_path / "bundle"
     descriptor = json.loads((bundle / "wan22-v2-rubin.json").read_bytes())
     assert descriptor["hardware"] == ["vr200"]
@@ -187,4 +188,102 @@ def test_wan_reference_package_binds_the_score_to_measured_cases(tmp_path: Path)
     record["cases"].pop()
     receipt.write_text(json.dumps(record))
     with pytest.raises(ValueError, match="reference receipt"):
-        wan_reference.package(True, tmp_path)
+        wan_reference.package(target, True, tmp_path)
+
+
+def test_gb_probe_requires_the_requested_gpu_and_all_measured_noise(tmp_path: Path) -> None:
+    from evaluator import wan_reference
+
+    target = wan_reference.TARGETS["wan22-v2-gb300"]
+    plan = wan_reference.workload()
+    rain = next(c for c in plan["cases"] if c["case_id"] == "rainy-crosswalk")
+    path = tmp_path / rain["case_id"] / "reference.mp4"
+    path.parent.mkdir()
+    path.write_bytes(b"reference")
+    output = tmp_path / "reference.json"
+    record = {
+        "status": "selection_complete",
+        "plan": plan,
+        "plan_sha256": video_spec.plan_sha256(plan),
+        "runtime": {"linux_lock_sha256": digest(reference.REFERENCE / "requirements-gb.txt")},
+        "reference_contract": reference.reference_contract(plan),
+        "selection": [rain["case_id"]],
+        "execution": {"cuda_capability": [10, 3], "gpu": "NVIDIA GB200"},
+        "model_snapshot": {"path": "/local/model"},
+        "cases": [{**rain, "sha256": {"reference.mp4": digest(path)}}],
+        "initial_noise_sha256": {c["case_id"]: digest(path) for c in plan["cases"]},
+    }
+    output.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="GPU"):
+        wan_reference.package(target, False, tmp_path)
+    record["execution"]["gpu"] = "NVIDIA GB300"
+    record["initial_noise_sha256"].pop(rain["case_id"])
+    output.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="noise"):
+        wan_reference.package(target, False, tmp_path)
+    record["initial_noise_sha256"][rain["case_id"]] = digest(path)
+    output.write_text(json.dumps(record))
+    wan_reference.package(target, False, tmp_path)
+    assert (tmp_path / "bundle/rainy-crosswalk.mp4").read_bytes() == b"reference"
+    assert not list((tmp_path / "bundle").glob("wan22-*.json"))
+
+
+def test_wan_workers_partition_the_allocated_cpus_before_loading() -> None:
+    # Slurm can expose the same node-wide mask to every task.
+    cpus = set(range(8, 152))
+    devices = ["d", "c", "a", "b"]
+    bindings = reference.worker_bindings(devices, cpus, 4)
+    assert [gpu for gpu, _ in bindings] == devices
+    assert all(len(mask) == 16 and set(mask) <= cpus for _, mask in bindings)
+    assert len(set().union(*(mask for _, mask in bindings))) == 64
+    with pytest.raises(ValueError, match="GPU"):
+        reference.worker_bindings(["a", "a", "b", "c"], cpus, 4)
+    with pytest.raises(ValueError, match="CPU"):
+        reference.worker_bindings(devices, set(range(63)), 4)
+
+
+def test_full_render_recovers_plan_order_and_checks_worker_isolation(tmp_path: Path) -> None:
+    from evaluator import wan_reference
+
+    cases = [{"case_id": str(i)} for i in range(8)]
+    for rank in range(4):
+        folder = tmp_path / f"part-{rank}"
+        folder.mkdir()
+        shard = cases[rank::4]
+        record = {
+            "status": "selection_complete",
+            "selection": [case["case_id"] for case in shard],
+            "cases": shard,
+            "binding": {"device": str(rank), "cpus": [rank]},
+            "model_snapshot": {"weight_sha256": {"a": "frozen"}} if rank == 0 else {},
+        }
+        (folder / "reference.json").write_text(json.dumps(record))
+    receipt = wan_reference.collect(tmp_path, cases, 4)
+    assert receipt["selection"] == [str(i) for i in range(8)]
+    assert receipt["cases"] == cases
+    assert receipt["model_snapshot"]["weight_sha256"] == {"a": "frozen"}
+    record["binding"]["cpus"] = [0]
+    (folder / "reference.json").write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="binding"):
+        wan_reference.collect(tmp_path, cases, 4)
+    record["binding"]["cpus"] = [3]
+    record["selection"] = ["1", "5"]
+    (folder / "reference.json").write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="selection"):
+        wan_reference.collect(tmp_path, cases, 4)
+
+
+def test_same_seed_on_a_peer_with_different_noise_blocks_reuse() -> None:
+    from reference.preview import match_inputs
+
+    reference = {
+        "plan_sha256": "same-plan",
+        "initial_noise_sha256": {"rainy-crosswalk": "first-draw"},
+        "reference_contract": {},
+        "runtime": {},
+        "schedule": {},
+        "model_snapshot": {"metadata_sha256": {}},
+    }
+    peer = {**reference, "initial_noise_sha256": {"rainy-crosswalk": "other-draw"}}
+    with pytest.raises(ValueError, match="initial_noise"):
+        match_inputs(reference, peer)

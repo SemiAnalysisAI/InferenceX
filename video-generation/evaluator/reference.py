@@ -8,7 +8,9 @@ import importlib.metadata
 import json
 import os
 import platform
+import subprocess
 import sys
+import time
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
@@ -19,6 +21,7 @@ if TYPE_CHECKING:
 
 from specs import video_spec
 
+CPUS_PER_WORKER = 16
 REFERENCE = Path(__file__).resolve().parents[1] / "reference"
 COMPONENTS = (
     "text_encoder",
@@ -95,13 +98,22 @@ def select_cases(plan: dict, names: list[str]) -> list[dict]:
     return [case for case in cases if case["case_id"] in names]
 
 
-def runtime_identity(plan: dict) -> dict:
+def runtime_identity(plan: dict, wan_gpu: str | None = None) -> dict:
     for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"):
         if os.environ.get(name) != "1":
             raise ValueError(f"set {name}=1 before importing the reference runtime")
-    rubin = is_wan22(plan) and platform.machine() == "aarch64"
-    lock = "requirements-rubin.txt" if rubin else "requirements-linux.txt"
-    cuda = {"torch": "2.15.0+cu134", "torchvision": "0.29.2+cu134"} if rubin else {}
+    arm_wan = is_wan22(plan) and platform.machine() == "aarch64"
+    if wan_gpu:
+        if not arm_wan:
+            raise ValueError("GB references require Wan2.2 on aarch64")
+        lock = "requirements-gb.txt"
+        cuda = {"torch": "2.10.0+cu128", "torchvision": "0.25.0+cu128"}
+    elif arm_wan:
+        lock = "requirements-rubin.txt"
+        cuda = {"torch": "2.15.0+cu134", "torchvision": "0.29.2+cu134"}
+    else:
+        lock = "requirements-linux.txt"
+        cuda = {}
     versions = {}
     for line in (REFERENCE / "requirements.in").read_text().splitlines():
         if "==" in line and not line.startswith("#"):
@@ -280,7 +292,13 @@ def _load_h3(args: argparse.Namespace, plan: dict, snapshot: Path, schedule: dic
     return render
 
 
-def _load_wan22(args: argparse.Namespace, plan: dict, snapshot: Path, schedule: dict) -> Render:
+def _load_wan22(
+    args: argparse.Namespace,
+    plan: dict,
+    snapshot: Path,
+    schedule: dict,
+    noise: dict[str, str] | None,
+) -> Render:
     import torch
     from diffusers import AutoencoderKLWan, UniPCMultistepScheduler, WanPipeline
 
@@ -302,8 +320,42 @@ def _load_wan22(args: argparse.Namespace, plan: dict, snapshot: Path, schedule: 
         getattr(pipe, name).set_attention_backend(args.attention_backend)
     pipe.enable_model_cpu_offload(device=args.device)
 
+    def initial(generator: Any) -> Any:
+        return pipe.prepare_latents(
+            batch_size=1,
+            num_channels_latents=pipe.transformer.config.in_channels,
+            height=generation["height"],
+            width=generation["width"],
+            num_frames=generation["frame_count"],
+            dtype=torch.float32,
+            device=torch.device(args.device),
+            generator=generator,
+        )
+
+    if noise is not None:
+        # Use a fresh generator per case. The probe must not advance the render's stream.
+        for case in plan["cases"]:
+            generator = torch.Generator(device=args.device).manual_seed(case["seed"])
+            noise[case["case_id"]] = hashlib.sha256(
+                initial(generator).cpu().numpy().tobytes()
+            ).hexdigest()
+
+        if args.wan_workers > 1:
+            if (
+                hashlib.sha256(video_spec.canonical_json_bytes(noise)).hexdigest()
+                != os.environ["PILOT_NOISE"]
+            ):
+                raise ValueError("initial noise differs from the approved pilot")
+
     def render(case: dict, generator: Any) -> tuple[np.ndarray, None]:
         with torch.inference_mode():
+            latents = initial(generator) if noise is not None else None
+            if (
+                noise is not None
+                and hashlib.sha256(latents.cpu().numpy().tobytes()).hexdigest()
+                != noise[case["case_id"]]
+            ):
+                raise ValueError("Wan initial noise differs from the probe")
             frames = pipe(
                 prompt=case["prompt"],
                 negative_prompt=generation["negative_prompt"],
@@ -313,6 +365,7 @@ def _load_wan22(args: argparse.Namespace, plan: dict, snapshot: Path, schedule: 
                 num_inference_steps=generation["num_inference_steps"],
                 guidance_scale=generation["guidance_scale"],
                 guidance_scale_2=generation["guidance_scale_2"],
+                latents=latents,
                 generator=generator,
                 output_type="pt",
             ).frames
@@ -335,6 +388,69 @@ def _check_snapshot(plan: dict, snapshot: Path) -> None:
         raise ValueError(f"the pinned snapshot is missing a required {kind} component")
 
 
+def worker_bindings(
+    devices: list[str], cpus: set[int], workers: int
+) -> list[tuple[str, list[int]]]:
+    """Allocate from the task's actual CUDA devices and allowed CPU mask only."""
+    if len(devices) != workers or len(set(devices)) != workers:
+        raise ValueError("expected one distinct GPU per Wan worker")
+    if len(cpus) < CPUS_PER_WORKER * workers:
+        raise ValueError("not enough distinct CPUs for the Wan workers")
+    cores = sorted(cpus)
+    return [
+        (device, cores[i * CPUS_PER_WORKER : (i + 1) * CPUS_PER_WORKER])
+        for i, device in enumerate(devices)
+    ]
+
+
+def _launch_workers(workers: int) -> None:
+    import torch
+
+    # Slurm can expose a shared affinity mask. Bind a fresh interpreter per
+    # worker so CUDA and the CPU thread pools see only their own allocation.
+    devices = [
+        str(torch.cuda.get_device_properties(i).uuid).removeprefix("GPU-")
+        for i in range(torch.cuda.device_count())
+    ]
+    bindings = worker_bindings(devices, os.sched_getaffinity(0), workers)
+    children = []
+    try:
+        for rank, (device, cpus) in enumerate(bindings):
+            mask = ",".join(map(str, cpus))
+            env = {**os.environ, "CUDA_VISIBLE_DEVICES": "GPU-" + device, "WAN_CPUS": mask}
+            children.append(
+                subprocess.Popen(
+                    [
+                        "taskset",
+                        "-c",
+                        mask,
+                        sys.executable,
+                        "-u",
+                        "-B",
+                        "-m",
+                        "evaluator.reference",
+                        *sys.argv[1:],
+                        "--wan-rank",
+                        str(rank),
+                    ],
+                    env=env,
+                )
+            )
+        while True:
+            statuses = [child.poll() for child in children]
+            if any(statuses):
+                raise RuntimeError(f"Wan worker failed with exit codes {statuses}")
+            if None not in statuses:
+                break
+            time.sleep(1)
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.terminate()
+        for child in children:
+            child.wait()
+
+
 def generate(args: argparse.Namespace, plan: dict, cases: list[dict], identity: dict) -> None:
     import torch
 
@@ -344,6 +460,11 @@ def generate(args: argparse.Namespace, plan: dict, cases: list[dict], identity: 
     args.output.mkdir(parents=True, exist_ok=False)
     if wan22:
         print("Checking the selected CUDA device", file=sys.stderr, flush=True)
+        if args.wan_gpu and (
+            torch.cuda.device_count() != 1
+            or torch.cuda.get_device_name(args.device) != f"NVIDIA {args.wan_gpu.upper()}"
+        ):
+            raise ValueError("Slurm must bind one GPU of the requested type")
         execution = {
             "dtype": args.dtype,
             "vae_dtype": "float32",
@@ -391,6 +512,16 @@ def generate(args: argparse.Namespace, plan: dict, cases: list[dict], identity: 
     }
     if wan22:
         record["reference_contract"] = contract
+    if wan22 and args.wan_gpu and args.wan_workers > 1:
+        # The packager verifies isolation and drops these node-local identifiers.
+        device = str(torch.cuda.get_device_properties(args.device).uuid).removeprefix("GPU-")
+        cpus = sorted(os.sched_getaffinity(0))
+        if "GPU-" + device != os.environ["CUDA_VISIBLE_DEVICES"]:
+            raise ValueError("Wan worker GPU differs from its assignment")
+        if ",".join(map(str, cpus)) != os.environ["WAN_CPUS"]:
+            raise ValueError("Wan worker CPU mask differs from its assignment")
+        record["binding"] = {"device": device, "cpus": cpus}
+        print(f"Verified GPU and {len(cpus)} CPUs for worker {args.wan_rank}", flush=True)
     receipt = args.output / "reference.json"
     receipt.write_text(json.dumps(record, indent=2) + "\n")
     try:
@@ -400,9 +531,15 @@ def generate(args: argparse.Namespace, plan: dict, cases: list[dict], identity: 
                 str(p.relative_to(snapshot)): digest(p)
                 for p in sorted(snapshot.rglob("*.safetensors"))
             }
-        load = _load_wan22 if wan22 else _load_h3
         print("Loading the reference pipeline", file=sys.stderr, flush=True)
-        render = load(args, plan, snapshot, record["schedule"])
+        if wan22:
+            noise = None
+            if args.wan_gpu:
+                noise = record["initial_noise_sha256"] = {}
+                record["rng_draw_order_evidence"] = "WanPipeline.prepare_latents float32 inputs"
+            render = _load_wan22(args, plan, snapshot, record["schedule"], noise)
+        else:
+            render = _load_h3(args, plan, snapshot, record["schedule"])
         record["status"] = "generating"
         receipt.write_text(json.dumps(record, indent=2) + "\n")
         for case in cases:
@@ -462,6 +599,9 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path)
     parser.add_argument("--device")
+    parser.add_argument("--wan-gpu", choices=["gb200", "gb300"])
+    parser.add_argument("--wan-workers", type=int, default=1)
+    parser.add_argument("--wan-rank", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--dtype", choices=["bfloat16"], default="bfloat16")
     parser.add_argument("--attention-backend", choices=["native"], default="native")
     parser.add_argument("--offload-reserve")
@@ -480,7 +620,21 @@ def main() -> None:
         parser.error(f"{args.spec.name} names no fairness.reference_identity to reproduce")
     cases = select_cases(plan, args.case)
     print("Checking the pinned reference runtime", file=sys.stderr, flush=True)
-    identity = runtime_identity(plan)
+    identity = runtime_identity(plan, args.wan_gpu)
+    if args.wan_workers != 1:
+        if not (
+            args.wan_gpu
+            and not args.check
+            and 1 < args.wan_workers <= len(cases)
+            and int(os.environ["SLURM_NTASKS"]) == 1
+            and int(os.environ["SLURM_NNODES"]) == 1
+        ):
+            parser.error("expected one Slurm task on a single node")
+        if args.wan_rank is None:
+            _launch_workers(args.wan_workers)
+            return
+        if not 0 <= args.wan_rank < args.wan_workers:
+            parser.error("invalid worker rank")
     if wan22:
         print("Importing WanPipeline and UMT5", file=sys.stderr, flush=True)
         from diffusers import AutoencoderKLWan, WanPipeline  # noqa: F401
@@ -520,6 +674,11 @@ def main() -> None:
         or (args.audio_bitrate is not None and args.audio_bitrate < 1)
     ):
         parser.error("use a CUDA device and positive encoder settings")
+    if args.wan_workers != 1:
+        rank = args.wan_rank
+        cases = cases[rank :: args.wan_workers]
+        args.output /= f"part-{rank}"
+        args.record_weight_hashes = args.record_weight_hashes and rank == 0
     generate(args, plan, cases, identity)
 
 

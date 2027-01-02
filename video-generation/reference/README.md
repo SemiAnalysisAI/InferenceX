@@ -152,17 +152,49 @@ the warmup case `bike-repair`, which no descriptor scores.
 
 ### Generate a candidate set in GitHub Actions
 
-In **Video Quality**, leave the source run and attempt empty. Set `render=wan22-v2-rubin`
-and run `selection=pilot` first. Normal scoring requests leave
-`render` empty and keep their original source run and attempt.
+For normal **Video Quality** scoring, leave `render` empty and keep the
+original run and attempt. For generation, leave both source fields empty
+and start with `selection=pilot` on the PR branch.
 
-The pilot renders the 1280×720 `pottery-wheel` case on VR200.
+#### GB200 and GB300
+
+Use `render=wan22-v2-gb200` or `render=wan22-v2-gb300`. Both use the
+[Arm CUDA 12.8 lock](requirements-gb.txt) with PyTorch 2.10.0 and torchvision 0.25.0.
+
+1. Check the `rainy-crosswalk` pilot at seed 47. The receipt hashes every
+   measured case's float32 noise from `WanPipeline.prepare_latents` with SHA-256.
+   The actual pilot input must match its recorded draw.
+2. Compare the hashes, checkpoint, settings and decoded pilot frames with any
+   existing reference set. Reuse a set only after verifying compatibility.
+3. If a set is missing, keep the branch and target. Set `selection=full`
+   and `pilot_run` to that GPU's successful pilot run ID. The job checks the
+   artifact, plan, GPU and dependency lock before requesting a node.
+
+One Slurm task on an idle node assigns each of four workers a distinct GPU
+by UUID and 16 dedicated CPUs. Each worker verifies its assignment before
+loading the model and its noise before denoising. The packager rechecks
+isolation and restores case order.
+
+To preview an unpublished set, use one GPU model and workload per request.
+
+- Leave `render` empty. Supply the sweep's `run_id` and `run_attempt`, the
+  full `reference_run` and the target GPU's `pilot_run`.
+- GitHub-hosted CPU jobs verify the noise, compare the pilot and score all
+  retained clips. Inspect framing and motion before sharing across GPUs.
+- A `reference-preview` artifact stays separate from releases and dashboard
+  attachments.
+
+#### Rubin
+
+Set `render=wan22-v2-rubin` to render the 1280×720 `pottery-wheel` pilot on VR200.
 Rubin uses the [ARM64 lock](requirements-rubin.txt) with PyTorch 2.15.0 and
 torchvision 0.29.2 for CUDA 13.4. The job uses the pinned Diffusers archive
 and loads the frozen snapshot from the cluster cache in offline mode.
 
+#### Verify a generated set
+
 The background job requests one scheduler lease. Slurm must grant an exclusive
-node within 15 seconds. One GPU renders the cases in order. If admission fails,
+node within 15 seconds. Rubin uses one GPU for its cases. If admission fails,
 leave queued benchmarks alone and try again when capacity is available.
 The launcher stops its own step if it sees no startup receipt in five minutes.
 
@@ -189,6 +221,10 @@ GPU that generated it:
   has a Hopper set generated on H100 and a Blackwell set generated on B200.
 - B300 was not probed. It uses the B200 set because B200's references score B300
   vLLM-Omni clips at a median 16.7 dB, against 16.6 dB for B200's own clips.
+- GB200 and GB300 matched on all 20 input noise hashes. Their five distinct
+  draws differed from B200's. The [GB300 pilot](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/53074127157)
+  rendered only `rainy-crosswalk` at seed 47. Its [81-frame comparison](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/53110648676)
+  with the GB200 reference measured 21.89 dB PSNR.
 - Each descriptor lists the runner SKUs it covers in `hardware`. A Wan2.2 run on any
   other GPU has no reference.
 
@@ -235,5 +271,8 @@ SHA256:
   release `wan22-v2-release-v1-rubin-references`, quality artifact `wan22-v2-rubin-quality`.
   The [public render](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/52979286062)
   records the 20 references and weight hashes.
+- [`wan22-v2-gb.json`](wan22-v2-gb.json) covers GB200 and GB300 for
+  `wan22-v2.yaml` `release-v1`. The scorer downloads the [20 GB200 clips](https://github.com/SemiAnalysisAI/InferenceX/releases/tag/wan22-v2-release-v1-gb-references)
+  and uploads `wan22-v2-gb-quality`.
 
 H3 draws its noise from a CPU generator, so one H3 set covers every GPU.
