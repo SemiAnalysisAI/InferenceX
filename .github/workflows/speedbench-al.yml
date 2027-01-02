@@ -131,7 +131,7 @@ jobs:
       queue-token: ${{ steps.queue.outputs.queue-token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { clean: true, persist-credentials: false }
+        with: { clean: true, fetch-depth: 0, persist-credentials: false }
       - name: Checkout the measured revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -139,6 +139,8 @@ jobs:
           path: .measured
           fetch-depth: 0
           persist-credentials: false
+      - name: Fetch the measured revision for classification
+        run: git fetch --no-tags ./.measured HEAD:refs/measured
       - name: Scan changes for security problems
         uses: $/.github/actions/security-scan
         with:
@@ -149,10 +151,20 @@ jobs:
         if: ${{ inputs.ref && inputs.ref != '' }}
         run: python3 -P -m infx.workflows.require_launcher .measured
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Classify priority criteria
+        id: priority-criteria
+        if: vars.PRIORITY_SCHEDULER_ENABLED == 'true'
+        uses: $/.github/actions/classify-priority
+        with:
+          head-ref: refs/measured
+          scope: patchwork
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }} # zizmor: ignore[secrets-outside-env]
+          github-token: ${{ github.token }}
       - id: queue
         env:
           RUNNER: ${{ inputs.runner }}
           MODEL_PREFIX: ${{ inputs.model-prefix }}
+          PRIORITY_CRITERIA: ${{ steps.priority-criteria.outputs.criteria }}
         run: |
           entry=$(jq -cn \
             --arg runner "$RUNNER" \
@@ -169,6 +181,7 @@ jobs:
             uv run --no-project --exclude-newer PT12H --python 3.12 --with pyyaml \
               python -m infx.workflows.scheduler_facts \
               --queue-namespace "${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}" \
+              --criteria-json "$PRIORITY_CRITERIA" \
               --facts-file "${RUNNER_TEMP}/scheduling-facts.json")
           echo "queue-token=$(jq -r '.[0]["queue-token"]' <<<"$annotated")" >> "$GITHUB_OUTPUT"
       - name: Upload scheduling facts
