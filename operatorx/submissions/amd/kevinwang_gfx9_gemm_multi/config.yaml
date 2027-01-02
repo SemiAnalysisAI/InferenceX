@@ -1,0 +1,8 @@
+image: kevinwanggfx9/kevinwang-gfx9:20270103d-gemm-multi@sha256:05981ac29431449def1f87db58f32a5eb1db4cb9f7a35f2a69d42ae7ff72e9ca
+runners:
+  - mi300x-amd
+testlists:
+  gemm_deepseek_v4:
+  gemm_glm5:
+  gemm_minimax_m3:
+  gemm_gpt_oss:
