@@ -15673,3 +15673,12 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - minimaxm31flash-fp4-vr-nvl72-dynamo-trt-agentic-disagg-dep-mooncake-dspark
+    - minimaxm31flash-fp4-vr-nvl72-dynamo-trt-agentic-disagg-tep-mooncake-dspark
+    - minimaxm31flash-fp4-vr-nvl72-dynamo-trt-agentic-disagg-ssd-mooncake-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Add disaggregated MiniMax-M3.1-Flash NVFP4 AgentX configurations on Vera Rubin NVL72 with Dynamo, TensorRT-LLM, DSpark and Mooncake KV offload."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5922
