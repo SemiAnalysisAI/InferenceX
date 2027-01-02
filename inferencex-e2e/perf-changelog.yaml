@@ -15625,6 +15625,56 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6058
 
 - config-keys:
+    - qwen3.8next-fp4-gb300-tokenspeed-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Start the smg router with --parser symphony on throughput launches, so smg 1.13.0 accepts the plain parser table that turns reasoning and tool-call parsing off. Rerun the curve with parsers off."
+    - "Lower the Host L2 pool from 236 GB to 108 GB so it fits the 241 GB per-GPU worker memory limit from #4754 next to the offloaded PLE table."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6096
+
+- config-keys:
+    - h3-bf16-rtx6000pro-sglang-video
+    - h3-bf16-rtx6000pro-vllm-omni-video
+    - wan22-bf16-rtx6000pro-sglang-video
+    - wan22-bf16-rtx6000pro-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 and Wan2.2-T2V-A14B BF16 runs on RTX PRO 6000 with SGLang and vLLM-Omni."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6099
+
+- config-keys:
+    - h3-bf16-gb200-sglang-video
+    - h3-bf16-gb200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 on 1, 2, 4 and 8 GB200 GPUs with SGLang and vLLM-Omni in BF16."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6083
+
+- config-keys:
+    - wan22-bf16-gb200-sglang-video
+    - wan22-bf16-gb200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB200 GPUs with SGLang and vLLM-Omni in BF16."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6084
+
+- config-keys:
+    - h3-bf16-gb300-sglang-video
+    - h3-bf16-gb300-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6085
+
+- config-keys:
+    - wan22-bf16-gb300-sglang-video
+    - wan22-bf16-gb300-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
     - glm5.2-fp8-b300-sglang-agentic-mtp
   scenario-type: [agentic-coding]
   description:
