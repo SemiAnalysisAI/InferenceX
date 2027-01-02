@@ -531,6 +531,9 @@ def bind_speculation(recipe: dict[str, Any], environment: Mapping[str, str]) -> 
         )
     if spec:
         algorithm, draft_model = speculation_facts(_required(environment, "MODEL_PREFIX"), spec)
+        # A recipe may point the drafter at a relinked copy of the served checkpoint.
+        if draft_model == environment.get("MODEL"):
+            draft_model = "native"
         workload = recipe.setdefault("benchmark", {}).setdefault("env", {})
         workload.update(SPEC_ALGORITHM=algorithm, SPEC_DRAFT_MODEL=draft_model)
 

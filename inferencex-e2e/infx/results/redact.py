@@ -19,6 +19,7 @@ what JavaScript's ``u`` and ``iu`` flags match, ASCII ``\\w``, ``\\d`` and ``\\b
 from __future__ import annotations
 
 import argparse
+import base64
 import collections
 import concurrent.futures
 import contextlib
@@ -33,7 +34,6 @@ import shutil
 import sys
 import tarfile
 import tempfile
-import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
@@ -121,9 +121,135 @@ _TOKENS = (
     _token("xox[abprs]-", 5, r"[A-Za-z0-9-]{10,}"),
     _token("sk-", 3, r"(?:ant-|proj-)?[A-Za-z0-9_-]{32,}"),
     _token("nvapi-", 6, r"[A-Za-z0-9_-]{20,}"),
-    # A JWT, which is a base64url `{"…` header and payload and a signature (HF Xet tokens use it).
-    _token("eyJ", 3, r"[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
 )
+# A JWT, which is a base64url `{"…` header and payload and a signature (HF Xet tokens use it).
+_JWT = _token("eyJ", 3, r"[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
+# Token prefixes and the tokens they start. `_prefix_may_start` checks the boundary before them.
+_PREFIXED_TOKENS = tuple(
+    (prefixes, re.compile(f"(?:{'|'.join(map(re.escape, prefixes))}){body}", re.ASCII))
+    for prefixes, body in (
+        (
+            (
+                "pypi-", "tskey-", "xapp-", "sk-or-v1-", "sk_live_", "rk_live_", "sk_test_",
+                "dckr_pat_", "dop_v1_", "tgp_v1_", "glsa_", "lin_api_", "shpat_", "hvs.",
+            ),
+            r"(?=[a-z_-]*[A-Z0-9])[A-Za-z0-9_-]{20,}",
+        ),
+        (
+            ("glpat-", "ya29."),
+            r"(?:(?<=\.)[a-z]\.)?(?=[a-z_-]*[A-Z0-9])[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]+)*",
+        ),
+        (
+            ("whsec_", "sntrys_", "ops_eyJ"),
+            r"(?=[a-z_+/=-]{0,255}[A-Z0-9])[A-Za-z0-9_+/=-]{20,}",
+        ),
+        # These prefixes also start identifiers and model names, so the body opens with 20 letters
+        # or digits.
+        (
+            (
+                "pplx-", "xai-", "csk-", "npm_", "e2b_", "dtn_", "r8_", "rpa_", "gsk_", "fw_",
+                "napi_", "sbp_", "phx_", "ntn_",
+            ),
+            r"(?=[A-Za-z]*[0-9])[A-Za-z0-9]{20,}[A-Za-z0-9_-]*",
+        ),
+        (("AIza",), r"[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])"),
+        (("SG.",), r"[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}"),
+    )
+)  # fmt: skip
+# A token with any other short prefix, from its separator, which is rarer than the letters before
+# it. Its prefix and the boundary before it are checked in Python.
+_PREFIXED_BODY = re.compile(
+    r"[-_](?=[A-Za-z0-9]{20,64}(?![A-Za-z0-9_-]))(?=[A-Z0-9]*[a-z])(?=[a-z0-9]*[A-Z])"
+    r"(?=[A-Za-z]*[0-9]|(?:[a-z0-9]*[A-Z]){4})[A-Za-z0-9]+",
+    re.ASCII,
+)
+_TOKEN_PREFIX = re.compile(r"(?!req|msg|run|job)[a-z]{2,3}\Z")
+_KEY_BEGIN = r"-----BEGIN (?:[A-Z0-9]{1,16} ){0,4}PRIVATE KEY-----"
+_KEY_HEADER = "(?:Proc-Type|DEK-Info): "
+_KEY_BREAK = r"(?:[ \t]|\\{1,4}[nrt])"
+_KEY_CHAR = r"(?:[A-Za-z0-9+/=]|\\/)"
+# A PEM private key on one line, with escaped line breaks, spaces or none.
+_INLINE_PRIVATE_KEY = re.compile(
+    rf"(?P<name>{_KEY_BEGIN}{_KEY_BREAK}{{0,8}}"
+    rf"(?:{_KEY_HEADER}[^\n\"'\\]{{1,128}}{_KEY_BREAK}{{1,8}}){{0,2}})"
+    rf"{_KEY_CHAR}{{16,}}(?:{_KEY_BREAK}{{1,8}}"
+    rf"(?:{_KEY_CHAR}{{16,}}|{_KEY_CHAR}{{1,15}}(?={_KEY_BREAK}{{0,8}}-----END )))*"
+)
+_PRIVATE_KEY_MARKER = re.compile(rf"{_KEY_BEGIN}[ \t]{{0,64}}\r?\n")
+# A base64, blank or header line after the marker. Any other line ends the key.
+_PRIVATE_KEY_LINE = re.compile(
+    r"(?:[ \t]{0,64}(?P<body>[A-Za-z0-9+/=]*)[ \t]{0,64}\r?"
+    rf"|{_KEY_HEADER}[^\n]*)(?:\n|\Z)"
+)
+# Starts the context of a block that follows a private key marker or line. A context without it
+# starts with a quote or a NUL.
+_KEY_OPEN = "\1"
+_SLASH = r"(?:/|\\/)"
+# Secrets whose surroundings identify them: the `name` group stays and the rest is replaced. Each
+# runs only on a text whose lowered form holds one of its words.
+_NAMED_SECRETS = (
+    # Webhook URLs whose path is the secret.
+    (
+        ("hooks.",),
+        re.compile(
+            rf"(?P<name>hooks\.{_start(6)}[A-Za-z0-9.-]{{1,100}}{_SLASH}services{_SLASH})"
+            rf"(?:[A-Za-z0-9_-]|{_SLASH}){{16,}}"
+        ),
+    ),
+    (
+        ("webhooks",),
+        re.compile(
+            rf"(?P<name>/api(?:{_SLASH}v[0-9]{{1,2}})?{_SLASH}webhooks{_SLASH}[0-9]{{5,25}}{_SLASH})"
+            r"[A-Za-z0-9_-]{20,}"
+        ),
+    ),
+    # Signed URL parameters.
+    (
+        ("x-amz-", "x-goog-", "sig=", "signature="),
+        re.compile(
+            r"(?P<name>(?:X-Amz-(?:Signature|Security-Token|Credential)"
+            r"|X-Goog-(?:Signature|Credential)"
+            r"|(?:[?&]|\\u0026|&amp;)(?:sig|Signature))=)[A-Za-z0-9%._~+/=-]{20,}"
+        ),
+    ),
+    # Storage connection strings.
+    (
+        ("accountkey=", "sharedaccesskey="),
+        re.compile(r"(?P<name>(?:AccountKey|SharedAccessKey)=)[A-Za-z0-9+/=%]{20,}"),
+    ),
+    # Package registry config.
+    (
+        ("_authtoken", "_password"),
+        re.compile(
+            rf"(?P<name>_{_start(1)}(?:authToken|password)[ \t]{{0,4}}=[ \t]{{0,4}}[\"']?)"
+            rf"(?![$<{{%*\[])[^{_SPACE}\"',;}}\\]{{8,}}"
+        ),
+    ),
+    # A netrc line.
+    (
+        ("machine",),
+        re.compile(
+            rf"(?P<name>machine{_start(7)}[ \t]{{1,8}}[!-~]{{1,253}}[ \t]{{1,8}}login[ \t]{{1,8}}"
+            r"[!-~]{1,253}[ \t]{1,8}password[ \t]{1,8})"
+            rf"(?![$<{{%*\[])[^{_SPACE}\"'\\]{{4,}}"
+        ),
+    ),
+    # `Cookie` and `Set-Cookie` headers, up to a quote, an escape or the end of the line.
+    (
+        ("cookie",),
+        re.compile(
+            rf"(?P<name>ookie(?<=[Cc]ookie){_start(6)}"
+            r"\\?[\"']?[ \t]{0,4}:[ \t]{0,4}\\?[\"']?)"
+            r"[A-Za-z0-9_.$%-]{1,128}=[\t !#-&(-\[\]-~]{4,4096}"
+        ),
+    ),
+)
+# `"auth": "<base64>"` of a container registry login. `_registry_auth` checks the value.
+_REGISTRY_AUTH = re.compile(
+    r"(?P<name>auth(?<=[\"']auth)\\?[\"'][ \t]{0,4}:[ \t]{0,4}\\?[\"'])"
+    r"(?P<value>[A-Za-z0-9+/]{6,}={0,2})(?=\\?[\"'])"
+)
+_REGISTRY_LOGIN = re.compile(rb"[ -9;-~]+:[ -~]+\Z")
 _AUTHORIZATION = re.compile(
     rf"(?P<prefix>{_ci('authorization')}{_start(13, ci=True)}"
     rf"\\?[\"']?[ \t]{{0,4}}[:=][ \t]{{0,4}}\\?[\"']?"
@@ -178,6 +304,29 @@ _ASSIGNED = r"\\?[\"']?[ \t]{0,4}[=:][ \t]{0,4}\\?[\"']?"
 _SECRET_VALUE = rf"[^{_SPACE}\"',;}}\\]"
 _ASSIGNMENT_HEAD = re.compile(rf"{_ASSIGNED}{_SECRET_VALUE}{{8}}", re.ASCII)
 _ASSIGNMENT = re.compile(rf"{_ASSIGNED}(?P<value>{_SECRET_VALUE}{{8,}})", re.ASCII)
+# `MY_TOKEN_ID=…`, `MY_AUTH_KEY: …` and the like: how the name ends, the name back from there, and
+# the assignment after it.
+_KEY_SUFFIX = r"_(?:ID|VALUE|B64|BASE64|JSON|[0-9]{1,4})"
+_CHECKED_ASSIGNMENTS = tuple(
+    (
+        re.compile(rf"{end}(?=[\\\"' \t=:])"),
+        re.compile(rf"(?:\A|[^A-Za-z0-9_]|{_ESCAPE_END})(?:[A-Z][A-Z0-9_]{{0,63}}_)?{key}\Z"),
+        re.compile(rf"{_ASSIGNED}(?P<value>{_SECRET_VALUE}{{{length},}})"),
+    )
+    for end, key, length in (
+        (
+            rf"(?:{_KEY_SUFFIX}|_KEY|CREDENTIALS?)",
+            (
+                r"(?:(?:TOKEN|SECRET(?:_KEY)?|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|PRIVATE_KEY"
+                rf"|API_?KEY|ACCESS_KEY|AUTH_KEY){_KEY_SUFFIX}|AUTH_KEY|PRIVATE_KEY|CREDENTIALS?)"
+            ),
+            16,
+        ),
+        ("PASSPHRASE", "PASSPHRASE", 8),
+    )
+)
+_PATH_OR_URL = re.compile(r"[~./]|.*://", re.DOTALL)
+_UUID = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\Z")
 _SECRET_FLAG = re.compile(
     "--"
     + _start(2)
@@ -194,8 +343,15 @@ _PLACEHOLDER = re.compile(
 _LETTER = re.compile("[A-Za-z]")
 _DIGIT = re.compile("[0-9]")
 _URL_SEPARATOR = re.compile(r":(?://|\\/\\/)")
+# A router's `private-ip:port@rank` worker address, which is not a login.
+_WORKER_RANK = (
+    r"(?:10|127|192\.168|172\.(?:1[6-9]|2[0-9]|3[01])|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))"
+    r"(?:\.[0-9]{1,3}){2,3}:[0-9]{1,5}@[0-9]{1,4}(?![A-Za-z0-9_.:-])"
+)
 _URL_PASSWORD = re.compile(
-    rf"(?P<userinfo>:(?://|\\/\\/)[^{_SPACE}:/@\"',;<>\\]*:)[^{_SPACE}@/\"',;<>]+@", re.ASCII
+    rf"(?P<userinfo>:(?://|\\/\\/)(?!{_WORKER_RANK})[^{_SPACE}:/@\"',;<>\\]*:)"
+    rf"[^{_SPACE}@/\"',;<>]+@",
+    re.ASCII,
 )
 _SCHEME_WINDOW = 64
 _SCHEME_BEFORE = re.compile(
@@ -240,6 +396,7 @@ _IPV6_HINT = re.compile(r":[0-9A-Fa-f]{0,4}:")
 _IPV4_HINT = re.compile(r"\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]")
 _VERSION_OPERATORS = frozenset(("==", "!=", ">=", "<=", "~="))
 _ALNUM = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+_BEFORE_PREFIX = _ALNUM | {"_", "-"}
 _PIP_SATISFIED = "Requirement already satisfied:"
 _ENVIRONMENT_DUMP = re.compile(r"\[(?:conda|pip3?)\][ \t]+")
 # The characters of a package name. `_package_name` also requires a `-` or `_` after the first, so
@@ -318,6 +475,69 @@ def _secret_assignments(text: str, lowered: str) -> str:
     return "".join([*pieces, text[last:]]) if pieces else text
 
 
+def _is_checked_secret(value: str) -> bool:
+    """Whether ``value`` is no placeholder, path, URL or UUID and mixes letters and digits."""
+    return not (
+        _PLACEHOLDER.match(value)
+        or not (_LETTER.search(value) and _DIGIT.search(value))
+        or _PATH_OR_URL.match(value)
+        or ("/" in value and "." in value)
+        or _UUID.match(value)
+    )
+
+
+def _checked_assignments(
+    text: str, key_end: re.Pattern[str], key_before: re.Pattern[str], assigned: re.Pattern[str]
+) -> str:
+    """One of the app's ``CHECKED_SECRET_ASSIGNMENTS``, driven by the end of each name."""
+    pieces: list[str] = []
+    last = 0
+    for name in key_end.finditer(text):
+        end = name.end()
+        if name.start() < last or not key_before.search(text, max(0, end - _KEY_WINDOW), end):
+            continue
+        assignment = assigned.match(text, end)
+        if assignment is None:
+            continue
+        if _is_checked_secret(assignment["value"]):
+            pieces += (text[last : assignment.start("value")], REDACTED)
+        else:
+            pieces.append(text[last : assignment.end()])
+        last = assignment.end()
+    return "".join([*pieces, text[last:]]) if pieces else text
+
+
+def _registry_auth(match: re.Match[str]) -> str:
+    value = match["value"]
+    if len(value) % 4 or not _REGISTRY_LOGIN.match(base64.b64decode(value)):
+        return match[0]
+    return match["name"] + REDACTED
+
+
+def _private_key_lines(text: str, *, key_open: bool) -> tuple[str, bool]:
+    """``text`` with the lines of private keys redacted, and whether it ends inside one.
+
+    ``key_open`` says whether the text before ``text`` ends inside one.
+    """
+    pieces: list[str] = []
+    last = at = 0
+    while True:
+        if not key_open:
+            marker = _PRIVATE_KEY_MARKER.search(text, at)
+            if marker is None:
+                break
+            at = marker.end()
+        while at < len(text) and (line := _PRIVATE_KEY_LINE.match(text, at)) is not None:
+            if line["body"]:
+                pieces += (text[last : line.start("body")], REDACTED)
+                last = line.end("body")
+            at = line.end()
+        key_open = at == len(text)
+        if key_open:
+            break
+    return ("".join([*pieces, text[last:]]) if pieces else text), key_open
+
+
 def _url_passwords(text: str) -> str:
     pieces: list[str] = []
     last = position = 0
@@ -350,6 +570,52 @@ def _escape_before(text: str, end: int) -> bool:
     if end >= 2 and text[end - 2] == "\\" and text[end - 1] in "nrt":
         return True
     return _csi_open_before(text, end - 1)
+
+
+def _prefix_may_start(text: str, start: int) -> bool:
+    """The lookbehinds that open the app's prefixed token."""
+    if _escape_before(text, start) or not start:
+        return True
+    previous = text[start - 1]
+    return not (
+        previous in _BEFORE_PREFIX
+        or (previous == "\\" and text[start] in "nrt")
+        or _csi_open_before(text, start)
+    )
+
+
+def _known_prefix_tokens(text: str, prefixes: tuple[str, ...], pattern: re.Pattern[str]) -> str:
+    """``pattern`` redacted where one of its ``prefixes`` may start."""
+    starts: list[int] = []
+    for prefix in prefixes:
+        at = text.find(prefix)
+        while at >= 0:
+            starts.append(at)
+            at = text.find(prefix, at + 1)
+    pieces: list[str] = []
+    last = 0
+    for start in sorted(starts):
+        if start < last or not _prefix_may_start(text, start):
+            continue
+        token = pattern.match(text, start)
+        if token is not None:
+            pieces += (text[last:start], REDACTED)
+            last = token.end()
+    return "".join([*pieces, text[last:]]) if pieces else text
+
+
+def _short_prefix_tokens(text: str) -> str:
+    """The app's rule for other short prefixes, driven by each separator whose body matches."""
+    pieces: list[str] = []
+    last = 0
+    for body in _PREFIXED_BODY.finditer(text):
+        separator = body.start()
+        for start in range(max(0, separator - 3), separator - 1):
+            if _TOKEN_PREFIX.match(text, start, separator) and _prefix_may_start(text, start):
+                pieces += (text[last:start], REDACTED)
+                last = body.end()
+                break
+    return "".join([*pieces, text[last:]]) if pieces else text
 
 
 def _email_may_start(text: str, start: int) -> bool:
@@ -586,13 +852,26 @@ class _Redactor:
         # Rules only replace spans with REDACTED, which holds none of the words below, so a word
         # missing from the original text is missing when its rule runs.
         lowered = text.lower()
+        text = _INLINE_PRIVATE_KEY.sub(lambda match: match["name"] + REDACTED, text)
+        text, key_open = _private_key_lines(text, key_open=self.context.startswith(_KEY_OPEN))
+        self.context = self.context.removeprefix(_KEY_OPEN)
+        for words, pattern in _NAMED_SECRETS:
+            if any(word in lowered for word in words):
+                text = pattern.sub(lambda match: match["name"] + REDACTED, text)
+        text = _REGISTRY_AUTH.sub(_registry_auth, text)
         for pattern in _TOKENS:
             text = pattern.sub(REDACTED, text)
+        for prefixes, pattern in _PREFIXED_TOKENS:
+            text = _known_prefix_tokens(text, prefixes, pattern)
+        text = _short_prefix_tokens(text)
+        text = _JWT.sub(REDACTED, text)
         if "authorization" in lowered:
             text = _AUTHORIZATION.sub(lambda match: match["prefix"] + REDACTED, text)
         if "bearer" in lowered:
             text = _BEARER.sub(_bearer, text)
         text = _secret_assignments(text, lowered if text is original else text.lower())
+        for patterns in _CHECKED_ASSIGNMENTS:
+            text = _checked_assignments(text, *patterns)
         text = _SECRET_FLAG.sub(lambda match: _secret_value(match[0], match["value"]), text)
         text = _url_passwords(text)
         hinted = _EMAIL_HINT.search(text) is not None
@@ -605,7 +884,7 @@ class _Redactor:
             text = _oracle_vcn(text)
         text = _sub_lines(_IPV6, _IPV6_HINT, _ipv6, text)
         text = _sub_lines(_IPV4, _IPV4_HINT, self._ipv4, text)
-        self.context = _next_context(self.context, text)
+        self.context = (_KEY_OPEN if key_open else "") + _next_context(self.context, text)
         self.changed |= text != original
         return text
 
@@ -890,7 +1169,6 @@ class _Prefixed:
 # A scan task: a worker function, its arguments and the context its text starts from, empty at
 # the start of a text and None for a chunk whose context the worker guesses.
 _Task = tuple[Callable[..., tuple[str, str, bool]], tuple[object, ...], str | None]
-_READ_ERRORS = (OSError, EOFError, tarfile.TarError, zlib.error)
 
 
 def _text_tasks(stream: IO[bytes]) -> Iterator[_Task]:
@@ -937,7 +1215,7 @@ def _inline(
     future: concurrent.futures.Future = concurrent.futures.Future()
     try:
         future.set_result(function(*args))
-    except _READ_ERRORS as error:
+    except Exception as error:  # noqa: BLE001
         future.set_exception(error)
     return future
 
@@ -964,7 +1242,9 @@ def _scan_files(files: list[Path], pool: concurrent.futures.Executor | None) -> 
             assumed, ended, change = future.result()
             if context is None and not _same_context(assumed, previous):
                 _, ended, change = function(*args, previous)
-        except _READ_ERRORS:
+        except concurrent.futures.BrokenExecutor:
+            raise
+        except Exception:  # noqa: BLE001
             change = True
         else:
             previous = ended
@@ -979,7 +1259,7 @@ def _scan_files(files: list[Path], pool: concurrent.futures.Executor | None) -> 
                         function, args, context = next(tasks)
                     except StopIteration:
                         break
-                    except _READ_ERRORS:
+                    except Exception:  # noqa: BLE001
                         changed.add(path)
                         break
                     if pool is None:
@@ -1290,7 +1570,7 @@ def _collect_digests(path: Path, digests: set[str]) -> None:
         elif path.suffix == ".json":
             with path.open("rb") as handle:
                 _scan_digests(handle, digests)
-    except (OSError, EOFError, tarfile.TarError, zlib.error) as error:
+    except Exception as error:  # noqa: BLE001
         print(f"::warning::could not read digests from {path}: {error}")
 
 
@@ -1303,7 +1583,10 @@ def _referenced_digests(files: Iterable[Path]) -> frozenset[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Redact every file under the paths in ``argv`` and return 0."""
+    """Redact every file under the paths in ``argv`` and return 0.
+
+    A file that cannot be redacted is deleted, and an error deleting it is raised.
+    """
     parser = argparse.ArgumentParser(prog="python -m infx.results.redact", description=__doc__)
     parser.add_argument(
         "paths", nargs="+", type=Path, help="files or directories; missing ones are ignored"
@@ -1321,8 +1604,9 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             try:
                 outcome = _redact_file_or_serially(path, digests)
-            except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error) as error:
-                print(f"::warning::could not redact {path}: {error}")
+            except Exception as error:  # noqa: BLE001
+                path.unlink(missing_ok=True)
+                print(f"::warning::withheld {path} because it could not be redacted: {error!r}")
                 continue
             outcomes[outcome] += 1
             if outcome == "guarded":

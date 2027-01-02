@@ -24,10 +24,11 @@ from infx.core.cluster import CLUSTER_LABEL_PREFIX
 FILENAME = "job_event.json"
 SCHEMA_VERSION = 2
 NO_RECORD = "NoLauncherRecord"
-# The template's job name is the segment after the last " / " the caller adds. Reruns of runs
-# started before scores left the workflows still prefix it with "p<score> | ".
+# The template's job name is the segment after the last " / " the caller adds. A one-word marker
+# such as "background | " may lead it, and reruns of runs started before scores left the workflows
+# still carry "p<score> | ".
 _BENCHMARK_JOB = re.compile(
-    r"(?:^|/ )(?!.* / )(?:klaud \| )?(?:p[0-9.]+ \| )?"
+    r"(?:^|/ )(?!.* / )(?:[a-z]+ \| )?(?:p[0-9.]+ \| )?"
     r"(?P<model_prefix>\S+) (?P<precision>\S+) (?P<runner>\S+)"
     r" .* c(?P<conc>[0-9]+(?:x[0-9]+)*)(?: \| (?P<eval>eval|eval-only))?$"
 )
