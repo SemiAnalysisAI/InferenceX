@@ -31,9 +31,38 @@ ENV = {
     "FRAMEWORK": "vllm-omni",
     "HF_HUB_CACHE": "/mnt/hf_hub_cache",
     "RESULT_FILENAME": "h3-native-release",
+    "REQUIRE_POWER": "0",
 }
+RAY_IMAGE = "vllm/vllm-omni:n@sha256:e89629e547eede4331ce2b274d671da9b6a80cd26540e0cc4aabe7b5149ae595"
+RAY_ARGS = ["--distributed-executor-backend", "ray"]
 
 
+@pytest.mark.repo_data
+@pytest.mark.parametrize(("require_power", "required"), [("1", True), ("0", False)])
+def test_the_workflows_power_switch_decides_whether_telemetry_is_required(
+    native_fragment, require_power, required
+):
+    raw, write = native_fragment
+    raw["services"][0]["args"].append("--disable-conditioning-cache")
+    selected = {**ENV, "FRAMEWORK": "sglang", "REQUIRE_POWER": require_power}
+
+    recipe = video.prepare(write(raw), selected, root=ROOT)
+
+    assert recipe["telemetry"]["required"] is required
+    assert recipe["benchmark"]["env"]["REQUIRE_POWER"] == require_power
+
+
+@pytest.mark.repo_data
+def test_a_point_without_the_power_switch_is_refused(native_fragment):
+    raw, write = native_fragment
+    raw["services"][0]["args"].append("--disable-conditioning-cache")
+    selected = {name: value for name, value in ENV.items() if name != "REQUIRE_POWER"}
+
+    with pytest.raises(ValueError, match="Missing workload input: REQUIRE_POWER"):
+        video.prepare(write(raw), {**selected, "FRAMEWORK": "sglang"}, root=ROOT)
+
+
+@pytest.mark.repo_data
 @pytest.mark.parametrize("spec", ["h3-v2.yaml", "h3.yaml"])
 def test_fairness_requires_disabled_cross_request_caches(native_fragment, spec):
     raw, write = native_fragment
@@ -78,7 +107,7 @@ def native_fragment(tmp_path):
                 "--model-path", "{model_path}", "--model-id", "{model_id}",
                 "--revision", "{model_revision}", "--port", "30283",
                 "--num-gpus", "{gpus_per_node}", "--host", "0.0.0.0",
-                "--tp-size", "{gpus_per_node}", "--ulysses-degree", "{gpus_per_node}",
+                "--tp-size", "1", "--ulysses-degree", "{gpus_per_node}",
                 "--attention-backend", "fa", "--performance-mode", "speed",
             ],
             "env": {"VIDEO_RUNTIME_REVISION": "b" * 40},
@@ -93,6 +122,7 @@ def native_fragment(tmp_path):
     return raw, write
 
 
+@pytest.mark.repo_data
 def test_selected_engine_revision_must_match_bound_point(native_fragment):
     raw, write = native_fragment
     args = raw["services"][0]["args"]
@@ -106,12 +136,29 @@ def _as_vllm(raw):
     server["args"] = [
         "--model-view", "h3-fl2va", "--", "vllm", "serve", "{model_path}",
         "--served-model-name", "{model_id}", "--port", "30283",
-        "--num-gpus", "{gpus_per_node}", "--host", "0.0.0.0", "--omni",
+        "--num-gpus", "{gpus_per_node}", "--host", "0.0.0.0", "--omni", "--usp", "{gpus_per_node}",
         "--cache-config", '{"minimax_h3_adaln_cache": false}',
     ]
     server["env"] = {"VIDEO_RUNTIME_REVISION": "b" * 40}
 
 
+@pytest.mark.repo_data
+def test_omni_compiler_preamble_only_binds_on_vr200(native_fragment):
+    raw, write = native_fragment
+    _as_vllm(raw)
+    [server] = raw["services"]
+    server["env"]["OMNI_DIFFUSION_PROMPT_EMBED_CACHE"] = "0"
+    server["preamble"] = "source /infmax-workspace/benchmarks/single_node/vr200-omni.sh"
+    raw["resources"]["gpu_type"] = "vr200"
+    with pytest.raises(ValueError, match="cluster:vr200-nv"):
+        video.prepare(write(raw), {**ENV, "RUNNER_TYPE": "cluster:b200-nscale"}, root=ROOT)
+
+    selected = {**ENV, "RUNNER_TYPE": "cluster:vr200-nv"}
+    [bound] = video.prepare(write(raw), selected, root=ROOT)["services"]
+    assert bound["preamble"].endswith(server["preamble"])
+
+
+@pytest.mark.repo_data
 @pytest.mark.parametrize(("fault", "refusal"), [
     ({"args": ["--cache-backend", "tea_cache"]}, "argument '--cache-backend'"),
     ({"args": ["--quantization", "fp8"]}, "argument '--quantization'"),
@@ -138,6 +185,7 @@ def test_vllm_omni_recipe_binds_only_reviewed_settings(native_fragment, fault, r
         video.prepare(write(raw), ENV, root=ROOT)
 
 
+@pytest.mark.repo_data
 @pytest.mark.parametrize(("args", "env", "refusal"), [
     (["--quantization", "fp8"], {}, "argument '--quantization'"),
     (["--attention-backend", "sage_attn"], {}, "flag --attention-backend='sage_attn'"),
@@ -157,6 +205,24 @@ def test_sglang_recipe_binds_only_reviewed_settings(native_fragment, args, env, 
         video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
 
 
+@pytest.mark.repo_data
+@pytest.mark.parametrize(("args", "refusal"), [
+    (["--log-requests-level", "2"], "flag --log-requests-level='2' is not a reviewed value"),
+    (["--log-requests-level", "3"], "flag --log-requests-level='3' is not a reviewed value"),
+    (["--log-requests"], "argument --log-requests is given twice"),
+])  # fmt: skip
+def test_sglang_recipe_may_log_the_seed_but_not_the_prompts(native_fragment, args, refusal):
+    raw, write = native_fragment
+    [server] = raw["services"]
+    server["args"] += ["--disable-conditioning-cache", "--log-requests", "--log-requests-level", "1"]
+    video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
+
+    server["args"] += args
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
+
+
+@pytest.mark.repo_data
 def test_an_fp8_row_must_quantize_on_an_engine_that_reviewed_fp8(native_fragment):
     raw, write = native_fragment
     fp8 = {**ENV, "PRECISION": "fp8"}
@@ -179,6 +245,20 @@ def test_an_fp8_row_must_quantize_on_an_engine_that_reviewed_fp8(native_fragment
         video.prepare(write(raw), {**fp8, "FRAMEWORK": "sglang"}, root=ROOT)
 
 
+@pytest.mark.repo_data
+def test_a_layout_that_does_not_fill_the_point_gpus_is_refused_at_bind(native_fragment):
+    raw, write = native_fragment
+    args = raw["services"][0]["args"]
+    args += ["--disable-conditioning-cache", "--cfg-parallel-size", "2"]
+    refusal = "'cfg_parallel_size': 2, 'ulysses_degree': 2, 'ring_degree': None} do not multiply to 2"
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
+
+    args[args.index("--ulysses-degree") + 1] = "1"
+    video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
+
+
+@pytest.mark.repo_data
 def test_sglang_recipe_must_reach_the_engine_through_the_harness_and_fix_its_mode(native_fragment):
     raw, write = native_fragment
     args = raw["services"][0]["args"]
@@ -193,6 +273,7 @@ def test_sglang_recipe_must_reach_the_engine_through_the_harness_and_fix_its_mod
         video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
 
 
+@pytest.mark.repo_data
 def test_a_model_row_reviews_its_flags_for_that_model_only(native_fragment, tmp_path):
     raw, write = native_fragment
     raw["services"][0]["args"] += ["--disable-conditioning-cache", "--model-variant", "fl2va"]
@@ -207,6 +288,7 @@ def test_a_model_row_reviews_its_flags_for_that_model_only(native_fragment, tmp_
         video.prepare(write(raw), other, root=project)
 
 
+@pytest.mark.repo_data
 def test_vllm_omni_recipe_must_turn_off_a_cache_its_engine_defaults_on(native_fragment):
     raw, write = native_fragment
     _as_vllm(raw)
@@ -221,6 +303,7 @@ def test_vllm_omni_recipe_must_turn_off_a_cache_its_engine_defaults_on(native_fr
         video.prepare(write(raw), ENV, root=ROOT)
 
 
+@pytest.mark.repo_data
 def test_bound_selected_service_executes_its_engine_and_retains_launch_receipts(native_fragment, tmp_path):
     raw, write = native_fragment
     engine = tmp_path / "engine.py"
@@ -271,7 +354,7 @@ def test_bound_selected_service_executes_its_engine_and_retains_launch_receipts(
     expected_command = [sys.executable, str(engine), *server["args"][5:]]
     assert child["argv"] == expected_command[1:]
     flags = dict(zip(child["argv"][1:-1:2], child["argv"][2:-1:2], strict=True))
-    assert flags["--tp-size"] == flags["--ulysses-degree"] == "2"
+    assert flags["--ulysses-degree"] == "2"
     assert launch["environment"]["SGLANG_USE_AITER"] == launch["model_revision"]
     assert launch["argv"] == expected_command == spec["baseline"]["argv"]
     assert child["tunable"] == launch["model_revision"]
@@ -279,6 +362,9 @@ def test_bound_selected_service_executes_its_engine_and_retains_launch_receipts(
     assert "VIDEO_RECIPE_ENV_KEYS" not in launch["environment"]
     assert child["gpu_uuids"].split(",") == launch["gpu_uuids"] == spec["gpu_uuids"]
     assert launch["model_revision"] == spec["baseline"]["model_revision"]
+    assert spec["deployment"]["gpu_factors"] == {
+        "tp_size": 1, "cfg_parallel_size": None, "ulysses_degree": 2, "ring_degree": None,
+    }  # fmt: skip
 
 
 def test_recipe_sets_only_allowlisted_keys_on_the_one_shared_server(tmp_path):
@@ -331,3 +417,93 @@ def test_recipe_sets_only_allowlisted_keys_on_the_one_shared_server(tmp_path):
     ):
         with pytest.raises(ValueError, match=f"agg-tp1.yaml: {refusal}"):
             compose(*declared, **blocks)
+
+
+def test_load_spec_follows_edits_to_the_spec_and_its_helper(tmp_path):
+    specs = tmp_path / "video-generation" / "specs"
+    specs.mkdir(parents=True)
+    helper = (
+        "import json\n"
+        "from pathlib import Path\n"
+        "def load_spec(path):\n"
+        "    return json.loads(Path(path).read_text())\n"
+        "def plan_for(spec, set_id):\n"
+        "    return {'set': set_id, 'frames': spec['sets'][set_id]}\n"
+        "def plan_sha256(plan):\n"
+        "    return 'sha-{frames}'.format(**plan)\n"
+    )
+    (specs / "video_spec.py").write_text(helper)
+    spec = specs / "s.yaml"
+    root = tmp_path / "inferencex-e2e"
+
+    spec.write_text('{"sets": {"a": 8}}')
+    first = video.load_spec("s.yaml", root=root, set_id="a")
+    first["plan"]["frames"] = 0
+    again = video.load_spec("s.yaml", root=root, set_id="a")
+    spec.write_text('{"sets": {"a": 16}}')
+    edited_spec = video.load_spec("s.yaml", root=root, set_id="a")
+    (specs / "video_spec.py").write_text(helper.replace("'sha-{frames}'", "'v2-{frames}'"))
+    edited_helper = video.load_spec("s.yaml", root=root, set_id="a")
+    spec.write_text('{"sets": {"a": 8}}')
+
+    assert (again, edited_spec, edited_helper, video.load_spec("s.yaml", root=root, set_id="a")) == (
+        {"plan": {"set": "a", "frames": 8}, "plan_sha256": "sha-8"},
+        {"plan": {"set": "a", "frames": 16}, "plan_sha256": "sha-16"},
+        {"plan": {"set": "a", "frames": 16}, "plan_sha256": "v2-16"},
+        {"plan": {"set": "a", "frames": 8}, "plan_sha256": "v2-8"},
+    )
+
+
+@pytest.mark.repo_data
+@pytest.mark.parametrize("runtime", ["sglang", "vllm-omni"])
+def test_a_two_node_server_splits_its_gpus_and_joins_one_group(native_fragment, runtime):
+    raw, write = native_fragment
+    [server] = raw["services"]
+    point = {**ENV, "FRAMEWORK": runtime, "GPU_COUNT": "8", "NODE_COUNT": "2",
+             "RUNNER_TYPE": "cluster:gb300-nv", "IMAGE": RAY_IMAGE}  # fmt: skip
+    if runtime == "sglang":
+        server["args"] += ["--disable-conditioning-cache", "--ring-degree", "2"]
+        joining = ["--nnodes", "2", "--node-rank", "{index}", "--dist-init-addr", "{pool_ip}:20000"]
+    else:
+        _as_vllm(raw)
+        server["env"]["OMNI_DIFFUSION_PROMPT_EMBED_CACHE"] = "0"
+        server["args"] += ["--ring", "2"]
+        joining = RAY_ARGS
+    server["args"][server["args"].index("--num-gpus") + 1] = "8"
+    with pytest.raises(ValueError, match=joining[0]):
+        video.prepare(write(raw), point, root=ROOT)
+
+    server["args"] += joining
+    bound = video.prepare(write(raw), point, root=ROOT)
+    [service] = bound["services"]
+    assert (service["nodes"], bound["resources"]["gpus_per_node"]) == (2, 4)
+    assert service["args"][-len(joining):] == joining
+    assert "log" in service["readiness"] and "http" not in service["readiness"]
+    assert bound["benchmark"]["env"]["NODE_COUNT"] == service["env"]["NODE_COUNT"] == "2"
+    assert ("ray-omni.sh" in service.get("preamble", "")) is (runtime == "vllm-omni")
+    assert 'srun_options.gpus-per-node="4"' in video.runtime_arguments(point)
+
+    with pytest.raises(ValueError, match=joining[0]):
+        video.prepare(write(raw), {**point, "NODE_COUNT": "1"}, root=ROOT)
+
+
+@pytest.mark.repo_data
+@pytest.mark.parametrize(("change", "name"), [
+    ({"RUNNER_TYPE": "cluster:h100-dsxe"}, "RUNNER_TYPE"),
+    ({"PRECISION": "fp8"}, "PRECISION"),
+    ({"GPU_COUNT": "4"}, "GPU_COUNT"),
+    ({"NODE_COUNT": "4"}, "NODE_COUNT"),
+    ({"IMAGE": ENV["IMAGE"]}, "IMAGE digest"),
+])  # fmt: skip
+def test_ray_is_refused_outside_its_waiver(native_fragment, change, name):
+    raw, write = native_fragment
+    _as_vllm(raw)
+    point = {**ENV, "FRAMEWORK": "vllm-omni", "GPU_COUNT": "8", "NODE_COUNT": "2",
+             "RUNNER_TYPE": "cluster:gb200-nv", "IMAGE": RAY_IMAGE, **change}  # fmt: skip
+    [server] = raw["services"]
+    server["env"]["OMNI_DIFFUSION_PROMPT_EMBED_CACHE"] = "0"
+    server["args"] += [*RAY_ARGS, "--ring", point["NODE_COUNT"]]
+    server["args"] += ["--quantization", "fp8"] if "PRECISION" in change else []
+    server["args"][server["args"].index("--num-gpus") + 1] = point["GPU_COUNT"]
+    with pytest.raises(ValueError, match=f"docs/waiver/6090.md covers {name} "):
+        video.prepare(write(raw), point, root=ROOT)

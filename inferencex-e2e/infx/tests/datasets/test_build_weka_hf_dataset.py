@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -52,7 +53,7 @@ out = Path(sys.argv[sys.argv.index("--out-dir") + 1])
 @pytest.fixture
 def build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Run the build CLI with the DB sampler stubbed to write STUB_SESSIONS and the plot
-    scripts stubbed to write a PNG, or to fail when STUB_PLOT_FAIL is set."""
+    modules stubbed to write a PNG, or to fail when STUB_PLOT_FAIL is set."""
     sampler = tmp_path / "stub_sampler.py"
     sampler.write_text(STUB_SAMPLER)
     record = tmp_path / "sampler-record.json"
@@ -62,8 +63,10 @@ def build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("STUB_SAMPLER_CRASH_AT", raising=False)
     monkeypatch.delenv("STUB_BAD_SESSION", raising=False)
     monkeypatch.setattr(build_weka_hf_dataset, "SAMPLER", sampler)
-    monkeypatch.setattr(build_weka_hf_dataset, "PLOT_WEKA", plot)
-    monkeypatch.setattr(build_weka_hf_dataset, "PLOT_SUBAGENT", plot)
+    monkeypatch.setattr(build_weka_hf_dataset, "PLOT_WEKA", plot.stem)
+    monkeypatch.setattr(build_weka_hf_dataset, "PLOT_SUBAGENT", plot.stem)
+    pythonpath = [str(tmp_path), *filter(None, [os.environ.get("PYTHONPATH")])]
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(pythonpath))
     monkeypatch.setenv("STUB_SAMPLER_RECORD", str(record))
     # setenv first so teardown also removes the value main() exports.
     monkeypatch.setenv("AGENTIC_PROXY_DB_URL", "")

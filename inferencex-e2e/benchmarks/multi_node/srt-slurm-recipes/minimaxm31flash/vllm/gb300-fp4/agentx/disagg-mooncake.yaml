@@ -86,13 +86,14 @@ base:
       DYN_TOKENIZER_CACHE_BYTES: '8000000000'
     # Prefill goes to the least-loaded worker (cache_threshold 1.0 selects the active-request
     # cost tier), ignoring session affinity; decode keeps the default, affinity-bound selection.
-    worker_selection:
-      prefill: prefill-least-loaded
-      instances:
-      - name: prefill-least-loaded
-        type: dynamo-two-tier-cost-fn
-        parameters:
-          cache_threshold: 1.0
+    router_policy_config:
+      worker_selection:
+        prefill: prefill-least-loaded
+        instances:
+        - name: prefill-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            cache_threshold: 1.0
     placement:
       node: dedicated
   engine:

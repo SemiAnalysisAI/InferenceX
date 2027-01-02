@@ -37,13 +37,16 @@ services:
       - --flow-shift
       - "12.0"
       - --warmup-resolutions
-      - 832x480
+      - 1280x720
       # On 8 decode ranks the default 17-frame warmup stays below Wan's sharded-decode threshold, so
       # the decode group's NCCL buffers are first allocated mid-request on full 80 GB cards and fail.
       - --warmup-num-frames
       - "21"
-      # The release set reuses each prompt across five seeds; cached text embeddings would skip work.
       - --disable-conditioning-cache
+      # The v1.0.1 image does not log the seed by default; the work attestation compares it.
+      - --log-requests
+      - --log-requests-level
+      - "1"
       - --performance-mode
       - speed
       - --host
@@ -55,6 +58,6 @@ services:
       - --dit-cpu-offload
       - "false"
     env:
-      VIDEO_RUNTIME_REVISION: 297e54fd105e974cdf401e5b4d20253a22c16f90
+      VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
     readiness:
       timeout_seconds: 3600

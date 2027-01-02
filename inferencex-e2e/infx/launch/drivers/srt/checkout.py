@@ -142,15 +142,8 @@ def install_srtctl(run: SrtRun, checkout: Checkout, *, python: str | None = None
     argv = [uv, "venv", "--quiet", "--seed", *(["--python", python] if python else []), str(venv)]
     _checked(proc.run(argv, env=env, cwd=checkout.root), "uv venv")
     install = [
-        uv,
-        "pip",
-        "install",
-        "--quiet",
-        "--python",
-        str(venv / "bin/python"),
-        "-e",
-        str(checkout.root),
-    ]
+        uv, "pip", "install", "--quiet", "--python", str(venv / "bin/python"), "-e", str(checkout.root)
+    ]  # fmt: skip
     _checked(
         proc.run(install, env={**env, "VIRTUAL_ENV": str(venv)}, cwd=checkout.root),
         "installing srtctl",
