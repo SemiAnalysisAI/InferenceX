@@ -1,0 +1,72 @@
+schema: 2
+name: minimaxm31flash-fp4-mi355x-atom-agentx-agg-tp4-dspark7
+slurm:
+  time_limit: "08:00:00"
+resources:
+  gpu_type: mi355x
+  gpus_per_node: 8
+frontend:
+  type: atomesh
+  enable_multiple_frontends: false
+  args:
+    log-level: info
+    disable-health-check: true
+    disable-circuit-breaker: true
+    prometheus-port: 29100
+engine: atom
+roles:
+  agg:
+    nodes: 1
+    env:
+      PYTHONUNBUFFERED: "1"
+      PYTHONHASHSEED: "0"
+      PYTHONNOUSERSITE: "1"
+      # srtctl's pre-download sees only HF_HOME, so the shared hub cache is mounted at $HF_HOME/hub.
+      HF_HOME: /hf_hub_cache
+      HF_HUB_CACHE: /hf_hub_cache/hub
+      AITER_LOG_LEVEL: WARNING
+      # The pull all-reduce + norm writes QKV's MXFP8 input, and the draft folds its all-reduce into the next MXFP8 norm.
+      AITER_FLY_AR_PULL_MXFP8: "1"
+      ATOM_TOKENIZE_CACHE_MB: "2048"
+      ATOM_M3_SP_PREFILL: "1"
+      # aiter's TP MegaMoE needs legacy IPC in a host-network container.
+      HSA_ENABLE_IPC_MODE_LEGACY: "1"
+    args:
+      served-model-name: amd/MiniMax-M3.1-Flash-Quark-MXFP4
+      trust-remote-code: true
+      # The checkpoint is QAT-trained for an NVFP4 KV cache; the index cache is NVFP4 too.
+      kv_cache_dtype: nvfp4
+      index-cache-dtype: nvfp4
+      # MSA sparse/index cache and DSpark need 128-token blocks.
+      block-size: 128
+      gpu-memory-utilization: 0.9
+      max-model-len: 1048576
+      max-num-seqs: 256
+      max-num-batched-tokens: 8192
+      method: dspark
+      # ATOM needs the draft as a local directory; MiniMaxAI@2f33a8b9 dspark/ and this checkpoint's dspark/ have identical blob oids.
+      draft-model: /hf_hub_cache/hub/models--MiniMaxAI--MiniMax-M3.1-Flash/snapshots/2f33a8b9ae49ce7b51c994df97166a7fd059bc2e/dspark
+      num-speculative-tokens: 7
+      spec-decode-kv-cache-dtype: fp8
+      moe-backend: mega
+      prefill-admit-policy: adaptive
+      cudagraph-capture-sizes: '[1,2,3,4,5,6,7,8,10,12,14,16,20,24,28,32,40,48,56,64,80,96,112,128,144,160,176,192,208,224,240,256]'
+      timeout-keep-alive: 900
+sbatch_directives:
+  cpus-per-task: "128"
+  mem: "0"
+srun_options:
+  mem: "0"
+  container-writable: ""
+  container-remap-root: ""
+health_check:
+  max_attempts: 1080
+  interval_seconds: 5
+benchmark:
+  env:
+    # Long AgentX stalls exceed AIPerf's 30 s TCP_USER_TIMEOUT default.
+    AIPERF_HTTP_TCP_USER_TIMEOUT: "900000"
+    AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "atom:"
+    AIPERF_APPLY_CHAT_TEMPLATE: "true"
+    TOKENIZERS_PARALLELISM: "false"
+    TRANSFORMERS_VERBOSITY: error

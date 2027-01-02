@@ -70,6 +70,8 @@ zip_override_tp4_hicache_spf_interval32:
     env:
       CONC: ['24', '32', '40']
       KV_OFFLOADING: dram
+      # hicache-size 180 GB per TP rank, four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 # TP2 with L2 HiCache, shortest-prefill-first and a decode interval of 32.
 # 2x CONC (AgentX subagent fan-out); the decode graph batch matches it.
@@ -93,3 +95,5 @@ zip_override_tp2_hicache_spf_interval32:
     env:
       CONC: ['20', '24', '28', '32', '36', '40']
       KV_OFFLOADING: dram
+      # hicache-size 180 GB per TP rank, two ranks.
+      KV_OFFLOAD_DRAM_SIZE: '360GB'

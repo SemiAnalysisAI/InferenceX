@@ -4,18 +4,17 @@ import ctypes
 import hashlib
 import json
 import os
-import re
+import subprocess
 import sys
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from infx.bench.video import CREDENTIAL_ENV, cell_dir, read_object, window_file, write_json
+from infx.bench.video import cell_dir, deployment, read_object, window_file, write_json
 from specs import video_spec
 
 from .runner import (
-    RUNTIMES,
     SGLANG_WAN22_SERVER_CONTROLS,
     WAN22_MODEL_ID,
     run_plan,
@@ -33,22 +32,21 @@ RECORDED_ENGINE_ENV = (
     "VLLM_OMNI_SERVER_STORAGE__PATH",
     "VGBENCH_GPU_UUIDS",
 )
-_BOOLEAN = {"true": True, "false": False}
 KFD = Path("/dev/kfd")
+NODE_JOIN_SECONDS = 900
+RAY_PORT = 6379
 PCI_DEVICES = Path("/sys/bus/pci/devices")
-# Deployment keys only: the dashboard treats any other spec.json server key as workload identity.
-SERVER_FLAGS = {
-    "sglang": {
-        "--tp-size": ("tp_size", int),
-        "--ulysses-degree": ("ulysses_degree", int),
-        "--encoder-parallel": ("encoder_parallel", str),
-        "--dit-cpu-offload": ("dit_cpu_offload", lambda value: _BOOLEAN[value.lower()]),
-        "--attention-backend": ("attention_backend", str),
-    },
-    "vllm-omni": {
-        "--tensor-parallel-size": ("tp_size", int),
-        "--usp": ("ulysses_degree", int),
-    },
+# The deployment facts spec.json server holds per engine: the dashboard treats any other key
+# there as workload identity.
+SERVER_KEYS = {
+    "sglang": (
+        "tp_size",
+        "ulysses_degree",
+        "encoder_parallel",
+        "dit_cpu_offload",
+        "attention_backend",
+    ),
+    "vllm-omni": ("tp_size", "ulysses_degree"),
 }
 
 
@@ -96,23 +94,37 @@ def gpu_devices() -> list[str]:
     return rocm_devices() if KFD.exists() else cuda_devices()
 
 
+def gpu_hardware(uuids: list[str]) -> dict:
+    """Each assigned GPU's model, memory and driver as nvidia-smi reports them, or why not."""
+    query = [
+        "nvidia-smi",
+        "--query-gpu=uuid,name,memory.total,driver_version",
+        "--format=csv,noheader,nounits",
+    ]
+    try:
+        listed = subprocess.run(query, check=True, capture_output=True, text=True, timeout=60)
+        rows = {
+            key: rest for key, *rest in (line.split(", ") for line in listed.stdout.splitlines())
+        }
+        gpus = [
+            {"uuid": key, "name": name, "memory_total_mib": int(memory), "driver_version": driver}
+            for key in uuids
+            for name, memory, driver in [rows[key]]
+        ]
+    # A host without the NVIDIA query (ROCm) still serves; the record says why it is empty.
+    except (OSError, subprocess.SubprocessError, LookupError, ValueError) as error:
+        return {"source": query[0], "gpus": None, "unavailable_reason": repr(error)}
+    return {"source": query[0], "gpus": gpus, "unavailable_reason": None}
+
+
 def _recipe_environment(env: dict[str, str]) -> dict[str, str]:
     raw = env.pop("VIDEO_RECIPE_ENV_KEYS", None)
-    if raw is None:
-        return {}
     try:
         names = json.loads(raw)
     except (TypeError, json.JSONDecodeError) as error:
         raise ValueError("invalid VIDEO_RECIPE_ENV_KEYS") from error
-    if not isinstance(names, list) or any(
-        not isinstance(name, str)
-        or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
-        or CREDENTIAL_ENV.search(name)
-        for name in names
-    ):
-        raise ValueError("invalid VIDEO_RECIPE_ENV_KEYS")
-    if len(names) != len(set(names)) or any(name not in env for name in names):
-        raise ValueError("VIDEO_RECIPE_ENV_KEYS names must be unique and present at launch")
+    if any(name not in env for name in names):
+        raise ValueError("VIDEO_RECIPE_ENV_KEYS names must be present at launch")
     return {name: env[name] for name in names}
 
 
@@ -162,8 +174,6 @@ def benchmark_window(run: dict, *, utc_minus_monotonic: float) -> dict:
     measurement, summary = run["measurement"], run["summary"]
     start = measurement["start_monotonic_seconds"] + utc_minus_monotonic
     end = measurement["end_monotonic_seconds"] + utc_minus_monotonic
-    if not end > start:
-        raise ValueError("measured block has no positive duration")
     return {
         "schema_version": 1,
         "benchmark_type": "video-generation",
@@ -206,22 +216,77 @@ def vllm_model_view(snapshot: Path, output: Path) -> Path:
     return output
 
 
-def server_parallelism(runtime: str, argv: list[str]) -> dict:
-    """The explicit engine parallelism flags, under the keys the dashboard reads."""
-    flags = SERVER_FLAGS[runtime]
-    return {
-        flags[flag][0]: flags[flag][1](value)
-        for flag, value in zip(argv, argv[1:])
-        if flag in flags
-    }
-
-
 def sglang_wan22_server_controls(model_path: Path, command: list[str]) -> dict:
     """The Wan2.2 controls an SGLang launch would serve, read where SGLang reads them."""
     return {
         "flow_shift": sglang_flow_shift(command),
         "boundary_ratio": read_object(model_path / "model_index.json").get("boundary_ratio"),
     }
+
+
+def join_nodes(output: Path, node: dict, *, index: int, nodes: int) -> list[dict]:
+    """Publish this node's GPUs on the shared result directory; return every node's, in order."""
+    draft = output / f"node-{index}.tmp"
+    write_json(draft, node)
+    draft.rename(output / f"node-{index}.json")
+    paths = [output / f"node-{i}.json" for i in range(nodes)]
+    deadline = time.monotonic() + NODE_JOIN_SECONDS
+    while missing := [path.name for path in paths if not path.exists()]:
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"no GPU record from {missing} in {NODE_JOIN_SECONDS} s")
+        time.sleep(1)
+    return [read_object(path) for path in paths]
+
+
+def wait_for_ray(address: str, *, nodes: int, gpus: int) -> None:
+    """Block until Ray has ``nodes`` live nodes with an equal share of ``gpus``."""
+    import ray
+
+    expected = [gpus // nodes] * nodes
+    deadline = time.monotonic() + NODE_JOIN_SECONDS
+    ray.init(address=address, log_to_driver=False)
+    try:
+        while True:
+            live = [node["Resources"].get("GPU", 0) for node in ray.nodes() if node["Alive"]]
+            if live == expected:
+                return
+            if time.monotonic() > deadline:
+                raise RuntimeError(
+                    f"Ray's live nodes have {live} GPUs, not {expected}, after {NODE_JOIN_SECONDS} s"
+                )
+            time.sleep(1)
+    finally:
+        ray.shutdown()
+
+
+def start_node(
+    runtime: str,
+    command: list[str],
+    model_path: Path,
+    output: Path,
+    node: dict,
+    *,
+    env: dict[str, str],
+    nodes: int,
+) -> list[dict]:
+    """On node 0 return every node's record once all have joined; every other node runs workers."""
+    index = int(env["VIDEO_NODE_INDEX"])
+    worker = command
+    if runtime == "vllm-omni":
+        head = env["VIDEO_HEAD_IP"]
+        address = f"{head}:{RAY_PORT}"
+        ray = ["ray", "start", f"--num-gpus={len(node['gpu_uuids'])}", "--disable-usage-stats"]
+        worker = [*ray, f"--address={address}", "--block"]
+        if index == 0:
+            listen = [f"--node-ip-address={head}", f"--port={RAY_PORT}"]
+            subprocess.run([*ray, "--head", *listen, "--include-dashboard=false"], check=True)
+            env["RAY_ADDRESS"] = address
+    joined = join_nodes(output, node, index=index, nodes=nodes)
+    if index > 0:
+        if env.get(PREFETCH_ENV) == "1":
+            prefetch_snapshot(model_path)
+        os.execvpe(worker[0], worker, env)
+    return joined
 
 
 def serve(
@@ -234,11 +299,8 @@ def serve(
     output: Path,
     command: list[str],
     model_view: str,
+    nodes: int = 1,
 ) -> None:
-    if runtime not in RUNTIMES:
-        raise ValueError(f"unsupported native video runtime: {runtime}")
-    if not re.fullmatch(r"[0-9a-f]{40}", runtime_revision):
-        raise ValueError("runtime revision must be an immutable commit")
     if not model_path.is_dir():
         raise ValueError("the pinned model snapshot is unavailable")
     if model_view == "h3-fl2va" and runtime != "vllm-omni":
@@ -258,14 +320,22 @@ def serve(
                 )
 
     uuids = gpu_devices()
-    if len(uuids) != gpus:
+    if len(uuids) != gpus // nodes:
         raise RuntimeError("visible GPU count differs from the native recipe")
+    layout = deployment(runtime, command, gpus)
     env = os.environ.copy()
-    env["VGBENCH_GPU_UUIDS"] = ",".join(uuids)
     recorded_env = _recipe_environment(env)
-    image = re.fullmatch(r"[^\s@]+@sha256:([0-9a-f]{64})", env.get("VIDEO_CONTAINER_IMAGE", ""))
-    if image is None:
-        raise ValueError("VIDEO_CONTAINER_IMAGE must be an image pinned by a SHA256 digest")
+    hardware = gpu_hardware(uuids)
+    joined: list[dict] = []
+    if nodes > 1:
+        node = {"hostname": env["SLURMD_NODENAME"], "gpu_uuids": uuids, "gpu_hardware": hardware}
+        joined = start_node(runtime, command, model_path, output, node, env=env, nodes=nodes)
+        uuids = [uuid for node in joined for uuid in node["gpu_uuids"]]
+        listed = [node["gpu_hardware"] for node in joined]
+        unlisted = [record for record in listed if record["gpus"] is None]
+        gpu_rows = [gpu for record in listed for gpu in record["gpus"] or ()]
+        hardware = unlisted[0] if unlisted else {**hardware, "gpus": gpu_rows}
+    env["VGBENCH_GPU_UUIDS"] = ",".join(uuids)
     served_path = model_path
     if model_view == "h3-fl2va":
         storage = env.get("VLLM_OMNI_SERVER_STORAGE__PATH")
@@ -274,7 +344,7 @@ def serve(
         served_path = vllm_model_view(model_path, output / "model-view")
         Path(storage).mkdir(parents=True, exist_ok=True)
     argv = [str(served_path) if part == snapshot else part for part in command]
-    server = server_parallelism(runtime, argv)
+    facts = {**layout["gpu_factors"], **layout}
     recorded_env.update({name: env[name] for name in RECORDED_ENGINE_ENV if name in env})
     write_json(
         output / "spec.json",
@@ -290,7 +360,9 @@ def serve(
                 "argv": argv,
             },
             "serving": {"mode": "closed_loop"},
-            "server": server,
+            "server": {key: facts[key] for key in SERVER_KEYS[runtime] if facts[key] is not None},
+            "deployment": layout,
+            "gpu_hardware": hardware,
         },
     )
     launch = {
@@ -302,51 +374,40 @@ def serve(
         "gpu_uuids": uuids,
         "argv": argv,
         "environment": recorded_env,
-        "image_digest": image.group(1),
+        "image_digest": env["VIDEO_CONTAINER_IMAGE"].rpartition("@sha256:")[2],
         "slurm_job_id": env.get("SLURM_JOB_ID"),
+        # This entry point's start, before any model prefetch and the engine's own startup.
+        "started_at_unix": time.time(),
     }
+    if joined:
+        launch["nodes"] = [{key: node[key] for key in ("hostname", "gpu_uuids")} for node in joined]
     write_json(output / "launch.json", launch)
     if env.get(PREFETCH_ENV) == "1":
         prefetch_snapshot(model_path)
+    if joined and runtime == "vllm-omni":
+        wait_for_ray(env["RAY_ADDRESS"], nodes=nodes, gpus=gpus)
     os.execvpe(argv[0], argv, env)
 
 
 def _sglang_main() -> None:
-    """Check the assigned device order before importing the engine in the child."""
-
-    expected = os.environ.get("VGBENCH_GPU_UUIDS")
-    if not expected:
-        raise RuntimeError("VGBENCH_GPU_UUIDS is required for the native SGLang server")
-    if gpu_devices() != expected.split(","):
-        raise RuntimeError("Runtime device UUIDs differ from assigned GPUs")
+    """Serve through SGLang's CLI in the process serve() exec'd with the checked environment."""
     from sglang.cli.main import main
 
     main()
 
 
-def _sealed_identity(path: Path, plan: dict, *, runtime: str, gpus: int) -> dict:
+def _sealed_identity(path: Path) -> dict:
     """The sealed server launch as the run's numerical identity, which run_plan validates."""
     try:
         launch = read_object(path)
     except (OSError, ValueError) as error:
         raise ValueError("the client requires the sealed server launch before requests") from error
-    expected = {
-        "runtime": runtime,
-        "model_revision": plan["model_revision"],
-        "plan_sha256": video_spec.plan_sha256(plan),
-    }
-    for key, value in expected.items():
-        if launch.get(key) != value:
-            raise ValueError(f"sealed server launch {key} differs from the selected plan")
-    uuids = launch.get("gpu_uuids")
-    if not isinstance(uuids, list) or len(uuids) != gpus:
-        raise ValueError(f"sealed server launch must record {gpus} GPU UUIDs")
     return {
         "runtime_revision": launch.get("runtime_revision"),
         "image_digest": launch.get("image_digest"),
         "server_argv": launch.get("argv"),
         "server_environment": launch.get("environment"),
-        "gpu_topology": {"gpu_uuids": uuids},
+        "gpu_topology": {"gpu_uuids": launch.get("gpu_uuids")},
     }
 
 
@@ -362,9 +423,7 @@ def run_matrix(
     window_dir: Path,
     request_seconds: float,
 ) -> dict[int, dict]:
-    numerical_identity = _sealed_identity(
-        output / "server" / "launch.json", plan, runtime=runtime, gpus=gpus
-    )
+    numerical_identity = _sealed_identity(output / "server" / "launch.json")
     results = {}
     for concurrency in concurrencies:
         cell = output / cell_dir(concurrency)

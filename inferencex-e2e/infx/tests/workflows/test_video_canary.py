@@ -32,6 +32,28 @@ def test_canary_leaves_every_video_deployment_scheduled_once(tmp_path):
     assert [r for r in canary if r.get("scenario-type") == "video-generation"] + remaining["video"] == video
 
 
+@pytest.mark.parametrize("points, expected", [
+    ([("agg", 1, False), ("agg", 2, False), ("disagg", 1, True), ("disagg", 2, True)], "disagg"),
+    ([("agg", 1, False), ("disagg", 4, True)], "agg"),
+    ([("agg", 2, False), ("agg", 1, False)], "agg"),
+])
+def test_multi_node_canary_prefers_prefill_decode_at_equal_concurrency(tmp_path, points, expected):
+    agentic = [{"exp-name": name, "conc": [conc], "disagg": disagg} for name, conc, disagg in points]
+    workflow = yaml.safe_load((ROOT / ".github/workflows/run-sweep.yml").read_text())
+    step = workflow["jobs"]["canary-select"]["steps"][0]
+    output = tmp_path / "output"
+    subprocess.run(["bash", "-e", "-c", step["run"]], check=True,
+                   env={**os.environ, "SEARCH_SPACE": json.dumps({"multi_node": {"agentic": agentic}}),
+                        "GITHUB_OUTPUT": str(output)})
+    outputs = {key: json.loads(value) for key, value in
+               (line.split("=", 1) for line in output.read_text().splitlines())}
+    canary = outputs["multi-node-canary-config"]
+    remaining = outputs["remaining-search-space-config"]["multi_node"]["agentic"]
+    assert [(row["exp-name"], row["conc"]) for row in canary] == [(expected, [1])]
+    assert sorted(map(str, canary + remaining)) == sorted(map(str, agentic))
+
+
+@pytest.mark.repo_data
 def test_merge_ingest_routes_video_and_llm_independently(tmp_path):
     workspace = tmp_path / "workspace"
     benchmarks = workspace / "inferencex-e2e/benchmarks"
@@ -77,4 +99,4 @@ def test_trusted_external_dispatch_records_reusable_video_matrix(tmp_path, agent
         return
     assert output.read_text() == "video-manifest=true\n"
     assert json.loads((tmp_path / "sweep_manifest.json").read_text()) == {
-        "head": head, "run-id": 123, "run-attempt": 2, "video-full-sweep": True, "matrix": plan}
+        "head": head, "run-id": 123, "run-attempt": 2, "matrix": plan}

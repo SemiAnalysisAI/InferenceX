@@ -36,7 +36,8 @@ base:
         # The indexer buffer scales linearly with batched tokens: 4096 puts it at
         # 8 GiB, and anything larger did not fit next to the weights on this SKU.
         max-num-batched-tokens: 4096
-        gpu-memory-utilization: 0.92
+        # gpu-memory-utilization stays unset: the extensible KV cache sizes itself
+        # from memory measured after warmup, and an explicit 0.92 caps it 2.55 GiB lower.
         disable-uvicorn-access-log: true
       env:
         VLLM_USE_RUST_FRONTEND: '1'
