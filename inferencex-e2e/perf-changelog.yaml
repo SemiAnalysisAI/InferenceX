@@ -15633,6 +15633,48 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6096
 
 - config-keys:
+    - h3-bf16-rtx6000pro-sglang-video
+    - h3-bf16-rtx6000pro-vllm-omni-video
+    - wan22-bf16-rtx6000pro-sglang-video
+    - wan22-bf16-rtx6000pro-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 and Wan2.2-T2V-A14B BF16 runs on RTX PRO 6000 with SGLang and vLLM-Omni."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6099
+
+- config-keys:
+    - h3-bf16-gb200-sglang-video
+    - h3-bf16-gb200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 on 1, 2, 4 and 8 GB200 GPUs with SGLang and vLLM-Omni in BF16."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6083
+
+- config-keys:
+    - wan22-bf16-gb200-sglang-video
+    - wan22-bf16-gb200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB200 GPUs with SGLang and vLLM-Omni in BF16."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6084
+
+- config-keys:
+    - h3-bf16-gb300-sglang-video
+    - h3-bf16-gb300-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6085
+
+- config-keys:
+    - wan22-bf16-gb300-sglang-video
+    - wan22-bf16-gb300-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
     - dsv41flash-fp4-h100-sglang-agentic-dspark
   scenario-type: [agentic-coding]
   description:
@@ -15640,4 +15682,3 @@
     - "Use Humming with MXFP4 experts and dynamic FP8 activations in groups of 128 at TP8 EP1 C1/C2/C4/C8 and TP8 EP8 C16 (chunked-prefill-size 8192, max-prefill-tokens 8192, prefill-decode-interval 16), enabling Hopper block-FP8 GEMV, SM90 DeepGEMM prefill and TP verify indexer row sharding."
     - "Use MegaMoE with attention DP8 and EP8 at C24/C48/C64/C96 (chunked-prefill-size 65536, max-prefill-tokens 8192, prefill-decode-interval 16) with session-aware routing."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6109
-
