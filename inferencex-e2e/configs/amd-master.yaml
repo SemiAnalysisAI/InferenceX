@@ -942,6 +942,27 @@ glm5.2-fp4-mi355x-atom-disagg-agentic-mtp-agg:
         srt-recipe: agg-tp8-mtp3-mono.yaml
         worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false }
 
+dsv41flash-fp4-mi325x-vllm-disagg-agentic-dspark:
+  image: vllm/vllm-openai-rocm:nightly-rocm101-f07ca06331e194be6b7ef56504f38a0f258535ee@sha256:9568bcda8769922d290d1f7430213e2cccf9dcd0f7cabc7c9e72135ca4d0656a
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:mi325x-amd
+  precision: fp4
+  framework: vllm
+  router: { name: vllm-router, version: "0.1.16" }
+  kv-p2p-transfer: nixl
+  multinode: true
+  disagg: true
+  srt-recipe-dir: dsv41flash/vllm/mi325x-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      # One 2-GPU prefill saturates above conc 128: at conc 160 TTFT p90 reaches 77 s.
+      - { spec-decoding: mtp, kv-offloading: none, conc-list: [128],
+          srt-recipe: 'disagg-variants.yaml:override_1p1d_dep4_c128_pb16k',
+          prefill: { num-worker: 1, gpus-per-worker: 2, tp: 2, ep: 1, dp-attn: true },
+          decode:  { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true } }
+
 # Upstream ROCm nightly rather than the deepseekv41-flash-0909 release tag: that
 # tag predates vllm-project/vllm#56503, which moves the mHC delayed pre block off
 # the eager Torch reference and onto AITER. MI355X run 34710937012 passed the
