@@ -118,8 +118,8 @@ resolution: 16 for HT and every SM for low-latency, then `NCCL_EP_COMM_SMS`, the
 ## Nightly version
 
 `runtime/common.sh` pins `nccl-extensions[cu13]==0.2.0.dev20261021` alongside
-`nccl4py[cu13]==0.5.0`, `cuda-core==1.2.1` and the NCCL core `nvidia-nccl-cu13==2.32.3`; other
-transitive packages are not locked. Installation uses `--pre --extra-index-url https://pypi.nvidia.com`;
+`nccl4py[cu13]==0.5.0` and `cuda-core==1.2.1`. The NCCL core (`nvidia-nccl-cu13`) and
+other transitive dependencies are unpinned. Installation uses `--pre --extra-index-url https://pypi.nvidia.com`;
 the package specification keys the backend cache. Each result records the installed
 wheel version verbatim in `implementation.library_version`, including the nightly date, and in
 `kernel_generation`. The value comes from distribution metadata, not the requested pin or native

@@ -85,13 +85,14 @@ def summarize(samples_us: list[float], payload_bytes: int) -> dict:
     }
 
 
-def measure(operation, synchronize, warmup: int, iterations: int) -> list[float]:
+def measure(operation, synchronize, warmup: int, iterations: int, *, clear) -> list[float]:
     """Drained wall time includes Python/C++ submission and completion waiting."""
     if warmup < 0 or iterations <= 0:
         raise ValueError("warmup must be non-negative and iterations positive")
     for _ in range(warmup):
         operation()
         synchronize()
+    clear()
     samples = []
     for _ in range(iterations):
         synchronize()
@@ -170,9 +171,7 @@ def run_case(
     synchronize()
     operation()
     check()
-    # Clear the successful preflight so the timed run cannot inherit its output.
-    destination.zero_()
-    samples = measure(operation, synchronize, warmup, iterations)
+    samples = measure(operation, synchronize, warmup, iterations, clear=destination.zero_)
     check()
     payload_bytes = count * block_bytes
     return {
