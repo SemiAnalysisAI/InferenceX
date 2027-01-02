@@ -1,0 +1,128 @@
+base:
+  schema: 2
+  name: dsv41flash-fp4-rtx6000pro-sglang-agentic
+  resources:
+    gpu_type: rtx6000pro
+    gpus_per_node: 8
+  frontend:
+    type: sglang
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine: sglang
+  # Cold loads of the checkpoint and host Engram tables from shared storage
+  # outlast the default 1800 s health window.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 360
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+        trust-remote-code: true
+        tensor-parallel-size: 8
+        data-parallel-size: 1
+        expert-parallel-size: 8
+        engram-config: '{"placement":"cpu"}'
+        # MXFP4 Marlin runs on SM120 with BF16 activations; the DeepGEMM and
+        # TRT-LLM MoE kernels need SM90 or SM100.
+        moe-runner-backend: marlin
+        # The H100 setting, which leaves 24 GB of 80 GB for the 4096-token chunk.
+        mem-fraction-static: 0.7
+        chunked-prefill-size: 4096
+        # DSpark is the checkpoint's bundled draft; the block size is its only knob.
+        speculative-algorithm: DSPARK
+        speculative-dspark-block-size: 5
+        # Bound long-prefill decode stalls.
+        prefill-decode-interval: 16
+        reasoning-parser: auto
+        tool-call-parser: auto
+        # Draft passes under long-context load outlast the 1800 s default watchdog.
+        watchdog-timeout: 3600
+        enable-metrics: true
+      env:
+        PYTHONNOUSERSITE: '1'
+        PYTHONUNBUFFERED: '1'
+        # Long-context indexer masks change allocation sizes across requests.
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        # Outlast AIPerf's pooled connections past Uvicorn's keep-alive.
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        # AgentX measures thinking on, the regime of the golden acceptance curve.
+        SGLANG_DEFAULT_THINKING: '1'
+        SGLANG_DSV41_REASONING_EFFORT: high
+  benchmark:
+    env:
+      # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+
+# One variant per point. Admission is 2x CONC with decode graphs clamped to 64.
+# The SWA tail reserve is 32x CONC from c4 (8x below).
+override_tp8_c1:
+  roles:
+    agg:
+      args:
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 64
+        swa-prefix-tails: 8
+  benchmark:
+    env:
+      CONC: '1'
+
+override_tp8_c2:
+  roles:
+    agg:
+      args:
+        max-running-requests: 4
+        cuda-graph-max-bs-decode: 64
+        swa-prefix-tails: 16
+  benchmark:
+    env:
+      CONC: '2'
+
+override_tp8_c4:
+  roles:
+    agg:
+      args:
+        max-running-requests: 8
+        cuda-graph-max-bs-decode: 64
+        swa-prefix-tails: 128
+  benchmark:
+    env:
+      CONC: '4'
+
+override_tp8_c8:
+  roles:
+    agg:
+      args:
+        max-running-requests: 16
+        cuda-graph-max-bs-decode: 64
+        swa-prefix-tails: 256
+  benchmark:
+    env:
+      CONC: '8'
+
+override_tp8_c16:
+  roles:
+    agg:
+      args:
+        max-running-requests: 32
+        cuda-graph-max-bs-decode: 64
+        swa-prefix-tails: 512
+  benchmark:
+    env:
+      CONC: '16'
+
+override_tp8_c20:
+  roles:
+    agg:
+      args:
+        max-running-requests: 40
+        cuda-graph-max-bs-decode: 64
+        swa-prefix-tails: 640
+  benchmark:
+    env:
+      CONC: '20'

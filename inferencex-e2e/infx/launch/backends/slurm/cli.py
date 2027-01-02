@@ -177,13 +177,20 @@ def cancel(job: Job) -> None:
         proc.run(["scancel", job.id])
 
 
+def runner_jobs(runner: str) -> list[str]:
+    """Find previous attempts left by this account on this runner after a hard stop."""
+    output = _query(["squeue", f"--user={os.getuid()}", "--noheader", "--format=%j"])
+    pattern = re.compile(rf"inferencex-{re.escape(runner)}-[0-9]+-[0-9]+")
+    return sorted({name for name in output.splitlines() if pattern.fullmatch(name)})
+
+
 def cancel_named(names: Sequence[str], *, wait: bool = True) -> None:
     """``scancel`` this user's jobs named any of ``names``; with ``wait``, until squeue drops them.
 
     A job stuck in the queue (e.g. ``COMPLETING`` on a hung node) is given up on after
     ``CANCEL_NAMED_WAIT_S`` with a warning.
     """
-    user = os.environ.get("USER") or getpass.getuser()
+    user = os.getuid()
     for name in names:
         proc.run(["scancel", f"--user={user}", f"--name={name}"])
     if not wait:

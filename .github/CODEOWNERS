@@ -24,16 +24,16 @@ inferencex-e2e/configs/nvidia-master.yaml @ankur-singh @kedarpotdar-nv @wzhao18 
 inferencex-e2e/docs/MODELS.md @ankur-singh @chunfangamd @SemiAnalysisAI/core
 
 # CollectiveX
-collectivex/ @Oseltamivir @functionstackx
+collectivex/ @Oseltamivir @functionstackx @inferencex-butter-bot
 
 # OperatorX
 operatorx/ @hbarclay
 
 # Video generation
-video-generation/ @functionstackx
+video-generation/ @functionstackx @inferencex-butter-bot
 
 # Experimental
-experimental/ @functionstackx
+experimental/ @functionstackx @inferencex-butter-bot
 
 # SRT Slurm patches
 /inferencex-e2e/runners/srt-slurm/patches/ @cquil11 @SemiAnalysisAI/core
