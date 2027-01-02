@@ -77,9 +77,14 @@ jobs:
   render:
     needs: plan
     name: background | ${{ inputs.family }} Diffusers ${{ inputs.selection }}
-    runs-on: # zizmor: ignore[self-hosted-runner] manual repository dispatch and priority lease only
-      ${{ fromJSON(format('["self-hosted","{0}","nodes:1","ci-job-{1}","ci-attempt-{2}"]',
-           needs.plan.outputs.runner, needs.plan.outputs.token, github.run_attempt)) }}
+    # Like benchmark-tmpl, use the dedicated CoreWeave label where there is no Slurm collector.
+    runs-on: >- # zizmor: ignore[self-hosted-runner] manual repository dispatch with an allowlisted cluster
+      ${{ fromJSON(
+        needs.plan.outputs.runner == 'cluster:rtx6000pro-cw' &&
+        '["cluster:rtx6000pro-cw"]' ||
+        format('["self-hosted","{0}","nodes:1","ci-job-{1}","ci-attempt-{2}"]',
+               needs.plan.outputs.runner, needs.plan.outputs.token, github.run_attempt)
+      ) }}
     timeout-minutes: 285
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

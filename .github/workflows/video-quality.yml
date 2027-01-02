@@ -12,11 +12,11 @@ on:
   workflow_dispatch:
     inputs:
       render:
-        description: Leave empty for scoring, or render wan22-v2-rubin, wan22-v2-gb200 or wan22-v2-gb300
+        description: Leave empty to score, or choose wan22-v2-rubin, wan22-v2-gb200, wan22-v2-gb300 or wan22-v2-rtx6000pro
         type: string
         required: false
       pilot_run:
-        description: Successful pilot run of the target GPU for a full GB render or CPU preview
+        description: Successful pilot on the target GPU for a full GB or RTX render or a CPU preview
         required: false
         type: string
       reference_run:

@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 
 
-def inventory(sources: dict[int, Path]) -> dict[str, dict | None]:
+def inventory(sources: dict[int, Path], *, model_id: str | None = None) -> dict[str, dict | None]:
     from evaluator import runner
 
     planned = {}
@@ -21,6 +21,8 @@ def inventory(sources: dict[int, Path]) -> dict[str, dict | None]:
             manifest = json.loads(raw)
             cells = json.loads(bundle.read("serving-smoke.json"))["cells"]
         plan = runner.validate_plan(manifest["workload_plan"])
+        if model_id is not None and plan["model_id"] != model_id:
+            continue
         generation = plan["generation"]
         if plan["model_id"] == runner.WAN22_MODEL_ID and generation["height"] == 480:
             # Legacy Wan 480p remains readable, outside new hardware qualification.

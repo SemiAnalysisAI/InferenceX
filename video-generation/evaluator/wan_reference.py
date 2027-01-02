@@ -30,11 +30,21 @@ class Target:
     capability: tuple[int, int]
     pilot: str
     workers: int = 1
+    pilot_time: str = "00:30:00"
 
 
 TARGETS = {
     "wan22-v2-rubin": Target(
         "vr200", "vr200-nv", "requirements-rubin.txt", (10, 7), "pottery-wheel"
+    ),
+    "wan22-v2-rtx6000pro": Target(
+        "rtx6000pro",
+        "rtx6000pro-cw",
+        "requirements-linux.txt",
+        (12, 0),
+        "rainy-crosswalk",
+        4,
+        pilot_time="01:00:00",
     ),
     "wan22-v2-gb200": Target(
         "gb200", "gb200-nv", "requirements-gb.txt", (10, 0), "rainy-crosswalk", 4
@@ -69,7 +79,7 @@ def command(target: Target, full: bool, python: Path, output: Path) -> list[str]
     cache = scheduler.path("hf-hub-cache")
     workers = target.workers if full else 1
     gres = scheduler.gres_for(workers)
-    if not cache or not scheduler.account or (target.sku == "vr200" and not gres):
+    if not cache or not scheduler.account or (target.sku in {"vr200", "rtx6000pro"} and not gres):
         raise ValueError("missing Slurm GPU, account or model cache")
     if workers > cluster.gpus_per_node:
         raise ValueError("reference needs more GPUs than one node")
@@ -95,7 +105,7 @@ def command(target: Target, full: bool, python: Path, output: Path) -> list[str]
         "--nice=10000",
         f"--cpus-per-task={reference.CPUS_PER_WORKER * workers}",
         f"--mem={128 * workers}G",
-        "--time=04:00:00" if full else "--time=00:30:00",
+        "--time=04:00:00" if full else f"--time={target.pilot_time}",
         f"--partition={scheduler.partition}",
         f"--account={scheduler.account}",
         f"--gres={gres}" if gres else f"--gpus-per-task={workers}",
@@ -178,7 +188,7 @@ def validate(target: Target, full: bool, record: dict) -> None:
         raise ValueError("reference receipt does not match the requested workload and GPU")
 
     if target.sku != "vr200":
-        if record["execution"]["gpu"] != f"NVIDIA {target.sku.upper()}":
+        if record["execution"]["gpu"] != reference.WAN_GPU_NAMES[target.sku]:
             raise ValueError("unexpected GPU in reference receipt")
         noise = record["initial_noise_sha256"]
         if set(noise) != {case["case_id"] for case in plan["cases"]} or not all(
