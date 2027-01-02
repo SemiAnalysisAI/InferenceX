@@ -65,6 +65,8 @@ base:
         DYN_TCP_RPC_HOST: enP22s22f0np0
         DYN_TCP_RESPONSE_STREAM_HOST: enP22s22f0np0
         DYN_EVENT_PLANE_HOST: enP22s22f0np0
+        OMP_NUM_THREADS: '1'
+        OPENBLAS_NUM_THREADS: '1'
       args:
         attention_dp_config:
           enable_kv_cache_aware_routing: false
@@ -147,6 +149,8 @@ base:
         DYN_TCP_RPC_HOST: enP22s22f0np0
         DYN_TCP_RESPONSE_STREAM_HOST: enP22s22f0np0
         DYN_EVENT_PLANE_HOST: enP22s22f0np0
+        OMP_NUM_THREADS: '1'
+        OPENBLAS_NUM_THREADS: '1'
       args:
         cache_transceiver_config:
           backend: NIXL
@@ -913,6 +917,242 @@ override_4p1d_dep32_c384_b3_mtp6_pool:
       KV_OFFLOAD_DRAM_SIZE: '8704GiB'  # kv_pool host_memory: 16 prefill ranks x 192 GiB + 32 decode ranks x 176 GiB
     placement:
       node: last_decode
+  observability:
+    tachometer:
+      enabled: false
+
+override_2p1d_dp8tp4_c160_b5_mtp6_x300_lw8:
+  name: dynamo-disagg-gb300-2p1d-dp8tp4-c160-b5-mtp6-x300-lw8-fp8kv
+  roles:
+    prefill:
+      env:
+        MIMALLOC_PURGE_DELAY: '1000'
+        UCX_TLS: rc,ud,cuda_ipc,cuda_copy,sm,self,tcp
+        UCX_CUDA_IPC_CACHE_MAX_REGIONS: '32768'
+        UCX_CUDA_COPY_DMABUF: 'no'
+        # Cap concurrent KV pool loads per prefill rank (default 2) so context admission is not starved.
+        TRTLLM_KV_POOL_LOAD_WORKERS: '8'
+      args:
+        kv_cache_config:
+          iteration_stats_interval: 20
+          free_gpu_memory_fraction: 0.85
+          host_cache_size: 0
+          use_kv_cache_manager_v2: true
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+        scheduler_config:
+          context_chunking_policy: EQUAL_PROGRESS
+          context_scheduling_policy: shortest_uncached_first
+          context_starvation_iterations: 64
+        speculative_config:
+          max_draft_len: 6
+        stream_interval: 60
+        disable_overlap_scheduler: false
+        prefill_cuda_graph_backend: breakable
+        prefill_capture_num_tokens:
+        - 256
+        - 512
+        - 1024
+        - 2048
+        - 3072
+        - 4096
+        - 6144
+        - 8192
+        kv_pool_config:
+          role: context
+          master_address_file: /logs/kv_pool.master.addr
+          host_memory: 206158430208
+          gpu_room: ctx
+          check: false
+          transport_parameters:
+            device_list: mlx5_0,mlx5_1,mlx5_2,mlx5_3
+            engine_config: '[T]LS=^cuda_ipc'
+      nodes: 2
+      workers: 2
+    decode:
+      env:
+        MIMALLOC_PURGE_DELAY: '1000'
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True,pinned_use_cuda_host_register:True,pinned_num_register_threads:8
+        TLLM_PROFILE_LOG_RANKS: 0,4,8,12,16,20,24,28
+        UCX_CUDA_IPC_CACHE_MAX_REGIONS: '32768'
+        PYTORCH_KERNEL_CACHE_PATH: /tmp/pt_kernels
+        TRTLLM_ADPTP_ATTN_TP: '4'
+        TLLM_Z_FIX: pin,dropfile
+        TLLM_Z_FIX_AT: '64'
+        TLLM_Z_REPIN_ITERS: '3000'
+      args:
+        cache_transceiver_config:
+          agent_bounce_buffer_enable: null
+          agent_bounce_params: null
+          kv_cache_bounce_size_mb: 0
+        cuda_graph_config:
+          batch_sizes:
+          - 1
+          - 2
+          - 3
+          - 4
+          - 5
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.9
+          use_kv_cache_manager_v2: true
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+        speculative_config:
+          max_draft_len: 6
+        stream_interval: 60
+        enable_attention_dp: true
+        enable_lm_head_tp_in_adp: false
+        max_batch_size: 5
+        moe_expert_parallel_size: 32
+        tensor_parallel_size: 32
+        scheduler_config:
+          capacity_scheduler_policy: GUARANTEED_NO_EVICT
+      nodes: 8
+      workers: 1
+      gpus: 32
+  frontend:
+    env:
+      DYN_ROUTER_SESSION_AFFINITY_TTL_SECS: '14400'
+      DYN_ROUTER_SESSION_AFFINITY_MODE: soft
+    placement:
+      node: first_decode
+    router_policy_config:
+      worker_selection:
+        decode: decode-least-loaded
+        instances:
+        - name: decode-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            balance_abs_threshold: 1
+            balance_rel_threshold: 1.1
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1536GiB'  # kv_pool host_memory: 8 prefill ranks x 192 GiB (decode is outside the pool)
+    placement:
+      node: last_decode
+  observability:
+    tachometer:
+      enabled: false
+
+override_1p4d_tp8_c69_b3_mtp5:
+  name: dynamo-disagg-gb300-1p4d-tp8-c69-b3-mtp5-fp8kv
+  roles:
+    prefill:
+      args:
+        kv_cache_config:
+          iteration_stats_interval: 20
+          free_gpu_memory_fraction: 0.85
+          host_cache_size: 206158430208
+        moe_config:
+          backend: CUTEDSL
+        scheduler_config:
+          context_chunking_policy: EQUAL_PROGRESS
+        disable_overlap_scheduler: true
+      nodes: 1
+      workers: 1
+    decode:
+      env:
+        TLLM_PROFILE_LOG_RANKS: '0'
+      args:
+        cuda_graph_config:
+          batch_sizes:
+          - 1
+          - 2
+          - 3
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.8
+        moe_config:
+          backend: TRTLLM
+        enable_attention_dp: false
+        max_batch_size: 3
+        moe_expert_parallel_size: 1
+        tensor_parallel_size: 8
+        modeling_v2: auto
+      nodes: 8
+      workers: 4
+      gpus: 8
+  frontend:
+    env:
+      DYN_ROUTER_SESSION_AFFINITY_TTL_SECS: '14400'
+      DYN_ROUTER_SESSION_AFFINITY_MODE: soft
+    placement:
+      node: head
+    router_policy_config:
+      worker_selection:
+        decode: decode-least-loaded
+        instances:
+        - name: decode-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            balance_abs_threshold: 1
+            balance_rel_threshold: 1.1
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '768GiB'  # prefill host_cache_size: 4 ranks x 192 GiB
+    placement:
+      node: head
+  observability:
+    tachometer:
+      enabled: false
+
+override_1p4d_tp8_c92_b4_mtp5:
+  name: dynamo-disagg-gb300-1p4d-tp8-c92-b4-mtp5-fp8kv
+  roles:
+    prefill:
+      args:
+        kv_cache_config:
+          iteration_stats_interval: 20
+          free_gpu_memory_fraction: 0.85
+          host_cache_size: 206158430208
+        moe_config:
+          backend: CUTEDSL
+        scheduler_config:
+          context_chunking_policy: EQUAL_PROGRESS
+        disable_overlap_scheduler: true
+      nodes: 1
+      workers: 1
+    decode:
+      env:
+        TLLM_PROFILE_LOG_RANKS: '0'
+      args:
+        cuda_graph_config:
+          batch_sizes:
+          - 1
+          - 2
+          - 3
+          - 4
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.8
+        moe_config:
+          backend: TRTLLM
+        enable_attention_dp: false
+        max_batch_size: 4
+        moe_expert_parallel_size: 1
+        tensor_parallel_size: 8
+        modeling_v2: auto
+      nodes: 8
+      workers: 4
+      gpus: 8
+  frontend:
+    env:
+      DYN_ROUTER_SESSION_AFFINITY_TTL_SECS: '14400'
+      DYN_ROUTER_SESSION_AFFINITY_MODE: soft
+    placement:
+      node: head
+    router_policy_config:
+      worker_selection:
+        decode: decode-least-loaded
+        instances:
+        - name: decode-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            balance_abs_threshold: 1
+            balance_rel_threshold: 1.1
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '768GiB'  # prefill host_cache_size: 4 ranks x 192 GiB
+    placement:
+      node: head
   observability:
     tachometer:
       enabled: false

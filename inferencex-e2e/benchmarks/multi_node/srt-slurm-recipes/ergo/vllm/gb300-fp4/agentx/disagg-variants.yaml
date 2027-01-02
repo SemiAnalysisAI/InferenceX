@@ -1,0 +1,310 @@
+schema: 2
+
+base:
+  name: ergo-fp4-gb300-vllm-agentx-disagg
+  identity:
+    model: {}
+    container: {}
+    frameworks:
+      dynamo: "1.7.1"
+
+  dynamo:
+    install: true
+    source:
+      pypi: "1.7.1"
+    request_plane: tcp
+    event_plane: zmq
+    sidecar: true
+
+  environment:
+    HF_HUB_CACHE: /hf_hub_cache
+
+  slurm:
+    time_limit: "04:00:00"
+
+  # The first run downloads the 626 GB MXFP4 checkpoint from the Hub.
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 5
+
+  resources:
+    gpu_type: "gb300"
+    gpus_per_node: 4
+
+  services:
+  - name: etcd
+    type: etcd
+    placement:
+      node: infra
+  - name: nats
+    type: nats
+    placement:
+      node: infra
+    options:
+      max_payload_mb: 32
+  - name: mooncake-master
+    type: mooncake-master
+    args:
+    - "--default_kv_lease_ttl=60000"
+    - "--eviction_high_watermark_ratio=0.95"
+    - "--eviction_ratio=0.10"
+    - "--rpc_thread_num=16"
+    options:
+      store_config:
+        metadata_server: "P2PHANDSHAKE"
+        global_segment_size: "160GB"
+        local_buffer_size: "512MB"
+        protocol: "rdma"
+        device_name: "@fabric.rdma-devices"
+        enable_offload: false
+  - name: otel-collector
+    type: otel-collector
+    enabled: false
+
+  # KV router without KV events, temperature 0; soft session affinity keeps a session on one decode worker.
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    args:
+      router-mode: kv
+      router-session-affinity-ttl-secs: 14400
+      no-router-kv-events: true
+    env:
+      DYN_ROUTER_SESSION_AFFINITY_MODE: soft
+      DYN_ROUTER_TEMPERATURE: "0"
+      DYN_ROUTER_TTL_SECS: "3600"
+      DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: "3600"
+      DYN_LOG: warn
+      DYN_TCP_CONNECT_TIMEOUT: "120"
+      DYN_TCP_CHANNEL_BUFFER: "128"
+      DYN_TCP_REQUEST_TIMEOUT: "120"
+      DYN_TCP_POOL_SIZE: "8192"
+      DYN_TOKENIZER_CACHE: "1"
+      DYN_TOKENIZER_CACHE_BYTES: "8000000000"
+    # Prefill goes to the least-loaded worker (cache_threshold 1.0 selects the active-request cost tier).
+    router_policy_config:
+      worker_selection:
+        prefill: prefill-least-loaded
+        instances:
+        - name: prefill-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            cache_threshold: 1.0
+
+  engine:
+    type: vllm
+    connector: null
+
+  roles:
+    prefill:
+      sidecar: true
+      kv_events: false
+      env:
+        <<: &ergo_env
+          VLLM_USE_RUST_FRONTEND: "1"
+          VLLM_ENGINE_READY_TIMEOUT_S: "7200"
+          VLLM_ENABLE_GEMM_RS: "1"
+          # Empty keeps expandable segments off.
+          PYTORCH_CUDA_ALLOC_CONF: ""
+          NCCL_CUMEM_ENABLE: "1"
+          NCCL_MNNVL_ENABLE: "1"
+          NCCL_NVLS_ENABLE: "1"
+          NCCL_P2P_LEVEL: NVL
+          NCCL_NET_PLUGIN: none
+          NCCL_GRAPH_REGISTER: "0"
+          VLLM_USE_NCCL_SYMM_MEM: "0"
+          WITH_NVIDIA_PEERMEM: "0"
+          UCX_TLS: rc,cuda_copy,cuda_ipc,tcp
+          UCX_NET_DEVICES: "@fabric.rdma-device-ports"
+          UCX_TCP_AF_PRIO: inet
+          UCX_MEMTYPE_CACHE: "n"
+          UCX_MEMTYPE_REG_WHOLE: "n"
+          UCX_RCACHE_MAX_UNRELEASED: "1024"
+          VLLM_MOONCAKE_LOAD_RECV_THREADS: "4"
+          MC_SLICE_SIZE: "1048576"
+          MC_MAX_MR_SIZE: "4294967296"
+          MC_ENABLE_DEST_DEVICE_AFFINITY: "1"
+          # Lookups lease only the store keys a hit loads.
+          VLLM_MOONCAKE_STORE_SELECTIVE_LEASE: "1"
+          DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: "1024"
+          DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: "1024"
+          DYN_TCP_CONNECT_TIMEOUT: "120"
+          VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "600"
+          PYTHONUNBUFFERED: "1"
+        VLLM_ERGO_CE_AG: "1"
+      args:
+        <<: &ergo_args
+          served-model-name: "Amazon-FMR/Ergo"
+          trust-remote-code: true
+          max-model-len: 1048576
+          override-generation-config: '{"max_new_tokens": 131072}'
+          enable-prefix-caching: true
+          async-scheduling: true
+          enable-prompt-tokens-details: true
+          tensor-parallel-size: 8
+          enable-expert-parallel: true
+          distributed-executor-backend: mp
+          attention-backend: FLASHINFER
+          # The Ergo precision policy does not allow FP8 query quantization.
+          attention-config: '{"disable_flashinfer_q_quantization": true, "use_trtllm_attention": true}'
+          # FP8 KV on the global layers; the precision policy keeps sliding-window KV BF16.
+          kv-cache-dtype: fp8
+          kv-cache-dtype-skip-layers: sliding_window
+          no-enable-flashinfer-autotune: true
+          gpu-memory-utilization: 0.92
+          block-size: 64
+          prefix-match-unit: 32
+          draft-kv-pool: true
+          reasoning-parser: ergo
+          enable-auto-tool-choice: true
+          tool-call-parser: ergo
+          tool-strict-level: function
+          stream-interval: 1
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"enforce_handshake_compat":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"lookup_timeout_s":3600.0,"lookup_from_local_hit":true,"lookup_sparse_tails":true,"lookup_one_namespace":true}}]}}'
+        moe-backend: deep_gemm_mega_moe
+        no-enable-batch-sharded-sampling: true
+        # Throughput runs replace block verification with the golden acceptance length.
+        speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block","prefill_context_kv_only":true}'
+        draft-kv-pool-cache-fraction: 12
+        max-num-seqs: 32
+        max-num-batched-tokens: 32768
+        long-prefill-token-threshold: 8192
+        long-prefill-token-threshold-adaptive: true
+        max-num-inflight-kv-loads: 32
+    decode:
+      sidecar: true
+      kv_events: false
+      env:
+        <<: *ergo_env
+        VLLM_ERGO_KVB_DECODE: "1"
+        VLLM_ERGO_KVB_CHUNKS_LARGE: "1184"
+        VLLM_ERGO_KVB_LARGE_MIN_REQS: "48"
+        VLLM_ERGO_FUSED_BOUNDARY: "1"
+        VLLM_ERGO_FUSED_BOUNDARY_TMAX: "2048"
+        VLLM_ERGO_FUSED_ROUTER_UP: "1"
+        VLLM_TOPP_SMALL: "1"
+      args:
+        <<: *ergo_args
+        # Decode does not save remote-prefill blocks to the store; prefill writes them.
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"enforce_handshake_compat":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"enable_lookup":false,"skip_save_remote_prefill":true}}]}}'
+        enable-batch-sharded-sampling: true
+        speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"FLASHINFER","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+        max-num-seqs: 128
+        # 128 requests x 9 tokens (8 drafts + 1).
+        max-num-batched-tokens: 1152
+        max-num-inflight-kv-loads: 64
+        max-async-kv-loads-per-step: 4
+        compilation-config: '{"cudagraph_capture_sizes":[9,18,27,36,45,54,63,72,81,90,99,108,117,126,135,144,153,162,171,180,189,198,207,216,225,234,243,252,261,270,279,288,297,306,315,324,333,342,351,360,369,378,387,396,405,414,423,432,441,450,459,468,477,486,495,504,513,522,531,540,549,558,567,576,585,594,603,612,621,630,639,648,657,666,675,684,693,702,711,720,729,738,747,756,765,774,783,792,801,810,819,828,837,846,855,864,873,882,891,900,909,918,927,936,945,954,963,972,981,990,999,1008,1017,1026,1035,1044,1053,1062,1071,1080,1089,1098,1107,1116,1125,1134,1143,1152]}'
+
+  sbatch_directives:
+    mem: "0"
+    cpus-per-task: "144"
+
+  srun_options:
+    mem: "0"
+    container-remap-root: ""
+
+  benchmark:
+    env:
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
+
+override_1p1d_p-tp4_d-tp8_c48:
+  roles:
+    prefill:
+      nodes: 1
+      env:
+        NCCL_GRAPH_REGISTER: null
+        VLLM_ERGO_CE_AG: null
+      args:
+        tensor-parallel-size: 4
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"enforce_handshake_compat":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"lookup_timeout_s":3600.0,"lookup_from_local_hit":true}}]}}'
+        max-num-batched-tokens: 8192
+        long-prefill-token-threshold: 4096
+        max-num-inflight-kv-loads: 8
+    decode:
+      nodes: 2
+      env:
+        VLLM_ERGO_KVB_CHUNKS_LARGE: null
+        VLLM_ERGO_KVB_LARGE_MIN_REQS: null
+      args:
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"enforce_handshake_compat":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"enable_lookup":false}}]}}'
+        enable-batch-sharded-sampling: null
+        max-num-seqs: 96
+        max-num-batched-tokens: 864
+        compilation-config: '{"cudagraph_capture_sizes":[9,18,27,36,45,54,63,72,81,90,99,108,117,126,135,144,153,162,171,180,189,198,207,216,225,234,243,252,261,270,279,288,297,306,315,324,333,342,351,360,369,378,387,396,405,414,423,432,441,450,459,468,477,486,495,504,513,522,531,540,549,558,567,576,585,594,603,612,621,630,639,648,657,666,675,684,693,702,711,720,729,738,747,756,765,774,783,792,801,810,819,828,837,846,855,864]}'
+  benchmark:
+    env:
+      # Each prefill and decode GPU rank mounts one 160 GiB Mooncake segment (Mooncake reads GB as GiB).
+      KV_OFFLOAD_DRAM_SIZE: '1920GiB'
+
+override_1p2d_tp8_c32:
+  roles:
+    prefill:
+      nodes: 2
+    decode:
+      nodes: 4
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '3840GiB'
+
+override_1p2d_tp8_c64:
+  roles:
+    prefill:
+      nodes: 2
+    decode:
+      nodes: 4
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '3840GiB'
+
+override_1p2d_tp8_c96:
+  roles:
+    prefill:
+      nodes: 2
+    decode:
+      nodes: 4
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '3840GiB'
+
+override_1p2d_tp8_c160:
+  roles:
+    prefill:
+      nodes: 2
+    decode:
+      nodes: 4
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '3840GiB'
+
+override_2p2d_tp8_c256:
+  roles:
+    prefill:
+      nodes: 4
+    decode:
+      nodes: 4
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '5120GiB'
+
+override_2p2d_tp8_c320:
+  roles:
+    prefill:
+      nodes: 4
+    decode:
+      nodes: 4
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '5120GiB'
+
+override_2p2d_tp8_c384:
+  roles:
+    prefill:
+      nodes: 4
+    decode:
+      nodes: 4
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '5120GiB'
