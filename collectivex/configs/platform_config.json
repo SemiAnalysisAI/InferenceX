@@ -119,10 +119,6 @@
         "storage_roots": [
           "/mnt/lustre01/users-public/sa-shared"
         ]
-      },
-      "network": {
-        "socket_ifname": "enP6p9s0np0",
-        "rdma_devices": "mlx5_0,mlx5_1,mlx5_3,mlx5_4"
       }
     },
     "gb300": {
@@ -144,10 +140,6 @@
         "account": "benchmark",
         "squash_dir": "/data/home/sa-shared/collectivex/containers",
         "enroot_cache_path": "/data/home/sa-shared/collectivex/enroot-cache"
-      },
-      "network": {
-        "socket_ifname": "enP22s22f0np0",
-        "rdma_devices": "mlx5_0,mlx5_1,mlx5_2,mlx5_3"
       }
     },
     "mi300x": {

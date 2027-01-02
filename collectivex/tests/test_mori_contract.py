@@ -159,6 +159,14 @@ def _problem():
 
 
 class MoriContract(unittest.TestCase):
+    def test_barrier_failure_forces_nonzero_exit(self):
+        with mock.patch.object(self.module.dist, "barrier", create=True, side_effect=RuntimeError), \
+                mock.patch.object(self.module.os, "_exit") as exit_process, \
+                mock.patch("traceback.print_exc") as report:
+            self.module.MoRIBackend.finalize(None, 0)
+        report.assert_called_once()
+        exit_process.assert_called_once_with(1)
+
     def setUp(self):
         self.torch, self.mori = _fake_torch(), _fake_mori()
         self.module = _load(self.torch, self.mori)

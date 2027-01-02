@@ -390,7 +390,9 @@ class MoRIBackend(EPBackend):
         try:
             dist.barrier()
         except Exception:
-            pass
+            import traceback
+            traceback.print_exc()
+            rc = rc or 1
         sys.stdout.flush()
         sys.stderr.flush()
         os._exit(rc if 0 <= rc <= 255 else 1)

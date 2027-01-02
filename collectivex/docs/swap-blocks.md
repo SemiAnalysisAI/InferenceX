@@ -83,5 +83,5 @@ CPU CI cannot establish GPU correctness.
 A pool can name an operator-staged image cache in `sku_images` (`staged_image_dir`).
 h100-dgxc's entry names `/mnt/nfs/lustre/containers`: the launcher reuses a valid squash
 of the exact requested tag there, named by the serving launchers' filename convention,
-and imports as usual when the file is absent. `COLLX_IMAGE_REFRESH=1` bypasses the
+with a valid `.digest` sidecar. Missing or stale entries trigger a regular import. `COLLX_IMAGE_REFRESH=1` bypasses the
 staged cache and requests a fresh import.

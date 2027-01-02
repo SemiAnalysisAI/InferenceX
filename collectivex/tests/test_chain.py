@@ -1224,14 +1224,18 @@ def _sweep(fail_indices, error_indices, chain_error, backend_factory=None,
         out = Path(directory) / "result.json"
         stdout = io.StringIO()
         with mock.patch.dict(sys.modules, {"routing": fake_routing()}), \
-                mock.patch.dict(os.environ, {"COLLX_ATTEMPT_ID": "1"}), \
+                mock.patch.dict(os.environ, {"COLLX_ATTEMPT_ID": "1", "COLLX_IMAGE_DIGEST": "sha256:" + "a"*64}), \
                 mock.patch.object(ep_harness, "run_expert_oracle", fake_oracle), \
                 mock.patch.object(ep_harness, "chain_output_matches", fake_output_match), \
                 contextlib.redirect_stdout(stdout):
             rc = ep_harness.run_sweep(
                 make_args(out), backend, value_torch(), _FakeDist(), "cuda:0", 0, 1
             )
+        if rc == 0:
+            assert not out.exists()
+            out = Path(f"{out}.pending")
         doc = json.loads(out.read_text())
+        assert doc["provenance"]["image_digest"] == "sha256:" + "a"*64
     return SimpleNamespace(
         rc=rc, doc=doc, rows=doc["measurement"]["rows"], events=events,
         oracle_calls=oracle_calls, output_checks=output_checks,
@@ -1928,6 +1932,17 @@ class Headline(unittest.TestCase):
 
 
 class RunnerFilterIsContentBased(unittest.TestCase):
+    def test_summary_excludes_archived_attempts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            current = document(with_period=True)
+            current["record_type"] = summarize.CASE_RECORD_TYPE
+            archive = Path(directory, ".attempts", "old")
+            archive.mkdir(parents=True)
+            (archive / "case.json").write_text(json.dumps(dict(current, archived=True)))
+            (Path(directory) / "case.json").write_text(json.dumps(current))
+            for runner in (None, current["identity"]["case_factors"]["sku"]):
+                self.assertEqual(summarize.load_results(directory, runner), [current])
+
     def test_runner_filters_on_the_declared_sku_not_the_filename(self):
         # Results are named by case_id, which joins its factors with "-", so a filename-prefix
         # filter would match nothing; and a filename claiming one SKU must not admit another's row.

@@ -16,6 +16,8 @@ def load_results(directory: str, runner: str | None) -> list[dict]:
     documents: list[dict] = []
     # results/<sku>/<case_id>.json; recursive, so one SKU's folder or the whole tree both work.
     for path in sorted(Path(directory).rglob("*.json")):
+        if ".attempts" in path.parent.parts:
+            continue
         try:
             with path.open() as handle:
                 document = json.load(handle)

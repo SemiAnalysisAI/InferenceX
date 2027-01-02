@@ -470,7 +470,7 @@ class Sweep:
         all_ok = bool(rows) and all(r["correctness"]["passed"] for r in rows) and self.routing_consistent
         doc = self._document(rows, all_ok)
         if self.rank == 0:
-            _write_json_atomic(self.args.out, doc)
+            _write_json_atomic(f"{self.args.out}.pending" if all_ok else self.args.out, doc)
             self._print_summary(rows, doc)
         # The return code is the only success signal (the doc is written regardless), so a captured
         # `invalid` outcome must fail the leg; agreed across ranks so the case fails as one.
@@ -964,6 +964,7 @@ class Sweep:
             },
             "runtime": {**getattr(args, "runtime", {}), "gpu_clocks": self.gpu_clocks},
             "provenance": {
+                "image_digest": os.environ["COLLX_IMAGE_DIGEST"],
                 "image": getattr(args, "image", "") or None,
                 "source_sha": git_run.get("source_sha"),
                 "source_dirty": git_run.get("source_dirty"),
