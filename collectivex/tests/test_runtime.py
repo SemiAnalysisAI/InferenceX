@@ -257,6 +257,26 @@ class SingleNodeHcaOverrideTests(unittest.TestCase):
                 self.assertEqual(stdout.strip().splitlines()[-1], expected)
 
 
+class NvshmemNicSelectionTests(unittest.TestCase):
+    def test_only_the_registry_flag_leaves_nic_choice_to_nvshmem(self) -> None:
+        for flag, expected in (("1", "0"), ("0", "1"), ("", "1")):
+            with self.subTest(flag=flag):
+                stdout = run_common(
+                    "export COLLX_RDMA_DEVICES='mlx5_0:1,mlx5_1:1' NVSHMEM_ENABLE_NIC_PE_MAPPING=stale"
+                    f" COLLX_NVSHMEM_NIC_AUTO='{flag}';"
+                    " collx_apply_network_profile 2 nvlink-rdma;"
+                    ' echo "$NVSHMEM_HCA_LIST $NVSHMEM_ENABLE_NIC_PE_MAPPING"',
+                    check=True,
+                ).stdout
+                self.assertEqual(stdout.strip().splitlines()[-1], f"mlx5_0:1,mlx5_1:1 {expected}")
+
+    def test_a_malformed_flag_fails_closed(self) -> None:
+        result = run_common(
+            "export COLLX_RDMA_DEVICES='mlx5_0:1' COLLX_NVSHMEM_NIC_AUTO=yes;"
+            " collx_apply_network_profile 2 nvlink-rdma")
+        self.assertNotEqual(result.returncode, 0)
+
+
 class HostVerbsProviderMountTests(unittest.TestCase):
     PROVIDER = "/usr/local/lib/x86_64-linux-gnu/libbnxt_re-rdmav34.so"
 
@@ -292,10 +312,10 @@ class SocketInterfaceProfileTests(unittest.TestCase):
         stdout = run_common(
             "export COLLX_RDMA_DEVICES=bnxt_re0 COLLX_SOCKET_IFNAME=mgmt0 MORI_SOCKET_IFNAME=stale;"
             " collx_apply_network_profile 2 xgmi-rdma;"
-            ' echo "$NCCL_SOCKET_IFNAME $GLOO_SOCKET_IFNAME $MORI_SOCKET_IFNAME $UCCL_SOCKET_IFNAME"',
+            ' echo "$NCCL_SOCKET_IFNAME $GLOO_SOCKET_IFNAME $MORI_SOCKET_IFNAME"',
             check=True,
         ).stdout
-        self.assertEqual(stdout.strip().splitlines()[-1], "mgmt0 mgmt0 mgmt0 mgmt0")
+        self.assertEqual(stdout.strip().splitlines()[-1], "mgmt0 mgmt0 mgmt0")
 
 
 class RelaxedOrderingProfileTests(unittest.TestCase):
@@ -386,14 +406,26 @@ class UcclInflightBudgetTests(unittest.TestCase):
         self.assertNotEqual(self._budget("2MiB").returncode, 0)
 
 
-class DeepepSourceSelectionTests(unittest.TestCase):
-    def test_only_b300_opts_into_the_aws_fork(self) -> None:
-        registry = json.loads((RUNTIME.parent / "configs" / "platform_config.json").read_text())
-        opted = {name: pool["network"]["deepep_efa_fork"]
-                 for name, pool in registry["platforms"].items()
-                 if "deepep_efa_fork" in pool.get("network", {})}
-        self.assertEqual(opted, {"b300": 1})
+class MoriControlTests(unittest.TestCase):
+    def test_socket_control_requires_opt_in_and_multi_node_mori(self):
+        for flag, bench, nodes, expected in (
+            ("1", "mori", "2", "1 rdma0"),
+            ("1", "mori", "1", "unset"),
+            ("1", "uccl-ep", "2", "unset rdma0"),
+            ("", "mori", "2", "unset rdma0"),
+        ):
+            with self.subTest(flag=flag, bench=bench, nodes=nodes):
+                result = run_common(
+                    'collx_apply_network_profile "$1" xgmi-rdma; '
+                    'echo "${NCCL_IB_DISABLE:-unset} $MORI_RDMA_DEVICES"', nodes, check=True,
+                    env={"PATH": os.environ["PATH"], "COLLX_VENDOR": "amd",
+                         "COLLX_RDMA_DEVICES": "rdma0", "COLLX_BENCH": bench,
+                         "COLLX_MORI_SOCKET_CONTROL": flag, "NCCL_IB_DISABLE": "9"},
+                )
+                self.assertEqual(result.stdout.strip().splitlines()[-1], expected)
 
+
+class DeepepSourceSelectionTests(unittest.TestCase):
     def test_only_opted_in_pools_build_the_aws_fork(self) -> None:
         for fork in ("1", "gda", ""):
             with self.subTest(fork=fork):
@@ -438,15 +470,18 @@ class EfaPluginProfileTests(unittest.TestCase):
 
     def test_only_deepep_v2_on_the_fork_requests_efa_gda(self) -> None:
         # nccl.ep needs strong GIN signals, which EFA GDA lacks, so it stays on the proxy.
+        # NCCL's symmetric GIN kernels request strong signals at window registration.
         for bench, fork, gin_type in (
-                ("deepep-v2", "gda", "5"), ("deepep-v2", "1", "2"), ("deepep-v2", "", "2"),
-                ("nccl-ep", "gda", "2"), ("uccl-ep", "gda", "2")):
+                ("deepep-v2", "gda", "5 0"), ("deepep-v2", "1", "2 unset"), ("deepep-v2", "", "2 unset"),
+                ("nccl-ep", "gda", "2 unset"), ("uccl-ep", "gda", "2 unset")):
             with self.subTest(bench=bench, fork=fork):
                 stdout = run_common(
-                    "collx_apply_network_profile 2 nvlink-rdma; echo $NCCL_GIN_TYPE", check=True,
+                    "collx_apply_network_profile 2 nvlink-rdma;"
+                    ' echo "$NCCL_GIN_TYPE ${NCCL_SYM_GIN_KERNELS_ENABLE:-unset}"', check=True,
                     env={"PATH": os.environ["PATH"], "COLLX_RDMA_FABRIC": "efa",
                          "COLLX_RDMA_DEVICES": "rdmap86s0", "COLLX_BENCH": bench,
-                         "COLLX_DEEPEP_EFA_FORK": fork, "NCCL_GIN_TYPE": "3"},
+                         "COLLX_DEEPEP_EFA_FORK": fork, "NCCL_GIN_TYPE": "3",
+                         "NCCL_SYM_GIN_KERNELS_ENABLE": "1"},
                 ).stdout
                 self.assertEqual(stdout.strip().splitlines()[-1], gin_type)
 

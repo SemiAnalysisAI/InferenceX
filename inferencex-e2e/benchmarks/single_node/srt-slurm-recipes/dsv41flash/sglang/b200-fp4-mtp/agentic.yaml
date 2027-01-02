@@ -201,6 +201,8 @@ override_dep4_c48:
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       KV_OFFLOADING: dram
+      # Allocated HiCache host pools per rank: 56.68 GB SWA + 23.57 GB compressed KV and indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '321GB'
 
 override_dep4_c64:
   frontend:
@@ -250,6 +252,8 @@ override_dep4_c64:
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       KV_OFFLOADING: dram
+      # Allocated HiCache host pools per rank: 56.68 GB SWA + 23.57 GB compressed KV and indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '321GB'
 
 override_dep4_c96:
   frontend:
@@ -299,6 +303,8 @@ override_dep4_c96:
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       KV_OFFLOADING: dram
+      # Allocated HiCache host pools per rank: 56.68 GB SWA + 23.57 GB compressed KV and indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '321GB'
 
 override_dep4_c128:
   frontend:
@@ -348,6 +354,8 @@ override_dep4_c128:
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       KV_OFFLOADING: dram
+      # Allocated HiCache host pools per rank: 56.68 GB SWA + 23.57 GB compressed KV and indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '321GB'
 
 override_dep4_c192:
   frontend:
@@ -397,6 +405,8 @@ override_dep4_c192:
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       KV_OFFLOADING: dram
+      # Allocated HiCache host pools per rank: 56.68 GB SWA + 23.57 GB compressed KV and indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '321GB'
 
 override_dep4_c256:
   frontend:
@@ -446,3 +456,5 @@ override_dep4_c256:
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       KV_OFFLOADING: dram
+      # Allocated HiCache host pools per rank: 56.68 GB SWA + 23.57 GB compressed KV and indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '321GB'

@@ -233,13 +233,19 @@ class ElasticBufferContract(unittest.TestCase):
         self.assertEqual(backend.buffer.dispatches[-1]["num_sms"], 64)
         self.assertEqual(backend.implementation_details()["sm_model_rdma_gbs"], 100.0)
 
+    def test_receive_capacity_respects_single_token_buffer(self):
+        backend = _built(_adapter(), max_tokens=1)
+        backend.dispatch(_problem(1))
+        self.assertEqual(backend.buffer.dispatches[-1]["num_max_tokens_per_rank"], 1)
+
     def test_prefill_runs_the_decode_path_but_stays_eager(self):
         module = _adapter()
         for phase, graphed in (("decode", True), ("prefill", False)):
             with self.subTest(phase=phase):
                 backend = _built(module, phase=phase, max_tokens=8192)
-                # vLLM (graphs on) passes the next power of two of the batch, with no host sync.
-                for tokens, capacity in ((1, 1), (3, 4), (65, 128), (3000, 4096)):
+                self.assertEqual(backend.implementation_details()["receive_capacity"],
+                                 "next-pow2-of-tokens-min-2-buffer-capped")
+                for tokens, capacity in ((1, 2), (2, 2), (3, 4), (65, 128), (3000, 4096)):
                     backend.dispatch(_problem(tokens))
                     dispatched = backend.buffer.dispatches[-1]
                     self.assertEqual(
