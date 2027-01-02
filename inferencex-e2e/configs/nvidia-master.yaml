@@ -9570,7 +9570,7 @@ h3-bf16-rtx6000pro-vllm-omni-video:
             note: H3 does not fit one 96 GB GPU without offloading
 
 wan22-bf16-h200-vllm-omni-video:
-  image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
+  image: vllm/vllm-omni:v0.36.0@sha256:6a7b1a33ca7acbcd13c8843cace78c7b6178b1caf57229bd3748c0f33f466bb7
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:h200-dgxc
@@ -9594,7 +9594,7 @@ wan22-bf16-h200-vllm-omni-video:
             conc-list: [1]
 
 wan22-bf16-b200-vllm-omni-video:
-  image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
+  image: vllm/vllm-omni:v0.36.0@sha256:6a7b1a33ca7acbcd13c8843cace78c7b6178b1caf57229bd3748c0f33f466bb7
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:b200-nscale
@@ -9729,7 +9729,7 @@ wan22-bf16-rtx6000pro-vllm-omni-video:
             note: About 1,400 s per clip, estimated as twice the 2 GPU median, against a 900 s limit
 
 wan22-fp8-b200-vllm-omni-video:
-  image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
+  image: vllm/vllm-omni:v0.36.0@sha256:6a7b1a33ca7acbcd13c8843cace78c7b6178b1caf57229bd3748c0f33f466bb7
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:b200-nscale
@@ -9756,7 +9756,7 @@ wan22-fp8-b200-vllm-omni-video:
             conc-list: [1]
 
 wan22-bf16-b300-vllm-omni-video:
-  image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
+  image: vllm/vllm-omni:v0.36.0@sha256:6a7b1a33ca7acbcd13c8843cace78c7b6178b1caf57229bd3748c0f33f466bb7
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:b300-dsxe
@@ -9783,7 +9783,7 @@ wan22-bf16-b300-vllm-omni-video:
             conc-list: [1]
 
 wan22-fp8-b300-vllm-omni-video:
-  image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
+  image: vllm/vllm-omni:v0.36.0@sha256:6a7b1a33ca7acbcd13c8843cace78c7b6178b1caf57229bd3748c0f33f466bb7
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:b300-dsxe
@@ -9810,7 +9810,7 @@ wan22-fp8-b300-vllm-omni-video:
             conc-list: [1]
 
 wan22-bf16-h100-vllm-omni-video:
-  image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
+  image: vllm/vllm-omni:v0.36.0@sha256:6a7b1a33ca7acbcd13c8843cace78c7b6178b1caf57229bd3748c0f33f466bb7
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:h100-dsxe
