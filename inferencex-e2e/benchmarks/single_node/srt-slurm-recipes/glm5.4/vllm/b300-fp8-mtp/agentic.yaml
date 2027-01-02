@@ -15,7 +15,6 @@ base:
       args:
         served-model-name: zai-org/GLM-5.4
         revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
-        language-model-only: true
         attention-backend: FLASHINFER_MLA_SPARSE
         kv-cache-dtype: fp8
         attention-config: '{"indexer_kv_dtype":"fp8"}'
@@ -32,6 +31,7 @@ base:
         PYTHONUNBUFFERED: '1'
   benchmark:
     env:
+      EVAL_IMAGES: '1'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
 
 zip_override_tp8:

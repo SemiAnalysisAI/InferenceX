@@ -61,4 +61,6 @@ def mmmu_pro_docs(
 
 def mmmu_pro_image(doc: dict[str, Any]) -> list[Any]:
     """Return the question's screenshot, without the alpha channel servers disagree on."""
-    return [doc["image"].convert("RGB")]
+    image = doc["image"].convert("RGB")
+    small = image.resize((max(image.width // 4, 1), max(image.height // 4, 1)))
+    return [small.resize(image.size)]
