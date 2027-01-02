@@ -2,32 +2,35 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
-import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
 from infx import github
 
+from . import actions
+from .ingest_results_callback import UNMAPPED_KINDS, render_unmapped
+
 APP_REPOSITORY = os.environ.get("APP_REPO") or "SemiAnalysisAI/InferenceX-app"
-STAGING_SITE = (
-    os.environ.get("STAGING_APP_URL")
-    or "https://inferencemax-app-git-staging-semianalysisai.vercel.app"
-)
 INFERENCE_PATH = "/infx/inference"
+# The result of a completed staging: rejected is a failure that names unmapped data in the run.
+STATUS_MARKER = re.compile(
+    r"<!-- stage-results run=([0-9]{1,20}) status=(succeeded|failed|rejected) -->"
+)
 
 
-def chart_links(payload: dict[str, Any], run_id: str, run_date: str) -> list[str]:
+def chart_links(
+    payload: dict[str, Any], run_id: str, run_date: str, staging_site: str
+) -> list[str]:
     """Return markdown chart links from payload, or a default link for run_id on run_date.
 
-    Raises RuntimeError if any link is malformed or not on the staging site.
+    Raises RuntimeError if any link is malformed or not on staging_site.
     """
     links = payload.get("chart-links")
     if links is None:
-        return [f"{STAGING_SITE}{INFERENCE_PATH}?i_dates={quote(f'{run_date}~r{run_id}')}"]
+        return [f"{staging_site}{INFERENCE_PATH}?i_dates={quote(f'{run_date}~r{run_id}')}"]
     if not isinstance(links, list):
         raise RuntimeError("Callback chart-links must be a list")
     result = []
@@ -39,10 +42,13 @@ def chart_links(payload: dict[str, Any], run_id: str, run_date: str) -> list[str
             raise RuntimeError("Chart link labels must be nonempty single-line strings")
         if not isinstance(url, str):
             raise RuntimeError("Chart link URLs must be strings")
-        parsed = urlsplit(url)
+        try:
+            parsed, target = urlsplit(url), quote(url, safe=":/?&=%~+-._")
+        except ValueError as error:
+            raise RuntimeError("Chart link URLs must be well-formed") from error
         query = parse_qs(parsed.query)
         if (
-            f"{parsed.scheme}://{parsed.netloc}" != STAGING_SITE
+            f"{parsed.scheme}://{parsed.netloc}" != staging_site
             or parsed.path != INFERENCE_PATH
             or parsed.fragment
             or not all(query.get(key) for key in ("g_model", "i_seq", "i_prec", "i_gpus"))
@@ -51,14 +57,28 @@ def chart_links(payload: dict[str, Any], run_id: str, run_date: str) -> list[str
         ):
             raise RuntimeError("Chart link must select a Pareto line from the staged run")
         escaped = label.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
-        result.append(f"- [{escaped}]({quote(url, safe=':/?&=%~+-._')})")
+        result.append(f"- [{escaped}]({target})")
     return result
 
 
-def report(repo: str, event: dict[str, Any], token: str, server_url: str) -> None:
-    """Post or update the PR comment for a staging callback event.
+REQUEST_MARKER = re.compile(
+    r"<!-- stage-request run=([0-9]+) attempt=([0-9]+) comment=([0-9]+) -->"
+)
 
-    Raises RuntimeError if the payload is malformed or from an unexpected source.
+
+def stage_request(body: str, run_id: str) -> re.Match[str] | None:
+    """Read the acknowledgement identity before or immediately after a status marker."""
+    status = STATUS_MARKER.match(body)
+    first = body[status.end() :].removeprefix("\n") if status else body
+    request = REQUEST_MARKER.match(first)
+    return request if request and request[1] == run_id else None
+
+
+def report(repo: str, event: dict[str, Any], token: str, server_url: str, staging_site: str) -> str:
+    """Post or update the PR comment for a staging callback event and return its id.
+
+    Raises RuntimeError if the payload is malformed or from an unexpected source. A completed
+    event whose chart links or report are invalid raises after its comment is written.
     """
     payload = event["client_payload"]
     if payload.get("source-repository") != APP_REPOSITORY:
@@ -84,16 +104,32 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str) -> Non
     if callback_type == "stage-results-completed" and succeeded not in {"true", "false"}:
         raise RuntimeError("Callback stage-succeeded value must be true or false")
 
+    # The app returns the acknowledgement comment ID on every callback. Carry its
+    # request identity through both started and completed updates, including retries.
+    previous = ""
+    if comment_id:
+        previous = github.api(repo, f"/issues/comments/{comment_id}", token).get("body") or ""
+    request = stage_request(previous, run_id)
+    marker = STATUS_MARKER.match(previous)
+    rejected = marker and (marker[1], marker[2]) == (run_id, "rejected")
+
     app_url = f"{server_url}/{APP_REPOSITORY}/actions/runs/{app_run_id}"
     source_url = f"{server_url}/{repo}/actions/runs/{run_id}"
+    status, invalid = None, None
     if callback_type == "stage-results-started":
         body = (
             f"@{requester} staging [run {run_id}]({source_url}). "
             f"[InferenceX-app staging workflow]({app_url}) is now running. "
             "Existing staged runs will be preserved; this comment will be updated when staging completes."
         )
+        if rejected:
+            status = "rejected"
     elif succeeded == "true":
-        links = chart_links(payload, run_id, run_date)
+        status = "succeeded"
+        try:
+            links = chart_links(payload, run_id, run_date, staging_site)
+        except RuntimeError as error:
+            links, invalid = ["The chart links failed validation and are not shown."], error
         body = "\n".join(
             [
                 f"@{requester} staged [run {run_id}]({source_url}).",
@@ -108,27 +144,71 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str) -> Non
             ]
         )
     else:
-        body = (
-            f"@{requester} staging run {run_id} failed. [Inspect the staging workflow]({app_url})."
+        staged, named = payload.get("report"), False
+        try:
+            if staged is not None and not isinstance(staged, dict):
+                raise RuntimeError("Callback report must be an object")
+            unmapped = (staged or {}).get("unmapped")
+            # Counted before validation, so a name that cannot be shown still rejects the run.
+            named = isinstance(unmapped, dict) and any(
+                isinstance(unmapped.get(kind), list) and unmapped[kind] for kind in UNMAPPED_KINDS
+            )
+            names = render_unmapped(unmapped)
+        except RuntimeError as error:
+            names = ["", "The app's report failed validation and its names are not shown."]
+            invalid = error
+        if not named and rejected:
+            named = True
+            names = [*names, "", "An earlier attempt of this staging listed unmapped names."]
+        status = "rejected" if named else "failed"
+        rerun = f"comment `/stage-results {run_id}` to stage the run again"
+        body = "\n".join(
+            [
+                (
+                    f"@{requester} staging run {run_id} failed. "
+                    f"[Inspect the staging workflow]({app_url})."
+                ),
+                *names,
+                "",
+                (
+                    f"Register the unmapped names in InferenceX-app, then {rerun}. "
+                    "`merge_with_reuse` refuses this run until a later staging of it succeeds."
+                    if named
+                    else f"After fixing the cause, {rerun}."
+                ),
+            ]
         )
+    if request:
+        body = f"{request[0]}\n{body}"
+    if status:
+        # merge_with_reuse reads this marker, and only at the very start of the comment.
+        body = f"<!-- stage-results run={run_id} status={status} -->\n{body}"
     path = f"/issues/comments/{comment_id}" if comment_id else f"/issues/{pr_number}/comments"
-    github.api(repo, path, token, method="PATCH" if comment_id else "POST", data={"body": body})
+    comment = github.api(
+        repo, path, token, method="PATCH" if comment_id else "POST", data={"body": body}
+    )
+    if invalid:
+        # Raised only now, so every completed staging records its result for merge_with_reuse.
+        raise invalid
+    return str(comment["id"])
 
 
 def main() -> None:
     """Report the staging callback from the GitHub Actions environment."""
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-    report(
+    staging_site = os.environ.get("STAGING_APP_URL")
+    if not staging_site:
+        raise RuntimeError("STAGING_APP_URL must be set to the app's staging site origin")
+    event = actions.event()
+    comment_id = report(
         os.environ["GITHUB_REPOSITORY"],
         event,
         os.environ["GH_TOKEN"],
         os.environ["GITHUB_SERVER_URL"],
+        staging_site,
     )
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        output.write(f"comment-id={comment_id}\n")
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except RuntimeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        sys.exit(1)
+    actions.run_step(main)

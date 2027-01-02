@@ -6,8 +6,8 @@ cell's measured window against the native power package and leaves the aggregate
 validation sidecar in the runner workspace. This module joins them into the matrix
 layout the dashboard ingests (``serving-smoke.json``,
 ``gpu/c<N>/{spec,gpu-job,power,attestation}.json``, ``manifest.json``, ``ci.json``,
-``SHA256SUMS``) with evidence kind ``srt_slurm_h3_service``: power comes from srt-slurm's DCGM
-telemetry, re-validated by InferenceX, never from the video supervisor's own sampler, and the
+``SHA256SUMS``) with evidence kind ``srt_slurm_h3_service``: power comes from srt-slurm's native
+GPU telemetry, re-validated by InferenceX, never from the video supervisor's own sampler, and the
 work attestation from the engine's own startup arguments and log.
 """
 
@@ -18,6 +18,7 @@ import hashlib
 import math
 import os
 import shutil
+import statistics
 import subprocess
 import time
 from datetime import datetime, timezone
@@ -34,6 +35,7 @@ from infx.bench.video import (
 )
 
 from .attestation import POLICIES, attest
+from .serving import valid_measured
 
 EVIDENCE_KIND = "srt_slurm_h3_service"
 TASK_ID = "video-generation"
@@ -77,7 +79,10 @@ def _source_sha(workspace: Path, environ: dict[str, str]) -> str:
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         head = ""
-    return head or environ.get("GITHUB_SHA", "") or "unknown"
+    head = head or environ.get("GITHUB_SHA")
+    if not head:
+        raise ValueError("the executed commit is unknown: no git checkout and no GITHUB_SHA")
+    return head
 
 
 def _ci_context(environ: dict[str, str]) -> dict:
@@ -204,7 +209,7 @@ def _power(
         "schema_version": POWER_SCHEMA,
         "bundle_type": "h3_native_power",
         "evidence_kind": EVIDENCE_KIND,
-        "source": "srt-slurm.dcgm-power",
+        "source": "srt-slurm",
         "status": "valid" if valid else "invalid",
         "valid": valid,
         "invalid_reasons": list(validation.get("reasons") or []),
@@ -227,8 +232,8 @@ def _power(
             "power_percentile_method": validation.get("power_percentile_method"),
         },
         "semantics": {
-            "scope": "job GPUs sampled by srt-slurm's DCGM exporter; excludes host and unsampled devices",
-            "sensor": "DCGM_FI_DEV_POWER_USAGE board power, head-node Unix clock",
+            "scope": producer.get("power_scope"),
+            "sensor": producer.get("source_metric"),
             "integration": validation.get("integration_method"),
             "generation_window": "client measured block: first measurement submit to last downloaded media",
             "energy_per_valid_clip": "whole-window GPU energy divided by technically valid clips",
@@ -276,6 +281,128 @@ def _completion(run: dict) -> dict:
     }
 
 
+# Slurm's own verdict on the allocation: a host-memory kill, or a node the job lost.
+_SLURM_FAILURES = {
+    "OUT_OF_MEMORY": "out-of-memory",
+    "NODE_FAIL": "infrastructure",
+    "BOOT_FAIL": "infrastructure",
+    "PREEMPTED": "infrastructure",
+}
+# srt-slurm's two messages for a server that never passes its readiness probe.
+_START_FAILURES = {
+    "before its readiness probe passed": "engine-start-failed",
+    "was not ready within": "engine-start-timeout",
+}
+_REQUEST_FAILURES = {
+    "timed_out": "request-timeout",
+    "invalid_media": "invalid-media",
+    "provider_failed": "request-failed",
+    "provider_cancelled": "request-failed",
+    "transport_error": "request-failed",
+    "validation_error": "request-failed",
+}
+
+
+def _first_line(log: Path, *parts: str) -> str | None:
+    """The first line of ``log`` holding every part, ignoring case; None if none or unreadable."""
+    try:
+        with log.open(errors="replace") as stream:
+            for line in stream:
+                if all(part in line.lower() for part in parts):
+                    return line.strip()[:500]
+    except OSError:
+        pass
+    return None
+
+
+def _failure(slurm_job: dict, server_log: Path, runs: dict[int, dict]) -> dict:
+    """Why a failed job failed, by the first evidence on disk that names a cause."""
+    if slurm_job["job_id"] is None:
+        return {"class": "not-submitted", "evidence": "no Slurm job was recorded"}
+    raw = slurm_job["raw"]
+    if slurm_class := _SLURM_FAILURES.get(raw.partition("|")[0]):
+        return {"class": slurm_class, "evidence": f"slurm state {raw}"}
+    for log in (server_log, *sorted(server_log.parent.glob("service_video-server_*.out"))):
+        if line := _first_line(log, "out of memory"):
+            return {"class": "out-of-memory", "evidence": f"{log.name}: {line}"}
+    sweep_log = server_log.with_name(f"sweep_{slurm_job['job_id']}.log")
+    for message, start_class in _START_FAILURES.items():
+        if line := _first_line(sweep_log, "services[video-server]", message):
+            return {"class": start_class, "evidence": f"{sweep_log.name}: {line}"}
+    for concurrency, run in runs.items():
+        for record in run.get("records") or []:
+            outcome = record.get("outcome")
+            if outcome in _REQUEST_FAILURES:
+                error = f": {record['error']}" if record.get("error") else ""
+                return {
+                    "class": _REQUEST_FAILURES[outcome],
+                    "evidence": f"c{concurrency} {record.get('slot_id')}: {outcome}{error}",
+                }
+    return {"class": "unknown", "evidence": None}
+
+
+def _engine_stages(valid: list[dict], attestation: dict | None) -> dict:
+    """Engine-reported stage medians, or why there are none; never an estimate."""
+    if attestation is None:
+        reason = "no stage evidence: this engine has no log policy"
+        return {"stage_median_seconds": None, "unavailable_reason": reason}
+    by_slot = {r["slot_id"]: r["engine_stage_seconds"] for r in attestation["requests"]}
+    clips = [by_slot[r["slot_id"]] for r in valid]
+    if not clips or not all(c and c.keys() == clips[0].keys() for c in clips):
+        reason = "the engine log lacks one matching stage record per valid measured clip"
+        return {"stage_median_seconds": None, "unavailable_reason": reason}
+    return {
+        "source": "pipeline stage timers in the engine log",
+        "stage_median_seconds": {
+            name: statistics.median(c[name] for c in clips) for name in clips[0]
+        },
+        "unavailable_reason": None,
+        "not_covered": "request intake, queueing, work between or outside stages, client "
+        "polling and download; the stages do not sum to the client latency",
+    }
+
+
+def _time_breakdown(
+    run: dict, attestation: dict | None, launch: dict | None, ready: dict | None
+) -> dict:
+    """Where a clip's time goes and what a cold start costs, each figure under its source."""
+    valid = valid_measured(run)
+    accepted = [r["submit_to_accepted_seconds"] for r in valid]
+    terminal = [r["submit_to_terminal_seconds"] for r in valid]
+    media = [r["submit_to_media_seconds"] for r in valid]
+
+    def median(values: list[float]) -> float | None:
+        return statistics.median(values) if values else None
+
+    warmup = next((r for r in run["records"] if r["phase"] == "warmup"), None)
+    return {
+        "population": "valid measured clips",
+        "sample_count": len(valid),
+        "client_measured": {
+            "submit_to_accepted_median_seconds": median(accepted),
+            # Terminal is seen at the next status poll, so this segment carries up to one
+            # configuration.limits.poll_interval_seconds.
+            "accepted_to_terminal_median_seconds": median(
+                [end - start for start, end in zip(accepted, terminal)]
+            ),
+            "terminal_to_media_median_seconds": median(
+                [end - start for start, end in zip(terminal, media)]
+            ),
+        },
+        "engine_reported": _engine_stages(valid, attestation),
+        # Three clocks: the server node's, the launcher's after its readiness probe passed,
+        # and the client's. The first request is the warmup clip, which no median includes.
+        "cold_start": {
+            "server_entry_started_at": _iso(launch["started_at_unix"]) if launch else None,
+            "launcher_ready_at": _iso(ready["ready_at_unix"]) if ready else None,
+            "first_request_started_at": warmup["timing_window"]["start_utc"] if warmup else None,
+            "first_request_submit_to_media_seconds": warmup["submit_to_media_seconds"]
+            if warmup
+            else None,
+        },
+    }
+
+
 def build_bundle(
     *,
     video_dir: Path,
@@ -297,6 +424,9 @@ def build_bundle(
     server = video_dir / "server"
     spec = read_object(server / "spec.json") if (server / "spec.json").is_file() else None
     launch = read_object(server / "launch.json") if (server / "launch.json").is_file() else None
+    # srt-slurm writes this marker beside its service logs once the readiness probe has passed.
+    ready_path = server_log.with_name("server_ready.json")
+    ready = read_object(ready_path) if ready_path.is_file() else None
     series, sampled_uuids, malformed = _samples(power_dir)
     gpu_uuids = list(spec["gpu_uuids"]) if spec else sampled_uuids
     run_id = environ.get("GITHUB_RUN_ID", "local")
@@ -309,6 +439,7 @@ def build_bundle(
     failures: list[str] = []
     cells = []
     measured: dict[int, bool] = {}  # concurrency -> complete with valid power, before attestation
+    runs: dict[int, dict] = {}
     declared_path = workspace / "video-identity.json"
     declared = read_object(declared_path) if declared_path.is_file() else None
     plan = declared["workload_plan"] if declared else None
@@ -334,18 +465,15 @@ def build_bundle(
             cells.append(cell)
             continue
         shutil.copytree(source_cell / "baseline", target / "baseline", dirs_exist_ok=True)
-        run = read_object(target / "baseline" / "run.json")
+        run = runs[concurrency] = read_object(target / "baseline" / "run.json")
         configuration = run.get("configuration") or {}
-        cell_identity = {
+        identity = {
             "plan_sha256": run.get("plan_sha256"),
             "engine": {
                 "name": configuration.get("runtime"),
                 "revision": configuration.get("runtime_revision"),
             },
         }
-        if identity is not None and (identity != cell_identity or plan != run.get("plan")):
-            raise ValueError(f"c{concurrency}: workload or engine identity differs between cells")
-        identity = cell_identity
         plan = run.get("plan")
         bench_path = source_cell / window_file(concurrency)
         bench = read_object(bench_path) if bench_path.is_file() else {}
@@ -373,7 +501,7 @@ def build_bundle(
         power = _power(validation, series, run, bench, gpu_uuids, malformed)
         write_json(target / "power.json", power)
         # Only runtimes with a work-attestation policy are attested and gated on it.
-        attested = None
+        attested = attestation = None
         runtime = configuration.get("runtime")
         if runtime in POLICIES:
             attestation = attest(runtime, server_log, plan, run.get("records") or [], precision)
@@ -440,6 +568,7 @@ def build_bundle(
                     "latency_median_seconds": summary.get("latency_median_seconds"),
                     "serving": run.get("serving"),
                     "measurement": run.get("measurement"),
+                    "time_breakdown": _time_breakdown(run, attestation, launch, ready),
                 },
                 "run": {
                     "path": f"{relative}/baseline/run.json",
@@ -471,6 +600,7 @@ def build_bundle(
     # REQUIRE_POWER (the launcher's call).
     status = "complete" if cells and all(c["status"] == "complete" for c in cells) else "failed"
     power_verified = bool(cells) and all(measured.get(c["concurrency"], False) for c in cells)
+    failure = None if status == "complete" else _failure(slurm_job, server_log, runs)
     ci = _ci_context(environ)
     identity = identity or {"plan_sha256": None, "engine": None}
     artifact_name = environ.get("VIDEO_ARTIFACT_NAME")
@@ -503,6 +633,7 @@ def build_bundle(
             )
         },
         "failures": failures,
+        "failure": failure,
     }
     write_json(output / "serving-smoke.json", matrix)
     ci_state = {
@@ -530,6 +661,7 @@ def build_bundle(
         "status": status,
         "power_verified": power_verified,
         "failures": failures,
+        "failure": failure,
     }
     write_json(output / "ci.json", ci_state)
     evidence = {
@@ -538,7 +670,6 @@ def build_bundle(
     manifest = {
         **identity,
         "artifact_name": artifact_name,
-        "recipe_fingerprint": environ.get("RECIPE_FINGERPRINT"),
         "schema_version": 1,
         "task_id": TASK_ID,
         "git_commit": source_sha,
@@ -549,6 +680,7 @@ def build_bundle(
         "launcher": "srt-slurm",
         "evidence_kind": EVIDENCE_KIND,
         "workload_plan": plan,
+        "workload_size": declared.get("workload_size") if declared else None,
         "gpu_uuids": gpu_uuids,
         "runtime": {"image": environ.get("IMAGE")},
         "exit_code": 0 if status == "complete" else 1,
@@ -571,4 +703,5 @@ def build_bundle(
             for c in cells
         ],
         "failures": failures,
+        "failure": failure,
     }

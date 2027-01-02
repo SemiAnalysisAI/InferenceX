@@ -1,6 +1,7 @@
 """Comprehensive tests for infx.matrix.generate."""
 import argparse
 import copy
+import itertools
 import json
 import os
 import subprocess
@@ -10,23 +11,30 @@ from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import HealthCheck, example, given, settings, strategies as st
 
 from infx.matrix import generate as generate_sweep_configs
-from infx.matrix.generate import (
+from infx.matrix.evals import (
     MIN_EVAL_CONC,
-    add_multinode_node_count,
+    mark_all_eval_entries,
+    mark_eval_entries,
+    select_matrix_evals,
+    trim_conc,
+)
+from infx.matrix.generate import (
     apply_node_type_defaults,
     expand_config_keys,
     filter_exp_names,
     generate_full_sweep,
     generate_test_config_sweep,
-    mark_all_eval_entries,
-    mark_eval_entries,
-    multinode_worker_pair,
-    seq_len_to_str,
-    trim_conc,
 )
-from infx.matrix.validation import validate_runner_config
+from infx.matrix.rows import (
+    add_multinode_node_count,
+    multinode_worker_pair,
+    recipe_node_count,
+    seq_len_to_str,
+)
+from infx.matrix.validation import SingleNodeScenarios, validate_runner_config
 
 
 
@@ -127,7 +135,7 @@ def test_recipe_node_count_reads_aggregate_disaggregate_and_colocated_nodes(
     tmp_path, multinode_recipe, roles, expected
 ):
     reference = multinode_recipe({"schema": 2, "roles": roles})
-    assert generate_sweep_configs.recipe_node_count(tmp_path, reference) == expected
+    assert recipe_node_count(tmp_path, reference) == expected
 
 
 @pytest.mark.parametrize("roles", [None, {}, {"agg": None}, {"agg": {}},
@@ -136,7 +144,7 @@ def test_recipe_node_count_reads_aggregate_disaggregate_and_colocated_nodes(
 def test_recipe_node_count_rejects_missing_or_invalid_reservations(tmp_path, multinode_recipe, roles):
     reference = multinode_recipe({"schema": 2, "roles": roles})
     with pytest.raises(ValueError, match="[Rr]ole"):
-        generate_sweep_configs.recipe_node_count(tmp_path, reference)
+        recipe_node_count(tmp_path, reference)
 
 
 @pytest.mark.parametrize("sections", [
@@ -147,20 +155,18 @@ def test_recipe_node_count_rejects_missing_or_invalid_reservations(tmp_path, mul
     {"services": [{"type": "etcd", "placement": None}, {"type": "nats"}]},
 ])
 def test_recipe_node_count_treats_null_sections_as_absent(tmp_path, multinode_recipe, sections):
-    import infx.matrix.generate as generate
     srt_recipe = multinode_recipe(
         {"schema": 2, "roles": {"prefill": {"nodes": 1}, "decode": {"nodes": 2}}, **sections}
     )
-    assert generate.recipe_node_count(
+    assert recipe_node_count(
         tmp_path, srt_recipe
     ) == 3
 
 
 def test_recipe_node_count_rejects_an_empty_recipe(tmp_path, multinode_recipe):
-    import infx.matrix.generate as generate
     srt_recipe = multinode_recipe(None)
     with pytest.raises(ValueError, match="must declare schema: 2: .*test.yaml"):
-        generate.recipe_node_count(tmp_path, srt_recipe)
+        recipe_node_count(tmp_path, srt_recipe)
 
 
 @pytest.mark.parametrize("selector, expected", [
@@ -178,7 +184,7 @@ def test_recipe_node_count_resolves_override_selectors(tmp_path, multinode_recip
         "override_colocated": {"roles": {"decode": {"nodes": "colocate"}}},
         "zip_override_sweep": {"roles": {"decode": {"nodes": [1, 3]}}},
     }, "variants.yaml")
-    assert generate_sweep_configs.recipe_node_count(tmp_path, f"{reference}:{selector}") == expected
+    assert recipe_node_count(tmp_path, f"{reference}:{selector}") == expected
 
 
 def test_recipe_schema_can_be_declared_in_bundle_base(tmp_path, multinode_recipe):
@@ -186,7 +192,7 @@ def test_recipe_schema_can_be_declared_in_bundle_base(tmp_path, multinode_recipe
         "base": {"schema": 2, "roles": {"agg": {"nodes": 2}}},
         "override_packed": {},
     })
-    assert generate_sweep_configs.recipe_node_count(tmp_path, f"{reference}:override_packed") == 2
+    assert recipe_node_count(tmp_path, f"{reference}:override_packed") == 2
 
 
 @pytest.mark.parametrize("other_nodes", [2, 3])
@@ -199,9 +205,9 @@ def test_unselected_recipe_variants_must_agree_on_node_count(tmp_path, multinode
     })
     if other_nodes != 2:
         with pytest.raises(ValueError, match="variants require different node counts"):
-            generate_sweep_configs.recipe_node_count(tmp_path, reference)
+            recipe_node_count(tmp_path, reference)
     else:
-        assert generate_sweep_configs.recipe_node_count(tmp_path, reference) == 2
+        assert recipe_node_count(tmp_path, reference) == 2
 
 
 @pytest.mark.parametrize("auxiliary, expected", [
@@ -223,15 +229,13 @@ def test_unselected_recipe_variants_must_agree_on_node_count(tmp_path, multinode
                     "enabled": False}]}, 3),
 ])
 def test_recipe_node_count_includes_auxiliary_nodes(tmp_path, multinode_recipe, auxiliary, expected):
-    import infx.matrix.generate as generate
-
     srt_recipe = multinode_recipe({
         "schema": 2,
         "base": {"roles": {"prefill": {"nodes": 1}, "decode": {"nodes": 2}}},
         "override_auxiliary": auxiliary,
     })
 
-    assert generate.recipe_node_count(
+    assert recipe_node_count(
         tmp_path, f"{srt_recipe}:override_auxiliary",
     ) == expected
 
@@ -2327,7 +2331,7 @@ class TestCommandLine:
             shape |= {"gpus-per-worker": 4, 'tp': 4}
             rows = [{**shape, 'conc': 4}, {**shape, 'conc': 8}]
 
-        result = generate_sweep_configs.select_matrix_evals(rows, mode='all', trim=True)
+        result = select_matrix_evals(rows, mode='all', trim=True)
 
         expected_conc = [4] if multinode else 4
         assert sorted((row['eval-framework'], row['conc']) for row in result) == [
@@ -2347,7 +2351,7 @@ class TestCommandLine:
             {**shape, 'srt-recipe': 'wide.yaml', 'conc': [2, 128]},
         ]
 
-        result = generate_sweep_configs.select_matrix_evals(rows, mode='default', trim=True)
+        result = select_matrix_evals(rows, mode='default', trim=True)
 
         assert [
             (row['srt-recipe'], row['conc'], row['run-eval'], row.get('eval-conc'))
@@ -2368,7 +2372,7 @@ class TestCommandLine:
             {**shape, 'srt-recipe': 'sparse.yaml', 'conc': [16]},
         ]
 
-        result = generate_sweep_configs.select_matrix_evals(
+        result = select_matrix_evals(
             rows, mode='default', trim=True, root=tmp_path,
         )
 
@@ -2401,7 +2405,7 @@ class TestCommandLine:
         assert all(row['run-eval'] for row in evals)
 
     def test_multinode_smoke_preserves_representative_eval_concurrency(self):
-        from infx.matrix.generate import smoke_entries
+        from infx.matrix.evals import smoke_entries
         entry = {'prefill': {'num-worker': 1, "gpus-per-worker": 8, 'tp': 8}, 'decode': {'num-worker': 1, "gpus-per-worker": 8, 'tp': 8},
                  'conc': [4, 32, 64], 'run-eval': True, 'eval-conc': 64}
         result = smoke_entries([entry])
@@ -2410,7 +2414,7 @@ class TestCommandLine:
         assert result[1]['eval-conc'] == 64
 
     def test_smoke_does_not_turn_a_standalone_eval_into_an_idle_row(self):
-        from infx.matrix.generate import smoke_entries
+        from infx.matrix.evals import smoke_entries
         shape = {"gpus-per-worker": 4, 'tp': 4, 'model': 'm'}
         vendor = {**shape, 'conc': 4, 'run-eval': True, 'eval-framework': 'minimax-vendor'}
         gsm8k = {**shape, 'conc': 8, 'run-eval': True, 'eval-only': True,
@@ -2644,7 +2648,6 @@ class TestAgenticGeneration:
     def test_required_power_reaches_benchmarks_but_not_evals(
         self, agentic_config, sample_runner_config, generate_agentic_sweep, tmp_path,
     ):
-        from infx.matrix.generate import select_matrix_evals
         from infx.matrix.validation import AgenticCodingSearchSpaceEntry
 
         config, benchmark = agentic_config
@@ -2657,6 +2660,20 @@ class TestAgenticGeneration:
         evals = select_matrix_evals(copy.deepcopy(after), mode="all", root=tmp_path)
         assert evals
         assert all("require-power" not in row for row in evals)
+
+    def test_every_agentic_row_runs_its_search_space_spec_decoding(
+        self, agentic_config, sample_runner_config, generate_agentic_sweep,
+    ):
+        config, benchmark = agentic_config
+        specs = ["none", "mtp", "draft_model"]
+        entry = next(iter(config.values()))
+        entry["scenarios"]["agentic-coding"][0]["search-space"] = [
+            {**benchmark, "spec-decoding": spec, "conc-list": [4, 8]} for spec in specs
+        ]
+        rows = generate_agentic_sweep(config, sample_runner_config)
+        assert sorted(row["spec-decoding"] for row in rows) == sorted(specs * 2)
+        identities = {(row["spec-decoding"], json.dumps(row["conc"])) for row in rows}
+        assert len(identities) == len(rows)
 
     def test_point_order_and_input_preservation(
         self, agentic_config, sample_runner_config, generate_agentic_sweep,
@@ -2830,7 +2847,16 @@ class TestAgenticGeneration:
         assert result[0]["decode"]["dcp-size"] == 2
         assert result[0]["decode"]["pcp-size"] == 1
 
-    def test_multinode_agentic_preserves_kv_offload_fields(self, sample_runner_config, generate_agentic_sweep):
+    @pytest.mark.parametrize(("tiers", "mode", "suffix"), [
+        ([], "none", ""),
+        ("dram", "dram", "_kvdram-hicache"),
+        (["dram", "nvme"], "dram-nvme", "_kvdram-nvme-hicache"),
+        (["nvme", "dram"], "dram-nvme", "_kvdram-nvme-hicache"),
+    ])  # fmt: skip
+    def test_multinode_agentic_emits_canonical_kv_offload_fields(
+        self, sample_runner_config, generate_agentic_sweep, tiers, mode, suffix
+    ):
+        backend = {"kv-offload-backend": {"name": "hicache"}} if suffix else {}
         config = {
             "dsv4-agentic-hicache": {
                 "image": "sglang-rocm",
@@ -2846,8 +2872,8 @@ class TestAgenticGeneration:
                     "agentic-coding": [{
                         "search-space": [{
                             "conc-list": [16],
-                            "kv-offloading": "dram",
-                            "kv-offload-backend": {"name": "hicache"},
+                            "kv-offloading": tiers,
+                            **backend,
                             "prefill": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 1, "dp-attn": False},
                             "decode": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 1, "dp-attn": False},
                         }],
@@ -2859,9 +2885,9 @@ class TestAgenticGeneration:
         result = generate_agentic_sweep(config, sample_runner_config)
 
         assert len(result) == 1
-        assert result[0]["kv-offloading"] == "dram"
-        assert result[0]["kv-offload-backend"] == {"name": "hicache"}
-        assert result[0]["exp-name"] == "dsv4_p1x8_d1x8_conc16_kvdram-hicache"
+        assert result[0]["kv-offloading"] == mode
+        assert result[0].get("kv-offload-backend") == backend.get("kv-offload-backend")
+        assert result[0]["exp-name"] == f"dsv4_p1x8_d1x8_conc16{suffix}"
 
 
 class TestApplyNodeTypeDefaults:
@@ -3202,11 +3228,14 @@ class TestExpandConfigKeys:
             "gptoss-fp8-b200-sglang",
         ]
 
+    def test_a_key_that_exists_as_written_selects_only_itself(self):
+        assert expand_config_keys(["a?b"], ["a?b", "axb"]) == ["a?b"]
+
 
 def test_require_power_is_scoped_to_one_multinode_fixed_sequence(
     sample_multinode_config, sample_runner_config, tmp_path
 ):
-    from infx.matrix.generate import expand_full_sweep, select_matrix_evals
+    from infx.matrix.generate import expand_full_sweep
     from infx.matrix.validation import MultiNodeSeqLenConfig
 
     config = fixture_recipes(sample_multinode_config, tmp_path)
@@ -3290,3 +3319,283 @@ def test_single_node_fixed_sequence_validates_explicit_allocation(
         rows = expand_full_sweep(sample_single_node_config, sample_runner_config)
         assert rows
         assert all(row["gpus-per-worker"] == gpus for row in rows)
+
+
+PREFIX_CHAIN = ["ds", "dsr1", "dsr1flash", "dsv4", "dsv41flash"]
+
+
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture], max_examples=40)
+@given(
+    present=st.sets(st.sampled_from(PREFIX_CHAIN), min_size=1),
+    data=st.data(),
+)
+def test_model_prefix_filter_selects_exactly_the_requested_prefixes(
+    sample_single_node_config, sample_runner_config, full_sweep_args_single_node, present, data,
+):
+    entry = sample_single_node_config["dsr1-fp8-mi300x-sglang"]
+    configs = {f"{prefix}-fp8-mi300x-sglang": {**entry, "model-prefix": prefix} for prefix in present}
+    requested = data.draw(st.lists(st.sampled_from(sorted(present)), min_size=1, unique=True))
+    args = copy.copy(full_sweep_args_single_node)
+    args.model_prefix = requested
+    result = generate_matrix(generate_full_sweep, args, configs, sample_runner_config)
+    assert {row["model-prefix"] for row in result} == set(requested)
+
+
+@st.composite
+def bundle_rows(draw):
+    rows = []
+    for index in range(draw(st.integers(1, 8))):
+        row = {
+            "gpus-per-worker": 8, "tp": draw(st.sampled_from([1, 2, 4, 8])), "model": "m",
+            "srt-recipe": "agentic.yaml", "conc": draw(st.sampled_from([1, 2, 4, 8, 16])),
+            "recipe-fingerprint": f"{index:064x}", "run-eval": draw(st.booleans()),
+        }
+        if draw(st.booleans()):
+            framework = draw(st.sampled_from(["lm-eval", "kimi-vendor"]))
+            row |= {"run-eval": True, "eval-only": True, "eval-framework": framework,
+                    "eval-suite": "" if framework == "lm-eval" else "kimi_full"}
+        rows.append(row)
+    return rows
+
+
+@given(bundle_rows())
+def test_trimming_keeps_one_lowest_conc_row_per_deployment_and_every_standalone_eval(rows):
+    def group(row):
+        if row.get("eval-only"):
+            return row["tp"], row["eval-framework"], row["eval-suite"]
+        return row["tp"], None, None
+
+    groups = {}
+    for row in rows:
+        groups.setdefault(group(row), []).append(row)
+    result = trim_conc(rows)
+    assert sorted(map(group, result), key=str) == sorted(groups, key=str)
+    for row in result:
+        members = groups[group(row)]
+        assert row["conc"] == min(member["conc"] for member in members)
+        assert row["run-eval"] == any(member["run-eval"] for member in members)
+
+
+@given(bundle_rows())
+def test_smoke_rows_are_throughput_without_evals_or_evals_without_idle_rows(rows):
+    from infx.matrix.evals import smoke_entries
+
+    result = smoke_entries(rows)
+    benchmarks = [row for row in result if not row.get("eval-only")]
+    evals = [row for row in result if row.get("eval-only")]
+    assert not any(row["run-eval"] for row in benchmarks)
+    assert all(row["run-eval"] for row in evals)
+    assert {row["tp"] for row in benchmarks} == {
+        row["tp"] for row in rows if not row.get("eval-only")
+    }
+    assert {(row["tp"], row.get("eval-framework")) for row in evals} == {
+        (row["tp"], row.get("eval-framework")) for row in rows if row["run-eval"]
+    }
+
+
+def test_a_concurrency_range_multiplies_by_the_step_and_ends_exactly_at_the_end():
+    from infx.matrix.generate import _concurrency_range
+
+    for start, end, step in itertools.product(range(1, 65), range(1, 65), range(2, 6)):
+        values = _concurrency_range(start, end, step)
+        if start > end:
+            assert values == []
+            continue
+        assert values[0] == start and values[-1] == end, (start, end, step)
+        assert all(b == a * step for a, b in zip(values, values[1:-1], strict=False)), values
+        assert all(a < b <= a * step for a, b in zip(values, values[1:], strict=False)), values
+
+
+def matrix_row_grid():
+    for tp, conc, multinode, run_eval, offload in itertools.product(
+        (1, 2), (4, 16), (False, True), (False, True), ("none", "cpu")
+    ):
+        row = {"model": "m", "model-prefix": "p", "runner": "r", "framework": "f",
+               "precision": "fp8", "isl": 8192, "osl": 1024, "exp-name": f"e{conc}",
+               "kv-offloading": offload}
+        if multinode:
+            worker = {"tp": tp, "ep": 1, "dp-attn": False, "num-worker": 1}
+            row |= {"prefill": worker, "decode": worker, "conc": [conc, conc * 2], "eval-conc": conc}
+        else:
+            row |= {"tp": tp, "ep": 1, "dp-attn": False, "conc": conc}
+        if run_eval:
+            row |= {"run-eval": True, "eval-framework": "lm-eval", "eval-suite": ""}
+        yield row
+
+
+def test_trimming_and_eval_deduplication_are_idempotent_on_every_pair_of_rows():
+    from infx.matrix.evals import _eval_concs, app_eval_identity, drop_app_colliding_evals
+
+    grid = list(matrix_row_grid())
+    for pair in itertools.chain(((row,) for row in grid), itertools.combinations(grid, 2)):
+        trimmed = trim_conc(copy.deepcopy(list(pair)))
+        assert trim_conc(copy.deepcopy(trimmed)) == trimmed, pair
+        assert any(row.get("run-eval") for row in trimmed) == any(row.get("run-eval") for row in pair)
+        deduplicated = drop_app_colliding_evals(copy.deepcopy(list(pair)))
+        claims = [app_eval_identity(row, conc) for row in deduplicated if row.get("run-eval")
+                  for conc in _eval_concs(row)]
+        assert len(claims) == len(set(claims)), pair
+        assert drop_app_colliding_evals(copy.deepcopy(deduplicated)) == deduplicated, pair
+        assert {app_eval_identity(row, conc) for row in pair if row.get("run-eval")
+                for conc in _eval_concs(row)} == set(claims), pair
+
+
+SCALARS = st.none() | st.integers(-3, 3) | st.text("ab", max_size=2)
+# Backend metadata as recipes write it: objects of scalars, non-empty scalar lists and objects.
+NESTED_METADATA = SCALARS | st.recursive(
+    st.dictionaries(st.text("ab", max_size=2), SCALARS | st.lists(SCALARS, min_size=1, max_size=3),
+                    max_size=3),
+    lambda inner: st.dictionaries(st.text("ab", max_size=2), inner, max_size=3),
+    max_leaves=6,
+)
+
+
+@given(st.lists(st.tuples(NESTED_METADATA, st.integers(1, 64)), min_size=1, max_size=8))
+def test_trimming_groups_rows_by_nested_metadata_whatever_its_key_order(rows):
+    def reordered(value):
+        if isinstance(value, dict):
+            return {key: reordered(value[key]) for key in reversed(list(value))}
+        if isinstance(value, list):
+            return [reordered(item) for item in value]
+        return value
+
+    entries = [
+        {"model": "m", "tp": 8, "conc": conc,
+         "kv-offload-backend": reordered(metadata) if index % 2 else metadata}
+        for index, (metadata, conc) in enumerate(rows)
+    ]
+    lowest = {}
+    for metadata, conc in rows:
+        key = json.dumps(metadata, sort_keys=True)
+        lowest[key] = min(conc, lowest.get(key, conc))
+    result = trim_conc(entries)
+    assert {
+        json.dumps(row["kv-offload-backend"], sort_keys=True): row["conc"] for row in result
+    } == lowest
+    assert len(result) == len(lowest)
+
+
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture], max_examples=40)
+@given(
+    space=st.lists(
+        st.tuples(st.sampled_from([1, 2, 4, 8]), st.integers(0, 3), st.integers(0, 3)),
+        min_size=1, max_size=4, unique_by=lambda entry: entry[0],
+    ),
+    max_tp=st.sampled_from([-1, 0, 1, 2, 3, 4, 8, 16]),
+)
+def test_max_tp_keeps_exactly_the_rows_within_it_without_clamping_larger_ones(
+    sample_runner_config, full_sweep_args_single_node, space, max_tp,
+):
+    config = {"max-tp-case": {
+        "image": "image", "model": "model", "model-prefix": "test", "precision": "fp8",
+        "framework": "sglang", "runner": "mi300x", "multinode": False,
+        "scenarios": {"fixed-seq-len": [{"isl": 1024, "osl": 1024, "search-space": [
+            {"gpus-per-worker": tp, "tp": tp, "conc-start": 4 << low,
+             "conc-end": 4 << (low + extra)}
+            for tp, low, extra in space
+        ]}]},
+    }}
+
+    def rows(limit):
+        args = copy.copy(full_sweep_args_single_node)
+        args.max_tp = limit
+        return generate_matrix(generate_full_sweep, args, config, sample_runner_config)
+
+    unbounded = rows(None)
+    assert rows(max_tp) == [row for row in unbounded if 0 < max_tp and row["tp"] <= max_tp]
+
+
+JSON_METADATA = st.recursive(
+    SCALARS,
+    lambda inner: st.lists(inner, max_size=3)
+    | st.dictionaries(st.text("ab", max_size=2), inner, max_size=3),
+    max_leaves=8,
+)
+
+
+@given(st.lists(st.tuples(JSON_METADATA, st.integers(1, 64)), min_size=1, max_size=8))
+@example([([], 1), ({}, 1)])
+def test_trimming_keeps_rows_whose_metadata_differ_only_in_container_type(rows):
+    entries = [
+        {"model": "m", "tp": 8, "conc": conc, "kv-offload-backend": metadata}
+        for metadata, conc in rows
+    ]
+    distinct = {json.dumps(metadata, sort_keys=True) for metadata, _ in rows}
+    assert len(trim_conc(entries)) == len(distinct)
+
+
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture], max_examples=40)
+@given(
+    space=st.lists(
+        st.tuples(st.sampled_from([4, 8]), st.sampled_from([1, 2, 4, 8])),
+        min_size=1, max_size=4, unique=True,
+    ),
+    max_ep=st.sampled_from([1, 2, 4, 8, None]),
+)
+@example(space=[(8, 8), (8, 4)], max_ep=4)
+def test_full_sweep_rows_are_unique_whatever_the_ep_limit(
+    sample_runner_config, full_sweep_args_single_node, space, max_ep,
+):
+    config = {"max-ep-case": {
+        "image": "image", "model": "model", "model-prefix": "test", "precision": "fp4",
+        "framework": "sglang", "runner": "b200", "multinode": False,
+        "scenarios": {"fixed-seq-len": [{"isl": 1024, "osl": 1024, "search-space": [
+            {"gpus-per-worker": 8, "tp": tp, "ep": ep, "conc-start": 4, "conc-end": 8}
+            for tp, ep in space
+        ]}]},
+    }}
+    args = copy.copy(full_sweep_args_single_node)
+    args.max_ep = max_ep
+    rows = generate_matrix(generate_full_sweep, args, config, sample_runner_config)
+    assert len({json.dumps(row, sort_keys=True) for row in rows}) == len(rows)
+
+
+def test_a_null_multinode_flag_generates_single_node_rows(
+    sample_single_node_config, sample_runner_config, full_sweep_args_both
+):
+    """An unvalidated config reads multinode by truthiness, so null means single node."""
+    key, config = next(iter(sample_single_node_config.items()))
+    config["multinode"] = None
+    vars(full_sweep_args_both).update(config_keys=[key])
+    rows = generate_matrix(
+        generate_test_config_sweep, full_sweep_args_both, sample_single_node_config,
+        sample_runner_config,
+    )
+    assert {(row["tp"], row["isl"], "prefill" in row) for row in rows} == {
+        (8, 1024, False), (8, 8192, False)}
+
+
+@pytest.mark.parametrize("scenario", ["fixed-seq-len", "agentic-coding", "video-generation"])
+@pytest.mark.parametrize("selected", [None, ["fixed-seq-len", "agentic-coding", "video-generation"]])
+@pytest.mark.parametrize("generate", [generate_full_sweep, generate_test_config_sweep])
+def test_a_null_scenario_generates_what_a_config_without_it_generates(
+    scenario, selected, generate, sample_single_node_config, sample_runner_config,
+    full_sweep_args_both,
+):
+    """A scenario type a config spells as null has no scenarios, as validation reads it."""
+    key, entry = next(iter(sample_single_node_config.items()))
+    entry["runner"] = "cluster:b300-nv"
+    agentic = {"gpus-per-worker": 4, "tp": 4, "kv-offloading": "none", "conc-list": [1, 4]}
+    entry["scenarios"]["agentic-coding"] = [{"search-space": [agentic]}]
+    without = copy.deepcopy(sample_single_node_config)
+    without[key]["scenarios"].pop(scenario, None)
+    entry["scenarios"][scenario] = None
+    SingleNodeScenarios.model_validate(entry["scenarios"])
+    vars(full_sweep_args_both).update(config_keys=[key], conc=None, scenario_type=selected)
+
+    rows = generate_matrix(
+        generate, full_sweep_args_both, sample_single_node_config, sample_runner_config
+    )
+
+    assert rows
+    assert rows == generate_matrix(generate, full_sweep_args_both, without, sample_runner_config)
+
+
+def test_an_eval_row_without_a_conc_is_refused():
+    """A row's eval concurrencies are read from its conc, even when eval-conc names one."""
+    from infx.matrix.evals import drop_app_colliding_evals
+
+    worker = {"tp": 8, "ep": 1, "dp-attn": False, "num-worker": 1}
+    row = {"prefill": worker, "decode": worker, "run-eval": True, "eval-conc": 4}
+    with pytest.raises(KeyError, match="conc"):
+        drop_app_colliding_evals([row])

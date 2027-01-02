@@ -535,6 +535,8 @@ class GraphTiming(_SpinAlignment):
     graph = True
     # Handle attributes dispatch and the captured stage write; the replay value check poisons them,
     # so a replay that skipped the stage cannot pass on the payload the upload replay staged.
+    # Outputs whose 0xFF poison is itself a legal value (an ID plane, where -1 means "no expert")
+    # are not listed: the backend poisons and verifies them (EPBackend.poison_replay_outputs).
     DISPATCH_OUTPUT_FIELDS = ("recv_x", "recv_scales", "dispatch_output", "combine_input")
     # The replay value check rescales the inputs by this exact power of two, so a replay that
     # re-sent stale data cannot match the drained pair run on the rescaled inputs.
@@ -677,7 +679,10 @@ class GraphTiming(_SpinAlignment):
         rescaled in place and dispatch's output, the staged combine input and the result are
         poisoned, so the checked replay's output matches the drained pair the caller runs next on
         the same rescaled inputs only if that replay re-read its inputs and re-ran dispatch, stage
-        and combine. The caller restores the inputs afterwards (`restore_replay_inputs`)."""
+        and combine. A backend whose captured dispatch writes an output the result does not
+        depend on poisons and verifies it itself (`poison_replay_outputs`,
+        `replay_outputs_rewritten`). The caller restores the inputs afterwards
+        (`restore_replay_inputs`)."""
         import torch
         import torch.distributed as dist
 
@@ -688,6 +693,8 @@ class GraphTiming(_SpinAlignment):
         problem._replay_rescaled = rescale_inputs(problem, self.REPLAY_INPUT_SCALE)
         for name in self.DISPATCH_OUTPUT_FIELDS:
             poison(getattr(handle, name, None))
+        b = self.backend
+        getattr(b, "poison_replay_outputs", lambda handle: None)(handle)
         poison(combined)
         torch.cuda.synchronize()
         # Peers write straight into each other's receive buffers: without the barrier a fast rank's
@@ -696,6 +703,10 @@ class GraphTiming(_SpinAlignment):
         torch.cuda.synchronize()
         graph.replay()
         torch.cuda.synchronize()
+        # A flag, not an exception: the caller's drained reference pair is collective, so every
+        # rank must reach it. The harness folds this into the point's graph_output_ok.
+        problem._replay_outputs_rewritten = bool(
+            getattr(b, "replay_outputs_rewritten", lambda problem, handle: True)(problem, handle))
         return combined.clone()
 
     def restore_replay_inputs(self, problem):

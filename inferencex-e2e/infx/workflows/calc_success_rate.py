@@ -5,7 +5,8 @@ import sys
 from collections.abc import Iterable
 
 from infx import github
-from infx.clusters import CLUSTER_LABEL_PREFIX, load_clusters
+from infx.clusters import load_clusters
+from infx.core.cluster import CLUSTER_LABEL_PREFIX
 
 
 def load_hardware_labels() -> list[str]:
@@ -65,15 +66,8 @@ def calculate_hardware_success_rates() -> dict[str, dict[str, int]]:
     return success_rates
 
 
-calculate_gpu_success_rates = calculate_hardware_success_rates
-
-
-def print_success_rates(success_rates: dict[str, dict[str, int]] | None) -> None:
+def print_success_rates(success_rates: dict[str, dict[str, int]]) -> None:
     """Pretty print the success rates."""
-    if success_rates is None:
-        print("No data to display")
-        return
-
     print("\n" + "=" * 60)
     print("Hardware Success Rates")
     print("=" * 60)

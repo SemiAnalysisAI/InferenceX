@@ -11,6 +11,8 @@ concurrency:
           github.event.label.name != 'all-evals' &&
           github.event.label.name != 'evals-only' &&
           github.event.label.name != 'agentx-fast' &&
+          github.event.label.name != 'evals-last' &&
+          github.event.label.name != 'low-priority' &&
           github.run_id ||
           'active'
         }}
@@ -49,7 +51,9 @@ jobs:
               github.event.label.name == 'full-sweep-fail-fast' ||
               github.event.label.name == 'all-evals' ||
               github.event.label.name == 'evals-only' ||
-              github.event.label.name == 'agentx-fast'
+              github.event.label.name == 'agentx-fast' ||
+              github.event.label.name == 'evals-last' ||
+              github.event.label.name == 'low-priority'
             )
         outputs:
             skip-pr-sweep: ${{ steps.sweep_policy.outputs.skip-pr-sweep }}
@@ -94,7 +98,7 @@ jobs:
                   fi
 
             - name: Set up uv
-              uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+              uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
             - name: Resolve stacked append-only base
               id: stack_base
@@ -152,6 +156,9 @@ jobs:
             !contains(github.event.pull_request.labels.*.name, 'agentx-fast')
         outputs:
             skip-pr-sweep: ${{ steps.gate.outputs.skip-pr-sweep }}
+            source-run-id: ${{ steps.gate.outputs.reuse-source-run-id }}
+            source-run-attempt: ${{ steps.gate.outputs.reuse-source-run-attempt }}
+            source-head-sha: ${{ steps.gate.outputs.reuse-source-head-sha }}
         steps:
             - name: Checkout code
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -174,6 +181,66 @@ jobs:
                     --pr-number "${PR_NUMBER}" \
                     --ref "${GITHUB_REF}" \
                     --workflow-id "run-sweep.yml"
+
+    # Merge Ingest's video validation, run before merge: a push after /use that changes a
+    # video row fails here instead of leaving the merge with nothing to publish.
+    video-reuse-check:
+        name: video-reuse-check
+        needs: reuse-sweep-gate
+        if: needs.reuse-sweep-gate.outputs.skip-pr-sweep == 'true'
+        runs-on: ubuntu-latest
+        permissions:
+            actions: read # Download the reused run's artifacts.
+            contents: read
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+            # The checkout is the PR merge ref, so this is the plan Merge Ingest computes at merge.
+            - name: Plan the merged video rows
+              id: plan
+              env:
+                  PR_NUMBER: ${{ github.event.pull_request.number }}
+              run: |
+                  source "$GITHUB_WORKSPACE/inferencex-e2e/benchmarks/check_env.sh"
+                  check_env_vars GITHUB_WORKSPACE RUNNER_TEMP GITHUB_OUTPUT GITHUB_REPOSITORY PR_NUMBER
+                  cd "$GITHUB_WORKSPACE/inferencex-e2e"
+                  uv run --no-project --exclude-newer PT12H --python 3.12 --with pydantic --with pyyaml \
+                    python -m infx.matrix.plan \
+                    --changelog-file perf-changelog.yaml \
+                    --base-ref "$(git rev-parse HEAD^1)" \
+                    --head-ref "$(git rev-parse HEAD)" \
+                    --repository "$GITHUB_REPOSITORY" \
+                    --pull-request "$PR_NUMBER" > "$RUNNER_TEMP/plan.json"
+                  video=$(jq '(.single_node.video // []) | length > 0' "$RUNNER_TEMP/plan.json")
+                  echo "video=$video" >> "$GITHUB_OUTPUT"
+
+            - name: Download the reused video bundles and matrix
+              if: steps.plan.outputs.video == 'true'
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  github-token: ${{ github.token }}
+                  run-id: ${{ needs.reuse-sweep-gate.outputs.source-run-id }}
+                  pattern: '{h3-results-*,video-sweep-manifest}'
+                  path: video-artifacts
+
+            - name: Validate the reused run against the merged video rows
+              if: steps.plan.outputs.video == 'true'
+              env:
+                  SOURCE_RUN_ID: ${{ needs.reuse-sweep-gate.outputs.source-run-id }}
+                  SOURCE_RUN_ATTEMPT: ${{ needs.reuse-sweep-gate.outputs.source-run-attempt }}
+                  SOURCE_HEAD_SHA: ${{ needs.reuse-sweep-gate.outputs.source-head-sha }}
+              run: |
+                  source "$GITHUB_WORKSPACE/inferencex-e2e/benchmarks/check_env.sh"
+                  check_env_vars GITHUB_WORKSPACE RUNNER_TEMP SOURCE_RUN_ID SOURCE_RUN_ATTEMPT SOURCE_HEAD_SHA
+                  python3 -m infx.results.video_artifacts --artifacts-dir video-artifacts \
+                    --run-id "$SOURCE_RUN_ID" --run-attempt "$SOURCE_RUN_ATTEMPT" --head-sha "$SOURCE_HEAD_SHA" \
+                    --merged-plan "$RUNNER_TEMP/plan.json"
 
     setup:
         name: setup
@@ -208,10 +275,13 @@ jobs:
               github.event.label.name == 'full-sweep-fail-fast' ||
               github.event.label.name == 'all-evals' ||
               github.event.label.name == 'evals-only' ||
-              github.event.label.name == 'agentx-fast'
+              github.event.label.name == 'agentx-fast' ||
+              github.event.label.name == 'evals-last' ||
+              github.event.label.name == 'low-priority'
             )
         outputs:
             tooling-ref: ${{ steps.tooling.outputs.result }}
+            security-report: ${{ steps.security-scan.outputs.report }}
             search-space-config: ${{ steps.setup.outputs.search-space-config }}
             # Empty when the priority scheduler is disabled, as for setup's own scoring.
             priority-criteria: ${{ steps.priority-criteria.outputs.criteria }}
@@ -240,7 +310,14 @@ jobs:
                         ['infx tooling', data.sha],
                       ]).write();
                       return data.sha;
-            - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+            - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+            - name: Scan changes for security problems
+              id: security-scan
+              uses: $/.github/actions/security-scan
+              with:
+                  anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }} # zizmor: ignore[secrets-outside-env]
+                  github-token: ${{ github.token }}
+
             - name: Classify priority criteria
               id: priority-criteria
               if: vars.PRIORITY_SCHEDULER_ENABLED == 'true'
@@ -301,12 +378,30 @@ jobs:
 
             - name: Upload scheduling facts
               if: vars.PRIORITY_SCHEDULER_ENABLED == 'true'
-              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   path: ${{ runner.temp }}/scheduling-facts.json
                   archive: false
                   overwrite: true
                   if-no-files-found: error
+
+    cancel-blocked-sweep:
+        name: cancel-blocked-sweep
+        needs: setup
+        if: ${{ failure() && needs.setup.outputs.security-report != '' }}
+        runs-on: ubuntu-latest
+        permissions:
+            actions: write # Cancel this run.
+            pull-requests: write # Publish PR feedback.
+        steps:
+            - name: Comment on the PR and cancel the run
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  PR_NUMBER: ${{ github.event.pull_request.number }}
+                  REPORT: ${{ needs.setup.outputs.security-report }}
+              run: |
+                  gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -f body="$REPORT" --silent
+                  gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" --silent
 
     canary-select:
         name: canary-select
@@ -343,7 +438,7 @@ jobs:
                     | ((.multi_node.agentic // []) | map(select(.["run-eval"] != true))) as $multi_candidates
                     | (if ($single_candidates | length) == 0 then null else ($single_candidates | min_by(.conc // .["conc-list"][0])) end) as $canary
                     | (if $canary != null or ($multi_candidates | length) == 0 then null
-                       else ($multi_candidates | min_by(.conc[0])) end) as $multi_canary
+                       else ($multi_candidates | min_by([.conc[0], .disagg != true])) end) as $multi_canary
                     | {
                         canary: (if $canary == null then [] else [$canary] end),
                         multi_node_canary: (if $multi_canary == null then [] else [$multi_canary] end),
@@ -375,11 +470,11 @@ jobs:
             matrix:
                 config: ${{ fromJson(needs.canary-select.outputs.canary-config) }}
         secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+            HF_TOKEN: ${{ secrets.HF_TOKEN }}
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: &pr-number ${{ github.event.pull_request.number }}
-            klaud-run: &klaud-run ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'Klaud-Cold' && (startsWith(github.head_ref, 'klaud/auto-') || startsWith(github.head_ref, 'klaude/auto-')) }}
+            background: &background-priority-run ${{ contains(github.event.pull_request.labels.*.name, 'low-priority') }}
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -387,7 +482,7 @@ jobs:
             require-power: ${{ matrix.config['require-power'] == true }}
             scenario-type: ${{ matrix.config['scenario-type'] || 'fixed-seq-len' }}
             duration: ${{ matrix.config.duration || '3600' }}
-            agentx-fast: ${{ contains(github.event.pull_request.labels.*.name, 'agentx-fast') }}
+            agentx-fast: ${{ contains(github.event.pull_request.labels.*.name, 'agentx-fast') && matrix.config['scenario-type'] == 'agentic-coding' }}
 
     canary-multi-node-sweep:
         needs: canary-select
@@ -399,11 +494,11 @@ jobs:
             matrix:
                 config: ${{ fromJson(needs.canary-select.outputs.multi-node-canary-config) }}
         secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+            HF_TOKEN: ${{ secrets.HF_TOKEN }}
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            background: *background-priority-run
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -430,7 +525,7 @@ jobs:
             }}
         uses: $/.github/workflows/al-gate-prompts.yml
         secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+            HF_TOKEN: ${{ secrets.HF_TOKEN }}
         with:
             upload: true
 
@@ -451,11 +546,11 @@ jobs:
             matrix:
                 config: ${{ fromJson(needs.setup.outputs.search-space-config).multi_node['1k1k'] }}
         secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+            HF_TOKEN: ${{ secrets.HF_TOKEN }}
         with: &multi-node-inputs
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            background: *background-priority-run
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -480,7 +575,7 @@ jobs:
             matrix:
                 config: ${{ fromJson(needs.setup.outputs.search-space-config).multi_node['8k1k'] }}
         secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+            HF_TOKEN: ${{ secrets.HF_TOKEN }}
         with: *multi-node-inputs
 
     sweep-single-node-1k1k:
@@ -501,11 +596,11 @@ jobs:
             matrix:
                 config: ${{ fromJson((needs.canary-sweep.result == 'success' && needs.canary-select.outputs.remaining-search-space-config) || needs.setup.outputs.search-space-config).single_node['1k1k'] }}
         secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+            HF_TOKEN: ${{ secrets.HF_TOKEN }}
         with: &single-node-inputs
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            background: *background-priority-run
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -529,7 +624,7 @@ jobs:
             matrix:
                 config: ${{ fromJson((needs.canary-sweep.result == 'success' && needs.canary-select.outputs.remaining-search-space-config) || needs.setup.outputs.search-space-config).single_node['8k1k'] }}
         secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+            HF_TOKEN: ${{ secrets.HF_TOKEN }}
         with: *single-node-inputs
 
     sweep-agentic:
@@ -550,11 +645,11 @@ jobs:
             matrix:
                 config: ${{ fromJson((needs.canary-sweep.result == 'success' && needs.canary-select.outputs.remaining-search-space-config) || needs.setup.outputs.search-space-config).single_node['agentic'] }}
         secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+            HF_TOKEN: ${{ secrets.HF_TOKEN }}
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            background: *background-priority-run
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -582,11 +677,11 @@ jobs:
             matrix:
                 config: ${{ fromJson((needs.canary-sweep.result == 'success' && needs.canary-select.outputs.remaining-search-space-config) || needs.setup.outputs.search-space-config).single_node['video'] }}
         secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+            HF_TOKEN: ${{ secrets.HF_TOKEN }}
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            background: *background-priority-run
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -611,11 +706,11 @@ jobs:
             matrix:
                 config: ${{ fromJson((needs.canary-multi-node-sweep.result == 'success' && needs.canary-select.outputs.remaining-search-space-config) || needs.setup.outputs.search-space-config).multi_node['agentic'] }}
         secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+            HF_TOKEN: ${{ secrets.HF_TOKEN }}
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            background: *background-priority-run
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -628,10 +723,45 @@ jobs:
             agentx-fast: ${{ contains(github.event.pull_request.labels.*.name, 'agentx-fast') }}
 
     sweep-evals:
-        # Throughput runs go first; evals wait for them to finish (any result).
+        # Evals start alongside throughput. With the evals-last label this job is skipped and
+        # sweep-evals-last runs the same matrix after throughput. The other eval jobs pair up
+        # the same way, because needs cannot depend on a label.
+        needs: [setup, canary-select, canary-sweep, canary-multi-node-sweep]
+        if: >-
+            ${{
+              !cancelled() &&
+              !contains(github.event.pull_request.labels.*.name, 'evals-last') &&
+              needs.setup.result == 'success' &&
+              (needs.canary-sweep.result == 'success' || needs.canary-sweep.result == 'skipped') &&
+              (needs.canary-multi-node-sweep.result == 'success' || needs.canary-multi-node-sweep.result == 'skipped') &&
+              toJson(fromJson(needs.setup.outputs.search-space-config).evals) != '[]' &&
+              toJson(fromJson(needs.setup.outputs.search-space-config).evals) != 'null'
+            }}
+        uses: $/.github/workflows/benchmark-tmpl.yml
+        name: eval /
+        strategy: &sweep-evals-strategy
+            fail-fast: ${{ contains(github.event.pull_request.labels.*.name, 'full-sweep-fail-fast') }}
+            matrix:
+                config: ${{ fromJson(needs.setup.outputs.search-space-config).evals }}
+        secrets: &sweep-evals-secrets
+            HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        with: &sweep-evals-with
+            config: ${{ toJSON(matrix.config) }}
+            pr-number: *pr-number
+            background: *background-priority-run
+            runner: ${{ matrix.config.runner }}
+            queue-token: ${{ matrix.config['queue-token'] }}
+            dp-attn: ${{ matrix.config.dp-attn }}
+            eval-framework: ${{ matrix.config['eval-framework'] || 'lm-eval' }}
+            eval-suite: ${{ matrix.config['eval-suite'] || '' }}
+            run-eval: true
+            eval-only: true
+
+    sweep-evals-last:
+        # With evals-last, throughput runs go first; evals wait for them to finish (any result).
         # Under evals-only the throughput jobs are skipped, so evals start right away.
         # Agentic evals also need al-gate-prompts, a short job that runs only when they do.
-        needs: &eval-needs
+        needs: &evals-last-needs
             [
                 setup,
                 canary-select,
@@ -649,6 +779,7 @@ jobs:
         if: >-
             ${{
               !cancelled() &&
+              contains(github.event.pull_request.labels.*.name, 'evals-last') &&
               needs.setup.result == 'success' &&
               (needs.canary-sweep.result == 'success' || needs.canary-sweep.result == 'skipped') &&
               (needs.canary-multi-node-sweep.result == 'success' || needs.canary-multi-node-sweep.result == 'skipped') &&
@@ -657,30 +788,17 @@ jobs:
             }}
         uses: $/.github/workflows/benchmark-tmpl.yml
         name: eval /
-        strategy:
-            fail-fast: ${{ contains(github.event.pull_request.labels.*.name, 'full-sweep-fail-fast') }}
-            matrix:
-                config: ${{ fromJson(needs.setup.outputs.search-space-config).evals }}
-        secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
-        with:
-            config: ${{ toJSON(matrix.config) }}
-            pr-number: *pr-number
-            klaud-run: *klaud-run
-            runner: ${{ matrix.config.runner }}
-            queue-token: ${{ matrix.config['queue-token'] }}
-            dp-attn: ${{ matrix.config.dp-attn }}
-            eval-framework: ${{ matrix.config['eval-framework'] || 'lm-eval' }}
-            eval-suite: ${{ matrix.config['eval-suite'] || '' }}
-            run-eval: true
-            eval-only: true
+        strategy: *sweep-evals-strategy
+        secrets: *sweep-evals-secrets
+        with: *sweep-evals-with
 
     sweep-agentic-evals:
         # The acceptance gate is report-only: the evals run whether or not its prompts were prepared.
-        needs: *eval-needs
+        needs: [setup, canary-select, canary-sweep, canary-multi-node-sweep, al-gate-prompts]
         if: >-
             ${{
               !cancelled() &&
+              !contains(github.event.pull_request.labels.*.name, 'evals-last') &&
               needs.setup.result == 'success' &&
               (needs.canary-sweep.result == 'success' || needs.canary-sweep.result == 'skipped') &&
               (needs.canary-multi-node-sweep.result == 'success' || needs.canary-multi-node-sweep.result == 'skipped') &&
@@ -689,16 +807,16 @@ jobs:
             }}
         uses: $/.github/workflows/benchmark-tmpl.yml
         name: agentic eval /
-        strategy:
+        strategy: &sweep-agentic-evals-strategy
             fail-fast: ${{ contains(github.event.pull_request.labels.*.name, 'full-sweep-fail-fast') }}
             matrix:
                 config: ${{ fromJson(needs.setup.outputs.search-space-config).agentic_evals }}
-        secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
-        with:
+        secrets: &sweep-agentic-evals-secrets
+            HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        with: &sweep-agentic-evals-with
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            background: *background-priority-run
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -709,11 +827,30 @@ jobs:
             eval-only: true
             scenario-type: agentic-coding
 
-    sweep-multi-node-evals:
-        needs: *eval-needs
+    sweep-agentic-evals-last:
+        needs: *evals-last-needs
         if: >-
             ${{
               !cancelled() &&
+              contains(github.event.pull_request.labels.*.name, 'evals-last') &&
+              needs.setup.result == 'success' &&
+              (needs.canary-sweep.result == 'success' || needs.canary-sweep.result == 'skipped') &&
+              (needs.canary-multi-node-sweep.result == 'success' || needs.canary-multi-node-sweep.result == 'skipped') &&
+              toJson(fromJson(needs.setup.outputs.search-space-config).agentic_evals) != '[]' &&
+              toJson(fromJson(needs.setup.outputs.search-space-config).agentic_evals) != 'null'
+            }}
+        uses: $/.github/workflows/benchmark-tmpl.yml
+        name: agentic eval /
+        strategy: *sweep-agentic-evals-strategy
+        secrets: *sweep-agentic-evals-secrets
+        with: *sweep-agentic-evals-with
+
+    sweep-multi-node-evals:
+        needs: [setup, canary-select, canary-sweep, canary-multi-node-sweep]
+        if: >-
+            ${{
+              !cancelled() &&
+              !contains(github.event.pull_request.labels.*.name, 'evals-last') &&
               needs.setup.result == 'success' &&
               (needs.canary-sweep.result == 'success' || needs.canary-sweep.result == 'skipped') &&
               (needs.canary-multi-node-sweep.result == 'success' || needs.canary-multi-node-sweep.result == 'skipped') &&
@@ -722,16 +859,16 @@ jobs:
             }}
         uses: $/.github/workflows/benchmark-multinode-tmpl.yml
         name: multi-node eval /
-        strategy:
+        strategy: &sweep-multi-node-evals-strategy
             fail-fast: ${{ contains(github.event.pull_request.labels.*.name, 'full-sweep-fail-fast') }}
             matrix:
                 config: ${{ fromJson(needs.setup.outputs.search-space-config).multinode_evals }}
-        secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
-        with:
+        secrets: &sweep-multi-node-evals-secrets
+            HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        with: &sweep-multi-node-evals-with
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            background: *background-priority-run
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -742,12 +879,31 @@ jobs:
             eval-only: true
             eval-conc: ${{ (matrix.config['eval-framework'] || 'lm-eval') == 'lm-eval' && matrix.config['eval-all-concs'] && join(matrix.config.conc, ' ') || matrix.config['eval-conc'] }}
 
-    sweep-multi-node-agentic-evals:
-        # The acceptance gate is report-only: the evals run whether or not its prompts were prepared.
-        needs: *eval-needs
+    sweep-multi-node-evals-last:
+        needs: *evals-last-needs
         if: >-
             ${{
               !cancelled() &&
+              contains(github.event.pull_request.labels.*.name, 'evals-last') &&
+              needs.setup.result == 'success' &&
+              (needs.canary-sweep.result == 'success' || needs.canary-sweep.result == 'skipped') &&
+              (needs.canary-multi-node-sweep.result == 'success' || needs.canary-multi-node-sweep.result == 'skipped') &&
+              toJson(fromJson(needs.setup.outputs.search-space-config).multinode_evals) != '[]' &&
+              toJson(fromJson(needs.setup.outputs.search-space-config).multinode_evals) != 'null'
+            }}
+        uses: $/.github/workflows/benchmark-multinode-tmpl.yml
+        name: multi-node eval /
+        strategy: *sweep-multi-node-evals-strategy
+        secrets: *sweep-multi-node-evals-secrets
+        with: *sweep-multi-node-evals-with
+
+    sweep-multi-node-agentic-evals:
+        # The acceptance gate is report-only: the evals run whether or not its prompts were prepared.
+        needs: [setup, canary-select, canary-sweep, canary-multi-node-sweep, al-gate-prompts]
+        if: >-
+            ${{
+              !cancelled() &&
+              !contains(github.event.pull_request.labels.*.name, 'evals-last') &&
               needs.setup.result == 'success' &&
               (needs.canary-sweep.result == 'success' || needs.canary-sweep.result == 'skipped') &&
               (needs.canary-multi-node-sweep.result == 'success' || needs.canary-multi-node-sweep.result == 'skipped') &&
@@ -756,16 +912,16 @@ jobs:
             }}
         uses: $/.github/workflows/benchmark-multinode-tmpl.yml
         name: multi-node agentic eval /
-        strategy:
+        strategy: &sweep-multi-node-agentic-evals-strategy
             fail-fast: ${{ contains(github.event.pull_request.labels.*.name, 'full-sweep-fail-fast') }}
             matrix:
                 config: ${{ fromJson(needs.setup.outputs.search-space-config).multinode_agentic_evals }}
-        secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
-        with:
+        secrets: &sweep-multi-node-agentic-evals-secrets
+            HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        with: &sweep-multi-node-agentic-evals-with
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            background: *background-priority-run
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -778,6 +934,24 @@ jobs:
             eval-only: true
             eval-conc: ${{ matrix.config['eval-conc'] }}
             scenario-type: agentic-coding
+
+    sweep-multi-node-agentic-evals-last:
+        needs: *evals-last-needs
+        if: >-
+            ${{
+              !cancelled() &&
+              contains(github.event.pull_request.labels.*.name, 'evals-last') &&
+              needs.setup.result == 'success' &&
+              (needs.canary-sweep.result == 'success' || needs.canary-sweep.result == 'skipped') &&
+              (needs.canary-multi-node-sweep.result == 'success' || needs.canary-multi-node-sweep.result == 'skipped') &&
+              toJson(fromJson(needs.setup.outputs.search-space-config).multinode_agentic_evals) != '[]' &&
+              toJson(fromJson(needs.setup.outputs.search-space-config).multinode_agentic_evals) != 'null'
+            }}
+        uses: $/.github/workflows/benchmark-multinode-tmpl.yml
+        name: multi-node agentic eval /
+        strategy: *sweep-multi-node-agentic-evals-strategy
+        secrets: *sweep-multi-node-agentic-evals-secrets
+        with: *sweep-multi-node-agentic-evals-with
 
     collect-results:
         name: collect-results
@@ -816,8 +990,33 @@ jobs:
 
     collect-evals:
         name: collect-evals
-        needs: [sweep-evals, sweep-agentic-evals, sweep-multi-node-evals, sweep-multi-node-agentic-evals, setup]
-        if: ${{ always() && needs.setup.result != 'skipped' && (needs.sweep-evals.result != 'skipped' || needs.sweep-agentic-evals.result != 'skipped' || needs.sweep-multi-node-evals.result != 'skipped' || needs.sweep-multi-node-agentic-evals.result != 'skipped') }}
+        needs:
+            [
+                sweep-evals,
+                sweep-agentic-evals,
+                sweep-multi-node-evals,
+                sweep-multi-node-agentic-evals,
+                sweep-evals-last,
+                sweep-agentic-evals-last,
+                sweep-multi-node-evals-last,
+                sweep-multi-node-agentic-evals-last,
+                setup,
+            ]
+        if: >-
+            ${{
+              always() &&
+              needs.setup.result != 'skipped' &&
+              (
+                needs.sweep-evals.result != 'skipped' ||
+                needs.sweep-agentic-evals.result != 'skipped' ||
+                needs.sweep-multi-node-evals.result != 'skipped' ||
+                needs.sweep-multi-node-agentic-evals.result != 'skipped' ||
+                needs.sweep-evals-last.result != 'skipped' ||
+                needs.sweep-agentic-evals-last.result != 'skipped' ||
+                needs.sweep-multi-node-evals-last.result != 'skipped' ||
+                needs.sweep-multi-node-agentic-evals-last.result != 'skipped'
+              )
+            }}
         uses: $/.github/workflows/collect-evals.yml
         with:
             tooling-ref: ${{ needs.setup.outputs.tooling-ref }}
@@ -840,6 +1039,10 @@ jobs:
                 sweep-agentic-evals,
                 sweep-multi-node-evals,
                 sweep-multi-node-agentic-evals,
+                sweep-evals-last,
+                sweep-agentic-evals-last,
+                sweep-multi-node-evals-last,
+                sweep-multi-node-agentic-evals-last,
             ]
         if: ${{ !cancelled() && needs.setup.result == 'success' }}
         permissions:
@@ -859,32 +1062,21 @@ jobs:
               env:
                   SWEEP_MATRIX: ${{ needs.setup.outputs.search-space-config }}
                   SWEEP_HEAD: ${{ github.event.pull_request.head.sha }}
-                  SWEEP_LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
               run: |
                   python3 - <<'PY'
                   import json, os
                   from pathlib import Path
                   matrix = json.loads(os.environ['SWEEP_MATRIX'])
-                  labels = set(json.loads(os.environ['SWEEP_LABELS']) or [])
-                  sweep_labels = labels & {
-                      'full-sweep-enabled', 'non-canary-full-sweep-enabled',
-                      'full-sweep-fail-fast',
-                      'all-evals', 'evals-only', 'agentx-fast',
-                  }
                   Path('changelog_metadata.json').write_text(json.dumps(matrix['changelog_metadata']))
                   Path('sweep_manifest.json').write_text(json.dumps({
                       'head': os.environ['SWEEP_HEAD'], 'run-id': int(os.environ['GITHUB_RUN_ID']),
                       'run-attempt': int(os.environ['GITHUB_RUN_ATTEMPT']),
-                      'full-sweep': sweep_labels == {'full-sweep-fail-fast'},
-                      'video-full-sweep': bool(sweep_labels & {
-                          'full-sweep-enabled', 'non-canary-full-sweep-enabled', 'full-sweep-fail-fast',
-                      }) and not bool(sweep_labels & {'evals-only', 'agentx-fast'}),
                       'matrix': matrix,
                   }))
                   PY
 
             - name: Upload changelog artifact
-              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: changelog-metadata
                   path: changelog_metadata.json
@@ -892,25 +1084,17 @@ jobs:
 
             - name: Upload selected video matrix
               if: ${{ (contains(github.event.pull_request.labels.*.name, 'full-sweep-enabled') || contains(github.event.pull_request.labels.*.name, 'non-canary-full-sweep-enabled') || contains(github.event.pull_request.labels.*.name, 'full-sweep-fail-fast')) && !contains(github.event.pull_request.labels.*.name, 'evals-only') && !contains(github.event.pull_request.labels.*.name, 'agentx-fast') && toJson(fromJson(needs.setup.outputs.search-space-config).single_node.video) != 'null' && toJson(fromJson(needs.setup.outputs.search-space-config).single_node.video) != '[]' }}
-              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: video-sweep-manifest
                   path: sweep_manifest.json
                   overwrite: true
                   if-no-files-found: error
 
-            - name: Upload Klaud validation manifest
-              if: *klaud-run
-              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-              with:
-                  name: klaud-sweep-manifest
-                  path: sweep_manifest.json
-                  if-no-files-found: error
-
     validate-video-results:
         name: validate-video-results
-        needs: [setup, canary-sweep, sweep-video, upload-changelog-metadata]
-        if: ${{ !cancelled() && (contains(github.event.pull_request.labels.*.name, 'full-sweep-enabled') || contains(github.event.pull_request.labels.*.name, 'non-canary-full-sweep-enabled') || contains(github.event.pull_request.labels.*.name, 'full-sweep-fail-fast')) && !contains(github.event.pull_request.labels.*.name, 'evals-only') && !contains(github.event.pull_request.labels.*.name, 'agentx-fast') && needs.setup.result == 'success' && toJson(fromJson(needs.setup.outputs.search-space-config).single_node.video) != 'null' && toJson(fromJson(needs.setup.outputs.search-space-config).single_node.video) != '[]' }}
+        needs: [setup, canary-sweep, canary-multi-node-sweep, sweep-video, upload-changelog-metadata]
+        if: ${{ !cancelled() && (contains(github.event.pull_request.labels.*.name, 'full-sweep-enabled') || contains(github.event.pull_request.labels.*.name, 'non-canary-full-sweep-enabled') || contains(github.event.pull_request.labels.*.name, 'full-sweep-fail-fast')) && !contains(github.event.pull_request.labels.*.name, 'evals-only') && !contains(github.event.pull_request.labels.*.name, 'agentx-fast') && needs.setup.result == 'success' && (needs.canary-sweep.result == 'success' || needs.canary-sweep.result == 'skipped') && (needs.canary-multi-node-sweep.result == 'success' || needs.canary-multi-node-sweep.result == 'skipped') && toJson(fromJson(needs.setup.outputs.search-space-config).single_node.video) != 'null' && toJson(fromJson(needs.setup.outputs.search-space-config).single_node.video) != '[]' }}
         runs-on: ubuntu-latest
         permissions:
             actions: read # Download the current run's video artifacts.
@@ -920,7 +1104,7 @@ jobs:
               with:
                   persist-credentials: false
             # Matching the manifest too keeps one bundle in its named directory; a single match unpacks flat.
-            - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
                   pattern: '{h3-results-*,video-sweep-manifest}'
                   path: video-artifacts
@@ -934,7 +1118,20 @@ jobs:
     calc-success-rate:
         name: calc-success-rate
         # Wait for evals so in-flight eval jobs are not counted as failures.
-        needs: [setup, collect-results, sweep-video, sweep-evals, sweep-agentic-evals, sweep-multi-node-evals, sweep-multi-node-agentic-evals]
+        needs:
+            [
+                setup,
+                collect-results,
+                sweep-video,
+                sweep-evals,
+                sweep-agentic-evals,
+                sweep-multi-node-evals,
+                sweep-multi-node-agentic-evals,
+                sweep-evals-last,
+                sweep-agentic-evals-last,
+                sweep-multi-node-evals-last,
+                sweep-multi-node-agentic-evals-last,
+            ]
         if: ${{ always() && needs.collect-results.result != 'skipped'}}
         runs-on: ubuntu-latest
         permissions:
@@ -954,7 +1151,7 @@ jobs:
                   persist-credentials: false
 
             - name: Download results artifacts
-              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
                   path: ${{ env.RESULTS_DIR }}
                   pattern: results_*
@@ -967,7 +1164,7 @@ jobs:
                   uv run --project "$INFERENCEX_PYTHON_PROJECT" --locked --extra workflows
                   python -m infx.workflows.calc_success_rate "$STATS_FILENAME"
 
-            - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: "run-stats"
                   path: ${{ env.STATS_FILENAME }}.json
@@ -994,7 +1191,7 @@ jobs:
                 persist-credentials: false
 
             - name: Download results artifacts
-              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
                   path: results/
                   pattern: results_bmk
@@ -1032,7 +1229,9 @@ jobs:
               github.event.label.name == 'full-sweep-fail-fast' ||
               github.event.label.name == 'all-evals' ||
               github.event.label.name == 'evals-only' ||
-              github.event.label.name == 'agentx-fast'
+              github.event.label.name == 'agentx-fast' ||
+              github.event.label.name == 'evals-last' ||
+              github.event.label.name == 'low-priority'
             )
         runs-on: ubuntu-latest
         concurrency:

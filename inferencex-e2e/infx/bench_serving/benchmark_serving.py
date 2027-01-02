@@ -21,6 +21,8 @@ On the client side, run:
     to the end of the command above.
 """
 
+from __future__ import annotations
+
 import argparse
 import asyncio
 import gc
@@ -34,11 +36,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from multiprocessing import Pool, cpu_count
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from tqdm.asyncio import tqdm
-from transformers import PreTrainedTokenizerBase
+
+if TYPE_CHECKING:
+    from transformers import PreTrainedTokenizerBase
 
 from .backend_request_func import (
     ASYNC_REQUEST_FUNCS,

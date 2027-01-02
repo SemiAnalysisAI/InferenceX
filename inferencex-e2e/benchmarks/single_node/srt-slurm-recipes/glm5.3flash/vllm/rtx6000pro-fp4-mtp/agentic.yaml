@@ -1,0 +1,55 @@
+base:
+  schema: 2
+  name: glm5.3flash-fp4-rtx6000pro-vllm-agentic
+  resources:
+    gpu_type: rtx6000pro
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine:
+    type: vllm
+    connector: null
+  # The engine may take the full VLLM_ENGINE_READY_TIMEOUT_S to become ready.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 360
+  roles:
+    agg:
+      nodes: 1
+      workers: 1
+      args:
+        served-model-name: nvidia/GLM-5.3-Flash-NVFP4
+        # Flags follow vLLM's GLM-5.3-Flash TP8 recipe.
+        tokenizer-mode: glm5_next
+        tool-call-parser: glm47
+        enable-auto-tool-choice: true
+        reasoning-parser: glm47
+        disable-flashinfer-autotune: true
+        tensor-parallel-size: 8
+        # Three MTP tokens, the GB300 recipe's draft length; throughput runs use
+        # the golden acceptance length for it.
+        speculative-config: '{"method":"mtp","num_speculative_tokens":3}'
+        disable-uvicorn-access-log: true
+      env:
+        VLLM_USE_RUST_FRONTEND: '1'
+        VLLM_ENGINE_READY_TIMEOUT_S: '3600'
+        PYTHONUNBUFFERED: '1'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+
+# Native zip expansion creates one variant per concurrency. The scheduler batch
+# is 2x CONC for AgentX subagent fan-out.
+zip_override_tp8:
+  roles:
+    agg:
+      args:
+        max-num-seqs: [2, 4, 8, 16, 32]
+  benchmark:
+    env:
+      CONC: ['1', '2', '4', '8', '16']
