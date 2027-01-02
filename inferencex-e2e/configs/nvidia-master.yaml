@@ -7887,7 +7887,7 @@ dsv41flash-fp4-gb200-dynamo-vllm-agentic-dspark-agg:
           dp-attn: false
 
 dsv41flash-fp4-gb200-dynamo-vllm-agentic-dspark-disagg:
-  image: vllm/vllm-openai:cu134-nightly-aarch64-01fba62-1111d@sha256:9aa51d63c0f9e408a6a38df5aaeac2794da5de766d7398035a380bdf3d41389a
+  image: vllm/vllm-openai:deepseekv41-flash-7781ae3d-arm64@sha256:fc1006d30da0364af891974c7f72fc767a3f775cf962caf39ff9f69eb56c08e0
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:gb200-nv
