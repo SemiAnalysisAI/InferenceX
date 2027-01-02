@@ -23,6 +23,8 @@ class EvalContext:
     suite: str | None
     """``EVAL_SUITE``, if set."""
     env: Mapping[str, str]
+    batched: bool = False
+    """Whether this run is one of several concurrencies against the same engine."""
 
 
 @dataclass(frozen=True)

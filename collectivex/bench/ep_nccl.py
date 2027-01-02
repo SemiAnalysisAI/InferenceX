@@ -41,6 +41,7 @@ nccl-extensions wheel and driven exactly as upstream's ep_test.py drives it.
 """
 from __future__ import annotations
 
+import functools
 import os
 import re
 import sys
@@ -50,7 +51,8 @@ from importlib import metadata
 import torch
 import torch.distributed as dist
 
-from ep_backend import EPBackend, blockwise_fp8_codec
+from ep_backend import EPBackend
+from ep_legacy_ll import kernel_cast_to_fp8
 
 try:
     import nccl.core as nccl_core
@@ -87,6 +89,13 @@ _FP8_BLOCK_SIZE = 128
 _HT_DEFAULT_NUM_SMS = 16
 _SM_SHARED_ENV = "NCCL_EP_COMM_SMS"
 _SM_OPERATION_ENV = {"dispatch": "NCCL_EP_DISPATCH_SMS", "combine": "NCCL_EP_COMBINE_SMS"}
+# Under the default (AUTO) HT flow and metadata policy these replace what ncclEpCreateGroup would
+# resolve from the group config (nccl-extensions main, nccl_ep.cc HT flow selection), so an
+# inherited one would run another flow under an unchanged label.
+_HT_FLOW_ENV = (
+    "NCCL_EP_HT_PULL_PUSH", "NCCL_EP_HT_EM_LOCAL_DUP", "NCCL_EP_HT_EM_NVLINK_DUP",
+    "NCCL_EP_HT_AG_SCAN_MODE", "NCCL_EP_HT_COUNT_UNFUSED", "NCCL_EP_HT_UNFUSED_SYNC",
+)
 
 
 def _resolve_num_sms(default: int, device_sms: int, env: dict) -> dict:
@@ -104,7 +113,32 @@ def _resolve_num_sms(default: int, device_sms: int, env: dict) -> dict:
     return budgets
 
 
-_QUANTIZE, _ = blockwise_fp8_codec(torch.float8_e4m3fn, 448.0)
+def _loaded_libraries() -> dict:
+    """The libnccl_ep the bindings loaded and the NCCL core wheel beside it. The core wheel is
+    resolved by the cu13 extra, so its version is read, not assumed; the path keeps its last four
+    components. A wheel without an accessor records null."""
+    def read(name):
+        try:
+            return str(getattr(nccl_ep, name)())
+        except Exception:
+            return None
+
+    path = read("get_lib_path")
+    try:
+        core_wheel = metadata.version("nvidia-nccl-cu13")
+    except Exception:
+        core_wheel = None
+    return {
+        "libnccl_ep": {"version": read("get_lib_version"),
+                       "path": "/".join(path.split(os.sep)[-4:]) if path else None},
+        "nccl_core_wheel": core_wheel,
+    }
+
+
+# The DS recipe's arithmetic (nccl_ep/device/device_primitives.cuh calculate_fp8_scales with
+# rounding off): amax floored at 1e-4, values cast at one float32 division 448 / amax, wire scale
+# amax times the float32 reciprocal of 448. The legacy DeepEP kernels', so their model serves.
+_QUANTIZE = functools.partial(kernel_cast_to_fp8, fp8_dtype=torch.float8_e4m3fn, fp8_max=448.0)
 
 
 def _blockwise_cast_to_fp8(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -145,6 +179,13 @@ class NCCLEPBackend(EPBackend):
     # ncclEpUpdateHandle (see dispatch()); "v02" marks the nccl-extensions v0.2 kernels.
     # "-static" marks the combine input bound to the full static receive plane (see
     # `_bind_ht_recv_count`).
+    # "-fmeta" replaces "-routed" under COLLX_NCCL_HT_FUSED=1 inside one scale-up domain: the
+    # group is given num_topk and REQUIRE_FUSED metadata, as NVIDIA's ep_bench sizes it, so the
+    # routing metadata is exchanged inside dispatch and the update no longer gathers and scans
+    # capacity-sized bitmaps. The label names the request; the library fails the handle if it
+    # cannot fuse, which the pinned 0.2.0.dev20261021 wheel does (error 5), so the default is off.
+    # Eager rows append "-cdesc": the dispatch and combine descriptors are built once per problem,
+    # not in the timed call (a captured graph never replays that host work).
     # Graphed HT decode appends "-gum1": its communicator runs graph usage mode 1 (`_comm_config`),
     # which changes nothing outside a capture.
     kernel_generation = "nccl-ep-v02-ht-routed-zc-static"
@@ -154,6 +195,7 @@ class NCCLEPBackend(EPBackend):
     zero_copy = True
     _ll_expert_major = False
     _ll_zero_copy_opt_out = False
+    _ht_fused = False
 
     @property
     def library_version(self) -> str:
@@ -161,18 +203,25 @@ class NCCLEPBackend(EPBackend):
         return metadata.version("nccl-extensions")
 
     def implementation_details(self):
-        """The group's token capacity, whether dispatch writes a registered window (HT's combine
-        reads one too; LL's combine always stages), the SM budgets the group resolved, whether
-        COLLX_NCCL_LL_ZERO_COPY=0 turned LL zero-copy off, and the engine whose configuration the
-        row runs (None for a library row)."""
+        """The group's token capacity, whether dispatch writes a registered window and whether
+        combine is handed one (what the adapter passes; the library decides what it stages), the
+        SM budgets the group resolved, whether COLLX_NCCL_LL_ZERO_COPY=0 turned LL zero-copy off,
+        the engine whose configuration the row runs (None for a library row), and the libnccl_ep
+        and NCCL core wheel that loaded."""
         device_sms = torch.cuda.get_device_properties(self.device).multi_processor_count
         default = device_sms if self._ll else _HT_DEFAULT_NUM_SMS
         return {
             "capacity_tokens_per_rank": self.max_dispatch,
             "zero_copy": bool(self.zero_copy),
+            # FP8 combines from the unregistered BF16 plane its dequant writes.
+            "combine_input_window": bool(self.zero_copy and not self._fp8),
+            # HT only: "require-fused" (with num_topk; the dispatch inputs carry no window, so a
+            # pull dispatch stages them) or "scan".
+            "ht_metadata": None if self._ll else ("require-fused" if self._ht_fused else "scan"),
             "num_sms": _resolve_num_sms(default, device_sms, self._sm_env),
             "ll_zero_copy_opt_out": bool(self._ll_zero_copy_opt_out),
             "engine_contract": self.engine_contract,
+            **_loaded_libraries(),
         }
 
     @property
@@ -209,6 +258,15 @@ class NCCLEPBackend(EPBackend):
         if ll_zero_copy not in ("0", "1"):
             raise ValueError(f"COLLX_NCCL_LL_ZERO_COPY must be '0' or '1', got {ll_zero_copy!r}")
         self._ll_zero_copy_opt_out = self._ll and ll_zero_copy == "0"
+        # COLLX_NCCL_HT_FUSED=1 asks HT for fused metadata inside one domain. LL ignores it.
+        ht_fused = os.environ.get("COLLX_NCCL_HT_FUSED", "0")
+        if ht_fused not in ("0", "1"):
+            raise ValueError(f"COLLX_NCCL_HT_FUSED must be '0' or '1', got {ht_fused!r}")
+        self._ht_fused = not self._ll and not self._internode and ht_fused == "1"
+        if not self._ll:
+            inherited = [name for name in _HT_FLOW_ENV if os.environ.get(name)]
+            if inherited:
+                raise ValueError(f"NCCL EP HT flow overrides are set in the environment: {inherited}")
         # HT needs its windows in both regimes (`_bind_ht_recv_count`). LL zero-copies wherever the
         # library can, graphed or eager: it zero-copies only NVLink-only, rank-major NONE/FWD
         # dispatch (nccl_ep.cc:4589-4600), so scale-out (EP beyond the scale-up domain, whose GIN
@@ -246,13 +304,17 @@ class NCCLEPBackend(EPBackend):
             # NCCL LL rank-major suppresses duplicate ranks in top-k order, accumulates the
             # returned BF16 rank rows in FP32, and narrows only at the final output.
             self.combine_reduction = "rank-fp32"
-        elif self.cuda_graph_enabled:
-            # Only graphed HT captures a host NCCL collective (the routing ncclAllGather), so
-            # only its rows change with the communicator's graph usage mode; eager rows, decode
-            # under COLLX_CUDA_GRAPH=0 included, run the same communicator to no effect.
-            self.kernel_generation = f"{type(self).kernel_generation}-gum1"
+        else:
+            if self._ht_fused:
+                self.kernel_generation = type(self).kernel_generation.replace("-routed", "-fmeta")
+            if self.cuda_graph_enabled:
+                # Only graphed HT captures a host NCCL collective, so only its rows change with the
+                # communicator's graph usage mode; eager rows, decode under COLLX_CUDA_GRAPH=0
+                # included, run the same communicator to no effect.
+                self.kernel_generation = f"{self.kernel_generation}-gum1"
         if self._fp8:
             self.kernel_generation = f"{self.kernel_generation}-fp8-ds-e3m4"
+            self.fp8_quantizer = "in-kernel"
             self.dispatch_dtype = "fp8-e4m3fn"
             self.dispatch_value_bytes = 1
             self.dispatch_scale_bytes_per_copy = (args.hidden // _FP8_BLOCK_SIZE) * 4
@@ -285,8 +347,6 @@ class NCCLEPBackend(EPBackend):
         # Override EPBackend's shared 256-token LL default: the group is sized from the ladder.
         return None
 
-    # ---- helpers -----------------------------------------------------------------------------
-
     @staticmethod
     def _t(x):
         """Wrap a torch tensor as an ``nccl.ep.Tensor`` (torch passthrough; the library reads
@@ -314,12 +374,11 @@ class NCCLEPBackend(EPBackend):
         ``Communicator.init``. This communicator is independent of PyTorch's — the torch PG is
         used only for this broadcast and for the harness's timing all-reduces/barriers.
         """
-        # Internode EP16 rides GIN over the RDMA fabric. NCCL EP's own ncclEpCreateGroup builds
-        # the internode DevComm with ginForceEnable + a RAIL connection type, so we do NOT force
-        # NCCL_GIN_TYPE here — forcing GDAKI(3) can prevent NCCL from selecting a fabric-supported
-        # GIN transport and trips an illegal-memory-access in the GIN dispatch kernel (on-metal
-        # checkpoint). Set NCCL_GIN_TYPE in the launcher env if a
-        # specific transport must be pinned.
+        # Internode EP16 rides GIN over the RDMA fabric. ncclEpCreateGroup builds the internode
+        # DevComm with ginForceEnable (LL on a FULL connection, HT on rails), so NCCL_GIN_TYPE is
+        # not forced here: forcing GDAKI(3) can keep NCCL off a fabric-supported GIN transport and
+        # trips an illegal-memory-access in the GIN dispatch kernel. The launcher pins it where a
+        # fabric needs one (EFA: the proxy, since nccl.ep requires strong signals).
         length = torch.zeros(1, dtype=torch.int64, device=self.device)
         payload = torch.zeros(_UNIQUE_ID_MAX_BYTES, dtype=torch.uint8, device=self.device)
         if self.rank == 0:
@@ -351,8 +410,6 @@ class NCCLEPBackend(EPBackend):
         """
         return nccl_core.NCCLConfig(graph_usage_mode=1)
 
-    # ---- buffer construction -----------------------------------------------------------------
-
     def create_buffer(self, spec):
         """Bootstrap the communicator, create the EP group sized from the ladder maximum, and
         allocate the persistent receive/combine buffers reused across every ladder shape."""
@@ -368,7 +425,7 @@ class NCCLEPBackend(EPBackend):
         max_recv = self.max_dispatch * self.world_size
         if self._fp8 and hidden % _FP8_BLOCK_SIZE:
             raise ValueError("NCCL EP DS FP8 requires hidden divisible by 128")
-        config = GroupConfig(
+        fields = dict(
             algorithm=self._algorithm,
             num_experts=self.args.experts,
             max_dispatch_tokens_per_rank=self.max_dispatch,
@@ -379,12 +436,23 @@ class NCCLEPBackend(EPBackend):
             # whose output carries no window.
             zero_copy=ZeroCopyMode.ON if self.zero_copy else ZeroCopyMode.OFF,
         )
+        if self._ht_fused:
+            fields.update(self._ht_fused_fields())
+        try:
+            config = GroupConfig(**fields)
+        except TypeError as error:
+            if not self._ht_fused:
+                raise
+            raise self._ht_fused_unavailable(error) from error
         self._ep_group = nccl_ep.Group.create(self._comm, config)
         # The group read its SM-budget overrides just now (see _resolve_num_sms).
         self._sm_env = {
             name: os.environ.get(name) for name in (_SM_SHARED_ENV, *_SM_OPERATION_ENV.values())
         }
-        self.kernel_generation = f"{self.kernel_generation}-cap{self.max_dispatch}-{self.library_version}"
+        cached = "" if self.cuda_graph_enabled else "-cdesc"
+        self.kernel_generation = (
+            f"{self.kernel_generation}{cached}-cap{self.max_dispatch}-{self.library_version}"
+        )
 
         dev = self.device
         if self._ll_expert_major:
@@ -493,8 +561,26 @@ class NCCLEPBackend(EPBackend):
                 )
             else:
                 self._recv_scales_t = self._t(self._recv_scales)
-            # LL combine remains BF16 and staged even when dispatch writes direct windows.
+            # FP8 combines from the BF16 plane its dequant writes, which carries no window.
             self._combine_x_t = self._t(self._combine_scratch)
+
+    def _ht_fused_unavailable(self, detail):
+        return RuntimeError(
+            f"nccl-extensions {self.library_version} cannot run HT with fused metadata exchange "
+            f"({detail}); COLLX_NCCL_HT_FUSED=0 (the default) runs the scan path"
+        )
+
+    def _ht_fused_fields(self):
+        """GroupConfig fields for the fused HT request, read from the installed wheel.
+
+        num_topk is what lets a one-domain HT group resolve the flow whose FLAT metadata fuses with
+        dispatch (ep_bench sets it); REQUIRE_FUSED makes the library reject the handle, or a timed
+        update that asks for early counters, where it would otherwise fall back to the scan. A
+        wheel without the policy fails here, never silently on the scan path."""
+        policy = getattr(getattr(nccl_ep, "MetaExchangePolicy", None), "REQUIRE_FUSED", None)
+        if policy is None:
+            raise self._ht_fused_unavailable("nccl.ep has no MetaExchangePolicy.REQUIRE_FUSED")
+        return {"num_topk": int(self.args.topk), "meta_exchange_policy": policy}
 
     def _ensure_handle(self, p):
         """Bind the group's single handle to p's routing, creating it on first use.
@@ -544,31 +630,51 @@ class NCCLEPBackend(EPBackend):
         # combined output is restored to original token order: [num_tokens, hidden].
         h.out = torch.empty((p.T, self.args.hidden), dtype=torch.bfloat16, device=self.device)
         h.out_t = self._t(h.out)
-        # HT: request the received-token counters at handle creation (populated by the HT
-        # metadata exchange). recv_total_counter is the authoritative FLAT row count.
+        # HT: recv_total_counter is the authoritative FLAT row count. The scan path publishes it
+        # (with the per-expert counters) at handle creation and on every update. A fused group
+        # forbids layout outputs before dispatch, so there the dispatch publishes it instead.
         ht_layout_info = None
         if not self._ll:
             h.recv_total = torch.zeros(1, dtype=torch.int32, device=self.device)
-            h.recv_experts = torch.zeros(
-                self.num_local_experts, dtype=torch.int32, device=self.device
-            )
-            ht_layout_info = LayoutInfo(
-                expert_counters=self._t(h.recv_experts),
-                recv_total_counter=self._t(h.recv_total),
-            )
+            h.recv_total_t = self._t(h.recv_total)
+            if not self._ht_fused:
+                h.recv_experts = torch.zeros(
+                    self.num_local_experts, dtype=torch.int32, device=self.device
+                )
+                ht_layout_info = LayoutInfo(
+                    expert_counters=self._t(h.recv_experts),
+                    recv_total_counter=h.recv_total_t,
+                )
         # LL takes layout_info only on dispatch (the API forbids it on create/update); HT needs
         # it here so this problem's counters receive its own metadata-exchange results.
         h.layout_info = ht_layout_info
-        if self._fp8:
-            if self._ll_expert_major:
-                h.dispatch_outputs = DispatchOutputs(tokens=self._recv_x_t, scales=self._recv_scales_t)
-                h.dispatch_layout_info = LayoutInfo(expert_counters=self._recv_count_t)
-            else:
-                h.dispatch_outputs = DispatchOutputs(
-                    tokens=self._recv_x_t, topk_weights=self._recv_w_t,
-                    topk_idx=self._recv_idx_t, scales=self._recv_scales_t,
-                )
+        # Every descriptor a timed call hands the library is built here, once per problem: the
+        # tensors behind them never move, and `time_us` would charge their construction to the window.
+        scales = {"scales": self._recv_scales_t} if self._fp8 else {}
+        if self._ll_expert_major:
+            h.dispatch_outputs = DispatchOutputs(tokens=self._recv_x_t, **scales)
+            h.dispatch_layout_info = LayoutInfo(expert_counters=self._recv_count_t)
+        else:
+            h.dispatch_outputs = DispatchOutputs(
+                tokens=self._recv_x_t, topk_weights=self._recv_w_t, topk_idx=self._recv_idx_t,
+                **scales,
+            )
+            if self._ll:
                 h.dispatch_layout_info = LayoutInfo(src_rank_counters=self._recv_count_t)
+            elif self._ht_fused:
+                h.dispatch_layout_info = LayoutInfo(
+                    expert_counters=self._ht_disp_counts_t, recv_total_counter=h.recv_total_t,
+                )
+            else:
+                # Required by the internode GIN dispatch kernel (see create_buffer).
+                h.dispatch_layout_info = LayoutInfo(expert_counters=self._ht_disp_counts_t)
+        # `stage` only ever selects one plane per row: the BF16 dequant plane under FP8, else the
+        # receive plane dispatch wrote.
+        h.combine_inputs = CombineInputs(tokens=self._combine_x_t if self._fp8 else self._recv_x_t)
+        h.combine_outputs = (
+            CombineOutputs(tokens=h.out_t, topk_weights=h.combine_weights_t)
+            if self._ll_expert_major else CombineOutputs(tokens=h.out_t)
+        )
         if self._handle is None:
             self._handle = self._ep_group.create_handle(
                 self._layout,
@@ -593,10 +699,18 @@ class NCCLEPBackend(EPBackend):
 
         FLAT combine takes the dispatch output's static `[num_recv_slots, hidden]` shape
         (ep_enums.h; a count-sized slice needs an NCCL_EP_AUTO group), and zero-copy leaves no
-        staging copy for a slice to save. The count is read here, untimed, for the oracle.
+        staging copy for a slice to save. The count is read here, untimed, for the oracle; a fused
+        group has none until a dispatch ran (`_ht_count`).
         """
-        h.count = int(h.recv_total.item())
+        h.count = None if self._ht_fused else int(h.recv_total.item())
         h.combine_in_t = self._recv_x_t
+
+    def _ht_count(self, h):
+        """HT's received-token count for h's routing (untimed callers only: it reads the device).
+        A fused group's dispatch writes it, so it is read after one; it is fixed per problem."""
+        if h.count is None:
+            h.count = int(h.recv_total.item())
+        return h.count
 
     def _rebind(self, h):
         """Point the single handle at h's routing (collective; untimed callers only).
@@ -616,8 +730,6 @@ class NCCLEPBackend(EPBackend):
             self._bind_ht_recv_count(h)
         self._bound = h
 
-    # ---- transport contract ------------------------------------------------------------------
-
     def semantic_payload(self, x):
         if not self._fp8:
             return x
@@ -635,25 +747,19 @@ class NCCLEPBackend(EPBackend):
             # changed, and excluding it (as NVIDIA's ep_bench does) made HT dispatch the one
             # window that omitted its routing/layout work while deepep-v2, uccl-ep, MoRI and
             # FlashInfer all carry theirs per call. No engine runs HT (TensorRT-LLM's NcclEP is
-            # LL-only), so this is a library row, and the update's HT work is sized by the
-            # handle's capacity, not by T: capacity-wide memsets, a routing-map conversion, an
-            # ncclAllGather of capacity rows and a metadata scan over them (nccl_ep.cc:4057-4137,
-            # 4281). Every rung therefore carries a term set by the ladder's top, which
-            # "-cap<N>" records. No sync or counter read here: the bound problem's counters are
-            # deterministic and already read (_bind_ht_recv_count) in the untimed rebind.
+            # LL-only), so this is a library row. On the scan path the update's work is sized by
+            # the handle's capacity, not by T: capacity-wide memsets, a routing-map conversion, an
+            # ncclAllGather of capacity rows and a metadata scan over them, so every rung carries a
+            # term set by the ladder's top, which "-cap<N>" records. A fused group's update asks
+            # for no counters (h.layout_info is None) and leaves that exchange to the dispatch.
+            # No sync or counter read here in either case.
             h.handle.update(h.topk_idx_t, layout_info=h.layout_info, stream=stream)
         if self._ll_expert_major:
             # LL EXPERT_MAJOR: tokens in, 3D per-expert padded tokens out, per-expert recv
             # counts written into expert_counters. No weights on the dispatch (the gate is
             # applied by the combine kernel at the source).
-            if self._fp8:
-                dispatch_outputs = h.dispatch_outputs
-                layout_info = h.dispatch_layout_info
-            else:
-                dispatch_outputs = DispatchOutputs(tokens=self._recv_x_t)
-                layout_info = LayoutInfo(expert_counters=self._recv_count_t)
             h.handle.dispatch(
-                h.dispatch_inputs, dispatch_outputs, layout_info=layout_info,
+                h.dispatch_inputs, h.dispatch_outputs, layout_info=h.dispatch_layout_info,
                 config=self._dispatch_cfg,
                 stream=stream,
             )
@@ -661,16 +767,8 @@ class NCCLEPBackend(EPBackend):
             h.recv_count = self._recv_count
         elif self._ll:
             # LL RANK_MAJOR returns one plane per source rank.
-            if self._fp8:
-                dispatch_outputs = h.dispatch_outputs
-                layout_info = h.dispatch_layout_info
-            else:
-                dispatch_outputs = DispatchOutputs(
-                    tokens=self._recv_x_t, topk_weights=self._recv_w_t, topk_idx=self._recv_idx_t
-                )
-                layout_info = LayoutInfo(src_rank_counters=self._recv_count_t)
             h.handle.dispatch(
-                h.dispatch_inputs, dispatch_outputs, layout_info=layout_info,
+                h.dispatch_inputs, h.dispatch_outputs, layout_info=h.dispatch_layout_info,
                 config=self._dispatch_cfg,
                 stream=stream,
             )
@@ -682,13 +780,7 @@ class NCCLEPBackend(EPBackend):
             # HT FLAT: tokens + top-k weights in (FWD requires weights); received tokens,
             # received top-k weights and GLOBAL top-k expert ids out.
             h.handle.dispatch(
-                h.dispatch_inputs,
-                DispatchOutputs(
-                    tokens=self._recv_x_t,
-                    topk_weights=self._recv_w_t,
-                    topk_idx=self._recv_idx_t,
-                ),
-                layout_info=LayoutInfo(expert_counters=self._ht_disp_counts_t),
+                h.dispatch_inputs, h.dispatch_outputs, layout_info=h.dispatch_layout_info,
                 config=self._dispatch_cfg,
                 stream=stream,
             )
@@ -705,32 +797,18 @@ class NCCLEPBackend(EPBackend):
             h.combine_input = self._recv_x_t if self._ll else h.combine_in_t
 
     def combine(self, p, h):
-        stream = self._stream()
-        if self._ll_expert_major:
-            # Weighted combine: the kernel multiplies each expert contribution by the source
-            # token's gate before the FP32 accumulation.
-            h.handle.combine(
-                CombineInputs(tokens=h.combine_input),
-                CombineOutputs(tokens=h.out_t, topk_weights=h.combine_weights_t),
-                config=self._combine_cfg,
-                stream=stream,
-            )
-            return h.out
-        # HT and LL rank-major use an unweighted rank-sum combine.
+        # Expert-major is a weighted combine (the kernel applies the source token's gate before the
+        # FP32 accumulation); HT and LL rank-major are unweighted rank sums. `_ensure_handle` bound
+        # the descriptors for either.
         h.handle.combine(
-            CombineInputs(tokens=h.combine_input),
-            CombineOutputs(tokens=h.out_t),
-            config=self._combine_cfg,
-            stream=stream,
+            h.combine_inputs, h.combine_outputs, config=self._combine_cfg, stream=self._stream(),
         )
         return h.out
 
     def recv_tokens(self, h):
         if self._ll:
             return int(h.recv_count.sum().item())
-        return int(h.count)
-
-    # ---- correctness-oracle views ------------------------------------------------------------
+        return self._ht_count(h)
 
     def _ll_inspect_dispatch(self, p, h):
         """Flat valid-slot view over the RANK_MAJOR inference-framework receive model."""
@@ -769,7 +847,7 @@ class NCCLEPBackend(EPBackend):
         # locals to the GLOBAL ids the oracle compares, exactly as ep_uccl/ep_deepep_v2 normal
         # do. The oracle sorts each row over the top-k axis and sums the per-expert transforms,
         # so token order is free and no per-(token,expert) expansion is needed.
-        count = int(h.count)
+        count = self._ht_count(h)
         return self._local_id_view(
             h.recv_x[:count], h.recv_idx[:count], h.recv_w[:count], self.experts_per_rank
         )

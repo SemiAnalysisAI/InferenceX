@@ -182,6 +182,8 @@ base:
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
       # The client splits this value on whitespace, so it has none.
       AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"thinking":true},"temperature":1,"top_p":0.95}'
+      # Allocated host pools per prefill rank: 104.80 GB KV + 125.21 GB Mamba + 21.09 GB DSA indexer; 8 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2009GB'
   sbatch_directives:
     mem: '0'
   srun_options:
