@@ -322,7 +322,9 @@ def with_gpqa(ctx: EvalContext, max_tokens: int, report: dict[str, Any], timeout
         mmmu_pro = {
             **generation_kwargs(MMMU_PRO_TASKS), **report["gen_kwargs"],
             "max_tokens": max_output_tokens(
-                ctx.context_length, GPQA_MAX_OUTPUT_TOKENS, IMAGE_PROMPT_RESERVE
+                ctx.context_length,
+                131072 if ctx.env.get("MODEL_PREFIX") == "glm5.3flash" else GPQA_MAX_OUTPUT_TOKENS,
+                IMAGE_PROMPT_RESERVE,
             ),
         }  # fmt: skip
         runs = [(MMMU_PRO_TASK, MMMU_PRO_TASKS, mmmu_pro)]
