@@ -51,7 +51,7 @@ ROW_KEYS = {
     ),
     ("video-generation", False): row_keys(
         DEPLOYMENT,
-        "spec set gpus conc-list srt-recipe eval-srt-recipe exp-name scenario-type",
+        "spec set gpus node-count conc-list srt-recipe eval-srt-recipe exp-name scenario-type",
         "spec-decoding disagg dp-attn run-eval",
     ),
 }
@@ -415,6 +415,7 @@ def video_rows(
         "spec": spec,
         "set": video_set,
         "gpus": gpus,
+        **{key: benchmark[key] for key in ("node-count",) if key in benchmark},
         "exp-name": f"{config['model-prefix']}_video_{Path(spec).stem}_{video_set}_g{gpus}",
         "scenario-type": "video-generation",
         "spec-decoding": "none",
@@ -430,4 +431,22 @@ def video_rows(
             None,
         )
         for runner in runners
+    ]
+
+
+def video_not_run(config_keys: list[str], master_config: dict) -> list[dict]:
+    """The GPU counts the configs' video scenarios declare not run, each with its deployment."""
+    return [
+        {
+            "model": config["model"],
+            "precision": config["precision"],
+            "framework": config["framework"],
+            "cluster": config["runner"].removeprefix(CLUSTER_LABEL_PREFIX),
+            "spec": scenario["spec"],
+            "set": scenario["set"],
+            **declared,
+        }
+        for config in (master_config[key] for key in config_keys)
+        for scenario in config["scenarios"].get("video-generation", [])
+        for declared in scenario.get("not-run", [])
     ]
