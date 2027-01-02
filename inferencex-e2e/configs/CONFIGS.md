@@ -240,7 +240,9 @@ schema; unknown keys fail.
   The proportional policy is scheduler independent; the Slurm adapter applies
   it to inference-worker steps. Frontends, benchmark clients, telemetry, and services retain
   their existing step memory settings. Native multi-node jobs and exclusive single-node jobs
-  request all node memory with `--mem=0` so scheduler defaults cannot undercut worker ceilings;
+  request all node memory with `--mem=0` so scheduler defaults cannot undercut worker ceilings,
+  unless `slurm.srt-slurm.single-node-mem-limit` caps exclusive single-node jobs at
+  `available-cpu-dram-mib`, so a host memory shortage ends the job and not the host's runner;
   shared single-node jobs request their GPUs' proportional share. These are worker ceilings,
   not dedicated reservations: workers and helpers still share the enclosing job's memory budget.
   Slurm must be configured to enforce job-step memory limits.
@@ -304,6 +306,9 @@ schema; unknown keys fail.
 - `slurm.srt-slurm.multi-node-exclude` lists nodes that multi-node srt-slurm jobs leave
   out on top of `slurm.exclude`; single-node jobs still run there. It keeps a node whose
   inter-node fabric is not fit for cross-node traffic in single-node rotation.
+- `slurm.srt-slurm.video-request-seconds` replaces the video client's limit for one request,
+  900 seconds in [`video.yaml`](srt-recipes/video.yaml). It is part of the recipe fingerprint of the
+  cluster's video points.
 - `slurm.srt-slurm.video-container-check` runs `nvidia-smi` in the staged image on one GPU before a
   video job is submitted, so a container that cannot start fails in minutes. It waits in the queue
   like the job itself.

@@ -18,8 +18,9 @@ import yaml
 from infx import yamlio
 from infx.bench.env import BenchError
 from infx.bench.video import CREDENTIAL_ENV, deployment, parse_args
-from infx.config import repository_root
-from infx.core.cluster import resolve_fabric
+from infx.clusters import load_clusters
+from infx.config import RUNNER_CONFIG, repository_root
+from infx.core.cluster import CLUSTER_LABEL_PREFIX, resolve_fabric
 from infx.core.values import POWER_FLAGS, format_concs
 from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.single_node import srun_overrides
@@ -58,6 +59,10 @@ VIDEO_ENV = (
 _SERVER = "video-server"
 _VR200_COMPILER = "benchmarks/single_node/vr200-omni.sh"
 _VR200_PREAMBLE = f"source /infmax-workspace/{_VR200_COMPILER}"
+# A server on one address does not answer at the node name srt-slurm probes, so its log shows the
+# start instead. The client then waits for /health.
+_SERVER_STARTED = "Application startup complete"
+_ANY_ADDRESS = frozenset({"0.0.0.0", "::"})  # noqa: S104 - compared, not bound
 _RAY = "benchmarks/single_node/ray-omni.sh"
 # docs/waiver/6090.md files the Ray wheel for these clusters and images only.
 _RAY_CLUSTERS = ("cluster:gb200-nv", "cluster:gb300-nv")
@@ -311,7 +316,9 @@ def _bind_command(
     for flag, value in expected.items():
         if _argument(command, flag) != value:
             raise ValueError(f"video engine {flag} must match the bound value {value!r}")
-    _argument(command, "--host")
+    if _argument(command, "--host") not in _ANY_ADDRESS:
+        del service["readiness"]["http"]
+        service["readiness"]["log"] = {"pattern": _SERVER_STARTED}
     return arguments
 
 
@@ -360,6 +367,11 @@ _REVIEWED = {
             "--performance-mode": frozenset({"speed"}),
             "--enable-torch-compile": None,
             "--dit-cpu-offload": None,
+            "--vae-cpu-offload": frozenset({"true"}),
+            "--layerwise-offload-components": frozenset({"dit,text_encoder"}),
+            "--dit-offload-prefetch-size": frozenset({"1"}),
+            "--dit-layerwise-resident-layers": frozenset({"0", "8", "20", "36"}),
+            "--dit-layerwise-residency-policy": frozenset({"strided"}),
             # The plan pins it; srt_selected and the attestation compare.
             "--flow-shift": None,
             # Copies SGLANG.dense_attention in attestation.py, which infx has no import path to.
@@ -370,6 +382,9 @@ _REVIEWED = {
         env={
             "HF_HUB_OFFLINE": None,
             "TRANSFORMERS_OFFLINE": None,
+            "PYTORCH_CUDA_ALLOC_CONF": frozenset(
+                {"expandable_segments:True", "pinned_max_round_threshold_mb:16"}
+            ),
             "PYTHONPATH": None,
             "PYTHONUNBUFFERED": None,
             "ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),
@@ -386,7 +401,17 @@ _REVIEWED = {
     # is the only check of every other setting. --cache-config is judged by its JSON.
     "vllm-omni": _Reviewed(
         engine="vLLM-Omni",
-        switches=frozenset({"--omni", "--trust-remote-code", "--vae-use-tiling"}),
+        switches=frozenset(
+            {
+                "--omni",
+                "--trust-remote-code",
+                "--vae-use-tiling",
+                "--enforce-eager",
+                "--enable-distributed-layerwise-offload",
+                "--dlo-no-use-allgather",
+                "--use-hsdp",
+            }
+        ),
         flags={
             "--served-model-name": None,
             "--host": None,
@@ -399,6 +424,7 @@ _REVIEWED = {
             "--cfg-parallel-size": None,
             "--usp": None,
             "--ring": None,
+            "--hsdp-shard-size": None,
             "--text-encoder-tp-size": None,
             "--vae-parallel-mode": None,
             "--vae-patch-parallel-size": None,
@@ -414,11 +440,19 @@ _REVIEWED = {
                 }
             ),
             "--cache-config": None,
+            "--diffusion-offload-config": frozenset(
+                {
+                    '{"mode":"layer","components":["dit","text_encoder"]}',
+                    '{"mode":"module","components":["text_encoder"]}',
+                }
+            ),
+            "--dlo-resident-layers": frozenset({"20", "36", "40"}),
         },
         env={
             "HF_HUB_OFFLINE": None,
             "TRANSFORMERS_OFFLINE": None,
             "OMNI_DIFFUSION_PROMPT_EMBED_CACHE": None,
+            "PYTORCH_CUDA_ALLOC_CONF": frozenset({"pinned_max_cached_size_mb:128"}),
             "PYTHONPATH": None,
             "PYTHONUNBUFFERED": None,
             "VIDEO_PREFETCH_MODEL": None,
@@ -453,7 +487,14 @@ class _ReviewedModel:
 _REVIEWED_MODELS = {
     "MiniMaxAI/MiniMax-H3": _ReviewedModel(
         # The pipeline the spec's workload names.
-        flags={"sglang": {"--model-variant": frozenset({"fl2va"})}, "vllm-omni": {}},
+        flags={
+            "sglang": {
+                "--model-variant": frozenset({"fl2va"}),
+                # Only memory mode decodes one VAE tile at a time; no flag sets that.
+                "--performance-mode": frozenset({"speed", "memory"}),
+            },
+            "vllm-omni": {},
+        },
         vllm_omni_default_on=("minimax_h3_adaln_cache",),
     ),
 }
@@ -622,6 +663,15 @@ def _check_engine_settings(
     return revision
 
 
+def _cluster_request_seconds(runner: str | None, root: Path) -> int | None:
+    """The ``video-request-seconds`` of the cluster that the label ``runner`` names, if any."""
+    if not runner:
+        return None
+    cluster = load_clusters(root / RUNNER_CONFIG).get(runner.removeprefix(CLUSTER_LABEL_PREFIX))
+    srt = getattr(cluster.scheduler_settings, "srt_slurm", None) if cluster else None
+    return srt.video_request_seconds if srt else None
+
+
 def _gpus_and_nodes(environment: Mapping[str, str]) -> tuple[int, int]:
     gpus = _positive(_required(environment, "GPU_COUNT"), "GPU_COUNT")
     nodes = _positive(environment.get("NODE_COUNT") or "1", "NODE_COUNT")
@@ -656,6 +706,10 @@ def bind_video(
     recipe_env_keys = _declared_server_env_keys(bound, service)
     benchmark = bound.setdefault("benchmark", {})
     workload = benchmark.setdefault("env", {})
+    if seconds := _cluster_request_seconds(environment.get("RUNNER_TYPE"), root):
+        benchmark["command"] = re.sub(
+            r"(--request-seconds) \d+", rf"\1 {seconds}", benchmark["command"]
+        )
     runtime = _required(environment, "FRAMEWORK")
     arguments = _bind_command(
         service,
@@ -702,7 +756,8 @@ def bind_video(
             "NODE_COUNT": str(nodes),
             "VIDEO_NODE_INDEX": "{index}",
         }
-        del service["readiness"]["http"]
+        # Already gone when --host is one address.
+        service["readiness"].pop("http", None)
         service["readiness"]["log"] = {"pattern": _NODE_READY[runtime]}
         if runtime == "vllm-omni":
             _refuse_unwaived_ray(environment, gpus, nodes)

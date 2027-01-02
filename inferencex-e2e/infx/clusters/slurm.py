@@ -204,6 +204,10 @@ class SrtSlurmSettings(Record):
     gpus_per_node_directive: bool | None = Field(default=None, alias="gpus-per-node-directive")
     segment_directive: bool | None = Field(default=None, alias="segment-directive")
     single_node_exclusive: bool = Field(default=True, alias="single-node-exclusive")
+    # An exclusive single-node job requests available-cpu-dram-mib instead of all node memory.
+    single_node_mem_limit: bool = Field(default=False, alias="single-node-mem-limit")
+    # The video client's limit for one request; unset keeps the shared video block's.
+    video_request_seconds: int | None = Field(default=None, alias="video-request-seconds", gt=0)
     # Run nvidia-smi in the staged image on one GPU before a video job is submitted.
     video_container_check: bool = Field(default=False, alias="video-container-check")
     multi_node_exclude: tuple[str, ...] = Field(default=(), alias="multi-node-exclude")

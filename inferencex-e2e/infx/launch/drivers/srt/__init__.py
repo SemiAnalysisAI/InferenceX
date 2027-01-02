@@ -202,14 +202,13 @@ def write_single_node_job(
     nodes = request.node_count if isinstance(request, VideoRequest) else 1
     single_node = nodes == 1
     exclusive = run.srt.single_node_exclusive if single_node else run.backend.settings.exclusive
+    mem_limit = single_node and run.srt.single_node_mem_limit
+    node_gpus = run.cluster.gpus_per_node
+    job_gpus = node_gpus if exclusive else request.gpu_count // nodes
     job_mib = (
         0
-        if exclusive
-        else gpu_share_mib(
-            run.cluster.available_cpu_dram_mib,
-            request.gpu_count // nodes,
-            run.cluster.gpus_per_node,
-        )
+        if exclusive and not mem_limit
+        else gpu_share_mib(run.cluster.available_cpu_dram_mib, job_gpus, node_gpus)
     )
     job_config = config.SrtJob(
         srtctl_root=checkout.root,

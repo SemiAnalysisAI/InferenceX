@@ -9,6 +9,9 @@ The RTX PRO 6000 recipes select 2, 4 or 8 GPUs at concurrency 1 for the same mod
 precision and engines. H3 uses two-way tensor parallelism and Wan2.2 uses CFG parallel 2.
 Four and eight GPUs add Ulysses 2 and 4.
 
+The RTX 5090 recipes select 1, 2, 4 or 8 GPUs at concurrency 1 for MiniMax-H3 and Wan2.2-T2V-A14B
+in BF16 on both engines. They keep part of the weights in host memory.
+
 The GB200 recipes select 1, 2, 4 or 8 GPUs for MiniMax-H3 in BF16 on both engines, with the
 arm64 images. With 1, 2 and 4 GPUs they pass the B200 server flags. The 8 GPU point runs one server
 over two nodes. vLLM-Omni uses Ray, and SGLang passes its node flags,
@@ -77,6 +80,10 @@ be verified there before execution. On the clusters in `HUB_DOWNLOAD_CLUSTERS`
 snapshot, without the Ref2VA weights, into that cache before it submits. Historical artifacts remain evidence of their
 original workloads.
 
+A recipe can bind the server to one address, such as the Docker bridge on a host with a public
+address. The node name does not reach that address, so the launcher waits for the server's
+startup line in its log and the client waits for `/health`.
+
 A row with `node-count: 2` runs one server over two nodes; `gpus` stays the total and must divide
 evenly. Its recipe passes `--num-gpus` as a literal, because `{gpus_per_node}` is one node's share,
 and the flags `_node_flags` in [`video.py`](../infx/srt_slurm/video.py) requires: SGLang's
@@ -103,7 +110,7 @@ or vLLM-Omni's `OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0` in the selected recipe.
 Each engine accepts only the flags, spelled in full, environment variables and
 preambles that `_REVIEWED` in [`video.py`](../infx/srt_slurm/video.py) registers
 for it, each flag and switch at most once, and SGLang rows must set
-`--performance-mode speed`. `_REVIEWED_MODELS` beside it holds what one model
+`--performance-mode speed` (H3 rows may use `memory`). `_REVIEWED_MODELS` beside it holds what one model
 adds: the flags only its rows may pass, and the vLLM-Omni caches its rows must
 turn off. The binder refuses anything else before submission, so a new setting
 needs a reviewed change there, and a new model with its own settings needs one row.
@@ -163,8 +170,11 @@ matrix. `full-sweep-fail-fast` retains the repository's matrix-scoped fail-fast.
 Video's scheduler allocation and workflow timeout, including preparation and
 cleanup, are set in
 [`benchmark-tmpl.yml`](../../.github/workflows/benchmark-tmpl.yml); the caller's
-video limit overrides cluster profile defaults. Each request retains its explicit
-timeout. No automatic retry is added.
+video limit overrides cluster profile defaults. The allocation is 300 minutes,
+420 minutes on `rtx6000pro-cw`, and 720 minutes on `rtx5090-exo8` (1,440 for Wan2.2 on one GPU);
+the job timeout adds 15 minutes.
+Each request may take 900 seconds, or the cluster's `slurm.srt-slurm.video-request-seconds` (3,600 on
+`rtx5090-exo8`). No automatic retry is added.
 
 Artifact names are `h3-results-<run>-<attempt>-<recipe-fingerprint>`; the full
 fingerprint separates hardware, engines and deployments. `manifest.artifact_name`

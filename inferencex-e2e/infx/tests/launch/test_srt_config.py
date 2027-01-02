@@ -705,15 +705,17 @@ USES_TMP_PATH = settings(
     dram=st.integers(1024, 4_000_000),
     per_node=st.sampled_from([1, 2, 4, 8]),
     exclusive=st.booleans(),
+    limited=st.booleans(),
     data=st.data(),
 )
 def test_single_node_jobs_sharing_a_node_never_request_more_than_its_dram(
-    tmp_path, dram, per_node, exclusive, data
+    tmp_path, dram, per_node, exclusive, limited, data
 ):
     record = {
         "gpus-per-node": per_node, "arch": "x86_64", "scheduler": "slurm", "available-cpu-dram-mib": dram,
         "slurm": {"partition": "batch", "exclusive": True,
-                  "srt-slurm": {"network-interface": "", "single-node-exclusive": exclusive}},
+                  "srt-slurm": {"network-interface": "", "single-node-exclusive": exclusive,
+                                "single-node-mem-limit": limited}},
     }  # fmt: skip
     node = load_inventory({"labels": {"cluster:c": ["c_0"]}, "clusters": {"c": record}}).clusters[
         "c"
@@ -744,7 +746,7 @@ def test_single_node_jobs_sharing_a_node_never_request_more_than_its_dram(
         requested.append(rendered["default_sbatch_directives"]["mem"])
 
     if exclusive:
-        assert requested == ["0"] * len(gpus)
+        assert requested == [f"{dram}M" if limited else "0"] * len(gpus)
         return
     mib = [int(mem.removesuffix("M")) for mem in requested]
     assert sum(mib) <= dram

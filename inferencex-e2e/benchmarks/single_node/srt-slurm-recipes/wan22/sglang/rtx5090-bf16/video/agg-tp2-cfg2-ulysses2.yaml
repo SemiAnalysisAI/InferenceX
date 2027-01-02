@@ -1,0 +1,62 @@
+schema: 2
+name: wan22-sglang-agg-tp2-cfg2-ulysses2
+
+resources:
+  gpu_type: rtx5090
+
+services:
+  - name: video-server
+    args:
+      - --model-view
+      - snapshot
+      - --
+      - /opt/sglang/bin/python3
+      - -m
+      - evaluator.srt_selected
+      - serve
+      - --model-type
+      - diffusion
+      - --model-path
+      - '{model_path}'
+      - --model-id
+      - '{model_id}'
+      - --revision
+      - '{model_revision}'
+      - --num-gpus
+      - '{gpus_per_node}'
+      - --cfg-parallel-size
+      - '2'
+      - --ulysses-degree
+      - '2'
+      - --tp-size
+      - '2'
+      - --encoder-parallel
+      - fold
+      - --flow-shift
+      - '12.0'
+      - --warmup-resolutions
+      - 1280x720
+      - --disable-conditioning-cache
+      - --log-requests
+      - --log-requests-level
+      - '1'
+      - --performance-mode
+      - speed
+      - --host
+      - 172.17.0.1
+      - --port
+      - '30283'
+      - --enable-torch-compile
+      - 'false'
+      - --dit-cpu-offload
+      - 'true'
+      - --attention-backend
+      - torch_sdpa
+      - --warmup-num-frames
+      - '21'
+    env:
+      VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
+      # Do not round the pinned copies of 25 and 67.5 MiB weights up to 32 and 128 MiB.
+      PYTORCH_CUDA_ALLOC_CONF: pinned_max_round_threshold_mb:16
+    readiness:
+      timeout_seconds: 3600

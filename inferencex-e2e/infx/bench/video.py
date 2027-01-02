@@ -164,9 +164,8 @@ def main(argv: list[str]) -> int:
         output.mkdir(parents=True, exist_ok=True)
         window_dir.mkdir(parents=True, exist_ok=True)
         url = endpoint()
-        if nodes > 1:
-            # Several nodes pass the launcher probe on their logs, before SGLang finishes its warmup.
-            server.wait_ready(f"{url}/health", timeout_s=SERVER_WARMUP_SECONDS)
+        # A launcher probe on the server log passes before SGLang finishes its warmup.
+        server.wait_ready(f"{url}/health", timeout_s=SERVER_WARMUP_SECONDS)
         runs = srt_selected.run_matrix(
             plan,
             runtime=native["VIDEO_RUNTIME"],

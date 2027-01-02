@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from infx.clusters import load_inventory
 from infx.config import repository_root
 from infx.srt_slurm import video
 from infx.srt_slurm.workload import NATIVE_TELEMETRY_BLOCK, VIDEO_BLOCK
@@ -131,6 +132,40 @@ def test_selected_engine_revision_must_match_bound_point(native_fragment):
         video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
 
 
+@pytest.mark.repo_data
+@pytest.mark.parametrize(("host", "probe"), [
+    ("0.0.0.0", "http"), ("::", "http"), ("172.17.0.1", "log"),
+])  # fmt: skip
+def test_server_on_one_address_is_probed_through_its_log(native_fragment, host, probe):
+    raw, write = native_fragment
+    args = raw["services"][0]["args"]
+    args[args.index("--host") + 1] = host
+    args.append("--disable-conditioning-cache")
+    [bound] = video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)["services"]
+    assert {"http", "log"} & bound["readiness"].keys() == {probe}
+
+
+@pytest.mark.repo_data
+@pytest.mark.parametrize(("runner", "seconds"), [
+    ("cluster:slow", "1800"), ("cluster:fast", "900"), ("spans-clusters", "900"),
+])  # fmt: skip
+def test_a_cluster_can_raise_the_limit_of_one_request(native_fragment, monkeypatch, runner, seconds):
+    def record(**settings):
+        slurm = {"partition": "p", "exclusive": True, "srt-slurm": {"network-interface": "", **settings}}
+        return {"gpus-per-node": 8, "arch": "x86_64", "scheduler": "slurm", "slurm": slurm}
+
+    clusters = load_inventory({
+        "labels": {"cluster:slow": ["slow_0"], "cluster:fast": ["fast_0"]},
+        "clusters": {"slow": record(**{"video-request-seconds": 1800}), "fast": record()},
+    }).clusters  # fmt: skip
+    monkeypatch.setattr(video, "load_clusters", lambda _path: clusters)
+    raw, write = native_fragment
+    raw["services"][0]["args"].append("--disable-conditioning-cache")
+    point = {**ENV, "FRAMEWORK": "sglang", "RUNNER_TYPE": runner}
+    command = video.prepare(write(raw), point, root=ROOT)["benchmark"]["command"]
+    assert command.endswith(f" video client --request-seconds {seconds}")
+
+
 def _as_vllm(raw):
     [server] = raw["services"]
     server["args"] = [
@@ -168,6 +203,7 @@ def test_omni_compiler_preamble_only_binds_on_vr200(native_fragment):
     ({"args": ["--diffusion-attention-backend", "RAINFUSION_ATTN"]}, "flag --diffusion-attention-backend="),
     ({"env": {"DIFFUSION_CACHE_BACKEND": "cache_dit"}}, "variable DIFFUSION_CACHE_BACKEND"),
     ({"env": {"VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": "FP8"}}, "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION='FP8'"),
+    ({"env": {"PYTORCH_CUDA_ALLOC_CONF": "pinned_max_round_threshold_mb:128"}}, "variable PYTORCH_CUDA_ALLOC_CONF="),
     ({"preamble": "export DIFFUSION_CACHE_BACKEND=cache_dit"}, "preamble"),
 ])  # fmt: skip
 def test_vllm_omni_recipe_binds_only_reviewed_settings(native_fragment, fault, refusal):
@@ -175,7 +211,11 @@ def test_vllm_omni_recipe_binds_only_reviewed_settings(native_fragment, fault, r
     _as_vllm(raw)
     [server] = raw["services"]
     server["args"] += ["--diffusion-attention-backend", "FLASH_ATTN"]
-    server["env"] |= {"OMNI_DIFFUSION_PROMPT_EMBED_CACHE": "0", "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": "NONE"}
+    server["env"] |= {
+        "OMNI_DIFFUSION_PROMPT_EMBED_CACHE": "0",
+        "PYTORCH_CUDA_ALLOC_CONF": "pinned_max_cached_size_mb:128",
+        "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": "NONE",
+    }
     video.prepare(write(raw), ENV, root=ROOT)
 
     server["args"] += fault.get("args", [])
@@ -192,11 +232,13 @@ def test_vllm_omni_recipe_binds_only_reviewed_settings(native_fragment, fault, r
     (["--enable-torch-compile", "--enable-cache-dit"], {}, "flag --enable-torch-compile needs a value"),
     (["--tp-size", "4"], {}, "argument --tp-size is given twice"),
     ([], {"SGLANG_CACHE_DIT_ENABLED": "true"}, "variable SGLANG_CACHE_DIT_ENABLED"),
+    ([], {"PYTORCH_CUDA_ALLOC_CONF": "pinned_max_cached_size_mb:128"}, "variable PYTORCH_CUDA_ALLOC_CONF="),
 ])  # fmt: skip
 def test_sglang_recipe_binds_only_reviewed_settings(native_fragment, args, env, refusal):
     raw, write = native_fragment
     [server] = raw["services"]
     server["args"].append("--disable-conditioning-cache")
+    server["env"]["PYTORCH_CUDA_ALLOC_CONF"] = "pinned_max_round_threshold_mb:16"
     video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
 
     server["args"] += args
@@ -455,8 +497,9 @@ def test_load_spec_follows_edits_to_the_spec_and_its_helper(tmp_path):
 
 
 @pytest.mark.repo_data
+@pytest.mark.parametrize("host", ["0.0.0.0", "10.0.0.7"])
 @pytest.mark.parametrize("runtime", ["sglang", "vllm-omni"])
-def test_a_two_node_server_splits_its_gpus_and_joins_one_group(native_fragment, runtime):
+def test_a_two_node_server_splits_its_gpus_and_joins_one_group(native_fragment, runtime, host):
     raw, write = native_fragment
     [server] = raw["services"]
     point = {**ENV, "FRAMEWORK": runtime, "GPU_COUNT": "8", "NODE_COUNT": "2",
@@ -469,6 +512,7 @@ def test_a_two_node_server_splits_its_gpus_and_joins_one_group(native_fragment, 
         server["env"]["OMNI_DIFFUSION_PROMPT_EMBED_CACHE"] = "0"
         server["args"] += ["--ring", "2"]
         joining = RAY_ARGS
+    server["args"][server["args"].index("--host") + 1] = host
     server["args"][server["args"].index("--num-gpus") + 1] = "8"
     with pytest.raises(ValueError, match=joining[0]):
         video.prepare(write(raw), point, root=ROOT)
@@ -478,7 +522,8 @@ def test_a_two_node_server_splits_its_gpus_and_joins_one_group(native_fragment, 
     [service] = bound["services"]
     assert (service["nodes"], bound["resources"]["gpus_per_node"]) == (2, 4)
     assert service["args"][-len(joining):] == joining
-    assert "log" in service["readiness"] and "http" not in service["readiness"]
+    assert service["readiness"]["log"] == {"pattern": video._NODE_READY[runtime]}
+    assert "http" not in service["readiness"]
     assert bound["benchmark"]["env"]["NODE_COUNT"] == service["env"]["NODE_COUNT"] == "2"
     assert ("ray-omni.sh" in service.get("preamble", "")) is (runtime == "vllm-omni")
     assert 'srun_options.gpus-per-node="4"' in video.runtime_arguments(point)

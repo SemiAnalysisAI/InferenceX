@@ -15673,3 +15673,13 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - h3-bf16-rtx5090-sglang-video
+    - h3-bf16-rtx5090-vllm-omni-video
+    - wan22-bf16-rtx5090-sglang-video
+    - wan22-bf16-rtx5090-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 and Wan2.2-T2V-A14B BF16 runs on RTX 5090 with SGLang and vLLM-Omni."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6091

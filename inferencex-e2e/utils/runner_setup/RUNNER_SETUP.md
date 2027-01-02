@@ -409,7 +409,21 @@ units load it with `EnvironmentFile=-/etc/environment`, and without it name reso
 
 Both hosts run the dashboard collector, so the priority controller admits their jobs like any
 other cluster. The RTX 5090 host holds neither H3 nor Wan2.2 in bf16 across its 64 GB, so no
-video config targets it yet.
+video config targets that two-card host.
+
+### Exo eight-GPU RTX 5090
+
+Use `cluster:rtx5090-exo8` for the eight-card VideoGenX rows. Its only runner
+is `rtx5090-exo8_00`. Leave the generic `rtx5090` label on the two-card host.
+Keep priority admission enabled. Before a sweep, verify the controller sees
+current Slurm telemetry and can assign an exclusive job to the new runner.
+
+The video service and DCGM exporter bind to the Docker bridge address, `172.17.0.1`, so neither
+port is open on the host's other interfaces. `network-interface: docker0` gives the client and the
+power collector the same address. Confirm that `docker0` has it. The cluster record turns off the image's
+driver check, so also confirm that the driver is 580 or newer, which CUDA 13 images need.
+Wan2.2 on one GPU requests 24 hours, so the `MaxTime` of partition `rtx5090` must allow that.
+The launcher downloads both pinned snapshots into the hub cache when they are missing.
 
 The login node (where the runners live) and the Slurm compute nodes (where benchmarks
 run) exchange everything through the filesystem, so every path the CI touches must be
