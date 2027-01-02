@@ -416,6 +416,7 @@ clusters:
       volumes:
         hf-hub-cache: {path: /mnt/data/hf-hub-cache}
         aiperf-cache: {path: /mnt/data/aiperf-cache}
+        compile-cache: {path: /mnt/data/compile-cache}
       squash:
         dir: /mnt/data/squash
         visibility: shared
@@ -430,6 +431,7 @@ clusters:
             port: 9401
             command: "dcgm-exporter --collect-interval=1000 --address :{port} -f /configs/dcgm-counters-noprof.csv"
         network-interface: ""
+        compile-cache: compile-cache
         gpus-per-node-directive: false
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
@@ -444,6 +446,7 @@ clusters:
       gres: "gpu:h100:{gpus}"
       volumes:
         hf-hub-cache: {path: /mnt/vast/gharunner/hf-hub-cache}
+        compile-cache: {path: /mnt/vast/gharunner/compile-cache}
       squash:
         dir: /mnt/vast/gharunner/squash
         visibility: shared
@@ -453,6 +456,7 @@ clusters:
         extra:
           default_gpu_exporter: *nvidia-exporter
         network-interface: ""
+        compile-cache: compile-cache
         gpus-per-node-directive: false
         single-node-exclusive: false
   h100-dsxe:
@@ -473,6 +477,7 @@ clusters:
       volumes:
         hf-hub-cache: {path: /data/home/sa-gha-runner/gharunners/hf-hub-cache}
         aiperf-cache: {path: /data/home/sa-gha-runner/gharunners/ai-perf-cache}
+        compile-cache: {path: /data/home/sa-gha-runner/gharunners/compile-cache}
         data-models: {path: /data/models}
         scratch: {path: /scratch/models, visibility: node-local}
       squash:
@@ -484,6 +489,7 @@ clusters:
         extra:
           default_gpu_exporter: *nvidia-exporter
         network-interface: ""
+        compile-cache: compile-cache
         single-node-models: staged
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
@@ -507,6 +513,7 @@ clusters:
       volumes:
         hf-hub-cache: {path: /models/gharunners/hf-hub-cache}
         aiperf-cache: {path: /home/sa-shared/gharunners/ai-perf-cache}
+        compile-cache: {path: /home/sa-shared/gharunners/compile-cache}
         models: {path: /models}
       squash:
         dir: /data/containers
@@ -539,6 +546,7 @@ clusters:
         volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
           hf-hub-cache: /hf_hub_cache
+        compile-cache: compile-cache
         power-exporter-port: 9401
   b200-nscale:
     gpus-per-node: 8
@@ -569,6 +577,7 @@ clusters:
         hf-home: {path: ~/.cache/huggingface}
         hf-hub-cache: {path: /data/home/sa-shared/gharunners/hf-hub-cache}
         aiperf-cache: {path: /data/home/sa-shared/gharunners/aiperf-cache}
+        compile-cache: {path: /data/home/sa-shared/gharunners/compile-cache}
         scratch: {path: /scratch/models, visibility: node-local}
         data-models: {path: /data/models, visibility: shared}
         writable-models: {path: /data/home/sa-shared/gharunners/models}
@@ -595,6 +604,7 @@ clusters:
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
           hf-hub-cache: /hf_hub_cache
+        compile-cache: compile-cache
         power-exporter-port: 9401
   b300-dsxe:
     gpus-per-node: 8
@@ -693,6 +703,7 @@ clusters:
       volumes:
         hf-hub-cache: {path: /mnt/lustre01/users-public/sa-shared/hf-hub-cache}
         aiperf-cache: {path: /mnt/lustre01/users-public/sa-shared/ai-perf-cache}
+        compile-cache: {path: /mnt/lustre01/users-public/sa-shared/compile-cache}
         dynamo-wheels: {path: /mnt/lustre01/users-public/sa-shared/gha-runs/dynamo-wheels}
         lustre-models: {path: /mnt/lustre01/models}
         sa-shared-models: {path: /mnt/lustre01/users-public/sa-shared/models}
@@ -724,6 +735,7 @@ clusters:
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
           hf-hub-cache: /hf_hub_cache
+        compile-cache: compile-cache
         power-exporter-port: 9401
         cpu-power-exporter: {source: acpi}
   gb200-nv-new:
@@ -753,6 +765,7 @@ clusters:
       volumes:
         hf-hub-cache: {path: /data/home/sa-gha-runner/gharunners/hf-hub-cache}
         aiperf-cache: {path: /data/home/sa-gha-runner/gharunners/ai-perf-cache}
+        compile-cache: {path: /data/home/sa-gha-runner/gharunners/compile-cache-gb200}
         scratch: {path: /scratch/models, visibility: node-local}
         data-models: {path: /data/models}
       squash:
@@ -779,6 +792,7 @@ clusters:
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
           hf-hub-cache: /hf_hub_cache
+        compile-cache: compile-cache
         power-exporter-port: 9401
   gb300-nv:
     gpus-per-node: 4
@@ -805,6 +819,7 @@ clusters:
       volumes:
         hf-hub-cache: {path: /data/home/sa-shared/gharunners/hf-hub-cache}
         aiperf-cache: {path: /data/home/sa-shared/gharunners/ai-perf-cache}
+        compile-cache: {path: /data/home/sa-shared/gharunners/compile-cache-gb300}
         dynamo-wheels: {path: /data/home/sa-shared/gharunners/dynamo-wheels}
         scratch: {path: /scratch/models, visibility: node-local}
         data-models: {path: /data/models}
@@ -837,6 +852,7 @@ clusters:
           aiperf-cache: /aiperf_mmap_cache
           hf-hub-cache: /hf_hub_cache
           dynamo-wheels: /configs/dynamo-wheels
+        compile-cache: compile-cache
         power-exporter-port: 19401
         cpu-power-exporter: {source: acpi}
   vr200-nv:
@@ -909,6 +925,7 @@ clusters:
       volumes:
         hf-hub-cache: {path: /raid/inferencex/models/hub, visibility: node-local}
         aiperf-cache: {path: /raid/inferencex/aiperf-mmap-cache, visibility: node-local}
+        compile-cache: {path: /home/ext-cjquilici/inferencex-mi300x-amd/compile-cache}
       squash:
         dir: /raid/inferencex/squash
         visibility: node-local
@@ -918,6 +935,7 @@ clusters:
         workspace-mounts: &amd-exporter-config
           runners/srt-slurm/exporters/amd-power.json: /etc/metrics/config.json
         network-interface: ""
+        compile-cache: compile-cache
         single-node-time-limit: 180
         gpus-per-node-directive: true
         segment-directive: false
@@ -960,6 +978,7 @@ clusters:
       volumes:
         hf-hub-cache: {path: /home/ext-cjquilici/inferencex-mi325x-amd/hf-hub-cache}
         aiperf-cache: {path: /home/ext-cjquilici/inferencex-mi325x-amd/aiperf-cache}
+        compile-cache: {path: /home/ext-cjquilici/inferencex-mi325x-amd/compile-cache}
       squash:
         dir: /home/ext-cjquilici/inferencex-mi325x-amd/squash
         visibility: shared
@@ -972,6 +991,7 @@ clusters:
         gpus-per-node-directive: true
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
+        compile-cache: compile-cache
         segment-directive: false
         cpu-power-exporter: {source: rapl}
         mounts:
@@ -1061,6 +1081,7 @@ clusters:
       volumes:
         hf-hub-cache: {path: /home/inferencex/models/hf-hub-cache}
         aiperf-cache: {path: /home/inferencex/.cache/inferencex/aiperf-cache}
+        compile-cache: {path: /home/inferencex/.cache/inferencex/compile-cache}
       squash:
         dir: /home/inferencex/.cache/inferencex/squash
         visibility: shared
@@ -1074,6 +1095,7 @@ clusters:
             port: 9401
             command: "dcgm-exporter --collect-interval=1000 --address :{port} -f /configs/dcgm-counters-noprof.csv"
         network-interface: ""
+        compile-cache: compile-cache
         gpus-per-node-directive: false
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
@@ -1091,6 +1113,7 @@ clusters:
       volumes:
         hf-hub-cache: {path: /mnt/data/hf-hub-cache}
         aiperf-cache: {path: /mnt/data/aiperf-cache}
+        compile-cache: {path: /mnt/data/compile-cache-rtx6000pro}
       squash:
         dir: /mnt/data/squash
         visibility: shared
@@ -1102,7 +1125,9 @@ clusters:
         extra:
           default_gpu_exporter: *nvidia-exporter
         network-interface: ""
+        compile-cache: compile-cache
         gpus-per-node-directive: false
+        video-container-check: true
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
   rtx6000pro-exo:
@@ -1118,6 +1143,7 @@ clusters:
       volumes:
         hf-hub-cache: {path: /home/inferencex/models/hf-hub-cache}
         aiperf-cache: {path: /home/inferencex/.cache/inferencex/aiperf-cache}
+        compile-cache: {path: /home/inferencex/.cache/inferencex/compile-cache-rtx6000pro}
       squash:
         dir: /home/inferencex/.cache/inferencex/squash
         visibility: shared
@@ -1134,3 +1160,4 @@ clusters:
         gpus-per-node-directive: false
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
+        compile-cache: compile-cache
