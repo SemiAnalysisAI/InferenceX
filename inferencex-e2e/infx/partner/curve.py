@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from infx.results.agentic.artifacts import load_aggregate, load_records
-from infx.results.agentic.request_metrics import compute_request_metrics
+from infx.results.agentic.common import stats_for
+from infx.results.agentic.request_metrics import request_signals
 from infx.results.published_metrics import interactivity
 
 RECORDS = "profile_export.jsonl"
@@ -47,14 +48,22 @@ def curve_row(artifacts: Path, concurrency: int, gpus: int) -> dict[str, float |
     aggregate = load_aggregate(artifacts / AGGREGATE)
     if aggregate["request_count"]["avg"] != len(records):
         raise ValueError("aggregate success count differs from the profiled records")
-    flat, _ = compute_request_metrics(records, aggregate)
-    measured = {"benchmark_type": "agentic_traces", "metrics": flat}
+    signals = request_signals(records)
+    latency = {
+        key: value
+        for name in ("itl", "full_response_itl", "e2el")
+        for key, value in stats_for(name, [ms / 1000 for ms in signals[f"{name}_ms"]]).items()
+    }
+    measured = {"benchmark_type": "agentic_traces", "metrics": latency}
+    tokens = {name: sum(signals["tokens"][name]) for name in ("input", "output_actual")}
+    # An unusable span has no duration; the zero rate then fails the check below.
+    per_gpu = 1e9 / signals["duration_ns"] / gpus if signals["duration_ns"] else 0
     point = {
         "conc": concurrency,
-        "tput_per_gpu": flat.get("total_tput_tps", 0) / gpus,
-        "output_tput_per_gpu": flat.get("output_tput_tps", 0) / gpus,
+        "tput_per_gpu": sum(tokens.values()) * per_gpu,
+        "output_tput_per_gpu": tokens["output_actual"] * per_gpu,
         "p90_intvty": interactivity(measured),
-        "p90_e2el": flat.get("p90_e2el"),
+        "p90_e2el": latency.get("p90_e2el"),
     }
     if unusable := sorted(name for name, value in point.items() if not _positive(value)):
         raise ValueError(f"records yield no usable {' or '.join(unusable)}")

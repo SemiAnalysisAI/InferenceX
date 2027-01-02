@@ -504,18 +504,19 @@ SWEEP_PAGES = {
 }
 
 
-@pytest.mark.parametrize("labels,title", [
-    ([], "Add a config (#1321)"),
-    (["non-canary-full-sweep-enabled", "all-evals"], "Reuse-Run-Id: (#1321)"),
+@pytest.mark.parametrize("labels,title,artifact", [
+    ([], "Add a config (#1321)", "results_bmk"),
+    (["non-canary-full-sweep-enabled", "all-evals"], "Reuse-Run-Id: (#1321)",
+     "eval_gptoss_c32_a2_runner"),
 ], ids=["plain", "labels-and-trailer-shaped-title"])
 def test_main_reuses_the_run_and_attempt_the_squash_commit_pins(
-    monkeypatch, tmp_path, labels, title,
+    monkeypatch, tmp_path, labels, title, artifact,
 ) -> None:
     outputs = run_merge_ingest(monkeypatch, tmp_path, {
         "/pulls/1321": merged_pr(labels),
         "/commits/merge-sha": squash_commit(25763404168, 3, title),
         "/actions/runs/25763404168": SWEEP_RUN,
-    }, SWEEP_PAGES)
+    }, {**SWEEP_PAGES, "/actions/runs/25763404168/artifacts": [{"name": artifact}]})
 
     assert outputs["reuse-enabled"] == "true"
     assert outputs["reuse-source-run-id"] == "25763404168"
@@ -937,3 +938,19 @@ def test_sync_gate_rejects_changed_selection_even_if_use_is_restored(monkeypatch
             reuse.decide(args, "token")
         result = reuse.decide(args, "token")
     assert (result["reuse-source-run-id"], result["reuse-source-run-attempt"]) == ("101", "1")
+
+
+@pytest.mark.parametrize(("names", "reusable"), [
+    ({"bmk_dsr1_fp8_sglang_tp8_conc4_a1_runner"}, True),
+    ({"bmk_agentic_dsr1_conc4_a2_runner"}, True),
+    ({"results_bmk"}, True),
+    ({"eval_results_all"}, True),
+    ({"eval_gptoss_c32_a2_runner"}, True),
+    ({"eval_", "eval_server_logs_gptoss_c32_a2_runner"}, False),
+    ({"bmk_"}, False),
+    ({"server_logs_bmk_x", "run-stats", "changelog-metadata"}, False),
+])  # fmt: skip
+def test_per_job_results_are_reusable_without_an_aggregate(names, reusable):
+    from infx.workflows.sweep_runs import has_reusable_result_artifacts
+
+    assert has_reusable_result_artifacts(names) is reusable

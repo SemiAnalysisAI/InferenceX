@@ -23,6 +23,11 @@ from .power import (
 )
 from .topology import Parallelism, validate_parallelism
 
+# benchmark_serving writes statistic first; older collectors put it last.
+_STAT = r"(?:mean|median|std|p(?:100|[0-9]{1,2}(?:\.[0-9]+)?))"
+_LATENCY = r"(?:ttft|tpot|itl|e2el|e2e_latency)"
+_LATENCY_MS = re.compile(rf"(?:{_STAT}_{_LATENCY}|{_LATENCY}_{_STAT})_ms")
+
 _BASE_ENV_VARS = (
     "RUNNER_TYPE", "FRAMEWORK", "PRECISION", "SPEC_DECODING", "RESULT_FILENAME", "ISL", "OSL",
     "DISAGG", "MODEL_PREFIX", "IMAGE",
@@ -95,22 +100,8 @@ def _layout(env: Mapping[str, str], fields: Iterable[tuple[str, str, str | None]
     )
 
 
-def _throughputs(
-    benchmark: Mapping[str, Any], total_gpus: int, output_gpus: int, input_gpus: int
-) -> dict[str, float]:
-    """Total, output and input token throughput per GPU of their denominators."""
-    return {
-        "tput_per_gpu": float(benchmark["total_token_throughput"]) / total_gpus,
-        "output_tput_per_gpu": float(benchmark["output_throughput"]) / output_gpus,
-        "input_tput_per_gpu": (
-            float(benchmark["total_token_throughput"]) - float(benchmark["output_throughput"])
-        )
-        / input_gpus,
-    }
-
-
-def _single_node_fields(benchmark: Mapping[str, Any], env: Mapping[str, str]) -> dict[str, Any]:
-    """The topology and per-GPU throughput of a single-node result."""
+def _single_node_fields(env: Mapping[str, str]) -> dict[str, Any]:
+    """The topology and physical GPU allocation of a single-node result."""
     require_environment(env, ["TP", "EP_SIZE", "DP_ATTENTION", "GPU_COUNT"])
     parallelism = _layout(env, _SINGLE_NODE_LAYOUT)
     validate_parallelism(parallelism)
@@ -121,14 +112,12 @@ def _single_node_fields(benchmark: Mapping[str, Any], env: Mapping[str, str]) ->
         "is_multinode": False,
         **parallelism.fields(),
         "dp_attention": env["DP_ATTENTION"],
-        **_throughputs(benchmark, num_gpus, num_gpus, num_gpus),
+        "throughput_gpu_count": num_gpus,
     }
 
 
-def _multinode_fields(
-    benchmark: Mapping[str, Any], env: Mapping[str, str], disagg: bool
-) -> dict[str, Any]:
-    """The topology and per-GPU throughput of a multinode result."""
+def _multinode_fields(env: Mapping[str, str], disagg: bool) -> dict[str, Any]:
+    """The topology and physical GPU allocation of a multinode result."""
     require_environment(env, _MULTINODE_ENV_VARS)
     prefill_hardware = env.get("PREFILL_HARDWARE", "")
     decode_hardware = env.get("DECODE_HARDWARE", "")
@@ -154,7 +143,8 @@ def _multinode_fields(
         raise ValueError("Multinode results require at least one GPU.")
     if prefill_gpus <= 0:
         raise ValueError("Multinode results require at least one prefill GPU.")
-    output_gpus = decode_gpus if decode_gpus > 0 else total_gpus
+    if decode_gpus < 0:
+        raise ValueError("Decode GPU count cannot be negative.")
     fields |= {
         "is_multinode": True,
         **prefill.fields("prefill_"),
@@ -165,7 +155,7 @@ def _multinode_fields(
         "decode_num_workers": decode_num_workers,
         "num_prefill_gpu": prefill_gpus,
         "num_decode_gpu": decode_gpus,
-        **_throughputs(benchmark, total_gpus, output_gpus, prefill_gpus),
+        "throughput_gpu_count": total_gpus,
     }
     if prefill_hardware:
         fields["prefill_hw"] = prefill_hardware
@@ -217,17 +207,22 @@ def build_result(benchmark: Mapping[str, Any], env: Mapping[str, str]) -> dict[s
         data["kv_p2p_transfer"] = kv_p2p_transfer
 
     if env.get("IS_MULTINODE", "false").lower() == "true":
-        data |= _multinode_fields(benchmark, env, disagg)
+        data |= _multinode_fields(env, disagg)
     elif disagg:
         raise ValueError("Disaggregated mode requires multinode setup.")
     else:
-        data |= _single_node_fields(benchmark, env)
+        data |= _single_node_fields(env)
 
-    for key, value in benchmark.items():
-        if key.endswith("ms") and math.isfinite(float(value)):
-            data[key.replace("_ms", "")] = float(value) / 1000.0
-        if "tpot" in key and math.isfinite(float(value)) and float(value) > 0:
-            data[key.replace("_ms", "").replace("tpot", "intvty")] = 1000.0 / float(value)
+    # Ingest derives per-GPU rates from physical placement, not parallelism widths.
+    data["fixed_throughput_version"] = 1
+    data["total_token_throughput"] = float(benchmark["total_token_throughput"])
+    data["output_throughput"] = float(benchmark["output_throughput"])
+
+    data["fixed_latency_ms"] = {
+        key: float(value)
+        for key, value in benchmark.items()
+        if _LATENCY_MS.fullmatch(key) and math.isfinite(float(value))
+    }
     return data
 
 

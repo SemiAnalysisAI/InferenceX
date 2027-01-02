@@ -27,7 +27,6 @@ from infx.results.collect_events import FILENAME, SCHEMA_VERSION
 
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _PINNED = re.compile(r"@(sha256:[0-9a-f]{64})$")
-_RESULT_GPUS = re.compile(r"_gpus_([0-9]+)")
 
 
 class Outcome(StrEnum):
@@ -441,9 +440,7 @@ class JobEventBuilder:
             if name == f"{stem}.json" or (name.startswith(f"{stem}_") and name.endswith(".json"))
         ]
         points = (
-            _point(self.workspace / name, record.topology.gpu_count)
-            for name in names
-            if not name.endswith(".pytorch.json")
+            _point(self.workspace / name) for name in names if not name.endswith(".pytorch.json")
         )
         return [point for point in points if point is not None]
 
@@ -582,7 +579,7 @@ def _git_head(path: Path) -> str | None:
     return None
 
 
-def _point(path: Path, gpu_count: int | None) -> Metrics | None:
+def _point(path: Path) -> Metrics | None:
     """A fixed-sequence or AgentX result's point; None for another file."""
     try:
         result = json.loads(path.read_text())
@@ -593,19 +590,17 @@ def _point(path: Path, gpu_count: int | None) -> Metrics | None:
     if isinstance(result.get("request_metrics"), dict):
         return _agentx_point(path.name, result)
     if "max_concurrency" in result:
-        match = _RESULT_GPUS.search(path.name)
-        return _fixed_point(path.name, result, int(match.group(1)) if match else gpu_count)
+        return _fixed_point(path.name, result)
     return None
 
 
-def _fixed_point(name: str, result: dict[str, Any], gpus: int | None) -> Metrics:
-    """The benchmark client's raw result: latencies in ms, per-GPU throughput left to compute."""
+def _fixed_point(name: str, result: dict[str, Any]) -> Metrics:
+    """Record client measurements. App ingest knows the final per-pool denominators."""
     completed = _count(result, "completed")
     failed = _count(_mapping(result, "benchmark_outcome"), "failed")
     requested = _count(result, "num_prompts")
     if failed is None and completed is not None and requested is not None:
         failed = requested - completed if requested >= completed else None
-    total = _value(result, "total_token_throughput")
     return Metrics(
         source=name,
         conc=_count(result, "max_concurrency"),
@@ -613,7 +608,6 @@ def _fixed_point(name: str, result: dict[str, Any], gpus: int | None) -> Metrics
         requests_failed=failed,
         request_throughput=_value(result, "request_throughput"),
         output_throughput=_value(result, "output_throughput"),
-        total_throughput_per_gpu=total / gpus if total is not None and gpus else None,
         ttft_p50_ms=_value(result, "median_ttft_ms"),
         ttft_p99_ms=_value(result, "p99_ttft_ms"),
         tpot_p50_ms=_value(result, "median_tpot_ms"),
@@ -621,7 +615,7 @@ def _fixed_point(name: str, result: dict[str, Any], gpus: int | None) -> Metrics
 
 
 def _agentx_point(name: str, result: dict[str, Any]) -> Metrics:
-    """The AgentX aggregate: latencies in seconds, throughput already per GPU."""
+    """Report outcomes for raw points and retain any legacy summary measurements."""
     metrics = _mapping(result, "request_metrics")
     throughput, latency = _mapping(metrics, "throughput"), _mapping(metrics, "latency")
     ttft, tpot = _mapping(latency, "ttft"), _mapping(latency, "tpot")

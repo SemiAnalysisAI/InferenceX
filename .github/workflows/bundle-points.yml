@@ -1,0 +1,68 @@
+name: Template - Bundle benchmark and eval points
+
+on:
+  workflow_call:
+
+permissions:
+  actions: read # List the run's artifacts, including earlier attempts.
+
+jobs:
+  bundle-points:
+    name: bundle-points
+    runs-on: ubuntu-latest
+    steps:
+      - name: Select the latest artifact for each point directory
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" |
+            jq -s '
+              [.[].artifacts[] | select(.expired == false)
+                | select(.name | (startswith("bmk_") or startswith("eval_"))
+                    and (startswith("eval_server_logs_") | not) and . != "eval_results_all")
+                | {id, name}]
+              | group_by(.name) | map(max_by(.id))' > points.json
+          jq -r '"ids=" + (map(.id | tostring) | join(","))' points.json >> "$GITHUB_OUTPUT"
+
+      - name: Download benchmark and eval artifacts
+        if: steps.select.outputs.ids != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.select.outputs.ids }}
+          path: raw-points/
+          merge-multiple: false
+
+      - name: Verify the directory for each selected artifact
+        if: steps.select.outputs.ids != ''
+        run: |
+          python3 -I - <<'PY'
+          import json
+          from pathlib import Path
+
+          root = Path("raw-points")
+          names = {point["name"] for point in json.loads(Path("points.json").read_text())}
+          # download-artifact flattens a single match even with merge-multiple disabled.
+          if len(names) == 1:
+              name, = names
+              if Path(name).name != name:
+                  raise SystemExit("Invalid point artifact name")
+              single = root.rename("single-point")
+              root.mkdir()
+              single.rename(root / name)
+          if {path.name for path in root.iterdir()} != names:
+              raise SystemExit("Downloaded point directories differ from the run's artifacts")
+          for directory in root.iterdir():
+              if not any(path.is_file() for path in directory.glob("*.json")):
+                  raise SystemExit(f"Missing point JSON in {directory}")
+          PY
+
+      - name: Upload raw benchmark and eval points
+        if: steps.select.outputs.ids != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-points-v1
+          path: raw-points/
+          overwrite: true
+          if-no-files-found: error

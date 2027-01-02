@@ -14,6 +14,14 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 MODULE_COMMAND = [sys.executable, "-m", "infx.results.fixed_sequence"]
 
 
+def assert_raw_throughput(row, total, output, gpu_count):
+    assert row["fixed_throughput_version"] == 1
+    assert row["total_token_throughput"] == total
+    assert row["output_throughput"] == output
+    assert row["throughput_gpu_count"] == gpu_count
+    assert not {"tput_per_gpu", "input_tput_per_gpu", "output_tput_per_gpu"}.intersection(row)
+
+
 @pytest.mark.parametrize('fingerprint', ['', 'a' * 64, 'a' * 16 + 'b' * 48])
 def test_long_multinode_names_survive_result_and_power_processing(
     tmp_path, multinode_env_vars, sample_benchmark_result, fingerprint
@@ -51,15 +59,13 @@ def test_result_builder_uses_explicit_readonly_inputs(single_node_env_vars, monk
         "ttft_p50_ms": 250, "tpot_p50_ms": 20,
     }
     result = build_result(MappingProxyType(benchmark), MappingProxyType(env))
-    assert result["tput_per_gpu"] == 6
-    assert result["input_tput_per_gpu"] == 2
-    assert result["output_tput_per_gpu"] == 4
-    assert result["ttft_p50"] == 0.25
-    assert result["intvty_p50"] == 50
+    assert_raw_throughput(result, 12, 8, 2)
+    assert result["fixed_latency_ms"] == {"ttft_p50_ms": 250, "tpot_p50_ms": 20}
+    assert not {"ttft_p50", "tpot_p50", "intvty_p50"}.intersection(result)
 
     second = build_result(benchmark, {**env, "TP": "4", "GPU_COUNT": "4"})
-    assert second["tput_per_gpu"] == 3
-    assert result["tput_per_gpu"] == 6
+    assert_raw_throughput(second, 12, 8, 4)
+    assert_raw_throughput(result, 12, 8, 2)
     assert env["TP"] == "2"
     assert benchmark["ttft_p50_ms"] == 250
     assert list(tmp_path.iterdir()) == []
@@ -82,15 +88,12 @@ def test_multinode_explicit_gpu_counts_control_decode_fields_and_denominators(
     assert result["decode_num_workers"] == 3
     assert result["num_prefill_gpu"] == 20
     assert result["num_decode_gpu"] == 0
-    assert result["tput_per_gpu"] == 30
-    assert result["input_tput_per_gpu"] == 10
-    assert result["output_tput_per_gpu"] == 20
+    assert_raw_throughput(result, 600, 400, 20)
 
     result = build_result(benchmark, {**env, "DECODE_GPUS": "4"})
     assert [result[key] for key in ("decode_tp", "decode_ep", "decode_pp",
                                    "decode_dcp_size", "decode_pcp_size")] == [6, 5, 2, 3, 5]
-    assert result["tput_per_gpu"] == 25
-    assert result["output_tput_per_gpu"] == 100
+    assert_raw_throughput(result, 600, 400, 24)
 
 
 def test_multinode_dwdp_metadata_keeps_explicit_allocation(
@@ -308,17 +311,12 @@ class TestProcessResultScript:
         assert output_data["ep"] == 1
         assert output_data["dp_attention"] == "false"
 
-        assert output_data["tput_per_gpu"] == pytest.approx(1875.0625)
-        assert output_data["output_tput_per_gpu"] == pytest.approx(1500.0)
-        assert output_data["input_tput_per_gpu"] == pytest.approx(375.0625)
+        assert_raw_throughput(output_data, 15000.5, 12000, 8)
 
-        assert output_data["ttft_p50"] == pytest.approx(0.1505)
-        assert output_data["ttft_p99"] == pytest.approx(0.2503)
-        assert output_data["e2e_latency_p50"] == pytest.approx(1.5)
-        assert output_data["e2e_latency_p99"] == pytest.approx(2.5)
-
-        assert output_data["intvty_p50"] == pytest.approx(40.0)
-        assert output_data["intvty_p99"] == pytest.approx(22.222222)
+        assert output_data["fixed_latency_ms"] == {
+            key: value for key, value in sample_benchmark_result.items() if key.endswith("_ms")
+        }
+        assert not {"ttft_p50", "e2e_latency_p99", "intvty_p50"}.intersection(output_data)
 
         output_file = tmp_path / "agg_benchmark_result.json"
         assert output_file.exists()
@@ -364,9 +362,7 @@ class TestProcessResultScript:
         assert output_data["prefill_hw"] == "gb200"
         assert output_data["decode_hw"] == "h100"
 
-        assert output_data["tput_per_gpu"] == pytest.approx(535.732143)
-        assert output_data["output_tput_per_gpu"] == pytest.approx(1500.0)
-        assert output_data["input_tput_per_gpu"] == pytest.approx(150.025)
+        assert_raw_throughput(output_data, 15000.5, 12000, 28)
 
     def test_component_metadata_is_emitted_when_present(
         self, tmp_path, sample_benchmark_result, multinode_env_vars
@@ -516,25 +512,32 @@ class TestProcessResultScript:
 
 
 class TestCalculations:
-    """Tests for throughput and latency calculations."""
+    """Tests for throughput inputs and latency calculations."""
 
-    def test_latency_ms_to_seconds_conversion(self, tmp_path, single_node_env_vars):
-        """Test that _ms fields are converted to seconds."""
+    def test_latency_measurements(self, tmp_path, single_node_env_vars):
+        """Only known latency fields are retained, in native milliseconds."""
+        measurements = {
+            "mean_tpot_ms": 20, "std_ttft_ms": 0, "median_e2el_ms": 450,
+            "p99.9_itl_ms": 45.5, "tpot_p50_ms": 17,
+        }
         benchmark_result = {
             "model_id": "test-model",
             "max_concurrency": 8,
             "total_token_throughput": 1000.0,
             "output_throughput": 800.0,
             "custom_metric_ms": 500.0,
+            "power_valid_ms": 1000,
+            **measurements,
         }
 
         result = run_script(tmp_path, single_node_env_vars, benchmark_result)
         assert result.returncode == 0, f"Script failed: {result.stderr}"
 
         output_data = json.loads(result.stdout)
-        assert output_data["custom_metric"] == pytest.approx(0.5)
+        assert output_data["fixed_latency_ms"] == measurements
+        assert not {"custom_metric", "power_valid", "mean_tpot", "mean_intvty"}.intersection(output_data)
 
-    def test_throughput_per_gpu_single_node(self, tmp_path, single_node_env_vars):
+    def test_throughput_inputs_single_node(self, tmp_path, single_node_env_vars):
         """Explicit GPU allocation controls throughput while parallelism remains metadata."""
         benchmark_result = {
             "model_id": "test-model",
@@ -553,12 +556,10 @@ class TestCalculations:
         assert output_data["pp"] == 2
         assert output_data["dcp_size"] == 2
         assert output_data["pcp_size"] == 2
-        assert output_data["tput_per_gpu"] == pytest.approx(250.0)
-        assert output_data["output_tput_per_gpu"] == pytest.approx(187.5)
-        assert output_data["input_tput_per_gpu"] == pytest.approx(62.5)
+        assert_raw_throughput(output_data, 8000, 6000, 32)
 
-    def test_throughput_per_gpu_multinode(self, tmp_path, multinode_env_vars):
-        """Test throughput per GPU calculation for multinode."""
+    def test_throughput_inputs_multinode(self, tmp_path, multinode_env_vars):
+        """Preserve measured rates and both pools' physical allocation."""
         benchmark_result = {
             "model_id": "test-model",
             "max_concurrency": 64,
@@ -592,9 +593,7 @@ class TestCalculations:
             output_data["decode_dcp_size"],
             output_data["decode_pcp_size"],
         ) == (2, 4, 1)
-        assert output_data["tput_per_gpu"] == pytest.approx(1000.0)
-        assert output_data["output_tput_per_gpu"] == pytest.approx(2000.0)
-        assert output_data["input_tput_per_gpu"] == pytest.approx(600.0)
+        assert_raw_throughput(output_data, 28000, 16000, 28)
 
     def test_multinode_aggregate_decode_fields_zero(self, tmp_path, multinode_env_vars):
         """Aggregate multinode results should report zero decode TP/EP when no decode GPUs exist."""
@@ -626,12 +625,10 @@ class TestCalculations:
         assert output_data["decode_num_workers"] == 0
         assert output_data["num_decode_gpu"] == 0
         assert output_data["num_prefill_gpu"] == 8
-        assert output_data["tput_per_gpu"] == pytest.approx(1000.0)
-        assert output_data["output_tput_per_gpu"] == pytest.approx(750.0)
-        assert output_data["input_tput_per_gpu"] == pytest.approx(250.0)
+        assert_raw_throughput(output_data, 8000, 6000, 8)
 
     def test_multinode_zero_total_gpus_fails(self, tmp_path, sample_benchmark_result, multinode_env_vars):
-        """Invalid multinode metadata should fail before throughput division."""
+        """Invalid multinode metadata should fail before writing a result."""
         env = multinode_env_vars.copy()
         env["PREFILL_GPUS"] = "0"
         env["DECODE_GPUS"] = "0"
@@ -730,7 +727,7 @@ def test_workflow_uses_result_python_with_unsupported_ambient_python(
     )
     assert result.returncode == 0, result.stderr
     aggregate = json.loads((tmp_path / "agg_benchmark_result.json").read_text())
-    assert aggregate["tput_per_gpu"] == pytest.approx(125.0)
+    assert_raw_throughput(aggregate, 1000, 500, 8)
 
 
 @pytest.mark.parametrize("require_power", ["", "1"])
@@ -820,8 +817,7 @@ class TestMultinodePower:
         agg = json.loads((tmp_path / "agg_benchmark_result.json").read_text())
         assert agg["power_valid"] == 1
         assert (agg["num_prefill_gpu"], agg["num_decode_gpu"]) == (2, 2)
-        assert agg["tput_per_gpu"] == 15000.5 / 4
-        assert agg["input_tput_per_gpu"] == 3000.5 / 2
+        assert_raw_throughput(agg, 15000.5, 12000, 4)
         assert agg["avg_total_gpu_power_w"] / 4 == agg["avg_power_w"] == 350.0
         assert agg["power_audit"]["warnings"] == ["topology_env_mismatch_warning"]
         sidecar = json.loads((tmp_path / "power_validation_benchmark_result.json").read_text())
@@ -890,7 +886,7 @@ class TestMultinodePower:
         agg = json.loads((tmp_path / "agg_benchmark_result.json").read_text())
         assert agg["power_valid"] == 0
         assert (agg["num_prefill_gpu"], agg["num_decode_gpu"]) == (4, 2)
-        assert agg["tput_per_gpu"] == 15000.5 / 6
+        assert_raw_throughput(agg, 15000.5, 12000, 6)
 
     @pytest.mark.parametrize(("skipped", "empty_package", "missing"), [
         (None, False, "power_artifacts_missing"),
@@ -1157,6 +1153,8 @@ def test_zero_successful_requests_preserves_diagnostic_result(tmp_path, single_n
     assert aggregate['benchmark_outcome']['failed'] == 4
     assert 'intvty_p50' not in aggregate
     assert 'tpot_p99' not in aggregate
+    assert aggregate['fixed_latency_ms']['tpot_p50_ms'] == 0
+    assert 'tpot_p99_ms' not in aggregate['fixed_latency_ms']
 
 
 @pytest.mark.parametrize('extra_conc,error', [(4, 'Duplicate concurrency'), (8, None)])
