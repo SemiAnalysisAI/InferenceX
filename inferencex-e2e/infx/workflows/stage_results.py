@@ -2,23 +2,15 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
-import sys
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any, NoReturn
 
 from infx import github
 
-from . import reuse, sweep_runs
+from . import actions, reuse, sweep_runs
 
-FULL_SWEEP_LABELS = (
-    "full-sweep-enabled",
-    "non-canary-full-sweep-enabled",
-    "full-sweep-fail-fast",
-)
 COMMAND_SPACE = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 
 
@@ -44,7 +36,7 @@ def full_sweep_at(events: list[dict[str, Any]], created_at: str) -> bool:
         if timestamp(event.get("created_at")) > created:
             break
         name = (event.get("label") or {}).get("name")
-        if name in FULL_SWEEP_LABELS:
+        if name in sweep_runs.FULL_SWEEP_LABELS:
             if event["event"] == "labeled":
                 active.add(name)
             elif event["event"] == "unlabeled":
@@ -57,8 +49,7 @@ def pinned_reuse_run(repo: str, pr_number: int, pull: dict[str, Any], token: str
 
     Raises RuntimeError when the pinned run fails reuse validation.
     """
-    allowed = set(reuse.DEFAULT_ALLOWED_AUTHOR_ASSOCIATIONS)
-    comment, run_id = reuse.find_reuse_request(repo, pr_number, token, "/reuse-sweep-run", allowed)
+    comment, run_id = reuse.find_reuse_request(repo, pr_number, token, "/reuse-sweep-run")
     if comment is None or run_id is None:
         return None
     reuse.resolve_reusable_run(repo, "run-sweep.yml", pr_number, pull, token, run_id)
@@ -148,6 +139,29 @@ def use_command(body: str) -> re.Match[str] | None:
     return re.fullmatch(rf"/use[{COMMAND_SPACE}]+([0-9]+)", body.strip(COMMAND_SPACE))
 
 
+def permission_denial(access: Any, actor: str) -> tuple[str, str] | None:
+    """Return the reason and the PR reply that deny actor staging, or None if access allows it.
+
+    Raises RuntimeError on a malformed permission response.
+    """
+    if not isinstance(access, dict) or any(
+        not isinstance(access.get(key), str) or not access[key]
+        for key in ("permission", "role_name")
+    ):
+        raise RuntimeError("Invalid repository permission response.")
+    permission, role = access["permission"], access["role_name"]
+    if all(value in reuse.REUSE_PERMISSIONS for value in (permission, role)):
+        return None
+    reason = (
+        f'@{actor} has repository permission "{permission}" and role "{role}"; '
+        "both must be write, maintain, or admin to stage results."
+    )
+    return reason, (
+        f'{reason}\n\n@{actor} 的仓库权限为 "{permission}"，角色为 "{role}"；'
+        "两者都必须是 write、maintain 或 admin 才能暂存结果。"
+    )
+
+
 def request(repo: str, event: dict[str, Any], token: str) -> dict[str, str] | None:
     """Validate a /stage-results comment event and return the staging outputs.
 
@@ -159,9 +173,7 @@ def request(repo: str, event: dict[str, Any], token: str) -> dict[str, str] | No
 
     def reject(reason: str, comment: str) -> NoReturn:
         """Post comment on the PR and raise RuntimeError with reason."""
-        github.api(
-            repo, f"/issues/{pr_number}/comments", token, method="POST", data={"body": comment}
-        )
+        actions.write_comment(repo, pr_number, comment, token)
         raise RuntimeError(reason)
 
     body = event["comment"]["body"]
@@ -178,27 +190,14 @@ def request(repo: str, event: dict[str, Any], token: str) -> dict[str, str] | No
             "Unsupported /stage-results syntax",
             "Usage: `/stage-results` or `/stage-results <run-id>`.",
         )
-    access = github.api(repo, f"/collaborators/{actor}/permission", token)
-    if not isinstance(access, dict) or any(
-        not isinstance(access.get(key), str) or not access[key]
-        for key in ("permission", "role_name")
+    if denial := permission_denial(
+        github.api(repo, f"/collaborators/{actor}/permission", token), actor
     ):
-        raise RuntimeError("Invalid repository permission response.")
-    permission, role = access["permission"], access["role_name"]
-    if any(value not in {"admin", "maintain", "write"} for value in (permission, role)):
-        reason = (
-            f'@{actor} has repository permission "{permission}" and role "{role}"; '
-            "both must be write, maintain, or admin to stage results."
-        )
-        reject(
-            reason,
-            f'{reason}\n\n@{actor} 的仓库权限为 "{permission}"，角色为 "{role}"；'
-            "两者都必须是 write、maintain 或 admin 才能暂存结果。",
-        )
+        reject(*denial)
     pull = github.api(repo, f"/pulls/{pr_number}", token)
     labels = {label if isinstance(label, str) else label.get("name") for label in pull["labels"]}
     reuse_run_id = None
-    if not labels.intersection(FULL_SWEEP_LABELS):
+    if not labels.intersection(sweep_runs.FULL_SWEEP_LABELS):
         try:
             reuse_run_id = pinned_reuse_run(repo, pr_number, pull, token)
         except RuntimeError as exc:
@@ -206,14 +205,21 @@ def request(repo: str, event: dict[str, Any], token: str) -> dict[str, str] | No
                 f"Pinned reuse source is not reusable: {exc}",
                 f"@{actor} the run pinned by this PR's reuse request cannot be staged: {exc}",
             )
-        if reuse_run_id is None:
+    # Eligibility comes from the label history when the run was created, not current labels.
+    try:
+        run = resolve_run(repo, pr_number, pull, token, command[1], reuse_run_id)
+    except RuntimeError as exc:
+        if command[1] is None and str(exc).startswith("No stageable"):
             reject(
-                "PR does not have a full-sweep label",
-                f"@{actor} staging requires a completed run from a PR using one of: "
-                + ", ".join(f"`{label}`" for label in FULL_SWEEP_LABELS)
-                + ", or an accepted `/use <run-id>` reuse request.",
+                str(exc),
+                f"@{actor} {exc}. Staging requires a completed `run-sweep.yml` run "
+                "triggered while one of "
+                + ", ".join(f"`{label}`" for label in sweep_runs.FULL_SWEEP_LABELS)
+                + " was applied, or an accepted `/use <run-id>` reuse request.",
             )
-    run = resolve_run(repo, pr_number, pull, token, command[1], reuse_run_id)
+        if str(exc).startswith(f"Run {command[1] or reuse_run_id} cannot"):
+            reject(str(exc), f"@{actor} {exc}.")
+        raise
     attempt = run.get("run_attempt")
     return {
         "run-id": str(run["id"]),
@@ -226,7 +232,7 @@ def request(repo: str, event: dict[str, Any], token: str) -> dict[str, str] | No
 
 def main() -> None:
     """Handle the comment event from the environment and append staging outputs to GITHUB_OUTPUT."""
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    event = actions.event()
     outputs = request(os.environ["GITHUB_REPOSITORY"], event, os.environ["GH_TOKEN"])
     if outputs is None:
         print("Comment is not a staging request; skipping.")
@@ -236,8 +242,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except RuntimeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        sys.exit(1)
+    actions.run_step(main)

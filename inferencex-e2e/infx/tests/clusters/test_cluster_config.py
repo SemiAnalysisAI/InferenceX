@@ -1,7 +1,10 @@
 import copy
+import re
 
 import pytest
 import yaml
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from infx.clusters import SCHEDULERS, load_inventory, resolve_cluster
@@ -168,6 +171,31 @@ def test_inventory_rejects_inconsistent_labels(runner_config, message):
 def test_invalid_cluster_is_rejected(path, value, message):
     with pytest.raises(ValidationError, match=message):
         load_inventory(inventory(alpha=with_change(path, value)))
+
+
+def test_a_runner_config_file_with_a_repeated_key_is_rejected(tmp_path):
+    path = tmp_path / "runners.yaml"
+    text = yaml.safe_dump(inventory(alpha=CLUSTER))
+    path.write_text(text + "clusters:\n  alpha: {}\n")
+    with pytest.raises(yaml.YAMLError, match="found duplicate key 'clusters'"):
+        load_inventory(path)
+
+
+SCALAR_ENTRY = re.compile(r" *[\w.:-]+: \S")
+
+
+@settings(max_examples=30, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(data=st.data())
+def test_a_runner_config_repeating_any_mapping_key_is_rejected_even_with_equal_values(tmp_path, data):
+    clusters = {"alpha": CLUSTER, "beta": copy.deepcopy(CLUSTER)}
+    lines = yaml.safe_dump(inventory(**clusters), sort_keys=False).splitlines()
+    candidates = [index for index, line in enumerate(lines) if SCALAR_ENTRY.match(line)]
+    index = data.draw(st.sampled_from(candidates))
+    path = tmp_path / "runners.yaml"
+    path.write_text("\n".join([*lines[: index + 1], lines[index], *lines[index + 1 :]]) + "\n")
+
+    with pytest.raises(yaml.YAMLError, match="found duplicate key"):
+        load_inventory(path)
 
 
 def test_env_and_host_setup_env_take_the_clusters_fabric_by_reference():

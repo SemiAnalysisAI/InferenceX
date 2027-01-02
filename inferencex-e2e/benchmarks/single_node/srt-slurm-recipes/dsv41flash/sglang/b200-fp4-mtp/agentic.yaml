@@ -15,7 +15,6 @@ base:
   roles:
     agg:
       nodes: 1
-      workers: 1
       args:
         served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
         trust-remote-code: true
@@ -51,7 +50,6 @@ base:
 override_tp4_c1:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         data-parallel-size: 1
@@ -76,7 +74,6 @@ override_tp4_c1:
 override_tp4_c4:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         expert-parallel-size: 1
@@ -100,7 +97,6 @@ override_tp4_c4:
 override_tp4_c8:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         expert-parallel-size: 1
@@ -124,7 +120,6 @@ override_tp4_c8:
 override_tp4_c16:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         expert-parallel-size: 4
@@ -143,7 +138,6 @@ override_tp4_c16:
 override_tp4_c24:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         expert-parallel-size: 4
@@ -172,7 +166,6 @@ override_dep4_c48:
       request-timeout-secs: 14400
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         data-parallel-size: 4
@@ -208,6 +201,8 @@ override_dep4_c48:
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       KV_OFFLOADING: dram
+      # Allocated HiCache host pools per rank: 56.68 GB SWA + 23.57 GB compressed KV and indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '321GB'
 
 override_dep4_c64:
   frontend:
@@ -222,7 +217,6 @@ override_dep4_c64:
       request-timeout-secs: 14400
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         data-parallel-size: 4
@@ -258,6 +252,8 @@ override_dep4_c64:
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       KV_OFFLOADING: dram
+      # Allocated HiCache host pools per rank: 56.68 GB SWA + 23.57 GB compressed KV and indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '321GB'
 
 override_dep4_c96:
   frontend:
@@ -272,7 +268,6 @@ override_dep4_c96:
       request-timeout-secs: 14400
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         data-parallel-size: 4
@@ -308,6 +303,8 @@ override_dep4_c96:
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       KV_OFFLOADING: dram
+      # Allocated HiCache host pools per rank: 56.68 GB SWA + 23.57 GB compressed KV and indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '321GB'
 
 override_dep4_c128:
   frontend:
@@ -322,7 +319,6 @@ override_dep4_c128:
       request-timeout-secs: 14400
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         data-parallel-size: 4
@@ -358,6 +354,8 @@ override_dep4_c128:
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       KV_OFFLOADING: dram
+      # Allocated HiCache host pools per rank: 56.68 GB SWA + 23.57 GB compressed KV and indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '321GB'
 
 override_dep4_c192:
   frontend:
@@ -372,7 +370,6 @@ override_dep4_c192:
       request-timeout-secs: 14400
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         data-parallel-size: 4
@@ -408,6 +405,8 @@ override_dep4_c192:
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       KV_OFFLOADING: dram
+      # Allocated HiCache host pools per rank: 56.68 GB SWA + 23.57 GB compressed KV and indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '321GB'
 
 override_dep4_c256:
   frontend:
@@ -422,7 +421,6 @@ override_dep4_c256:
       request-timeout-secs: 14400
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         data-parallel-size: 4
@@ -458,3 +456,5 @@ override_dep4_c256:
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       KV_OFFLOADING: dram
+      # Allocated HiCache host pools per rank: 56.68 GB SWA + 23.57 GB compressed KV and indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '321GB'

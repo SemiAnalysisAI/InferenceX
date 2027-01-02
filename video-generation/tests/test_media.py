@@ -27,6 +27,8 @@ def encode_media(
     audio_offset_seconds: float = 0.0,
     audio_duration_scale: float = 1.0,
     freeze_after_frame: int | None = None,
+    x264_options: dict[str, str] | None = None,
+    frames: list[np.ndarray] | None = None,
 ) -> Path:
     """Encode exact RGB+PCM in MKV, or browser-playable H.264+AAC in MP4.
 
@@ -48,7 +50,7 @@ def encode_media(
         video.width, video.height = width, height
         video.pix_fmt = "yuv420p" if is_mp4 else "bgr0"
         if is_mp4:
-            video.options = {"preset": "ultrafast", "crf": "18"}
+            video.options = x264_options or {"preset": "ultrafast", "crf": "18"}
         audio = None
         if audio_mode != "absent":
             audio = container.add_stream("aac" if is_mp4 else "pcm_s16le", rate=sample_rate)
@@ -65,6 +67,8 @@ def encode_media(
                 pixels[8:24, x : x + 12] = [220, 90, 20]
                 if video_change:
                     pixels[:, :, 2] = 160
+            if frames is not None:
+                pixels = frames[index]
             frame = av.VideoFrame.from_ndarray(pixels, format="rgb24")
             frame.pts = index + round(timestamp_offset_seconds * fps)
             frame.time_base = Fraction(1, fps)
@@ -109,6 +113,7 @@ def expectation() -> dict:
         "audio_sample_rate_hz": 24000,
         "audio_channels": 2,
         "requires_motion": True,
+        "requires_picture": True,
         "requires_sound": True,
     }
 
@@ -182,7 +187,7 @@ def test_silence_freeze_and_blank_are_detected_without_quality_claims(tmp_path):
     assert measured["video"]["frozen_fraction"] == 1.0
     result = analyze_media(path, expectation())
     failed = {item["name"] for item in result["checks"] if item["status"] == "failed"}
-    assert {"video.motion_presence", "audio.sound_presence"} <= failed
+    assert {"video.motion_presence", "video.picture_presence", "audio.sound_presence"} <= failed
     json.dumps(result, allow_nan=False)
 
 
@@ -232,7 +237,7 @@ def test_audio_optional_and_identically_silent_pairs_are_explicit(tmp_path):
     json.dumps(silent_pair, allow_nan=False)
 
 
-def test_real_cpu_encoding_checks_observable_streams_without_inventing_options(tmp_path):
+def test_real_cpu_encoding_checks_streams_and_x264_settings(tmp_path):
     path = encode_media(
         tmp_path / "encoding-contract.mp4", fps=24, frame_count=124, sample_rate=32000
     )
@@ -260,17 +265,55 @@ def test_real_cpu_encoding_checks_observable_streams_without_inventing_options(t
     assert {
         check["name"]: check["status"]
         for check in result["checks"]
-        if check["name"] in {"video.codec", "video.pixel_format", "audio.codec"}
-    } == {"video.codec": "passed", "video.pixel_format": "passed", "audio.codec": "passed"}
-    assert {"preset", "crf", "video_encoder_implementation"} <= set(
-        result["encoding_evidence"]["unverified"]
-    )
+        if check["name"]
+        in {"video.codec", "video.pixel_format", "audio.codec", "video.encoder_settings"}
+    } == {
+        "video.codec": "passed",
+        "video.pixel_format": "passed",
+        "audio.codec": "passed",
+        "video.encoder_settings": "passed",
+    }
+    for name, options in (
+        ("crf23", {"preset": "ultrafast", "crf": "23"}),
+        ("superfast", {"preset": "superfast", "crf": "18"}),
+    ):
+        other = encode_media(
+            tmp_path / f"{name}.mp4",
+            fps=24,
+            frame_count=124,
+            sample_rate=32000,
+            x264_options=options,
+        )
+        failed = [
+            c["name"] for c in analyze_media(other, expected)["checks"] if c["status"] == "failed"
+        ]
+        assert failed == ["video.encoder_settings"], name
     wrong = encode_media(tmp_path / "wrong-encoder.mkv", fps=24, frame_count=124, sample_rate=32000)
     refused = analyze_media(wrong, expected)
     assert refused["valid"] is False
     assert {check["name"] for check in refused["checks"] if check["status"] == "failed"} >= {
         "video.codec",
         "audio.codec",
+    }
+    silent = encode_media(tmp_path / "silent.mp4", fps=24, frame_count=124, audio_mode="absent")
+    silent_expected = {
+        **{key: expected[key] for key in ("width", "height", "fps", "frame_count")},
+        "audio_required": False,
+        "encoding": {
+            key: encoding[key] for key in ("video_codec", "preset", "crf", "pixel_format")
+        },
+    }
+    result = analyze_media(silent, silent_expected)
+    assert result["valid"] is True
+    assert {
+        check["name"]: check["status"]
+        for check in result["checks"]
+        if check["name"]
+        in {"video.codec", "video.pixel_format", "audio.codec", "video.encoder_settings"}
+    } == {
+        "video.codec": "passed",
+        "video.pixel_format": "passed",
+        "video.encoder_settings": "passed",
     }
 
 
@@ -295,6 +338,47 @@ def test_optional_av_boundary_and_partial_freeze_gates_are_explicit(tmp_path):
     assert unconstrained["valid"]
     assert unconstrained["video"]["frozen_fraction"] == pytest.approx(5 / 7)
     assert not analyze_media(partial_freeze, {"max_frozen_fraction": 0.2})["valid"]
+    one_frame = encode_media(tmp_path / "one-frame.mkv", frame_count=1)
+    assert not analyze_media(one_frame, {"max_repeated_fraction": 1.0})["valid"]
+
+
+def test_a_calm_transition_is_frozen_and_only_a_repeated_frame_is_repeated(tmp_path):
+    frames = []
+    for index, row in enumerate((0, 4, 8, 12, 16, 16, 16, 16)):
+        frame = np.zeros((48, 64, 3), dtype=np.uint8)
+        frame[:, 32:] = 255
+        frame[row : row + 4, :4] = 20
+        frame[-1, -1, 0] -= index % 2
+        frames.append(frame)
+    path = encode_media(tmp_path / "calm-then-stuck.mkv", frames=frames)
+    measured = analyze_media(path, {"max_repeated_fraction": 0.4})
+    assert measured["video"]["duplicate_fraction"] == 0.0
+    assert measured["video"]["frozen_fraction"] == 1.0
+    assert measured["video"]["repeated_fraction"] == pytest.approx(3 / 7)
+    assert [item["name"] for item in measured["checks"] if item["status"] == "failed"] == [
+        "video.repeated_fraction"
+    ]
+
+
+def test_flat_frames_are_judged_per_colour_channel_against_a_supplied_limit(tmp_path):
+    def halves(left, right):
+        frame = np.full((48, 64, 3), left, dtype=np.uint8)
+        frame[:, 32:] = right
+        return frame
+
+    picture, dim = halves(0, 255), halves(120, (120, 130, 120))
+    low_contrast = encode_media(tmp_path / "low-contrast.mkv", frames=[picture, dim] * 4)
+    measured = analyze_media(low_contrast, {"max_flat_fraction": 0.0})
+    assert measured["valid"]
+    assert measured["video"]["min_frame_stddev"] == pytest.approx(5 / 255)
+    faint, magenta = halves(120, 126), np.full((48, 64, 3), (200, 30, 120), dtype=np.uint8)
+    flat_tail = encode_media(tmp_path / "flat-tail.mkv", frames=[picture] * 6 + [faint, magenta])
+    assert analyze_media(flat_tail)["valid"]
+    limited = analyze_media(flat_tail, {"max_flat_fraction": 0.0})
+    assert not limited["valid"]
+    assert limited["video"]["min_frame_stddev"] == 0.0
+    check = next(item for item in limited["checks"] if item["name"] == "video.flat_fraction")
+    assert (check["status"], check["observed"]) == ("failed", 0.25)
 
 
 def test_invalid_expectations_never_produce_nonfinite_or_accepted_results(tmp_path):

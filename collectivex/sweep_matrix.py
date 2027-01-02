@@ -30,9 +30,8 @@ def _load_config(name: str) -> dict[str, Any]:
 
 SWEEP = _load_config("sweep.json")
 SWAP_SWEEP = _load_config("swap_sweep.json")
-KV_SWEEP = _load_config("kv_sweep.json")
 PLATFORMS = _load_config("platform_config.json")["platforms"]
-SUITES = ("ep", "swap-blocks", "kv-transfer")
+SUITES = ("ep", "swap-blocks")
 
 
 SWEEP_BACKENDS = tuple(dict.fromkeys(
@@ -43,6 +42,7 @@ SWEEP_BACKENDS = tuple(dict.fromkeys(
 # A precision the backend does not list is gated out at generation (no case emitted).
 BACKEND_PRECISIONS = {
     "deepep-v2": ("bf16", "fp8"),
+    "deepep-v26": ("bf16", "fp8"),
     "mori": ("bf16", "fp8"),
     "uccl-ep": ("bf16", "fp8"),
     # Native DS_FP8E3M4 dispatch, low-latency prefill and decode (the mode gate below).
@@ -52,10 +52,6 @@ BACKEND_PRECISIONS = {
     # comparable. vLLM selects it on this transport for DeepSeek blockwise FP8 from v0.29.0.
     "flashinfer-ep": ("bf16", "fp8"),
 }
-# Precisions a backend realizes but that no serving engine can select on that transport, kept out
-# of the default matrix and still reachable by naming them (`--precisions fp8`). Declared here
-# rather than on the adapter because this generator must resolve the matrix with no vendor imports.
-OFF_PATH_PRECISIONS: dict[str, tuple[str, ...]] = {}
 # Short shard-ID slug per non-normal mode. Normal-mode shard IDs carry no mode
 # segment so existing references stay valid; a low-latency shard adds "-ll".
 _MODE_SLUG = {"low-latency": "ll"}
@@ -87,15 +83,7 @@ def _mode_phases() -> dict[str, dict[str, list[str]]]:
 
 
 def _ll_runnable(platform: dict[str, Any], backend: str, ep: int) -> bool:
-    """Whether this SKU/backend/EP cell can run the low-latency kernels.
-
-    Capability is data-driven from the platform registry's optional ``ll_backends``
-    map (backend -> runnable EP degrees), mirroring ``backends`` for normal mode. A SKU
-    with no ``ll_backends`` entry emits no low-latency cases. This is scope, not a wall:
-    the low-latency DeepEP path mandates NVSHMEM/IBGDA (and thus gdrdrv) even for
-    single-node EP8, so the LL-runnable set is narrower than and distinct from the
-    normal-mode set and is enabled per SKU as bring-up confirms it.
-    """
+    """Opt in per SKU, backend and EP degree. DeepEP needs NVSHMEM/IBGDA and gdrdrv even at EP8."""
     return ep in platform.get("ll_backends", {}).get(backend, [])
 
 
@@ -204,52 +192,6 @@ def _swap_shard(sku: str, profile_name: str) -> tuple[list[dict[str, Any]], dict
     return _runnable(sku, cases), shard
 
 
-def _kv_shards(sku: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """The kv-transfer shards one pool runs: one 2-node x 1-GPU shard per (backend, fabric) in
-    its registry ``kv_backends``; ops come per backend from kv_sweep.json (Mooncake only pushes)."""
-    platform = PLATFORMS[sku]
-    timing = KV_SWEEP["timing"]
-    minutes = KV_SWEEP["allocation_minutes"]
-    requested, shards = [], []
-    for backend, fabrics in sorted(platform.get("kv_backends", {}).items()):
-        for fabric in fabrics:
-            cases = []
-            for workload, workload_precisions in KV_SWEEP["workloads"].items():
-                for precision in workload_precisions:
-                    case = {
-                        "suite": KV_SWEEP["suite"],
-                        "workload": workload,
-                        "backend": backend,
-                        "routing": "paged",
-                        "precision": precision,
-                        "phase": "xfer",
-                        "ep": 2,
-                        "mode": fabric,
-                        "isl_ladder": " ".join(map(str, KV_SWEEP["isl_ladder"])),
-                        "batch_sizes": " ".join(map(str, KV_SWEEP["batch_sizes"])),
-                        "ops": " ".join(KV_SWEEP["ops"][backend]),
-                        "pool_slack": KV_SWEEP["pool_slack"],
-                        "max_burst_tokens": KV_SWEEP["max_burst_tokens"],
-                        "seed": KV_SWEEP["seed"],
-                        "warmup": timing["warmup_per_trial"],
-                        "reps": timing["reps_per_trial"],
-                        "trials": timing["trials_per_point"],
-                        "nodes": 2,
-                        "gpus_per_node": 1,
-                        "scale_up_domain": platform["scale_up_domain"],
-                        "scale_up_transport": platform["scale_up_transport"],
-                        "scale_out_transport": "rdma" if fabric == "rdma" else None,
-                        "topology_class": f"{platform['product']}-kv-{fabric}",
-                    }
-                    case["case_id"] = ep_harness.case_id(sku, case)
-                    cases.append(case)
-            requested += _runnable(sku, cases)
-            shards.append(_shard(
-                sku, f"{sku}-kv-{backend}-{fabric}", backend, cases,
-                suite=KV_SWEEP["suite"], fabric=fabric, allocation_minutes=minutes))
-    return requested, shards
-
-
 def resolve_matrix(
     backend: str = "all",
     only_sku: str = "",
@@ -282,12 +224,13 @@ def resolve_matrix(
         raise SystemExit(f"unknown --only-sku {only_sku!r}; have {sorted(PLATFORMS)}")
 
     timing = SWEEP["timing"]
-    # Passed through as an object keyed by the sweep.json names. runtime/config.py maps each
-    # key to its run_ep flag and holds the legacy colon-string decode in one migration function.
-    timing_profile = {key: int(timing[key]) for key in (
-        "iters_per_trial", "trials_per_point", "warmup_iters_per_trial",
-        "chain_iters_per_trial", "chain_trials_per_point", "chain_drop",
-    )}
+
+    def timing_profile(phase: str) -> dict[str, int]:
+        """A phase's flat timing knobs: a knob may be one value or a value per phase."""
+        return {key: int(timing[key][phase] if isinstance(timing[key], dict) else timing[key])
+                for key in ("iters_per_trial", "trials_per_point", "warmup_iters_per_trial",
+                            "chain_iters_per_trial", "chain_trials_per_point", "chain_drop")}
+
     workload = SWEEP["workload"]
     targets = _selected_backends(backend)
     # Fail closed on a backend with no declared precisions: defaulting to BF16 would drop its
@@ -317,17 +260,20 @@ def resolve_matrix(
                     runnable_eps = platform["backends"].get(target)
                     if runnable_eps is None:
                         continue
-                    runnable = ep in runnable_eps
+                    limit = platform.get("phase_limits", {}).get(target, {}).get(str(ep))
+                    reason = detail = None
+                    if ep not in runnable_eps:
+                        reason = "backend-platform-unsupported"
+                    elif limit and phase not in limit["phases"]:
+                        reason = "phase-unsupported"
+                        detail = limit["detail"]
                     backend_precisions = BACKEND_PRECISIONS[target]
-                    # Off-path precisions are dropped unless the caller named the precision
-                    # explicitly, so the default matrix carries only deployable configurations.
-                    off_path = OFF_PATH_PRECISIONS.get(target, ())
                     supported = [
                         precision for precision in SWEEP["precisions"]
                         if precision in backend_precisions
-                        and (precision not in off_path or precision in selected_precisions)
                     ]
-                    if runnable:
+                    # Phase exclusions retain each scheduled mode and precision's case ID.
+                    if ep in runnable_eps:
                         cell_modes = [
                             mode for mode in SWEEP["modes"]
                             if phase in mode_phases[target][mode]
@@ -339,14 +285,8 @@ def resolve_matrix(
                             if not selected_precisions or precision in selected_precisions
                         ]
                     else:
-                        # An ep-unsupported cell records once with a placeholder mode and
-                        # precision (never dispatched). It is independent of BOTH the --modes
-                        # and --precisions filters (so a subset stays a strict subset of the
-                        # full matrix) and of the sweep.json mode/precision ORDER (so
-                        # reordering the config never silently renames unsupported case_ids):
-                        # normal mode plus sorted() pin it to the supported control (bf16
-                        # sorts first). Low-latency adds only runnable cells, never
-                        # unsupported rows.
+                        # Pin unsupported IDs across filters and config reordering.
+                        # Only normal mode emits placeholders, with the first sorted precision.
                         cell_modes = ["normal"]
                         emit_precisions = sorted(supported)[:1]
                     for mode in cell_modes:
@@ -367,18 +307,18 @@ def resolve_matrix(
                                 "seed": workload["seed"],
                                 "ladder": " ".join(map(str, ladder)),
                                 "mode": mode,
-                                "timing": timing_profile,
+                                "timing": timing_profile(phase),
                                 **{field: topology[field] for field in TOPOLOGY_FIELDS},
                             }
                             case["case_id"] = ep_harness.case_id(sku, case)
                             requested_cases.append({
                                 "sku": sku,
                                 "case": case,
-                                "disposition": "runnable" if runnable else "unsupported",
-                                "reason": None if runnable else "backend-platform-unsupported",
-                                "detail": None,
+                                "disposition": "runnable" if reason is None else "unsupported",
+                                "reason": reason,
+                                "detail": detail,
                             })
-                            if runnable:
+                            if reason is None:
                                 shards.setdefault(
                                     (sku, target, mode, topology["nodes"], precision), []
                                 ).append(case)
@@ -394,12 +334,6 @@ def resolve_matrix(
             requested, shard = _swap_shard(sku, swap_profile)
             requested_cases += requested
             shards_by_sku.setdefault(sku, []).append(shard)
-    if "kv-transfer" in selected_suites:
-        for sku in selected_skus:
-            requested, kv_shards = _kv_shards(sku)
-            requested_cases += requested
-            if kv_shards:
-                shards_by_sku.setdefault(sku, []).extend(kv_shards)
     include = [
         shards_by_sku[sku][index]
         for index in range(max(map(len, shards_by_sku.values()), default=0))
@@ -428,6 +362,25 @@ def extract_shard(matrix_path: str, shard_id: str, output_path: str) -> dict[str
     return control
 
 
+ARCHIVED_CASES = Path(__file__).resolve().parent / "results" / "archived-cases.json"
+
+
+def archived_cases(live: dict[str, Any], path: Path) -> list[dict[str, Any]]:
+    """Cases of earlier workloads, kept in the dashboard's coverage so their results stay shown.
+
+    The dashboard keeps a stored result only while its case is still listed as runnable. These
+    are listed verbatim and never generated or run again; one whose id the sweep now generates
+    is dropped in favour of the live case.
+    """
+    archive = json.loads(path.read_text(encoding="utf-8"))
+    if archive["version"] != live["version"]:
+        raise SystemExit(f"{path.name} is version {archive['version']}, "
+                         f"not the sweep's {live['version']}")
+    current = {item["case"]["case_id"] for item in live["requested_cases"]}
+    return [item for item in archive["requested_cases"]
+            if item["case"]["case_id"] not in current]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="CollectiveX matrix resolver")
     parser.add_argument("--backend", default="all")
@@ -446,8 +399,16 @@ def main() -> int:
     parser.add_argument("--shard-id", default="")
     parser.add_argument("--out", default="")
     parser.add_argument("--cases-json", default="", metavar="PATH",
-                        help="also write {version, requested_cases}, the dashboard's coverage")
+                        help="write dashboard coverage including the archive (full matrix only)")
     args = parser.parse_args()
+
+    if args.cases_json and (
+        args.extract_from or args.backend != "all" or args.only_sku or args.ep_sizes
+        or args.precisions or args.modes or _comma_subset("suites", args.suites, SUITES) != set(SUITES)
+        or args.swap_profile != "smoke"
+    ):
+        parser.error("--cases-json requires the unfiltered full matrix (--suites ep,swap-blocks). "
+                     "Use --out for filtered matrices.")
 
     if args.extract_from:
         if not all((args.shard_id, args.out)):
@@ -473,6 +434,7 @@ def main() -> int:
         )
     if args.cases_json:
         cases = {key: matrix[key] for key in ("version", "requested_cases")}
+        cases["requested_cases"] = cases["requested_cases"] + archived_cases(cases, ARCHIVED_CASES)
         Path(args.cases_json).write_text(json.dumps(cases, indent=1, sort_keys=True) + "\n",
                                          encoding="utf-8")
     runnable = sum(item["disposition"] == "runnable" for item in matrix["requested_cases"])

@@ -6,18 +6,24 @@ Logs are staged on every exit path, and always before the job's outputs are dele
 from __future__ import annotations
 
 import contextlib
+import importlib.util
+import json
 import os
 import shutil
 import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+import yaml
 
 from infx.bench.env import InputError
 from infx.bench.eval import meta as eval_meta
+from infx.bench.video import JOB_STATUS, read_object, write_json
 from infx.launch.artifacts import (
     ArtifactError,
+    build_video_bundle,
     bundle_server_logs,
     collect_agentic_power_results,
     copy_agentic_results,
@@ -26,11 +32,13 @@ from infx.launch.artifacts import (
     copy_fixed_sequence_results,
     copy_to_workspace,
     run_power_adapter,
-    validate_agentic_power,
+    stamp_rows,
+    validate_video_results,
 )
-from infx.launch.backends.base import BackendError
+from infx.launch.backends.base import BackendError, JobState, JobStatus
 from infx.launch.drivers.srt.config import EXPORTER_PROVENANCE
 from infx.launch.drivers.srt.run import SrtRun, require
+from infx.srt_slurm.video import SPEC_DIR, video_package
 
 if TYPE_CHECKING:
     from infx.launch.backends.base import Job
@@ -40,7 +48,10 @@ if TYPE_CHECKING:
     from infx.launch.drivers.srt.submit import Submitted
 
 SINGLE_NODE_LOGS = "srt-single-node-logs.tar.gz"
+VIDEO_LOGS = "srt-video-logs.tar.gz"
 MULTINODE_LOGS = "multinode_server_logs.tar.gz"
+VIDEO_BUNDLE = "h3-results"
+_TERMINAL = {JobState.SUCCEEDED, JobState.FAILED, JobState.CANCELLED}
 
 
 def _copy_tree_into(source: Path, destination: Path) -> None:
@@ -87,12 +98,18 @@ def finish_single_node(run: SrtRun, submitted: Submitted, fetched: Path) -> int:
 
 
 def _stage_power_package(run: SrtRun, logs: Path) -> int:
-    """Copy the native power package into LOGS; 1 when power was required and a copy failed."""
+    """Copy the job's logs, with any native power package, into LOGS.
+
+    Returns 1 when power was required and a copy failed. A job that left no package gets
+    none, so its audit reads ``power_artifacts_missing``.
+    """
+    if not logs.is_dir():
+        return 0
     try:
         power_dir = logs / "power"
-        power_dir.mkdir(parents=True, exist_ok=True)
-        for name in (EXPORTER_PROVENANCE, "power-producer-sha.txt"):
-            shutil.copyfile(run.workspace / name, power_dir / name)
+        if power_dir.is_dir():
+            for name in (EXPORTER_PROVENANCE, "power-producer-sha.txt"):
+                shutil.copyfile(run.workspace / name, power_dir / name)
         shutil.copytree(logs, run.workspace / "LOGS", symlinks=True, dirs_exist_ok=True)
     except OSError as error:
         message = f"failed to stage the native power package: {error}"
@@ -103,14 +120,32 @@ def _stage_power_package(run: SrtRun, logs: Path) -> int:
     return 0
 
 
+def _check_al_gate(directory: Path, result_filename: str, event: Any) -> int:
+    """Return 1 and record ``AlGateFailed`` when a staged AL gate verdict did not pass."""
+    path = directory / f"al_gate_{result_filename}.json"
+    if not path.is_file():
+        return 0
+    try:
+        document = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        event.fail("AlGateFailed", f"unreadable AL gate result {path}: {error}")
+        return 1
+    status = document.get("status") if isinstance(document, dict) else None
+    if status in ("pass", "skipped"):
+        return 0
+    detail = document.get("error") if isinstance(document, dict) else None
+    event.fail("AlGateFailed", f"AL gate failed ({status}): {detail or 'mismatch'}")
+    return 1
+
+
 def finalize_single_node_results(run: SrtRun, logs: Path, producer_sha: str) -> int:
     """Write native AgentX power metrics, then validate evals and the benchmark result.
 
     A single-node point publishes the fixed-sequence bundle shape: the validation
     sidecar sits beside the result, named after it, and the audit names that file.
 
-    srt-slurm treats a failed post-benchmark eval as non-fatal; InferenceX does not. An eval's
-    report-only acceptance gate never fails it.
+    srt-slurm treats a failed post-benchmark eval as non-fatal; InferenceX does not. A failing
+    acceptance gate fails the job.
     """
     request, event = run.request, run.life.event
     power_rc = 0
@@ -126,6 +161,8 @@ def finalize_single_node_results(run: SrtRun, logs: Path, producer_sha: str) -> 
         if power_rc:
             event.fail("PowerValidationFailed", "AgentX power validation failed", report=False)
     if request.run_eval or request.eval_only:
+        if _check_al_gate(logs, request.result_filename, event):
+            return 1
         exit_file = logs / "infx-eval-exit-code"
         if not exit_file.is_file() or exit_file.read_text().rstrip("\n") != "0":
             event.fail("EvalFailed", f"eval did not succeed (see {exit_file})")
@@ -138,14 +175,121 @@ def finalize_single_node_results(run: SrtRun, logs: Path, producer_sha: str) -> 
     return power_rc
 
 
+def stage_video_identity(run: SrtRun, bound: Path) -> dict[str, Any]:
+    """Retain the selected workload and its size before startup; return the workload plan.
+
+    The size comes from the run tree's own ``video_spec.py``, loaded by path as the binder
+    loads it. A plan whose hash differs from the bound recipe's, or a spec that cannot give a
+    size, fails the launch here.
+    """
+    environment = yaml.safe_load(bound.read_text())["benchmark"]["env"]
+    specs = video_package(run.workspace) / SPEC_DIR
+    module_spec = importlib.util.spec_from_file_location(
+        "video_workload_spec", specs / "video_spec.py"
+    )
+    helper = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(helper)
+    spec = helper.load_spec(specs / run.request.env["VIDEO_SPEC"])
+    plan = helper.plan_for(spec, environment["VIDEO_SET"])
+    digest = helper.plan_sha256(plan)
+    if digest != environment["VIDEO_PLAN_SHA256"]:
+        raise ValueError("bound video identity disagrees with the selected workload")
+    identity = {
+        "plan_sha256": digest,
+        "workload_plan": plan,
+        "workload_size": helper.workload_size(spec),
+        "engine": {
+            "name": environment["VIDEO_RUNTIME"],
+            "revision": environment["VIDEO_RUNTIME_REVISION"],
+        },
+    }
+    write_json(run.workspace / "video-identity.json", identity)
+    return plan
+
+
+def write_video_job_status(logs: Path, job_id: str, status: JobStatus) -> None:
+    """Retain native status and any observed allocation beside video power logs.
+
+    An unknown reading after cancellation keeps the same job's earlier terminal status.
+    """
+    path = logs / "power" / JOB_STATUS
+    previous = read_object(path) if path.is_file() else {}
+    same_job = previous.get("job_id") == job_id
+    record = {
+        "job_id": job_id,
+        "state": status.state.value,
+        "raw": status.raw,
+        "alloc_tres": status.alloc_tres or (previous.get("alloc_tres") if same_job else None),
+    }
+    if same_job and status.state is JobState.UNKNOWN and previous.get("state") in _TERMINAL:
+        record.update(state=previous["state"], raw=previous["raw"])
+    write_json(path, record)
+
+
+def finish_video(run: SrtRun, submitted: Submitted, fetched: Path) -> int:
+    """Cancel a live job and retain diagnostics, including a bundle when startup failed."""
+    job = submitted.recover(run.backend)
+    output = fetched
+    if job is not None:
+        run.backend.cancel(job)
+        output = run.backend.fetch_outputs(job, fetched)
+    with run.life.event.stage("collect"):
+        logs = output / "logs"
+        rc = 0
+        # Finalization stages power before writing the bundle. Recopying H3's model links fails.
+        if not (run.workspace / VIDEO_BUNDLE / "manifest.json").is_file():
+            if job is not None:
+                write_video_job_status(logs, job.id, run.backend.state(job))
+            producer = run.workspace / "power-producer-sha.txt"
+            rc = finalize_video_results(
+                run, logs, producer.read_text().strip() if producer.is_file() else ""
+            )
+        if output.is_dir():
+            bundle_server_logs(output, run.workspace / VIDEO_LOGS)
+    return rc
+
+
+def finalize_video_results(run: SrtRun, logs: Path, producer_sha: str) -> int:
+    """Validate every concurrency's video result against the native power package, then bundle.
+
+    Each concurrency gets its own aggregate and validation sidecar beside the result
+    summary; the bundle under ``h3-results`` is what the app ingests. An incomplete
+    concurrency or invalid power fails the point.
+    """
+    request, event = run.request, run.life.event
+    require(request, "INFERENCEX_RESULTS_PYTHON", "GPU_COUNT", "VIDEO_SPEC")
+    power_rc = _stage_power_package(run, logs)
+    rc = validate_video_results(
+        request.inferencex_results_python, run.workspace, logs, producer_sha,
+        result_filename=request.result_filename, concurrencies=request.conc_list,
+        gpu_count=int(request.env["GPU_COUNT"]), node_count=run.request.node_count,
+        identity={
+            "cluster": run.cluster.id, "model": request.env["MODEL"], "image": request.image,
+            "framework": request.framework, "precision": request.precision,
+            "spec": request.env["VIDEO_SPEC"],
+        },
+    )  # fmt: skip
+    if rc:
+        event.fail("VideoValidationFailed", "Video result validation failed", report=False)
+    # The evaluator reads the workload YAML; the bare results Python has no PyYAML.
+    bundle_rc = build_video_bundle(
+        sys.executable, run.workspace, logs,
+        package=video_package(run.workspace),
+        output=run.workspace / VIDEO_BUNDLE, result_filename=request.result_filename,
+        concurrencies=request.conc_list, precision=request.precision,
+    )  # fmt: skip
+    if bundle_rc:
+        event.fail("VideoBundleFailed", "Video results bundle was not built", report=False)
+    return power_rc or rc or bundle_rc
+
+
 def _stage_logs(run: SrtRun, logs: Path, power: PowerDecision) -> None:
-    """Stage LOGS/ and the server-log bundle, which carries a power lane's audit provenance."""
+    """Stage LOGS/ and the server-log bundle; a power package also gets its audit provenance."""
     if not logs.is_dir():
         return
     workspace = run.workspace
-    if power.dcgm:
-        power_dir = logs / "power"
-        power_dir.mkdir(parents=True, exist_ok=True)
+    power_dir = logs / "power"
+    if power.dcgm and power_dir.is_dir():
         for name in (EXPORTER_PROVENANCE, "power-producer-sha.txt"):
             try:
                 shutil.copyfile(workspace / name, power_dir / name)
@@ -158,10 +302,33 @@ def _stage_logs(run: SrtRun, logs: Path, power: PowerDecision) -> None:
     bundle_server_logs(logs, workspace / MULTINODE_LOGS)
 
 
+def stamp_rows_on_exit(run: SrtRun, pattern: str, **fields: object) -> None:
+    """Record ``fields`` on every AgentX row matching ``pattern`` in the workspace on exit.
+
+    Rows reach the workspace from the harness, from collect or from an exit cleanup, on any
+    exit path. Exit cleanups run last-registered first, so register this before the others.
+    """
+    run.life.callback(lambda: stamp_rows(sorted(run.workspace.glob(pattern)), fields))
+
+
+def mark_power_missing(run: SrtRun, power_dir: Path) -> None:
+    """Record that a job which measured power left no package at ``power_dir``.
+
+    The record alone does not fail the launch, so a best-effort point uploads its rows, which
+    name the missing package; a later workflow step fails the job on this record.
+    """
+    print(f"ERROR: power_artifacts_missing: no {power_dir}", file=sys.stderr, flush=True)
+    run.life.event.set(power_missing="power_artifacts_missing")
+
+
 def collect(
     run: SrtRun, lane: SrtLane, checkout: Checkout, job: Job, power: PowerDecision, infmax: Path
 ) -> int:
-    """Stream the job, then stage power, logs, results and evals; return the first failure."""
+    """Stream the job, then stage power, logs, results and evals; return the first failure.
+
+    A job that completed with telemetry bound but left no power package is marked missing,
+    even when its power is best-effort: srt-slurm creates the package before the benchmark.
+    """
     backend, request, event = run.backend, run.request, run.life.event
     fetched = checkout.root / "fetched-outputs"
     logs_staged = False
@@ -186,34 +353,26 @@ def collect(
         if not logs.is_dir():
             event.fail("LogsMissing", f"Logs directory not found at {logs}")
             return 1
-        if not request.eval_only and (power.agentx or power.adapter):
+        if status.succeeded and power.dcgm and not (logs / "power").is_dir():
+            mark_power_missing(run, logs / "power")
+        if not request.eval_only and power.agentx:
             require(request, "CONC_LIST")
-            audit = (run.workspace, request.result_filename, checkout.commit, request.conc_list)
-            python = request.inferencex_results_python
-            if power.agentx:
-                power_rc = collect_agentic_power_results(
-                    status,
-                    job.id,
-                    logs,
-                    infmax,
-                    *audit,
-                    results_python=python,
-                    require_power=not power.best_effort,
-                    expected_cpu=power.expect_cpu,
-                )
-            else:
-                power_rc = validate_agentic_power(
-                    logs,
-                    *audit,
-                    results_python=python,
-                    require_power=request.require_power,
-                    expected_cpu=power.expect_cpu,
-                )
+            power_rc = collect_agentic_power_results(
+                status,
+                job.id,
+                logs,
+                infmax,
+                run.workspace,
+                request.result_filename,
+                checkout.commit,
+                request.conc_list,
+                results_python=request.inferencex_results_python,
+                require_power=not power.best_effort,
+                expected_cpu=power.expect_cpu,
+            )
             if power_rc:
-                event.fail(
-                    "PowerValidationFailed",
-                    "AgentX power validation failed; staging audit and server artifacts",
-                )
+                message = "AgentX power validation failed; staging audit and server artifacts"
+                event.fail("PowerValidationFailed", message)
             rc = rc or power_rc
         logs_staged = True
         _stage_logs(run, logs, power)
@@ -230,6 +389,7 @@ def collect(
                 rc = rc or 1
         if request.run_eval or request.eval_only:
             copy_al_gate_result(logs, run.workspace, request.result_filename)
+            rc = rc or _check_al_gate(run.workspace, request.result_filename, event)
             try:
                 copy_eval_artifacts(logs / "eval_results", run.workspace)
             except ArtifactError as error:

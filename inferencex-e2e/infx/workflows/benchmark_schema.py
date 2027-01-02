@@ -12,11 +12,13 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+from infx.core.scenario import is_agentic, is_multinode, is_video
 from infx.matrix.validation import (
     MultiNodeAgenticMatrixEntry,
     MultiNodeMatrixEntry,
     SingleNodeAgenticMatrixEntry,
     SingleNodeMatrixEntry,
+    VideoMatrixEntry,
 )
 
 
@@ -28,11 +30,11 @@ class _WorkflowFields(BaseModel):
 
 
 class SingleNodeConfig(_WorkflowFields, SingleNodeMatrixEntry):
-    """Fixed-sequence input to benchmark-tmpl.yml, before priority annotation."""
+    """Fixed-sequence input to benchmark-tmpl.yml, before queue-token annotation."""
 
 
 class AgenticConfig(_WorkflowFields, SingleNodeAgenticMatrixEntry):
-    """AgentX input to benchmark-tmpl.yml, before priority annotation."""
+    """AgentX input to benchmark-tmpl.yml, before queue-token annotation."""
 
     scenario_type: Literal["agentic-coding"] = Field(alias="scenario-type")
 
@@ -51,12 +53,21 @@ class MultiNodeAgenticConfig(_BatchFields, MultiNodeAgenticMatrixEntry):
     scenario_type: Literal["agentic-coding"] = Field(alias="scenario-type")
 
 
+SCHEMAS = {
+    (False, False): SingleNodeConfig,
+    (False, True): AgenticConfig,
+    (True, False): MultiNodeConfig,
+    (True, True): MultiNodeAgenticConfig,
+}
+
+
 def _validate_rows(
     rows: object,
     *,
     path: str,
     multinode: bool | None = None,
     agentic: bool | None = None,
+    video: bool | None = None,
 ) -> None:
     """Validate each row in rows against its workflow schema.
 
@@ -69,12 +80,12 @@ def _validate_rows(
         location = f"{path}[{index}]"
         if not isinstance(row, dict):
             raise ValueError(f"{location}: expected a matrix object")
-        is_multinode = "prefill" in row if multinode is None else multinode
-        is_agentic = row.get("scenario-type") == "agentic-coding" if agentic is None else agentic
-        if is_multinode:
-            schema = MultiNodeAgenticConfig if is_agentic else MultiNodeConfig
-        else:
-            schema = AgenticConfig if is_agentic else SingleNodeConfig
+        multi = is_multinode(row) if multinode is None else multinode
+        agentic_row = is_agentic(row) if agentic is None else agentic
+        video_row = is_video(row) if video is None else video
+        if video_row and (multi or agentic_row):
+            raise ValueError(f"{location}: video-generation rows are single-node, non-agentic")
+        schema = VideoMatrixEntry if video_row else SCHEMAS[multi, agentic_row]
         try:
             schema.model_validate(row, strict=True, by_alias=True, by_name=False)
         except ValidationError as error:
@@ -98,15 +109,13 @@ def validate_matrix(matrix: object, *, plan: bool = False) -> None:
                 path=f"{family}.{group}",
                 multinode=multinode,
                 agentic=group == "agentic",
+                video=group == "video",
             )
         prefix = "multinode_" if multinode else ""
         for suffix, agentic in (("evals", False), ("agentic_evals", True)):
             bucket = prefix + suffix
             _validate_rows(
-                matrix.get(bucket, []),
-                path=bucket,
-                multinode=multinode,
-                agentic=agentic,
+                matrix.get(bucket, []), path=bucket, multinode=multinode, agentic=agentic
             )
 
 
@@ -117,9 +126,7 @@ def main() -> None:
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--plan",
-        action="store_true",
-        help="Read a changelog plan instead of a flat matrix",
+        "--plan", action="store_true", help="Read a changelog plan instead of a flat matrix"
     )
     args = parser.parse_args()
     raw = sys.stdin.read()

@@ -1,11 +1,10 @@
-"""Controlled video-generation CI, full-stream comparison, and portable evidence reports."""
+"""Controlled video-generation CI and full-stream comparison."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
-import signal
 import stat
 import sys
 from pathlib import Path
@@ -49,75 +48,59 @@ def _load_mvp_object(path: Path) -> dict[str, Any]:
 
 def _mvp_command(arguments: argparse.Namespace) -> int:
     try:
-        if arguments.command == "run":
-            from .runner import preview_plan, run_plan
+        if arguments.command == "srt-finalize":
+            from .srt_bundle import build_bundle
 
-            plan = _load_mvp_object(arguments.plan)
-            from .serving import settings
-
-            serving = settings(arguments.serving_concurrency, arguments.delivery_deadline_seconds)
-            if not arguments.execute:
-                result = preview_plan(plan, runtime=arguments.runtime)
-                if serving:
-                    result["serving"] = serving
-                print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
-                return 0
-            required = (
-                "endpoint",
-                "runtime_revision",
-                "hardware_label",
-                "output",
+            result = build_bundle(
+                video_dir=arguments.video_dir,
+                power_dir=arguments.power_dir,
+                server_log=arguments.server_log,
+                precision=arguments.precision,
+                workspace=arguments.workspace,
+                result_filename=arguments.result_filename,
+                concurrencies=arguments.concurrencies,
+                output=arguments.output,
             )
-            missing = [name.replace("_", "-") for name in required if not getattr(arguments, name)]
-            if missing:
-                raise ValueError(
-                    "--execute also requires " + ", ".join("--" + name for name in missing)
-                )
-
-            def interrupt_run(_signum, _frame):
-                raise KeyboardInterrupt
-
-            previous_sigterm = signal.signal(signal.SIGTERM, interrupt_run)
-            try:
-                result = run_plan(
-                    plan,
-                    arguments.output,
-                    endpoint=arguments.endpoint,
-                    runtime=arguments.runtime,
-                    runtime_revision=arguments.runtime_revision,
-                    hardware_label=arguments.hardware_label,
-                    timeout_seconds=arguments.timeout_seconds,
-                    api_key_env=arguments.api_key_env,
-                    serving_concurrency=arguments.serving_concurrency,
-                    delivery_deadline_seconds=arguments.delivery_deadline_seconds,
-                    numerical_identity=(
-                        _load_mvp_object(arguments.numerical_identity)
-                        if arguments.numerical_identity
-                        else None
-                    ),
-                )
-            finally:
-                signal.signal(signal.SIGTERM, previous_sigterm)
-            receipt = {
-                key: result.get(key) for key in ("run_id", "evidence_kind", "status", "summary")
-            }
-            receipt["run_json"] = str((arguments.output / "run.json").resolve())
-            print(json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False))
-            return 0 if result.get("status") == "complete" else 1
-
-        if arguments.command == "compare":
-            from .compare import compare_runs
-            from .report import write_report
-
-            result = compare_runs(
-                arguments.baseline,
-                arguments.candidate,
-                policy=_load_mvp_object(arguments.policy),
-            )
-            if arguments.report is not None:
-                write_report(result, arguments.report)
             print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
-            return {"pass": 0, "fail": 1, "inconclusive": 2}[result["overall_status"]]
+            return 0 if result["status"] == "complete" else 1
+
+        if arguments.command == "score-quality":
+            from .quality import score_quality
+
+            bundles = dict(arguments.bundles)
+            if len(bundles) != len(arguments.bundles):
+                raise ValueError("each artifact ID may appear only once")
+            result = score_quality(
+                bundles=bundles,
+                references=arguments.references,
+                descriptor=arguments.descriptor,
+                run_id=arguments.run_id,
+                source_revision=arguments.source_revision,
+                output=arguments.output,
+            )
+            print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
+            return 0
+
+        if arguments.command == "score-pairs":
+            from .quality import score_pairs
+
+            result = score_pairs(
+                reference=arguments.reference,
+                candidate=arguments.candidate,
+                run_ids=tuple(arguments.run_ids),
+                pairing=arguments.pairing,
+                source_revision=arguments.source_revision,
+                output=arguments.output,
+            )
+            print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
+            return 0
+
+        if arguments.command == "preview-check":
+            from .preview import check_preview
+
+            result = check_preview(arguments.bundle)
+            print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
+            return 0 if result["status"] == "valid" else 1
 
         if arguments.command == "inspect-media":
             from .media import analyze_media
@@ -135,55 +118,78 @@ def _mvp_command(arguments: argparse.Namespace) -> int:
     raise AssertionError(arguments.command)
 
 
+def _bundle_argument(value: str) -> tuple[int, Path]:
+    artifact, separator, path = value.partition("=")
+    if not separator or not artifact.isdigit() or not path:
+        raise argparse.ArgumentTypeError("expected ARTIFACT_ID=PATH")
+    return int(artifact), Path(path)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="vgbench")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    run = subparsers.add_parser("run", help="preview a video plan; --execute explicitly submits it")
-    run.add_argument("plan", type=Path)
-    run.add_argument("--runtime", choices=("sglang", "vllm-omni"), default="sglang")
-    run.add_argument(
-        "--execute", action="store_true", help="submit real requests to your video server"
+    srt_finalize = subparsers.add_parser(
+        "srt-finalize",
+        help="assemble the app bundle from an srt-slurm video job and its power validation",
     )
-    run.add_argument("--endpoint", help="self-hosted server base URL, without /v1/videos")
-    run.add_argument(
-        "--runtime-revision", help="operator-declared exact server code/container revision"
-    )
-    run.add_argument(
-        "--hardware-label", help="operator-declared hardware, precision, and topology label"
-    )
-    run.add_argument(
-        "--output", type=Path, help="new output directory; existing paths are never overwritten"
-    )
-    run.add_argument("--timeout-seconds", type=float, default=3600)
-    run.add_argument(
-        "--api-key-env", help="name of an environment variable containing a bearer token"
-    )
-    run.add_argument(
-        "--serving-concurrency",
-        type=int,
-        help="opt into closed-loop delivery load with 1-32 concurrent requests; validation is separate",
-    )
-    run.add_argument(
-        "--delivery-deadline-seconds",
-        type=float,
-        help="optional submit-to-downloaded-media deadline for technical goodput; not an attempt timeout",
-    )
-    run.add_argument(
-        "--numerical-identity",
+    srt_finalize.add_argument("--video-dir", required=True, type=Path)
+    srt_finalize.add_argument("--power-dir", required=True, type=Path)
+    srt_finalize.add_argument(
+        "--server-log",
+        required=True,
         type=Path,
-        help="JSON server identity (image digest, argv, environment, GPU topology) that lets compare gate same-configuration fidelity",
+        help="engine log whose startup arguments and per-request records attest the work",
     )
+    srt_finalize.add_argument(
+        "--precision", required=True, help="declared model precision, such as bf16"
+    )
+    srt_finalize.add_argument("--workspace", required=True, type=Path)
+    srt_finalize.add_argument("--result-filename", required=True)
+    srt_finalize.add_argument("--concurrencies", nargs="+", type=int, required=True)
+    srt_finalize.add_argument("--output", required=True, type=Path)
 
-    compare = subparsers.add_parser(
-        "compare", help="compare paired run bundles and return a CI exit code"
+    score = subparsers.add_parser(
+        "score-quality",
+        help="score stored h3-results clips against the public Diffusers reference release",
     )
-    compare.add_argument("baseline", type=Path)
-    compare.add_argument("candidate", type=Path)
-    compare.add_argument("--policy", required=True, type=Path)
-    compare.add_argument(
-        "--report", type=Path, help="new portable HTML report plus a local media-assets directory"
+    score.add_argument(
+        "bundles",
+        nargs="+",
+        type=_bundle_argument,
+        metavar="ARTIFACT_ID=PATH",
+        help="h3-results bundle, as a zip or directory, and its GitHub artifact ID",
     )
+    score.add_argument("--descriptor", required=True, type=Path)
+    score.add_argument("--references", required=True, type=Path, help="directory of release MP4s")
+    score.add_argument("--run-id", required=True, help="GitHub run that stores the bundles")
+    score.add_argument("--source-revision", required=True, help="git commit of this scorer")
+    score.add_argument("--output", required=True, type=Path, help="new attachment directory")
+
+    from .quality import PAIRINGS
+
+    pair = subparsers.add_parser(
+        "score-pairs",
+        help="score an h3-results bundle against another run of its cell or its precision twin",
+    )
+    for side in ("reference", "candidate"):
+        pair.add_argument(side, type=_bundle_argument, metavar=f"{side.upper()}_ARTIFACT_ID=PATH")
+    pair.add_argument(
+        "--run-ids",
+        required=True,
+        nargs=2,
+        metavar=("REFERENCE_RUN", "CANDIDATE_RUN"),
+        help="GitHub runs that store the two bundles",
+    )
+    pair.add_argument("--pairing", required=True, choices=sorted(PAIRINGS))
+    pair.add_argument("--source-revision", required=True, help="git commit of this scorer")
+    pair.add_argument("--output", required=True, type=Path, help="new attachment directory")
+
+    preview = subparsers.add_parser(
+        "preview-check",
+        help="check a vendor preview bundle (manifest.json plus <chips>/run.json) before import",
+    )
+    preview.add_argument("bundle", type=Path, help="the bundle directory, named by its id")
 
     inspect = subparsers.add_parser(
         "inspect-media", help="fully decode a file and measure technical media integrity"

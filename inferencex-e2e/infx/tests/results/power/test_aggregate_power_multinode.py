@@ -15,9 +15,12 @@ from typing import get_args
 
 import pytest
 
+from infx.results.power import CPU_METRIC_KEYS, ROLE_METRIC_KEYS, WHOLE_METRIC_KEYS
 from infx.results.power import multinode as apm
+from infx.results.power.package import read_samples
+from infx.results.power.window_audit import window_contract_holds
 from infx.results.power.cpu_side import SOCKET_METERS
-from infx.srt_slurm.workload import CpuPowerSource
+from infx.clusters.slurm import CpuPowerSource
 
 PRODUCER_SHA = "a" * 40
 WINDOW_START = 1000.0
@@ -65,6 +68,10 @@ class Package:
         sha=PRODUCER_SHA,
         require_power=False,
         expected_cpu=False,
+        declared_gpus=None,
+        service_gpus=None,
+        server_gpu_uuids=None,
+        hardware="cluster:gb300-nv",
     ):
         return apm.run(
             self.power_dir,
@@ -78,6 +85,10 @@ class Package:
             validation_result=self.validation_result,
             require_power=require_power,
             expected_cpu=expected_cpu,
+            declared_gpus=declared_gpus,
+            service_gpus=service_gpus,
+            server_gpu_uuids=server_gpu_uuids,
+            hardware=hardware,
         )
 
     def agg(self):
@@ -91,29 +102,49 @@ def _uuid(host, idx):
     return f"GPU-{host}-{idx}"
 
 
-def _rows(power_fn=None):
+def _rows(power_fn=None, first_ts=FIRST_TS, util_fn=None, devices=DEVICES):
+    """Samples every second; ``util_fn`` adds schema 2's utilization column."""
     rows = []
     seq = 0
-    ts = FIRST_TS
+    ts = first_ts
     while ts <= LAST_TS:
-        for host, idx, _role, _het, watts in DEVICES:
+        for host, idx, _role, _het, watts in devices:
             power = power_fn(host, idx, ts) if power_fn else watts
-            rows.append([1, repr(ts), seq, host, idx, _uuid(host, idx), repr(power)])
+            row = [1, repr(ts), seq, host, idx, _uuid(host, idx), repr(power)]
+            if util_fn:
+                util = util_fn(ts)
+                row = [2, *row[1:], "" if util is None else repr(util), ""]
+            rows.append(row)
         seq += 1
         ts += 1.0
     return rows, seq
 
 
-def build_package(tmp_path, power_fn=None, publication_valid=True, bench_extra=None) -> Package:
+def run_aggregated(pkg: Package, **kwargs) -> int:
+    """Run the package as one aggregated deployment of its four GPUs."""
+    manifest_path = pkg.power_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    for device in manifest["expected_devices"]:
+        for assignment in device["assignments"]:
+            assignment["worker_role"] = "agg"
+            assignment["het_group"] = None
+    manifest_path.write_text(json.dumps(manifest, indent=2))
+    return pkg.run(prefill_gpus=0, decode_gpus=0, aggregate_gpus=4, **kwargs)
+
+
+def build_package(
+    tmp_path, power_fn=None, publication_valid=True, bench_extra=None, first_ts=FIRST_TS,
+    util_fn=None, devices=DEVICES,
+) -> Package:
     pkg = Package(tmp_path)
     pkg.windows_dir.mkdir(parents=True)
 
-    rows, scrapes = _rows(power_fn)
+    rows, scrapes = _rows(power_fn, first_ts, util_fn, devices)
     with open(pkg.power_dir / "samples.csv", "w", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow([
             "schema_version", "timestamp_unix", "scrape_seq", "hostname",
-            "gpu_index", "gpu_uuid", "power_w",
+            "gpu_index", "gpu_uuid", "power_w", *(["gpu_util_pct", "sm_active"] if util_fn else []),
         ])
         writer.writerows(rows)
 
@@ -122,12 +153,12 @@ def build_package(tmp_path, power_fn=None, publication_valid=True, bench_extra=N
             "hostname": host,
             "gpu_index": idx,
             "gpu_uuids": [_uuid(host, idx)],
-            "first_sample_time_unix": FIRST_TS,
+            "first_sample_time_unix": first_ts,
             "last_sample_time_unix": LAST_TS,
         }
-        for host, idx, _role, _het, _w in sorted(DEVICES)
+        for host, idx, _role, _het, _w in sorted(devices)
     ]
-    gaps = {f"{host}/{_uuid(host, idx)}": 1.0 for host, idx, _r, _h, _w in sorted(DEVICES)}
+    gaps = {f"{host}/{_uuid(host, idx)}": 1.0 for host, idx, _r, _h, _w in sorted(devices)}
     manifest = {
         "schema_version": 1,
         "producer": "srt-slurm.dcgm-power",
@@ -166,7 +197,7 @@ def build_package(tmp_path, power_fn=None, publication_valid=True, bench_extra=N
                     }
                 ],
             }
-            for host, idx, role, het, _w in sorted(DEVICES)
+            for host, idx, role, het, _w in sorted(devices)
         ],
         "observed_devices": observed,
         "expected_windows": [{"benchmark_type": "sa-bench", "concurrency": 4}],
@@ -231,7 +262,7 @@ def assert_invalid(pkg, expected_reason, **run_kwargs):
     agg = pkg.agg()
     assert agg["power_metric_schema_version"] == 2
     assert agg["power_valid"] == 0
-    for key in apm.WHOLE_METRIC_KEYS + apm.ROLE_METRIC_KEYS:
+    for key in WHOLE_METRIC_KEYS + ROLE_METRIC_KEYS:
         assert key not in agg
     sidecar = pkg.sidecar()
     assert sidecar["power_valid"] is False
@@ -379,6 +410,7 @@ class TestValidPackage:
         sidecar = pkg.sidecar()
         assert sidecar["power_valid"] is True
         assert sidecar["reasons"] == []
+        assert "warnings" not in sidecar
         assert sidecar["producer"]["stored_publication_valid"] is True
         assert sidecar["producer"]["recomputed_publication_valid"] is True
         assert sidecar["selected_window"]["window_file"] == f"windows/{RESULT_STEM}.json"
@@ -389,6 +421,59 @@ class TestValidPackage:
             "node-p/GPU-node-p-1": "prefill",
         }
         assert set(sidecar["per_gpu_energy_j"]) == set(sidecar["per_gpu_role"])
+
+    CACHED = {"input_lens": [4096] * 8, "output_lens": [512] * 8,
+              "cached_lens": [4096] * 6 + [3584, 512]}
+
+    @pytest.mark.parametrize(("lists", "aggregated", "expected"), [
+        pytest.param(CACHED, True, (5250.0, 19950.0, "per_request"), id="cached-counts"),
+        # Uniform requests split evenly: decode may count prefill's KV as cached.
+        pytest.param(CACHED, False, (10500.0, 10500.0, "total_tokens"),
+                     id="disaggregated-cached-counts-ignored"),
+        pytest.param(
+            # The fixed-sequence client lists a failed request with 0 output tokens.
+            {"input_lens": [1792] * 6 + [4096, 4096, 17920], "output_lens": [512] * 7 + [0, 512]},
+            False, (5250.0, 19950.0, "total_tokens"),
+            id="failed-request-left-out",
+        ),
+        pytest.param(
+            {"input_lens": [4096] * 8, "output_lens": [512] * 7 + [513]}, False, None,
+            id="lists-disagree-with-totals",
+        ),
+        # A cached count above its prompt drops the cached counts, not the requests.
+        pytest.param({**CACHED, "cached_lens": [4096] * 7 + [4097]}, False,
+                     (10500.0, 10500.0, "total_tokens"), id="disaggregated-cached-over-input"),
+        pytest.param({**CACHED, "cached_lens": [4096] * 7 + [4097]}, True,
+                     (10500.0, 10500.0, "total_tokens"), id="aggregated-cached-over-input"),
+        pytest.param({**CACHED, "cached_lens": ["4096"] * 8}, True,
+                     (10500.0, 10500.0, "total_tokens"), id="malformed-cached-counts-dropped"),
+        # Totals that match but overflow a float leave the row as it was, without the fields.
+        pytest.param({"input_lens": [10**305] + [4096] * 7, "output_lens": [512] * 8,
+                      "total_input_tokens": 10**305 + 4096 * 7}, False, None,
+                     id="token-counts-overflow-energy"),
+    ])  # fmt: skip
+    def test_allocates_window_energy_to_requests_by_active_tokens(
+        self, tmp_path, lists, aggregated, expected
+    ):
+        pkg = build_package(tmp_path, bench_extra=lists)
+        assert (run_aggregated(pkg) if aggregated else pkg.run()) == 0
+        agg = pkg.agg()
+        assert agg["power_valid"] == 1
+        assert agg["joules_per_successful_query"] == 10500.0
+        published = {key: value for key, value in agg.items() if key.startswith("active_token")}
+        if expected is None:
+            assert published == {}
+            return
+        p50, p90, source = expected
+        assert published == {
+            "active_token_joules_per_query_p50": p50,
+            "active_token_joules_per_query_p90": p90,
+            "active_token_request_count": 8,
+            "active_token_weight_source": source,
+        }
+        sidecar = pkg.sidecar()
+        assert sidecar["metrics"]["active_token_weight_source"] == source
+        assert not any(key.startswith("active_token") for key in sidecar["selected_window"]["metrics"])
 
     def test_role_and_deployment_power_use_their_own_gpu_counts(self, tmp_path):
         """Role means must not divide by the whole deployment's GPU count."""
@@ -413,26 +498,13 @@ class TestValidPackage:
 
     def test_aggregate_topology_emits_only_whole_deployment_metrics(self, tmp_path):
         pkg = build_package(tmp_path)
-        manifest_path = pkg.power_dir / "manifest.json"
-        manifest = json.loads(manifest_path.read_text())
-        for device in manifest["expected_devices"]:
-            for assignment in device["assignments"]:
-                assignment["worker_role"] = "agg"
-                assignment["het_group"] = None
-        manifest_path.write_text(json.dumps(manifest, indent=2))
-
-        assert pkg.run(
-            prefill_gpus=0,
-            decode_gpus=0,
-            aggregate_gpus=4,
-            require_power=True,
-        ) == 0
+        assert run_aggregated(pkg, require_power=True) == 0
 
         agg = pkg.agg()
         assert agg["power_valid"] == 1
         assert agg["avg_power_w"] == 350.0
         assert agg["total_gpu_energy_j"] == 84000.0
-        assert set(apm.ROLE_METRIC_KEYS).isdisjoint(agg)
+        assert set(ROLE_METRIC_KEYS).isdisjoint(agg)
         assert set(pkg.sidecar()["per_gpu_role"].values()) == {"agg"}
         # One worker across two hosts: one entry per host, both with its manifest index.
         assert agg["workers"] == [
@@ -599,6 +671,30 @@ class TestSampleGates:
         sidecar = assert_invalid(pkg, "package_recompute_invalid")
         assert any("sample_gap_exceeded" in failure for failure in sidecar["failures"])
 
+    @pytest.mark.parametrize(
+        "zero_at, valid",
+        [
+            # Every reading inside the window is 0 W; the positive ones outside still bracket it.
+            (lambda ts: WINDOW_START < ts < WINDOW_END, False),
+            # One lost reading is interpolated across and leaves the energy unchanged.
+            (lambda ts: ts == 1030.0, True),
+        ],
+        ids=["zero_window", "one_lost_reading"],
+    )
+    def test_zero_watt_readings_are_no_samples(self, tmp_path, zero_at, valid):
+        watts = {(host, idx): w for host, idx, _role, _het, w in DEVICES}
+        pkg = build_package(
+            tmp_path,
+            power_fn=lambda host, idx, ts: (
+                0.0 if (host, idx) == ("node-p", 0) and zero_at(ts) else watts[host, idx]
+            ),
+        )
+        if valid:
+            assert pkg.run(require_power=True) == 0
+            assert pkg.agg() == _reference_agg(tmp_path)
+        else:
+            assert_invalid(pkg, "zero_power_reading")
+
     def test_non_bracketing_device_rejected(self, tmp_path):
         pkg = build_package(tmp_path)
 
@@ -641,6 +737,32 @@ class TestWindowAndResultGates:
             for failure in sidecar["failures"]
         )
 
+    @pytest.mark.parametrize(
+        "wall, duration, clock_ok",
+        [
+            # 30 s window: the 0.5 s floor applies.
+            (30.0, 29.55, True),
+            (30.0, 29.45, False),
+            # 60 s window: 1% of the duration (0.59 s) exceeds the floor.
+            (60.0, 59.45, True),
+            (60.0, 59.35, False),
+        ],
+    )
+    def test_window_clock_tolerance(self, tmp_path, wall, duration, clock_ok):
+        end = WINDOW_START + wall
+        pkg = build_package(
+            tmp_path, bench_extra={"benchmark_end_time_unix": end, "duration": duration}
+        )
+        window_path = pkg.windows_dir / f"{RESULT_STEM}.json"
+        window = json.loads(window_path.read_text())
+        window.update(benchmark_end_time_unix=end, duration=duration)
+        window_path.write_text(json.dumps(window))
+        pkg.run()
+        sidecar = pkg.sidecar()
+        assert ("benchmark_duration_mismatch" in sidecar["reasons"]) is not clock_ok
+        clock_failures = [f for f in sidecar["failures"] if "measurement_window_clock_mismatch" in f]
+        assert bool(clock_failures) is not clock_ok
+
     def test_workspace_copy_content_mismatch_rejected(self, tmp_path):
         pkg = build_package(tmp_path)
         tampered = dict(BENCH_FIELDS, completed=9)
@@ -657,27 +779,61 @@ class TestWindowAndResultGates:
 
 
 class TestTopologyGates:
-    def test_role_counts_must_match_workflow_env(self, tmp_path):
+    @pytest.mark.parametrize(
+        "row",
+        [
+            {"prefill_gpus": 4, "decode_gpus": 2},
+            {"prefill_gpus": 0, "decode_gpus": 0, "aggregate_gpus": 4},
+        ],
+        ids=["prefill_count_differs", "aggregate_against_disaggregated_plan"],
+    )
+    def test_row_role_counts_must_match_manifest(self, tmp_path, row):
         pkg = build_package(tmp_path)
-        assert_invalid(pkg, "topology_env_mismatch", prefill_gpus=4, decode_gpus=2)
+        assert_invalid(pkg, "topology_row_mismatch", **row)
 
-    def test_aggregate_role_count_must_match_aggregate_topology(self, tmp_path):
+    @pytest.mark.parametrize(
+        ("relabel", "row"),
+        [
+            ({"decode": "agg"}, {"prefill_gpus": 2, "decode_gpus": 0, "aggregate_gpus": 2}),
+            (
+                {"prefill": "agg", "decode": "agg"},
+                {"prefill_gpus": 0, "decode_gpus": 0, "service_gpus": {"agg": 4}},
+            ),
+        ],
+        ids=["aggregate_with_roles", "service_named_like_a_worker_role"],
+    )
+    def test_row_mixing_roles_withholds_even_when_counts_match(self, tmp_path, relabel, row):
         pkg = build_package(tmp_path)
-        manifest_path = pkg.power_dir / "manifest.json"
-        manifest = json.loads(manifest_path.read_text())
+        manifest = json.loads((pkg.power_dir / "manifest.json").read_text())
         for device in manifest["expected_devices"]:
             for assignment in device["assignments"]:
-                assignment["worker_role"] = "agg"
-                assignment["het_group"] = None
-        manifest_path.write_text(json.dumps(manifest, indent=2))
+                role = assignment["worker_role"]
+                assignment.update(worker_role=relabel.get(role, role), het_group=None)
+        _edit_manifest(pkg, expected_devices=manifest["expected_devices"])
+        assert_invalid(pkg, "topology_row_mismatch", **row)
 
-        assert_invalid(
-            pkg,
-            "topology_env_mismatch",
-            prefill_gpus=0,
-            decode_gpus=0,
-            aggregate_gpus=8,
-        )
+    def test_workflow_counts_disagreeing_with_manifest_publish_with_warning(self, tmp_path):
+        pkg = build_package(tmp_path)
+        assert pkg.run(declared_gpus={"prefill": 4, "decode": 2}, require_power=True) == 0
+
+        agg = pkg.agg()
+        assert agg["power_valid"] == 1
+        assert agg["prefill_gpu_energy_j"] == 48000.0
+        assert agg["prefill_avg_power_w"] == 400.0
+        sidecar = pkg.sidecar()
+        assert sidecar["reasons"] == []
+        assert sidecar["warnings"] == ["topology_env_mismatch_warning"]
+        assert len(sidecar["warning_details"]) == 1
+
+    def test_planned_device_never_sampled_withholds(self, tmp_path):
+        pkg = build_package(tmp_path)
+        manifest = json.loads((pkg.power_dir / "manifest.json").read_text())
+        extra = {**manifest["expected_devices"][-1], "gpu_index": 2}
+        _edit_manifest(pkg, expected_devices=[*manifest["expected_devices"], extra])
+
+        sidecar = assert_invalid(pkg, "package_recompute_invalid", prefill_gpus=3)
+        assert any("expected_device_missing" in failure for failure in sidecar["failures"])
+        assert "warnings" not in sidecar
 
     def test_roles_sharing_het_group_rejected(self, tmp_path):
         pkg = build_package(tmp_path)
@@ -686,7 +842,7 @@ class TestTopologyGates:
             for assignment in device["assignments"]:
                 assignment["het_group"] = 0
         (pkg.power_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
-        sidecar = assert_invalid(pkg, "topology_env_mismatch")
+        sidecar = assert_invalid(pkg, "het_group_invalid")
         assert any("share a het group" in failure for failure in sidecar["failures"])
 
     def test_none_het_groups_valid_for_non_het_deployments(self, tmp_path):
@@ -712,7 +868,7 @@ class TestTopologyGates:
                 if assignment["worker_role"] == "decode":
                     assignment["het_group"] = None
         (pkg.power_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
-        sidecar = assert_invalid(pkg, "topology_env_mismatch")
+        sidecar = assert_invalid(pkg, "het_group_invalid")
         assert any(
             "het group None while other devices" in failure
             for failure in sidecar["failures"]
@@ -770,7 +926,7 @@ def test_v2_samples_reject_mixed_versions_and_invalid_utilization(tmp_path, row)
         writer.writerow(["schema_version", "timestamp_unix", "scrape_seq", "hostname",
                          "gpu_index", "gpu_uuid", "power_w", "gpu_util_pct", "sm_active"])
         writer.writerow(row)
-    rows, reasons = apm.read_samples(path)
+    rows, reasons = read_samples(path)
     assert not rows
     assert reasons == ("samples_csv_malformed",)
 
@@ -782,7 +938,7 @@ def test_v3_samples_reject_invalid_temperature(tmp_path, temperature):
         "schema_version,timestamp_unix,scrape_seq,hostname,gpu_index,gpu_uuid,power_w,gpu_util_pct,sm_active,temperature_c\n"
         f"3,1000,0,node-a,0,GPU-a,400,,,{temperature}\n"
     )
-    rows, reasons = apm.read_samples(path)
+    rows, reasons = read_samples(path)
     assert rows == ()
     assert reasons == ("samples_csv_malformed",)
 
@@ -832,11 +988,11 @@ def _cpu_row(ts, host, socket, kind, watts):
     return [2, repr(ts), host, "acpi", GRACE_SENSOR.format(s=socket), socket, repr(watts), *rails, "", ""]
 
 
-def _cpu_rows(kinds_by_host=None, *, hosts=CPU_HOSTS):
+def _cpu_rows(kinds_by_host=None, *, hosts=CPU_HOSTS, first_ts=FIRST_TS):
     """One row per (scrape, host, socket, kind); ``None`` watts means the Grace constant."""
     kinds_by_host = kinds_by_host or {host: {"grace": None} for host in hosts}
     rows = []
-    ts = FIRST_TS
+    ts = first_ts
     while ts <= LAST_TS:
         for host in hosts:
             for socket in (0, 1):
@@ -863,7 +1019,7 @@ def add_cpu_package(pkg, rows, header=CPU_HEADER):
 
 
 def _gpu_fields(agg):
-    return {k: v for k, v in agg.items() if k != "cpu_power_valid" and k not in apm.CPU_METRIC_KEYS}
+    return {k: v for k, v in agg.items() if k != "cpu_power_valid" and k not in CPU_METRIC_KEYS}
 
 
 def _reference_agg(tmp_path):
@@ -920,11 +1076,41 @@ class TestCpuSidePower:
             "reason_codes": [],
         }
 
+    @pytest.mark.parametrize(
+        "hardware, kind, valid",
+        [
+            # Real label shapes: RUNNER_TYPE (fixed-seq), agentic "hw", srt cluster id (video).
+            ("gb200", "grace_socket", 1),
+            ("cluster:gb300-nv", "grace_socket", 1),
+            ("gb200-nv-new", "grace_socket", 1),
+            ("cluster:vr200-nv", "vera_socket", 1),
+            ("h100", None, 0),
+            (None, None, 0),
+        ],
+    )
+    def test_acpi_socket_kind_follows_the_hardware(self, tmp_path, hardware, kind, valid):
+        from infx.results.power.audit import audit_summary
+
+        pkg = build_package(tmp_path)
+        add_cpu_package(pkg, _cpu_rows())
+        assert pkg.run(hardware=hardware) == 0
+        assert pkg.agg()["cpu_power_valid"] == valid
+        cpu = pkg.sidecar()["cpu"]
+        assert cpu["sensor_kind"] == kind
+        assert cpu["reason_codes"] == ([] if valid else ["cpu_socket_kind_unknown"])
+        summary = audit_summary(pkg.sidecar(), "power_validation.json")["power_audit"]["cpu"]
+        assert summary.get("sensor_kind") == kind
+
     def test_rapl_package_emits_cpu_keys_without_rails(self, tmp_path):
         from infx.results.power.audit import audit_summary
 
         pkg = build_package(tmp_path)
-        add_cpu_package(pkg, _cpu_rows({host: {"rapl": RAPL_W} for host in CPU_HOSTS}))
+        rows = _cpu_rows({host: {"rapl": RAPL_W} for host in CPU_HOSTS})
+        # RAPL averages an energy counter: a 0 W reading and its catch-up keep the energy.
+        for row in rows:
+            if row[2] == "node-d" and row[5] == 0 and float(row[1]) in (1030.0, 1031.0):
+                row[6] = repr(0.0 if float(row[1]) == 1030.0 else 2 * RAPL_W)
+        add_cpu_package(pkg, rows)
         assert pkg.run(require_power=True, expected_cpu=True) == 0
 
         agg = pkg.agg()
@@ -932,7 +1118,7 @@ class TestCpuSidePower:
         assert agg["avg_cpu_socket_power_w"] == 250.0
         assert agg["avg_total_cpu_power_w"] == 1000.0
         assert agg["total_cpu_energy_j"] == 60000.0
-        assert {key for key in apm.CPU_METRIC_KEYS if key in agg} == {
+        assert {key for key in CPU_METRIC_KEYS if key in agg} == {
             "avg_cpu_socket_power_w", "avg_total_cpu_power_w", "total_cpu_energy_j",
         }  # fmt: skip
         assert _gpu_fields(agg) == _reference_agg(tmp_path)
@@ -967,6 +1153,40 @@ class TestCpuSidePower:
         assert _gpu_fields(agg) == _reference_agg(tmp_path)
         module_series = {f"{host}/socket{socket}/module" for host in CPU_HOSTS for socket in (0, 1)}
         assert module_series <= set(pkg.sidecar()["cpu"]["per_series_energy_j"])
+
+    @pytest.mark.parametrize(
+        "hardware, decode_gpus, prefill_gpus, published",
+        [
+            ("cluster:vr200-nv", 4, 4, True),
+            ("cluster:vr200-nv", 2, 2, False),
+            ("cluster:vr200-nv", 4, 2, False),
+            ("cluster:gb300-nv", 4, 4, False),
+        ],
+    )
+    def test_vera_plus_gpu_power_needs_every_gpu_of_each_vera_host(
+        self, tmp_path, hardware, decode_gpus, prefill_gpus, published
+    ):
+        devices = tuple(
+            (host, idx, role, het, watts)
+            for host, role, het, watts, count in (
+                ("node-d", "decode", 1, 300.0, decode_gpus),
+                ("node-p", "prefill", 0, 400.0, prefill_gpus),
+            )
+            for idx in range(count)
+        )
+        pkg = build_package(tmp_path, devices=devices)
+        add_cpu_package(pkg, _cpu_rows())
+        assert pkg.run(prefill_gpus=prefill_gpus, decode_gpus=decode_gpus, hardware=hardware) == 0
+        agg = pkg.agg()
+        assert agg["power_valid"] == 1 and agg["cpu_power_valid"] == 1
+        keys = {"avg_total_vera_plus_gpu_power_w", "total_vera_plus_gpu_energy_j"}
+        if not published:
+            assert keys.isdisjoint(agg)
+            return
+        # Both Vera sockets per host (2 x 500 W + 2 x 700 W) plus 4 x 300 W and 4 x 400 W GPUs.
+        assert agg["avg_total_vera_plus_gpu_power_w"] == 2400.0 + 2800.0
+        assert agg["total_vera_plus_gpu_energy_j"] == (2400.0 + 2800.0) * 60.0
+        assert pkg.sidecar()["cpu"]["metrics"]["total_vera_plus_gpu_energy_j"] == 312000.0
 
     @pytest.mark.parametrize("module", ["blank", "gap"])
     def test_v3_incomplete_module_drops_only_module_keys(self, tmp_path, module):
@@ -1008,7 +1228,7 @@ class TestCpuSidePower:
         if cpu == "complete":
             assert_grace_keys(pkg.agg())
         else:
-            assert set(apm.CPU_METRIC_KEYS).isdisjoint(pkg.agg())
+            assert set(CPU_METRIC_KEYS).isdisjoint(pkg.agg())
             assert pkg.sidecar()["cpu"]["reason_codes"]
             if cpu == "dcgm_only":
                 # The DCGM CPU rail is not the Grace socket meter: no socket series.
@@ -1029,14 +1249,14 @@ class TestCpuSidePower:
     def test_only_gpu_coverage_failures_leave_the_cpu_window_bound(self, reason, window_trusted):
         window = {"benchmark_type": "sa-bench", "concurrency": 4}
         validations = [{**window, "reason_codes": [reason], "power_coverage_valid": False}]
-        assert apm._window_contract_holds(window, validations) is window_trusted
+        assert window_contract_holds(window, validations) is window_trusted
 
     def test_package_without_cpu_dir_emits_no_cpu_fields(self, tmp_path):
         pkg = build_package(tmp_path)
         assert pkg.run() == 0
         agg = pkg.agg()
         assert "cpu_power_valid" not in agg
-        assert set(apm.CPU_METRIC_KEYS).isdisjoint(agg)
+        assert set(CPU_METRIC_KEYS).isdisjoint(agg)
         assert "cpu" not in pkg.sidecar()
 
     def _drop(self, rows, host, socket, predicate):
@@ -1045,6 +1265,11 @@ class TestCpuSidePower:
             for row in rows
             if not (row[2] == host and row[5] == socket and predicate(float(row[1])))
         ]
+
+    def _zero(self, rows, predicate):
+        for row in rows:
+            if row[2] == "node-d" and row[5] == 0 and predicate(float(row[1])):
+                row[6] = repr(0.0)
 
     @pytest.fixture
     def tampered(self, request, tmp_path):
@@ -1056,6 +1281,12 @@ class TestCpuSidePower:
             rows = self._drop(rows, "node-p", 1, lambda ts: True)
         elif kind == "gap":
             rows = self._drop(rows, "node-d", 0, lambda ts: 1020.0 <= ts <= 1024.0)
+        elif kind == "zero":
+            # Every reading inside the window is 0 W; the positive ones outside still bracket it.
+            self._zero(rows, lambda ts: WINDOW_START < ts < WINDOW_END)
+        elif kind == "gap_and_zero":
+            rows = self._drop(rows, "node-d", 0, lambda ts: 1020.0 <= ts <= 1024.0)
+            self._zero(rows, lambda ts: ts == FIRST_TS)
         elif kind == "mixed":
             rows = _cpu_rows({"node-d": {"grace": None}, "node-p": {"dcgm": DCGM_W}})
         elif kind == "mixed_meters":
@@ -1073,6 +1304,8 @@ class TestCpuSidePower:
         [
             ("socket", "cpu_socket_count_mismatch"),
             ("gap", "cpu_sample_gap_exceeded"),
+            ("zero", "cpu_zero_power_reading"),
+            ("gap_and_zero", "cpu_sample_gap_exceeded"),
             ("mixed", "cpu_socket_count_mismatch"),
             ("mixed_meters", "cpu_samples_malformed"),
             ("malformed", "cpu_samples_malformed"),
@@ -1086,7 +1319,7 @@ class TestCpuSidePower:
         assert pkg.run(require_power=True) == 0
         agg = pkg.agg()
         assert agg["cpu_power_valid"] == 0
-        assert set(apm.CPU_METRIC_KEYS).isdisjoint(agg)
+        assert set(CPU_METRIC_KEYS).isdisjoint(agg)
         assert _gpu_fields(agg) == _reference_agg(tmp_path)
         cpu = pkg.sidecar()["cpu"]
         assert cpu["cpu_power_valid"] is False
@@ -1103,3 +1336,197 @@ def test_each_cluster_cpu_source_reads_the_socket_meter_srt_slurm_writes(monkeyp
     assert set(SOCKET_METERS) == set(sources)
     for source in sources:
         assert SOCKET_METERS[source].sensor_suffix == SENSOR_SUFFIXES[PRIMARY_KIND_BY_SOURCE[source]]
+
+
+IDLE_START, IDLE_END = 925.0, 985.0
+IDLE_W = 100.0
+
+
+def _idle_power(host, idx, ts):
+    return IDLE_W if ts < WINDOW_START else dict(((h, i), w) for h, i, _r, _g, w in DEVICES)[(host, idx)]
+
+
+def _idle_util(ts):
+    return 0.0 if ts < WINDOW_START else 80.0
+
+
+def write_idle_window(pkg, start=IDLE_START, end=IDLE_END, **changes):
+    window = {
+        "schema_version": 1,
+        "clock_source": "head_node_unix_clock",
+        "start_time_unix": start,
+        "end_time_unix": end,
+        "settle_seconds": 15,
+        **changes,
+    }
+    (pkg.logs_root / "idle_window.json").write_text(json.dumps(window))
+
+
+def idle_package(tmp_path, power_fn=_idle_power, util_fn=_idle_util):
+    """A package sampled from 920 s, idle at 100 W per GPU until the formal window opens."""
+    pkg = build_package(tmp_path, power_fn=power_fn, first_ts=920.0, util_fn=util_fn)
+    _edit_manifest(pkg, started_at_unix=919.0)
+    return pkg
+
+
+def _without_idle(agg):
+    return {k: v for k, v in agg.items() if not k.startswith("idle_") and k not in CPU_METRIC_KEYS
+            and k != "cpu_power_valid"}
+
+
+class TestIdleWindow:
+    @pytest.mark.parametrize(
+        ("hardware", "kind"), [("cluster:gb300-nv", "grace_socket"), ("cluster:vr200-nv", "vera_socket")]
+    )
+    def test_flat_idle_publishes_settled_means_beside_unchanged_serving_power(
+        self, tmp_path, hardware, kind
+    ):
+        from infx.results.power.audit import audit_summary
+
+        pkg = idle_package(tmp_path)
+        write_idle_window(pkg)
+        add_cpu_package(pkg, _v3(_cpu_rows(first_ts=920.0)), CPU_HEADER_V3)
+        assert pkg.run(require_power=True, hardware=hardware) == 0
+
+        agg = pkg.agg()
+        assert {key: agg[key] for key in agg if key.startswith("idle_")} == {
+            "idle_power_valid": 1,
+            "idle_duration_s": 45.0,
+            "idle_avg_power_w": 100.0,
+            "idle_avg_total_gpu_power_w": 400.0,
+            "idle_avg_cpu_socket_power_w": 600.0,
+            "idle_avg_total_module_power_w": 6000.0,
+        }
+        reference = _reference_agg(tmp_path)
+        assert _without_idle(agg) == reference
+        assert not any(key.startswith("idle_") for key in reference)
+        assert "idle" not in json.loads((tmp_path / "reference" / "power_validation.json").read_text())
+
+        idle = pkg.sidecar()["idle"]
+        assert idle["reason_codes"] == []
+        assert idle["cpu"]["sensor_kind"] == kind
+        assert idle["window_file"] == "idle_window.json"
+        assert idle["settled_halves_avg_total_gpu_power_w"] == [400.0, 400.0]
+        power_audit = audit_summary(pkg.sidecar(), "power_validation.json")["power_audit"]
+        assert {key: value for key, value in power_audit.items() if key.startswith("idle_")} == {
+            "idle_window_start_unix": IDLE_START,
+            "idle_window_end_unix": IDLE_END,
+            "idle_sample_count": 4 * 46,
+            "idle_reason_codes": [],
+        }
+
+    @pytest.mark.parametrize(
+        ("setup", "reason"),
+        [
+            ({"util_fn": lambda ts: 80.0}, "idle_gpu_busy"),
+            ({"util_fn": lambda ts: 100.0 if int(ts) % 4 == 0 else 0.0}, "idle_gpu_busy"),
+            ({"util_fn": lambda ts: 95.0 if 950 <= ts < 953 else _idle_util(ts)}, "idle_gpu_busy"),
+            # A 0 W row loses its power reading, not its utilization reading.
+            ({"power_fn": lambda h, i, ts: 0.0 if IDLE_START < ts < IDLE_END and ts % 10 == 0
+              else _idle_power(h, i, ts),
+              "util_fn": lambda ts: 100.0 if IDLE_START < ts < IDLE_END and ts % 10 == 0 else _idle_util(ts)},
+             "idle_gpu_busy"),
+            ({"power_fn": lambda h, i, ts: ts - 800.0 if ts < WINDOW_START else _idle_power(h, i, ts)},
+             "idle_not_settled"),
+            ({"power_fn": lambda h, i, ts: 0.0 if (h, i) == ("node-d", 0) and ts < WINDOW_START
+              else _idle_power(h, i, ts)}, "idle_zero_power_reading"),
+            # The window edges fall between samples, so interpolation across them adds energy.
+            ({"power_fn": lambda h, i, ts: 0.0 if (h, i) == ("node-d", 0)
+              and IDLE_START + 16 <= ts <= IDLE_END else _idle_power(h, i, ts),
+              "window": {"start": IDLE_START + 0.5, "end": IDLE_END + 0.5}},
+             "idle_zero_power_reading"),
+            ({"power_fn": lambda h, i, ts: 1e307 if ts < 990 else _idle_power(h, i, ts)},
+             "non_finite_power_metric"),
+            ({"window": {"start": 945.0, "end": 1005.0}}, "idle_window_overlaps_benchmark"),
+            ({"window": {"settle_seconds": 60}}, "idle_window_malformed"),
+            ({"manifest": {"sample_interval_seconds": 0.5}}, "idle_sample_loss_exceeded"),
+            ({"util_fn": None}, "idle_gpu_util_missing"),
+            ({"util_fn": lambda ts: 0.0 if ts == IDLE_START + 30 else None}, "idle_gpu_util_missing"),
+            ({"util_fn": lambda ts: None if ts < IDLE_START + 22 else _idle_util(ts)}, "idle_gpu_util_missing"),
+            ({"window": {"end": IDLE_START + 25}}, "idle_window_too_short"),
+            ({"window": {"settle_seconds": 0}}, "idle_window_too_short"),
+        ],
+        ids=["requests-inside", "warmup-bursts", "short-load-bursts", "busy-on-zero-power-rows", "still-falling",
+             "one-gpu-at-zero",
+             "zero-between-edge-samples", "overflowing-idle-power", "overlaps-warmup",
+             "settle-too-long", "sample-loss", "no-utilization", "one-utilization-reading",
+             "utilization-on-under-90-percent", "short-settled-span", "no-settle"],
+    )
+    def test_failed_gate_withholds_idle_numbers_and_leaves_serving_power(self, tmp_path, setup, reason):
+        def reject_constant(value):
+            raise AssertionError(f"non-finite JSON constant in sidecar: {value}")
+
+        pkg = idle_package(
+            tmp_path,
+            power_fn=setup.get("power_fn", _idle_power),
+            util_fn=setup.get("util_fn", _idle_util),
+        )
+        write_idle_window(pkg, **setup.get("window", {}))
+        if "manifest" in setup:
+            _edit_manifest(pkg, **setup["manifest"])
+        assert pkg.run(require_power=True) == 0
+
+        agg = pkg.agg()
+        assert {key: agg[key] for key in agg if key.startswith("idle_")} == {"idle_power_valid": 0}
+        sidecar = json.loads(pkg.validation_result.read_text(), parse_constant=reject_constant)
+        assert reason in sidecar["idle"]["reason_codes"]
+        assert _without_idle(agg) == _reference_agg(tmp_path)
+
+    @pytest.mark.parametrize(
+        ("het_group", "run_args"),
+        [
+            (None, {"sha": "b" * 40}),
+            (None, {"server_gpu_uuids": ["GPU-another-server"]}),
+            (None, {"prefill_gpus": 4, "decode_gpus": 2}),
+            (0, {}),
+        ],
+        ids=["unpinned-producer", "other-server-gpus", "row-topology-differs", "roles-share-het-group"],
+    )
+    def test_untrusted_package_withholds_idle_with_serving_power(self, tmp_path, het_group, run_args):
+        pkg = idle_package(tmp_path)
+        write_idle_window(pkg)
+        if het_group is not None:
+            manifest = json.loads((pkg.power_dir / "manifest.json").read_text())
+            for device in manifest["expected_devices"]:
+                for assignment in device["assignments"]:
+                    assignment["het_group"] = het_group
+            _edit_manifest(pkg, expected_devices=manifest["expected_devices"])
+        assert pkg.run(**run_args) == 0
+        assert pkg.agg()["power_valid"] == 0
+        assert pkg.agg()["idle_power_valid"] == 0
+        assert pkg.sidecar()["idle"]["reason_codes"] == ["idle_package_invalid"]
+
+    def test_error_inside_the_idle_leg_withholds_idle_and_leaves_serving_power(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        def fail(*_args, **_kwargs):
+            raise ZeroDivisionError("float division by zero")
+
+        reference = _reference_agg(tmp_path)
+        monkeypatch.setattr(apm, "validate_idle_leg", fail)
+        pkg = idle_package(tmp_path)
+        write_idle_window(pkg)
+        assert pkg.run(require_power=True) == 0
+
+        agg = pkg.agg()
+        assert {key: agg[key] for key in agg if key.startswith("idle_")} == {"idle_power_valid": 0}
+        assert pkg.sidecar()["idle"]["reason_codes"] == ["idle_internal_error"]
+        assert "ZeroDivisionError: float division by zero" in capsys.readouterr().err
+        assert _without_idle(agg) == reference
+
+    def test_window_file_from_an_earlier_run_leaves_row_and_sidecar_unchanged(self, tmp_path):
+        def outputs(package):
+            root = str(package.root)
+            return [path.read_text().replace(root, "<root>")
+                    for path in (package.agg_result, package.validation_result)]
+
+        bare = idle_package(tmp_path / "bare")
+        assert bare.run(require_power=True) == 0
+        pkg = idle_package(tmp_path / "left-over")
+        (pkg.logs_root / "idle_window.json").write_text(
+            '{"schema_version": 1, "clock_source": "head_node_unix_clock", "start_time_unix": 100.0,'
+            ' "end_time_unix": 160.0, "settle_seconds": 15}'
+        )
+        assert pkg.run(require_power=True) == 0
+
+        assert outputs(pkg) == outputs(bare)

@@ -165,11 +165,17 @@ def _series(starts, ends, drop):
     return [start.elapsed_time(end) * 1000.0 for start, end in zip(starts[drop:], ends[drop:])]
 
 
-def _chain_result(pair, floors, drop, combined):
+def _span_us(start, end, kept):
+    """Time per kept pair (us) of a chain with no event between its pairs."""
+    return start.elapsed_time(end) * 1000.0 / kept
+
+
+def _chain_result(pair, floors, span, drop, combined):
     pair_start, pair_end = pair
     return {
         "pair": _series(pair_start, pair_end, drop),
         "start_to_start": _series(pair_start[:-1], pair_start[1:], drop),
+        "span": span,
         "dispatch": _series(*floors["dispatch"], drop),
         "combine": _series(*floors["combine"], drop),
         # The period chain's final output, cloned post-sync so the caller can compare it against a
@@ -347,10 +353,13 @@ class EagerTiming(_SpinAlignment):
         raise RuntimeError(f"unknown timed component {name!r}")
 
     def chain(self, problem, staged, iters, drop):
-        """A floors chain (op windows only), then a period chain (one outer window per pair).
+        """A floors chain (op windows only), a span chain (one window around every kept pair), then
+        a period chain (one outer window per pair).
 
-        Two siblings because per-op events inside a pair land the host's record() cost in the pair
-        window: six events per pair published a +10-30us host constant on every vendor.
+        Separate siblings because per-op events inside a pair land the host's record() cost in the
+        pair window: six events per pair published a +10-30us host constant on every vendor. An
+        event also costs device time of its own, so the pair windows read above pairs that run
+        with nothing between them; the span chain times those and sets the period's level.
         Events are allocated before the loops so no allocation lands inside a window.
 
         Each sibling opens with the all-reduce alone. A spin in front would let the host queue a
@@ -369,6 +378,7 @@ class EagerTiming(_SpinAlignment):
 
         floors = {"dispatch": (events(), events()), "combine": (events(), events())}
         pair = (events(), events())
+        span_start, span_end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
         out = {}
 
         def floors_chain():
@@ -383,6 +393,19 @@ class EagerTiming(_SpinAlignment):
                 floors["combine"][0][i].record()
                 b.combine(problem, handle)
                 floors["combine"][1][i].record()
+
+        def span_chain():
+            for kept in (False, True):
+                if kept:
+                    span_start.record()
+                for _ in range(iters - drop if kept else drop):
+                    handle = b.dispatch(problem)
+                    if staged is None:
+                        b.stage(problem, handle)
+                    else:
+                        handle.combine_input = staged
+                    b.combine(problem, handle)
+            span_end.record()
 
         def period_chain():
             for i in range(iters):
@@ -403,7 +426,7 @@ class EagerTiming(_SpinAlignment):
         collecting = gc.isenabled()
         gc.disable()
         try:
-            for sibling in (floors_chain, period_chain):
+            for sibling in (floors_chain, span_chain, period_chain):
                 for attempt in range(self.CHAIN_RETRIES + 1):
                     if gated:
                         self.gate.hold()
@@ -419,7 +442,8 @@ class EagerTiming(_SpinAlignment):
         finally:
             if collecting:
                 gc.enable()
-        result = _chain_result(pair, floors, drop, out["combined"])
+        span = _span_us(span_start, span_end, iters - drop)
+        result = _chain_result(pair, floors, span, drop, out["combined"])
         result["host_retries"] = retries if gated else None
         result["host_stalled"] = bool(stalled) if gated else None
         return result
@@ -511,6 +535,8 @@ class GraphTiming(_SpinAlignment):
     graph = True
     # Handle attributes dispatch and the captured stage write; the replay value check poisons them,
     # so a replay that skipped the stage cannot pass on the payload the upload replay staged.
+    # Outputs whose 0xFF poison is itself a legal value (an ID plane, where -1 means "no expert")
+    # are not listed: the backend poisons and verifies them (EPBackend.poison_replay_outputs).
     DISPATCH_OUTPUT_FIELDS = ("recv_x", "recv_scales", "dispatch_output", "combine_input")
     # The replay value check rescales the inputs by this exact power of two, so a replay that
     # re-sent stale data cannot match the drained pair run on the rescaled inputs.
@@ -531,9 +557,10 @@ class GraphTiming(_SpinAlignment):
     def components(self):
         return ["roundtrip", "dispatch", "combine"]
 
-    def capture_pairs(self, problem, staged, pairs, marks):
+    def capture_pairs(self, problem, staged, pairs, marks, span_head=0):
         """Capture `pairs` back-to-back pairs into one graph; `marks` picks the windows that get
-        event nodes ("pair", "dispatch", "combine"). Returns (graph, {mark: (starts, ends)},
+        event nodes: "pair", "dispatch" and "combine" one per pair, "span" a single window from
+        before pair `span_head` to after the last pair. Returns (graph, {mark: (starts, ends)},
         last combined output, last dispatch handle)."""
         import torch
         import torch.distributed as dist
@@ -544,7 +571,8 @@ class GraphTiming(_SpinAlignment):
             self._all_reduce()
         if self.spin_cycles is None:
             self.calibrate_spin()
-        stamps = {mark: ([graph_event() for _ in range(pairs)], [graph_event() for _ in range(pairs)])
+        stamps = {mark: tuple([graph_event() for _ in range(1 if mark == "span" else pairs)]
+                              for _ in range(2))
                   for mark in marks}
 
         def record(mark, edge, i):
@@ -567,6 +595,8 @@ class GraphTiming(_SpinAlignment):
             torch.cuda._sleep(self.spin_cycles)
             dist.all_reduce(self._align_token)
             for i in range(pairs):
+                if i == span_head:
+                    record("span", 0, 0)
                 record("pair", 0, i)
                 record("dispatch", 0, i)
                 handle = b.dispatch(problem)
@@ -576,6 +606,7 @@ class GraphTiming(_SpinAlignment):
                 combined = b.combine(problem, handle)
                 record("combine", 1, i)
                 record("pair", 1, i)
+            record("span", 1, 0)
         torch.cuda.synchronize()
         return graph, stamps, combined, handle
 
@@ -617,18 +648,29 @@ class GraphTiming(_SpinAlignment):
 
     def chain(self, problem, staged, iters, drop):
         """Each sibling is ONE graph of `iters` unrolled pairs, the shape of a decode graph, replayed
-        once untimed (upload) and once timed, with alignment captured before the first event."""
+        once untimed (upload) and once timed, with alignment captured before the first event. The
+        span sibling holds two event nodes, around the kept pairs: an event node costs device time
+        of its own, so a window around every pair reads above the pairs of a graph without them."""
         import torch
 
+        def replay_twice(graph):
+            for _ in range(2):
+                graph.replay()
+                torch.cuda.synchronize()
+
         self.calibrate_spin()
+        # Replayed and released before the other two are captured, so no more chain graphs are
+        # ever alive at once than the floors and period siblings.
+        graph, stamps, _, _ = self.capture_pairs(problem, staged, iters, ("span",), span_head=drop)
+        replay_twice(graph)
+        (span_start,), (span_end,) = stamps["span"]
+        span = _span_us(span_start, span_end, iters - drop)
+        del graph
         floors, floor_stamps, _, _ = self.capture_pairs(problem, staged, iters, ("dispatch", "combine"))
         period, period_stamps, combined, _ = self.capture_pairs(problem, staged, iters, ("pair",))
         for graph in (floors, period):
-            graph.replay()
-            torch.cuda.synchronize()
-            graph.replay()
-            torch.cuda.synchronize()
-        result = _chain_result(period_stamps["pair"], floor_stamps, drop, combined)
+            replay_twice(graph)
+        result = _chain_result(period_stamps["pair"], floor_stamps, span, drop, combined)
         result["host_retries"] = result["host_stalled"] = None
         return result
 
@@ -637,7 +679,10 @@ class GraphTiming(_SpinAlignment):
         rescaled in place and dispatch's output, the staged combine input and the result are
         poisoned, so the checked replay's output matches the drained pair the caller runs next on
         the same rescaled inputs only if that replay re-read its inputs and re-ran dispatch, stage
-        and combine. The caller restores the inputs afterwards (`restore_replay_inputs`)."""
+        and combine. A backend whose captured dispatch writes an output the result does not
+        depend on poisons and verifies it itself (`poison_replay_outputs`,
+        `replay_outputs_rewritten`). The caller restores the inputs afterwards
+        (`restore_replay_inputs`)."""
         import torch
         import torch.distributed as dist
 
@@ -648,6 +693,8 @@ class GraphTiming(_SpinAlignment):
         problem._replay_rescaled = rescale_inputs(problem, self.REPLAY_INPUT_SCALE)
         for name in self.DISPATCH_OUTPUT_FIELDS:
             poison(getattr(handle, name, None))
+        b = self.backend
+        getattr(b, "poison_replay_outputs", lambda handle: None)(handle)
         poison(combined)
         torch.cuda.synchronize()
         # Peers write straight into each other's receive buffers: without the barrier a fast rank's
@@ -656,6 +703,10 @@ class GraphTiming(_SpinAlignment):
         torch.cuda.synchronize()
         graph.replay()
         torch.cuda.synchronize()
+        # A flag, not an exception: the caller's drained reference pair is collective, so every
+        # rank must reach it. The harness folds this into the point's graph_output_ok.
+        problem._replay_outputs_rewritten = bool(
+            getattr(b, "replay_outputs_rewritten", lambda problem, handle: True)(problem, handle))
         return combined.clone()
 
     def restore_replay_inputs(self, problem):

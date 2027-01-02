@@ -5,13 +5,20 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import io
 import json
 import os
 from pathlib import Path
+import pty
+import select
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import termios
+import time
 import types
 import unittest
 from unittest import mock
@@ -25,6 +32,7 @@ sys.path.insert(0, str(BENCH))
 
 import probe  # noqa: E402
 import config  # noqa: E402
+import redact  # noqa: E402
 import stage  # noqa: E402
 import ep_harness  # noqa: E402  (stdlib-only at module top)
 import ep_backend  # noqa: E402  (torch is imported lazily inside its methods)
@@ -112,6 +120,27 @@ class ImageDigestResolutionTests(unittest.TestCase):
         for opener in (_FakeRegistry("sha256:nothex"), down):
             self.assertEqual(
                 probe.resolve_image_digest("ghcr.io/org/image:tag", opener=opener), "")
+
+    def test_only_a_registry_404_reports_the_tag_missing(self) -> None:
+        def answering(code):
+            def open_(request, timeout=None):
+                url = request if isinstance(request, str) else request.full_url
+                if "scope=" in url:
+                    return _FakeRegistry._Response(
+                        body=json.dumps({"token": "anonymous"}).encode())
+                if not request.get_header("Authorization"):
+                    raise urllib.error.HTTPError(url, 401, "unauthorized", {
+                        "WWW-Authenticate": 'Bearer realm="https://auth.example/token"',
+                    }, None)
+                raise urllib.error.HTTPError(url, code, "denied", {}, None)
+            return types.SimpleNamespace(open=open_)
+
+        image = "ghcr.io/org/image:tag"
+        down = types.SimpleNamespace(open=mock.Mock(side_effect=OSError("no route")))
+        self.assertTrue(probe.image_tag_missing(image, opener=answering(404)))
+        self.assertEqual(probe.resolve_image_digest(image, opener=answering(404)), "")
+        for opener in (answering(429), answering(500), down, _FakeRegistry(self.DIGEST)):
+            self.assertFalse(probe.image_tag_missing(image, opener=opener))
 
 
 # The staged squash path is a pure function of platform + image reference (keying it by run
@@ -228,6 +257,26 @@ class SingleNodeHcaOverrideTests(unittest.TestCase):
                 self.assertEqual(stdout.strip().splitlines()[-1], expected)
 
 
+class NvshmemNicSelectionTests(unittest.TestCase):
+    def test_only_the_registry_flag_leaves_nic_choice_to_nvshmem(self) -> None:
+        for flag, expected in (("1", "0"), ("0", "1"), ("", "1")):
+            with self.subTest(flag=flag):
+                stdout = run_common(
+                    "export COLLX_RDMA_DEVICES='mlx5_0:1,mlx5_1:1' NVSHMEM_ENABLE_NIC_PE_MAPPING=stale"
+                    f" COLLX_NVSHMEM_NIC_AUTO='{flag}';"
+                    " collx_apply_network_profile 2 nvlink-rdma;"
+                    ' echo "$NVSHMEM_HCA_LIST $NVSHMEM_ENABLE_NIC_PE_MAPPING"',
+                    check=True,
+                ).stdout
+                self.assertEqual(stdout.strip().splitlines()[-1], f"mlx5_0:1,mlx5_1:1 {expected}")
+
+    def test_a_malformed_flag_fails_closed(self) -> None:
+        result = run_common(
+            "export COLLX_RDMA_DEVICES='mlx5_0:1' COLLX_NVSHMEM_NIC_AUTO=yes;"
+            " collx_apply_network_profile 2 nvlink-rdma")
+        self.assertNotEqual(result.returncode, 0)
+
+
 class HostVerbsProviderMountTests(unittest.TestCase):
     PROVIDER = "/usr/local/lib/x86_64-linux-gnu/libbnxt_re-rdmav34.so"
 
@@ -263,10 +312,10 @@ class SocketInterfaceProfileTests(unittest.TestCase):
         stdout = run_common(
             "export COLLX_RDMA_DEVICES=bnxt_re0 COLLX_SOCKET_IFNAME=mgmt0 MORI_SOCKET_IFNAME=stale;"
             " collx_apply_network_profile 2 xgmi-rdma;"
-            ' echo "$NCCL_SOCKET_IFNAME $GLOO_SOCKET_IFNAME $MORI_SOCKET_IFNAME $UCCL_SOCKET_IFNAME"',
+            ' echo "$NCCL_SOCKET_IFNAME $GLOO_SOCKET_IFNAME $MORI_SOCKET_IFNAME"',
             check=True,
         ).stdout
-        self.assertEqual(stdout.strip().splitlines()[-1], "mgmt0 mgmt0 mgmt0 mgmt0")
+        self.assertEqual(stdout.strip().splitlines()[-1], "mgmt0 mgmt0 mgmt0")
 
 
 class RelaxedOrderingProfileTests(unittest.TestCase):
@@ -283,9 +332,102 @@ class RelaxedOrderingProfileTests(unittest.TestCase):
                 self.assertEqual(stdout.strip().splitlines()[-1], expected)
 
 
+class InheritedUcclKnobTests(unittest.TestCase):
+    KNOBS = ("UCCL_RDMA_ADAPTIVE_SLEEP", "UCCL_EP_TRANSPORT",
+             "UCCL_EP_DISPATCH_CONFIG", "UCCL_EP_COMBINE_CONFIG",
+             "UCCL_EP_DISABLE_CPU_AFFINITY", "UCCL_EP_CPU_TIMEOUT_SECS",
+             "UCCL_IB_MAX_INFLIGHT_LOW_LATENCY", "UCCL_EP_DEDICATED_NIC_PER_GPU",
+             "UCCL_IB_ROUTABLE_FLID_GID_INDEX", "UCCL_IB_ROCE_VERSION_NUM", "UCCL_UDP_SPORT_BASE",
+             "UCCL_IB_ADDR_FAMILY", "UCCL_IB_ADDR_RANGE", "UCCL_ATOMICS_USE_HOST_MEMORY",
+             "EP_WIN_RELAXED_ORDERING")
+
+    def test_no_placement_hands_the_launching_shells_knobs_to_the_ranks(self) -> None:
+        # Ranks get the launcher's exported environment (srun --export=ALL), and UCCL reads these
+        # at run time: one left over in the launching shell would change the proxy's sleep policy
+        # or transport, or the dispatch and combine configs, under an unchanged label.
+        for placement, devices, fabric in (
+                ("1 nvlink", "", ""), ("2 mnnvl", "", ""), ("2 nvlink-rdma", "mlx5_0:1", ""),
+                ("2 nvlink-rdma", "rdmap86s0", "efa")):
+            with self.subTest(placement=placement, fabric=fabric):
+                exported = run_common(
+                    f"collx_apply_network_profile {placement} && env", check=True,
+                    env={"PATH": os.environ["PATH"], "COLLX_RDMA_DEVICES": devices,
+                         "COLLX_RDMA_FABRIC": fabric, **dict.fromkeys(self.KNOBS, "stale")},
+                ).stdout.splitlines()
+                self.assertEqual(
+                    [line for line in exported if line.partition("=")[0] in self.KNOBS], [])
+
+    def test_amd_ranks_keep_the_host_atomic_path_on_every_placement(self) -> None:
+        # The rank wrapper applies the profile after the backend's rank env, on one node too.
+        for vendor, placement, devices, expected in (
+                ("amd", "1 xgmi", "", "1"), ("amd", "2 xgmi-rdma", "bnxt_re0:1", "1"),
+                ("nvidia", "1 nvlink", "", "unset")):
+            with self.subTest(vendor=vendor, placement=placement):
+                stdout = run_common(
+                    f"collx_apply_network_profile {placement};"
+                    ' echo "${UCCL_EP_ENABLE_AGGRESSIVE_ATOMIC:-unset}"', check=True,
+                    env={"PATH": os.environ["PATH"], "COLLX_VENDOR": vendor,
+                         "COLLX_RDMA_DEVICES": devices, "UCCL_EP_ENABLE_AGGRESSIVE_ATOMIC": "0"},
+                ).stdout
+                self.assertEqual(stdout.strip().splitlines()[-1], expected)
+
+
+class UcclInflightBudgetTests(unittest.TestCase):
+    @staticmethod
+    def _budget(registry: str, inherited: str = "") -> subprocess.CompletedProcess:
+        return run_common(
+            "collx_apply_network_profile 2 xgmi-rdma;"
+            ' echo "$UCCL_IB_MAX_INFLIGHT_BYTES $UCCL_IB_MAX_INFLIGHT_NORMAL"',
+            env={"PATH": os.environ["PATH"], "COLLX_VENDOR": "amd", "COLLX_RDMA_DEVICES": "bnxt_re0:1",
+                 "COLLX_UCCL_INFLIGHT_BYTES": registry, "UCCL_IB_MAX_INFLIGHT_BYTES": inherited,
+                 "UCCL_IB_MAX_INFLIGHT_NORMAL": inherited},
+        )
+
+    def test_only_the_registry_moves_the_amd_byte_budget(self) -> None:
+        for registry, inherited, expected in (
+                ("", "", "2097152 1"), ("", "999", "2097152 1"), ("1572864", "999", "1572864 1")):
+            with self.subTest(registry=registry, inherited=inherited):
+                self.assertEqual(
+                    self._budget(registry, inherited).stdout.strip().splitlines()[-1], expected)
+
+    def test_the_registry_budget_reaches_nvidia_pools_too(self) -> None:
+        # The adapter labels a row from the registry value, so the profile must apply it.
+        for registry, expected in (("1572864", "1572864"), ("", "unset")):
+            with self.subTest(registry=registry):
+                stdout = run_common(
+                    "collx_apply_network_profile 2 nvlink-rdma;"
+                    ' echo "${UCCL_IB_MAX_INFLIGHT_BYTES:-unset}"', check=True,
+                    env={"PATH": os.environ["PATH"], "COLLX_RDMA_DEVICES": "mlx5_0:1",
+                         "COLLX_UCCL_INFLIGHT_BYTES": registry, "UCCL_IB_MAX_INFLIGHT_BYTES": "999"},
+                ).stdout
+                self.assertEqual(stdout.strip().splitlines()[-1], expected)
+
+    def test_a_malformed_budget_fails_closed(self) -> None:
+        self.assertNotEqual(self._budget("2MiB").returncode, 0)
+
+
+class MoriControlTests(unittest.TestCase):
+    def test_socket_control_requires_opt_in_and_multi_node_mori(self):
+        for flag, bench, nodes, expected in (
+            ("1", "mori", "2", "1 rdma0"),
+            ("1", "mori", "1", "unset"),
+            ("1", "uccl-ep", "2", "unset rdma0"),
+            ("", "mori", "2", "unset rdma0"),
+        ):
+            with self.subTest(flag=flag, bench=bench, nodes=nodes):
+                result = run_common(
+                    'collx_apply_network_profile "$1" xgmi-rdma; '
+                    'echo "${NCCL_IB_DISABLE:-unset} $MORI_RDMA_DEVICES"', nodes, check=True,
+                    env={"PATH": os.environ["PATH"], "COLLX_VENDOR": "amd",
+                         "COLLX_RDMA_DEVICES": "rdma0", "COLLX_BENCH": bench,
+                         "COLLX_MORI_SOCKET_CONTROL": flag, "NCCL_IB_DISABLE": "9"},
+                )
+                self.assertEqual(result.stdout.strip().splitlines()[-1], expected)
+
+
 class DeepepSourceSelectionTests(unittest.TestCase):
     def test_only_opted_in_pools_build_the_aws_fork(self) -> None:
-        for fork in ("1", ""):
+        for fork in ("1", "gda", ""):
             with self.subTest(fork=fork):
                 selected, efa = (line.split() for line in run_common(
                     f"export COLLX_RDMA_FABRIC=efa COLLX_DEEPEP_EFA_FORK='{fork}';"
@@ -295,7 +437,7 @@ class DeepepSourceSelectionTests(unittest.TestCase):
                     check=True,
                 ).stdout.splitlines()[-2:][::-1])
                 # Opted in, every pin is the fork's; otherwise none is.
-                self.assertEqual([a == b for a, b in zip(selected, efa)], [fork == "1"] * 3)
+                self.assertEqual([a == b for a, b in zip(selected, efa)], [bool(fork)] * 3)
 
 
 class DeepepSourceRecordTests(unittest.TestCase):
@@ -325,6 +467,23 @@ class EfaPluginProfileTests(unittest.TestCase):
                     check=True,
                 ).stdout
                 self.assertEqual(stdout.strip().splitlines()[-1], expected)
+
+    def test_only_deepep_v2_on_the_fork_requests_efa_gda(self) -> None:
+        # nccl.ep needs strong GIN signals, which EFA GDA lacks, so it stays on the proxy.
+        # NCCL's symmetric GIN kernels request strong signals at window registration.
+        for bench, fork, gin_type in (
+                ("deepep-v2", "gda", "5 0"), ("deepep-v2", "1", "2 unset"), ("deepep-v2", "", "2 unset"),
+                ("nccl-ep", "gda", "2 unset"), ("uccl-ep", "gda", "2 unset")):
+            with self.subTest(bench=bench, fork=fork):
+                stdout = run_common(
+                    "collx_apply_network_profile 2 nvlink-rdma;"
+                    ' echo "$NCCL_GIN_TYPE ${NCCL_SYM_GIN_KERNELS_ENABLE:-unset}"', check=True,
+                    env={"PATH": os.environ["PATH"], "COLLX_RDMA_FABRIC": "efa",
+                         "COLLX_RDMA_DEVICES": "rdmap86s0", "COLLX_BENCH": bench,
+                         "COLLX_DEEPEP_EFA_FORK": fork, "NCCL_GIN_TYPE": "3",
+                         "NCCL_SYM_GIN_KERNELS_ENABLE": "1"},
+                ).stdout
+                self.assertEqual(stdout.strip().splitlines()[-1], gin_type)
 
     @staticmethod
     def _loader_path(root: str, start: str) -> str:
@@ -362,28 +521,128 @@ class EfaPluginProfileTests(unittest.TestCase):
                              "/usr/local/cuda/lib64")
 
 
+class Fp8QuantizerProbeTests(unittest.TestCase):
+    """Backend preparation binds the FP8 dispatch quantizer through the adapter's own binders and
+    reports it; it never fails preparation, since BF16 and low-latency rows do not need it."""
+
+    SCRIPT = 'source "$RUNTIME/prepare_backend.sh" || exit 1; fp8_quantizer_probe; echo "rc=$?"'
+
+    def _probe(self, bench: str, pythonpath: str = "", venv: str = "") -> subprocess.CompletedProcess:
+        return run_common(self.SCRIPT, env={
+            "PATH": (f"{venv}/bin:" if venv else "") + os.environ["PATH"], "RUNTIME": str(RUNTIME),
+            "COLLX_BENCH": bench, "PYTHONPATH": pythonpath,
+        })
+
+    @staticmethod
+    def _venv(root: str, name: str, system_site_packages: bool) -> str:
+        """The rank interpreter: a venv that sees the image's packages, or one that does not."""
+        import venv
+
+        path = str(Path(root) / name)
+        venv.create(path, system_site_packages=system_site_packages, with_pip=False, symlinks=True)
+        return path
+
+    def test_mori_binds_aiters_operator_and_names_its_version(self) -> None:
+        with tempfile.TemporaryDirectory() as packages:
+            (Path(packages) / "aiter.py").write_text(
+                "__version__ = '9.9'\n"
+                "class QuantType:\n    per_1x128 = 'per_1x128'\n"
+                "def get_hip_quant(kind):\n    return lambda x, quant_dtype=None: x\n",
+                encoding="utf-8")
+            result = self._probe("mori", packages)
+        self.assertEqual(result.stdout.strip(), "rc=0", result.stderr)
+        self.assertIn("FP8 quantizer: AITER get_hip_quant(per_1x128), aiter 9.9", result.stderr)
+
+    def test_a_missing_engine_operator_warns_without_failing_preparation(self) -> None:
+        with tempfile.TemporaryDirectory() as packages:
+            # Shadow any installed engine so the binders fail on every host.
+            for name in ("aiter", "vllm", "torch"):
+                (Path(packages) / f"{name}.py").write_text("raise ImportError('absent')\n", encoding="utf-8")
+            # Whatever interpreter runs this suite, the ranks' one sees the image's packages.
+            shared = self._venv(packages, "shared", system_site_packages=True)
+            for bench in ("deepep-v2", "deepep-v26", "uccl-ep", "flashinfer-ep", "mori"):
+                with self.subTest(bench=bench):
+                    result = self._probe(bench, packages, shared)
+                    self.assertEqual(result.stdout.strip(), "rc=0", result.stderr)
+                    self.assertIn("WARNING: the FP8 dispatch quantizer cannot be bound", result.stderr)
+                    self.assertIn("absent", result.stderr)
+
+    def test_an_isolated_deepep_venv_reports_the_compiled_arithmetic_as_the_adapter_times_it(self) -> None:
+        # ep_deepep_v2 passes native=False there, so the probe must not ask for vLLM's operator;
+        # the other vLLM-quantizing adapters always bind it, isolated venv or not.
+        with tempfile.TemporaryDirectory() as packages:
+            (Path(packages) / "torch.py").write_text("raise ImportError('absent')\n", encoding="utf-8")
+            isolated = self._venv(packages, "isolated", system_site_packages=False)
+            for bench in ("deepep-v2", "deepep-v26"):
+                with self.subTest(bench=bench):
+                    result = self._probe(bench, packages, isolated)
+                    self.assertEqual(result.stdout.strip(), "rc=0", result.stderr)
+                    self.assertIn("FP8 quantizer: isolated venv", result.stderr)
+                    self.assertNotIn("WARNING", result.stderr)
+            self.assertIn("WARNING", self._probe("uccl-ep", packages, isolated).stderr)
+
+    def test_backends_without_a_caller_side_quantizer_are_not_probed(self) -> None:
+        for bench in ("nccl-ep", "swap-blocks"):
+            with self.subTest(bench=bench):
+                result = self._probe(bench)
+                self.assertEqual((result.stdout.strip(), result.stderr), ("rc=0", ""))
+
+
+class EfaPluginPreparationTests(unittest.TestCase):
+    """What backend preparation builds and says for a proxy-GIN and an EFA-GDA request."""
+
+    SCRIPT = """
+source "$RUNTIME/prepare_backend.sh" || exit 1
+with_cache_lock() { "$3" "$2" || "$4" "$2"; }
+ofi_nccl_install() {
+  mkdir -p "$1/lib" && printf '%s' "$FAKE_PLUGIN" > "$1/lib/libnccl-net-ofi.so" && : > "$1/.ready"
+}
+ofi_nccl_prepare || exit 1
+echo "$COLLX_OFI_NCCL_LIB_DIR"
+"""
+
+    def _prepare(self, cache: str, bench: str, plugin: str) -> subprocess.CompletedProcess:
+        return run_common(self.SCRIPT, env={
+            "PATH": os.environ["PATH"], "RUNTIME": str(RUNTIME), "COLLX_BACKEND_CACHE_ROOT": cache,
+            "COLLX_RDMA_FABRIC": "efa", "COLLX_NODES": "2", "COLLX_BENCH": bench,
+            "COLLX_DEEPEP_EFA_FORK": "gda", "FAKE_PLUGIN": plugin,
+        })
+
+    def test_a_gda_request_never_shares_the_proxy_build_or_claims_gda(self) -> None:
+        with tempfile.TemporaryDirectory() as cache:
+            proxy = self._prepare(cache, "nccl-ep", "ncclNetPlugin_v11")
+            gda = self._prepare(cache, "deepep-v2", "ncclNetPlugin_v11 ncclGinPlugin_v14")
+        self.assertEqual((proxy.returncode, gda.returncode), (0, 0), proxy.stderr + gda.stderr)
+        self.assertNotEqual(proxy.stdout.strip(), gda.stdout.strip())
+        self.assertIn("proxy GIN", proxy.stderr)
+        self.assertIn("not established here", gda.stderr)
+
+    def test_a_gda_request_fails_on_a_build_with_no_gin_backend(self) -> None:
+        with tempfile.TemporaryDirectory() as cache:
+            result = self._prepare(cache, "deepep-v2", "ncclNetPlugin_v11")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("NCCL_GIN_TYPE=5 cannot initialize", result.stderr)
+
+
 class PlacementTests(unittest.TestCase):
     @staticmethod
-    def _transport(fabric: str, nodes: str, scale_up: str) -> str:
+    def _transport(nodes: str, scale_up: str) -> str:
         return run_common(
-            f'unset COLLX_NODES COLLX_GPUS_PER_NODE COLLX_SCALE_UP_DOMAIN COLLX_NGPUS;'
-            f' COLLX_FABRIC="{fabric}"; collx_set_placement {nodes} 4 72 {scale_up}'
+            'unset COLLX_NODES COLLX_GPUS_PER_NODE COLLX_SCALE_UP_DOMAIN COLLX_NGPUS;'
+            f' collx_set_placement {nodes} 4 72 {scale_up}'
             ' && echo "$COLLX_TRANSPORT"').stdout.strip()
 
-    def test_only_a_kv_rdma_leg_leaves_the_nvl_domain(self) -> None:
-        # GB EP shards (no fabric) and the kv MNNVL legs stay in the domain; a kv leg that
-        # names the rdma fabric takes the scale-out transport, like any x86 two-node shard.
-        for fabric, nodes, scale_up, expected in (
-            ("", "2", "mnnvl", "mnnvl"),
-            ("mnnvl", "2", "mnnvl", "mnnvl"),
-            ("rdma", "2", "mnnvl", "mnnvl-rdma"),
-            ("rdma", "1", "mnnvl", "mnnvl"),
-            ("", "2", "nvlink", "nvlink-rdma"),
-            ("rdma", "2", "nvlink", "nvlink-rdma"),
-            ("", "1", "nvlink", "nvlink"),
+    def test_only_a_multi_node_nvlink_shard_scales_out(self) -> None:
+        # An MNNVL domain spans its nodes, so a GB shard stays in it; a two-node x86 shard
+        # crosses the network.
+        for nodes, scale_up, expected in (
+            ("2", "mnnvl", "mnnvl"),
+            ("1", "mnnvl", "mnnvl"),
+            ("2", "nvlink", "nvlink-rdma"),
+            ("1", "nvlink", "nvlink"),
         ):
-            with self.subTest(fabric=fabric, nodes=nodes, scale_up=scale_up):
-                self.assertEqual(self._transport(fabric, nodes, scale_up), expected)
+            with self.subTest(nodes=nodes, scale_up=scale_up):
+                self.assertEqual(self._transport(nodes, scale_up), expected)
 
 
 class RendezvousTests(unittest.TestCase):
@@ -402,8 +661,8 @@ class RendezvousTests(unittest.TestCase):
         return result.stdout.strip()
 
     def test_the_nvl_domain_resolves_rank_zero_by_hostname(self) -> None:
-        # The GB registry names a socket interface for the kv rdma legs only; inside MNNVL it is
-        # never validated, so EP and kv MNNVL shards keep resolving rank zero by host name.
+        # Inside MNNVL the socket interface is never validated, so rank zero resolves by host
+        # name; a scale-out transport uses the address on the interface.
         self.assertEqual(self._master_addr("mnnvl"), "node-a")
         self.assertEqual(self._master_addr("mnnvl-rdma"), "192.0.2.7")
 
@@ -447,17 +706,6 @@ class EfaHostMountTests(unittest.TestCase):
             "/usr/include/rdma:/opt/collectivex/host-efa/include/rdma:ro",
         ])
         self.assertEqual(mounts[1:-2], self._mounts("efa", 2).stdout.strip().split(",")[1:])
-
-    def test_nixl_shards_also_bind_the_host_hwloc_alone(self) -> None:
-        # NIXL's LIBFABRIC plugin links libhwloc.so.15, absent from the vLLM image.
-        result = run_common(
-            'COLLX_RDMA_FABRIC=efa NODES=2 COLLX_TRANSPORT=nvlink-rdma COLLX_BENCH=nixl'
-            ' COLLX_IMAGE_PLATFORM=linux/amd64 CONTAINER_MOUNTS=/stage:/ix;'
-            ' collx_add_efa_host_mounts && echo "$CONTAINER_MOUNTS"')
-        mounts = result.stdout.strip().split(",")
-        self.assertEqual(mounts[-1], f"{self.LIBDIR}/libhwloc.so.15"
-                                     ":/opt/collectivex/host-efa/lib/libhwloc.so.15:ro")
-        self.assertEqual(mounts[1:-1], self._mounts("efa", 2).stdout.strip().split(",")[1:])
 
     def test_single_node_and_non_efa_shards_keep_their_mounts(self) -> None:
         for fabric, nodes in (("efa", 1), ("", 2)):
@@ -706,6 +954,413 @@ echo "JOB_ID=$JOB_ID"
         self.assertFalse(salloc_called)
 
 
+def _default_signals() -> None:
+    # A parent that ignores a signal (nohup, a background shell) hands that down, and a script
+    # cannot trap a signal it was started ignoring.
+    for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, signal.SIG_DFL)
+
+
+def _await(marker: Path, process: subprocess.Popen, seconds: float = 30.0) -> None:
+    deadline = time.monotonic() + seconds
+    while not marker.exists():
+        if process.poll() is not None or time.monotonic() > deadline:
+            process.kill()
+            raise AssertionError(f"{marker.name} never appeared: {process.communicate()}")
+        time.sleep(0.02)
+
+
+def _kill_group(process: subprocess.Popen) -> None:
+    if process.poll() is None:
+        with contextlib.suppress(OSError):
+            os.killpg(process.pid, signal.SIGKILL)
+
+
+def _executables(directory: Path, scripts: dict) -> None:
+    directory.mkdir()
+    for name, body in scripts.items():
+        (directory / name).write_text("#!/bin/bash\n" + body)
+        (directory / name).chmod(0o755)
+
+
+class InterruptedLaunch(unittest.TestCase):
+    """A launcher that is interrupted still releases the one job it submitted, and nothing else:
+    while its request is queued, when the grant lands with the signal, and during a case."""
+
+    # Job 4242 is listed until salloc revokes it or scancel names it.
+    SLURM = {
+        "squeue": '[ -e "$ROOT/revoked" ] || [ -e "$ROOT/cancelled" ] || echo 4242\n',
+        "scancel": 'echo "$*" >> "$ROOT/cancelled"\n',
+        "scontrol": "exit 1\n",
+    }
+    # Queued until signalled. Like salloc it then revokes its own request; with GRANT_ON_TERM the
+    # grant arrives at that same moment and it exits leaving a running job behind.
+    SALLOC = """
+if [ -n "$GRANT_ON_TERM" ]; then
+  trap 'echo "salloc: Granted job allocation 4242"; exit 0' TERM
+else
+  trap 'echo "salloc: Job allocation 4242 has been revoked."; : > "$ROOT/revoked"; exit 1' TERM
+fi
+echo "salloc: Pending job allocation 4242"
+: > "$ROOT/queued"
+for _ in $(seq 1500); do sleep 0.2; done
+"""
+    # Answers the rendezvous and backend-preparation steps, then runs a case until signalled.
+    SRUN = """
+case "$*" in
+  *"hostname -s"*) echo node-a ;;
+  *prepare_backend.sh*) ;;
+  *"enroot remove"*)
+    [ -e "$ROOT/case-stopped" ] && echo after-the-case >> "$ROOT/removals" \\
+      || echo during-the-case >> "$ROOT/removals" ;;
+  *)
+    echo case >> "$ROOT/cases"
+    trap ': > "$ROOT/case-stopped"; exit 143' TERM
+    : > "$ROOT/case-running"
+    for _ in $(seq 1500); do sleep 0.2; done ;;
+esac
+"""
+    QUEUED = """
+set -eo pipefail
+export COLLX_LOG_DIR="$ROOT/logs"
+sleep() { command sleep 0.1; }
+JOB_ID=""
+collx_install_launcher_fail_safe
+collx_salloc_jobid --nodes=2 --time=30
+"""
+    IN_A_CASE = """
+set -eo pipefail
+export COLLX_LOG_DIR="$ROOT/logs" COLLX_BENCH=swap-blocks COLLX_SHARD_FILE="$ROOT/shard.json"
+export COLLX_NODES=1 COLLX_GPUS_PER_NODE=1 COLLX_NGPUS=1
+RUNNER=test-sku NODES=1 GPN=1 NGPUS=1 SCALE_UP_DOMAIN=1 COLLX_TRANSPORT=nvlink
+JOB_ID=4242 SQUASH_FILE=/squash/image.sqsh
+MOUNT_SRC="$ROOT/stage" CONTAINER_MOUNTS="$ROOT/stage:/ix"
+collx_install_launcher_fail_safe
+collx_execute_and_collect "$MOUNT_SRC" "$ROOT/checkout"
+"""
+
+    def _interrupt(self, script: str, fakes: dict, marker: str, number: int, *,
+                   files: dict | None = None, as_run_sh_under_tee: bool = False, **env: str):
+        """Run `script` as a launcher, signal it once `marker` appears, and return its exit code,
+        the directory its fake scheduler recorded into, and its output. `as_run_sh_under_tee`
+        signals the launcher's whole process group, as run.sh does, after the pipe its output goes
+        to has lost its reader."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        _executables(root / "bin", {**self.SLURM, **fakes})
+        for name, content in (files or {}).items():
+            (root / name).write_text(content)
+        process = subprocess.Popen(
+            ["bash", "-c", f'source "{RUNTIME / "common.sh"}" && {script}', "collx"],
+            env={**os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "ROOT": str(root),
+                 **env},
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            start_new_session=True, preexec_fn=_default_signals,
+        )
+        self.addCleanup(_kill_group, process)
+        _await(root / marker, process)
+        if as_run_sh_under_tee:
+            process.stdout.close()
+            os.killpg(process.pid, number)
+        else:
+            process.send_signal(number)
+        # What the launcher waits on would run for five minutes; it must not wait for it.
+        output = "" if as_run_sh_under_tee else process.communicate(timeout=60)[0]
+        return process.wait(timeout=60), root, output
+
+    def test_a_queued_request_is_revoked_and_cancelled_by_its_job_id(self) -> None:
+        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            with self.subTest(signal=number.name):
+                code, root, output = self._interrupt(
+                    self.QUEUED, {"salloc": self.SALLOC, "srun": 'echo "$*" >> "$ROOT/steps"\n'},
+                    "queued", number)
+                self.assertEqual(code, 128 + number, output)
+                # salloc itself got the signal, so it could withdraw the request.
+                self.assertTrue((root / "revoked").exists(), output)
+                self.assertEqual((root / "cancelled").read_text().split(), ["4242"])
+                # No step ran in that job, so none is asked to remove a container from it.
+                self.assertFalse((root / "steps").exists())
+
+    def test_a_grant_that_lands_with_the_signal_is_still_cancelled(self) -> None:
+        code, root, output = self._interrupt(
+            self.QUEUED, {"salloc": self.SALLOC}, "queued", signal.SIGTERM, GRANT_ON_TERM="1")
+        self.assertEqual(code, 143, output)
+        self.assertEqual((root / "cancelled").read_text().split(), ["4242"])
+
+    def test_a_launcher_whose_output_has_no_reader_left_still_finishes_its_cleanup(self) -> None:
+        # Ctrl-C on `run.sh | tee` ends tee as well. The group signal then kills the command the
+        # launcher is running and bash reports that death on stderr: that write into the dead pipe
+        # must not kill the launcher, which goes on to cancel its job and exit as interrupted.
+        code, root, _ = self._interrupt(
+            self.QUEUED, {"salloc": self.SALLOC}, "queued", signal.SIGTERM,
+            as_run_sh_under_tee=True)
+        self.assertEqual(code, 143)
+        self.assertEqual((root / "cancelled").read_text().split(), ["4242"])
+
+    @unittest.skipUnless(
+        shutil.which("timeout") and subprocess.run(
+            ["bash", "-c", "mapfile -d '' -t probe </dev/null"], capture_output=True,
+        ).returncode == 0,
+        "collx_run_shard needs GNU timeout and bash >= 4.4 (mapfile -d)")
+    def test_a_running_case_is_stopped_before_its_allocation_is_released(self) -> None:
+        case = {
+            "suite": "swap-blocks", "backend": "swap-blocks", "profile": "smoke",
+            "layout": "random", "directions": "h2d d2h", "block_bytes": "4096",
+            "num_blocks": "1 4", "max_payload_bytes": 1024, "warmup": 1, "iterations": 2,
+            "seed": 0, "device": 0, "nodes": 1, "gpus_per_node": 1, "scale_up_domain": 1,
+            "case_id": "test-sku-swap-blocks-smoke-random",
+        }
+        shard = json.dumps({"version": 1, "cases": [case, {**case, "layout": "contiguous"}]})
+        for number in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=number.name):
+                code, root, output = self._interrupt(
+                    self.IN_A_CASE, {"srun": self.SRUN}, "case-running", number,
+                    files={"shard.json": shard})
+                self.assertEqual(code, 128 + number, output)
+                # The step was told to stop first, so the container was idle when it was removed.
+                self.assertEqual((root / "removals").read_text().split(), ["after-the-case"])
+                self.assertEqual((root / "cancelled").read_text().split(), ["4242"])
+                self.assertEqual((root / "cases").read_text().split(), ["case"])
+
+
+class RunInterrupts(unittest.TestCase):
+    """run.sh over a pool's real shards with a stand-in launcher: an interrupt stops the shard in
+    flight and starts no further shard."""
+
+    # One fixed commit and a clean tree. With HANGUP_AT_CHECK it hangs up run.sh during that
+    # commit check, which run.sh makes before each shard, so the signal lands between two shards.
+    GIT = """
+case "$*" in
+  *rev-parse*)
+    check=$(( $(cat "$ROOT/checks" 2>/dev/null || echo 0) + 1 )); echo "$check" > "$ROOT/checks"
+    if [ "$check" = "$HANGUP_AT_CHECK" ]; then
+      while [ ! -s "$ROOT/run.pid" ]; do sleep 0.02; done
+      kill -HUP "$(cat "$ROOT/run.pid")"
+    fi
+    echo 0123456789abcdef0123456789abcdef01234567 ;;
+esac
+"""
+    # `hold` is a launcher blocked on a foreground child, as on an srun: its trap cannot run until
+    # that child is gone, so it only ever releases when run.sh stops the child as well. Like the
+    # real fail-safe it outlives the reader of its output.
+    LAUNCHER = """
+shard="$(basename "$COLLX_SHARD_FILE" .json)"
+echo "$$" > "$ROOT/launcher.pid"
+echo "$shard" >> "$ROOT/started"
+case "$FAKE_LAUNCHER" in
+  hold)
+    trap : PIPE
+    trap 'sleep 0.5; echo "$shard" >> "$ROOT/released"; exit 143' TERM
+    bash -c 'bash -c "echo \$\$ > \"$ROOT/deep.pid\"; exec sleep 300"; true' ;;
+  fail-first) [ "$(wc -l < "$ROOT/started")" -gt 1 ] || exit 3 ;;
+esac
+"""
+
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source = RUNTIME.parent
+        collx = self.root / "checkout" / "collectivex"
+        collx.mkdir(parents=True)
+        for name in ("run.sh", "sweep_matrix.py"):
+            shutil.copy(source / name, collx / name)
+        shutil.copytree(source / "configs", collx / "configs")
+        for name in ("bench", "summarize.py"):
+            (collx / name).symlink_to(source / name)
+        _executables(collx / "launchers", {
+            launcher.name: self.LAUNCHER
+            for launcher in (source / "launchers").glob("launch_*.sh")})
+        _executables(self.root / "bin", {"git": self.GIT})
+        self.run_sh = collx / "run.sh"
+        # Any pool with more than one shard will do; three of its shards are enough.
+        pools = json.loads((collx / "configs" / "platform_config.json").read_text())["platforms"]
+        self.sku, self.shards = next(
+            (sku, shards) for sku in sorted(pools) if len(shards := self._listed(sku)) > 1)
+
+    def _listed(self, sku: str) -> list:
+        listed = subprocess.run(
+            ["bash", str(self.run_sh), sku, "--list-shards"], env=self._env(),
+            capture_output=True, text=True).stdout.splitlines()[1:]
+        return [line.split()[0] for line in listed][:3]
+
+    def _env(self, **extra: str) -> dict:
+        return {**os.environ, "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
+                "ROOT": str(self.root), **extra}
+
+    def _start(self, stdout: int | None = None, preexec_fn=_default_signals,
+               **env: str) -> subprocess.Popen:
+        # Output goes to a file by default: a pipe would stay open until the launcher exits, and
+        # would hide a run.sh that returned before its launcher had released the allocation.
+        (self.root / "checks").unlink(missing_ok=True)
+        process = subprocess.Popen(
+            ["bash", str(self.run_sh), self.sku,
+             *(part for shard in self.shards for part in ("--shard", shard))],
+            env=self._env(**env),
+            stdout=stdout or self.enterContext((self.root / "output").open("w")),
+            stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=preexec_fn,
+        )
+        (self.root / "run.pid").write_text(str(process.pid))
+        self.addCleanup(_kill_group, process)
+        return process
+
+    def _lines(self, name: str) -> list:
+        path = self.root / name
+        return path.read_text().split() if path.exists() else []
+
+    def test_an_interrupt_stops_the_shard_in_flight_and_starts_no_other(self) -> None:
+        # To run.sh alone, as `kill` does, and to its whole process group, as a terminal's Ctrl-C
+        # does.
+        for number, to_group in ((signal.SIGINT, False), (signal.SIGTERM, False),
+                                 (signal.SIGINT, True)):
+            with self.subTest(signal=number.name, to_group=to_group):
+                for name in ("started", "released", "launcher.pid", "deep.pid"):
+                    (self.root / name).unlink(missing_ok=True)
+                process = self._start(FAKE_LAUNCHER="hold")
+                _await(self.root / "started", process)
+                if to_group:
+                    os.killpg(process.pid, number)
+                else:
+                    process.send_signal(number)
+                code = process.wait(timeout=60)
+                output = (self.root / "output").read_text()
+                # The launcher had released by the time run.sh returned, so run.sh waited for it.
+                self.assertEqual(self._lines("released"), self.shards[:1], output)
+                self.assertEqual(code, 128 + number, output)
+                self.assertEqual(self._lines("started"), self.shards[:1], output)
+                # A process two levels under the launcher, as a login-node image import is.
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(self._lines("deep.pid")[0]), 0)
+
+    def test_an_interrupted_run_whose_output_has_no_reader_left_still_waits(self) -> None:
+        # Ctrl-C on `run.sh | tee` ends tee as well: what run.sh then says goes into a pipe nobody
+        # reads, and it has to outlive that to see the launcher through.
+        process = self._start(stdout=subprocess.PIPE, FAKE_LAUNCHER="hold")
+        _await(self.root / "started", process)
+        process.stdout.close()
+        process.send_signal(signal.SIGINT)
+        self.assertEqual(process.wait(timeout=60), 130)
+        self.assertEqual(self._lines("released"), self.shards[:1])
+
+    def test_a_terminal_that_stops_background_writers_does_not_stop_a_shard(self) -> None:
+        # Under `stty tostop` a background process group is stopped when it writes to the
+        # terminal, so a shard must stay in the foreground group.
+        controller, terminal = pty.openpty()
+        self.addCleanup(os.close, controller)
+        self.addCleanup(os.close, terminal)
+        modes = termios.tcgetattr(terminal)
+        modes[3] |= termios.TOSTOP
+        termios.tcsetattr(terminal, termios.TCSANOW, modes)
+
+        def take_terminal() -> None:
+            _default_signals()
+            fcntl.ioctl(1, termios.TIOCSCTTY, 0)
+
+        process = self._start(stdout=terminal, preexec_fn=take_terminal)
+        deadline = time.monotonic() + 60
+        while process.poll() is None and time.monotonic() < deadline:
+            if select.select([controller], [], [], 0.1)[0]:
+                os.read(controller, 4096)
+        self.assertEqual(process.poll(), 0)
+        self.assertEqual(self._lines("started"), self.shards)
+
+    def test_a_hangup_between_shards_starts_no_further_shard(self) -> None:
+        # Checks 1 and 2 are the start of the run and the first shard; 3 precedes the second.
+        process = self._start(HANGUP_AT_CHECK="3")
+        code = process.wait(timeout=60)
+        output = (self.root / "output").read_text()
+        self.assertEqual(code, 129, output)
+        self.assertEqual(self._lines("started"), self.shards[:1], output)
+
+    def test_an_uninterrupted_run_goes_on_past_a_failed_shard(self) -> None:
+        process = self._start(FAKE_LAUNCHER="fail-first")
+        code = process.wait(timeout=120)
+        output = (self.root / "output").read_text()
+        self.assertEqual(code, 1, output)
+        self.assertEqual(self._lines("started"), self.shards, output)
+        summary = {line.split()[0]: line.split()[1] for line in output.splitlines()
+                   if line.split()[:1] and line.split()[0] in self.shards and "rc=" in line}
+        self.assertEqual(summary, {self.shards[0]: "rc=3",
+                                   **dict.fromkeys(self.shards[1:], "rc=0")}, output)
+
+
+class LogTailRedaction(unittest.TestCase):
+    """Failure paths print a log tail into the CI job log, which is public."""
+
+    def test_addresses_are_masked_and_lookalikes_are_kept(self) -> None:
+        for text, expected in (
+            ("connect to 10.20.30.40:29551 failed", "connect to <ipv4>:29551 failed"),
+            ("addr=192.168.1.7,clientaddr=10.0.0.9", "addr=<ipv4>,clientaddr=<ipv4>"),
+            ("peer fe80::506b:4b03:a1:b2c3%ib0 down", "peer <ipv6>%ib0 down"),
+            ("listening on [2001:db8::1]:443", "listening on [<ipv6>]:443"),
+            ("GID fe80:0000:0000:0000:506b:4b03:00a1:b2c3", "GID <ipv6>"),
+            ("mapped ::ffff:10.1.2.3", "mapped ::ffff:<ipv4>"),
+            ("smac 0c:42:a1:5e:9f:10", "smac <mac>"),
+            # A C++ scope, a clock time, Python slices, and dotted versions are none of these.
+            ("std::runtime_error at 12:34:56", "std::runtime_error at 12:34:56"),
+            ("x[1::2] + y[::2] + z[::-1]", "x[1::2] + y[::2] + z[::-1]"),
+            ("torch 2.13.0, v0.7.1.2, patchelf==0.17.2.1, build 1.2.3.4.5",
+             "torch 2.13.0, v0.7.1.2, patchelf==0.17.2.1, build 1.2.3.4.5"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(redact.redact(text), expected)
+
+    def test_host_names_are_masked_as_slurm_and_dns_spell_them(self) -> None:
+        hosts = ["login-2.cluster.example", "gpu-node07", "gpu-node08"]
+        for text, expected in (
+            ("srun: error: gpu-node07: task 3: Exited with exit code 1",
+             "srun: error: <host>: task 3: Exited with exit code 1"),
+            ("srun: error: gpu-node[07-08]: tasks 0-15: Killed",
+             "srun: error: <host>: tasks 0-15: Killed"),
+            ("gpu-node08.cluster.example:4242:4242 [0] NCCL INFO",
+             "<host>:4242:4242 [0] NCCL INFO"),
+            # Another node of the same pool, by its interface alias, and the submit host.
+            ("gpu-node12-ib0 unreachable from login-2", "<host> unreachable from <host>"),
+            # Words that only share letters with a host name stay.
+            ("gpu-nodes: 2, cpu-node07, node07, login-server, gpu-node-pool",
+             "gpu-nodes: 2, cpu-node07, node07, login-server, gpu-node-pool"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(redact.redact(text, hosts), expected)
+
+    LOG = ("gpu-node07:4242:4242 [0] NCCL WARN connect to 10.20.30.40<29551> failed\n"
+           "srun: error: gpu-node[07-08]: tasks 0-15: Exited with exit code 1, see login-2\n"
+           "worker-a7: rank 3 lost its peer\n")
+    MASKED = ("<host>:4242:4242 [0] NCCL WARN connect to <ipv4><29551> failed\n"
+              "srun: error: <host>: tasks 0-15: Exited with exit code 1, see <host>\n"
+              "<host>: rank 3 lost its peer\n")
+    # The job's nodes are listed only while $ROOT/gone is absent. sinfo gives the kernel host
+    # names, which this pool sets apart from its node names.
+    SLURM = {
+        "squeue": '[ -e "$ROOT/gone" ] || echo "gpu-node[07-08]"\n',
+        "scontrol": 'printf "gpu-node07\\ngpu-node08\\n"\n',
+        "hostname": "echo login-2.cluster.example\n",
+        "sinfo": 'printf "worker-a7\\nworker-a8\\n"\n',
+    }
+
+    def _tail(self, script: str, **fakes: str) -> str:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        _executables(root / "bin", {**self.SLURM, **fakes})
+        (root / "step.log").write_text(self.LOG)
+        return run_common(
+            script, str(root / "step.log"), check=True,
+            env={**os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "ROOT": str(root)},
+        ).stderr
+
+    def test_a_tail_names_neither_the_nodes_nor_the_submit_host(self) -> None:
+        # The second tail comes after the job is gone, when Slurm no longer lists its nodes.
+        printed = self._tail(
+            'JOB_ID=4242; collx_log_tail "$1"; : > "$ROOT/gone"; collx_log_tail "$1"')
+        framed = ("[collectivex] --- command log tail ---\n" + self.MASKED
+                  + "[collectivex] --- end command log tail ---\n")
+        self.assertEqual(printed, framed * 2)
+
+    def test_a_tail_that_cannot_be_masked_is_not_printed(self) -> None:
+        printed = self._tail(
+            'JOB_ID=4242; collx_log_tail "$1"',
+            python3='echo "Traceback: /home/operator/redact.py" >&2; exit 1\n')
+        self.assertIn("log tail withheld", printed)
+        for private in ("gpu-node", "worker-a", "10.20.30.40", "login-2", "/home/operator"):
+            self.assertNotIn(private, printed)
+
+
 # config.py case-args encodes each case as a null-delimited argv for the entrypoint its leading
 # --entrypoint pair names; parsing it with that entrypoint's real parser catches a flag one side
 # drops before a GPU allocation does.
@@ -713,20 +1368,19 @@ class CaseArgvContract(unittest.TestCase):
     CASE = {
         "backend": "deepep-v2", "mode": "normal", "precision": "bf16",
         "phase": "decode",
-        "routing": "uniform", "ep": 16, "nodes": 2, "gpus_per_node": 8,
+        "routing": "speedbench-coding", "ep": 16, "nodes": 2, "gpus_per_node": 8,
         "scale_up_domain": 8, "scope": "scale-out",
         "scale_up_transport": "nvlink", "scale_out_transport": "rdma",
         "transport": "nvlink-rdma", "topology_class": "h200-nvlink-rdma",
-        "hidden": 7168, "topk": 8, "experts": 256, "seed": 67,
+        "hidden": 3584, "topk": 16, "experts": 896, "seed": 67,
         "ladder": "1 2 4",
-        # The current producer shape: an object naming every knob (sweep_matrix emits this).
-        # The colon-string fixtures below are legacy shards, exercising _migrate_timing.
+        # The producer shape: an object naming every knob (sweep_matrix emits this).
         "timing": {
             "iters_per_trial": 8, "trials_per_point": 256, "warmup_iters_per_trial": 32,
             "chain_iters_per_trial": 128, "chain_trials_per_point": 4, "chain_drop": 16,
         },
-        "case_id": "h200-dgxc-deepep-v2-deepseek-v3-normal-decode-ep16-uniform-bf16",
-        "suite": "ep-core", "workload": "deepseek-v3",
+        "case_id": "h200-dgxc-deepep-v2-kimi-k3-1-pro-normal-decode-ep16-speedbench-coding-bf16",
+        "suite": "ep-core", "workload": "kimi-k3.1-pro",
     }
 
     def _run_ep_parser(self) -> argparse.ArgumentParser:
@@ -763,10 +1417,11 @@ class CaseArgvContract(unittest.TestCase):
         args = self._run_ep_parser().parse_args(argv)
         self.assertEqual(
             (args.backend, args.mode, args.phase, args.routing, args.scope),
-            ("deepep-v2", "normal", "decode", "uniform", "scale-out"),
+            ("deepep-v2", "normal", "decode", "speedbench-coding", "scale-out"),
         )
+        self.assertEqual(args.workload_name, "kimi-k3.1-pro")
         self.assertEqual(args.precision, "bf16")
-        self.assertEqual((args.hidden, args.topk, args.experts), (7168, 8, 256))
+        self.assertEqual((args.hidden, args.topk, args.experts), (3584, 16, 896))
         self.assertEqual((args.gpus_per_node, args.scale_up_domain), (8, 8))
         self.assertEqual(args.tokens_ladder, "1 2 4")
         self.assertEqual(args.scale_out_transport, "rdma")
@@ -776,34 +1431,18 @@ class CaseArgvContract(unittest.TestCase):
         self.assertEqual((args.iters, args.trials, args.warmup), (8, 256, 32))
         self.assertEqual(args.out, f"results/h200-dgxc/{self.CASE['case_id']}.json")
 
-    def test_a_legacy_colon_string_profile_still_decodes(self) -> None:
-        # A shard staged before the timing object must still produce a runnable argv: six
-        # positional fields, or the pre-chain three, whose chain knobs run_ep's defaults supply.
-        for profile, chain in (("8:256:32:128:4:16", (128, 4, 16)), ("8:256:32", None)):
-            with self.subTest(timing=profile):
-                argv = self._case_argv(["16", "2", "8", "8"], case={**self.CASE, "timing": profile})
-                args = self._run_ep_parser().parse_args(argv)
-                self.assertEqual((args.iters, args.trials, args.warmup), (8, 256, 32))
-                if chain:
-                    self.assertEqual(
-                        (args.chain_iters, args.chain_trials, args.chain_drop), chain
-                    )
-                else:
-                    self.assertEqual([flag for flag in argv if flag.startswith("--chain")], [])
-
     def test_a_malformed_timing_profile_cannot_reach_a_run(self) -> None:
-        # An unknown, renamed or missing key must be as fatal as a bad string arity, or a
-        # renamed knob silently falls back to run_ep's default.
+        # An unknown, renamed or missing key must be fatal, or a renamed knob silently falls
+        # back to run_ep's default. The pre-object colon string is no longer decoded.
         for timing in (
-            {"iters_per_trial": 8}, {**self.CASE["timing"], "extra": 1}, {},
-            "8:256", "8:256:32:128", "8:256:32:128:4:16:2", "",
+            {"iters_per_trial": 8}, {**self.CASE["timing"], "extra": 1}, {}, "8:256:32:128:4:16",
         ):
             with self.subTest(timing=timing):
                 with self.assertRaises(subprocess.CalledProcessError):
                     self._case_argv(["16", "2", "8", "8"], case={**self.CASE, "timing": timing})
         # The codec does not check types, so a non-integer must instead fail run_ep's parser.
         argv = self._case_argv(
-            ["16", "2", "8", "8"], case={**self.CASE, "timing": "8:256:32:128:4:x"},
+            ["16", "2", "8", "8"], case={**self.CASE, "timing": {**self.CASE["timing"], "chain_drop": "x"}},
         )
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self._run_ep_parser().parse_args(argv)
@@ -838,37 +1477,6 @@ class CaseArgvContract(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             self._case_argv(["8", "1", "8", "8"], case=case, entrypoint="run_swap_blocks")
 
-    def test_a_kv_transfer_case_round_trips_through_its_own_parser(self) -> None:
-        import run_kv
-        import sweep_matrix
-
-        platform = {"h200-dgxc": {
-            "launcher": "single-slurm", "product": "h200", "scale_up_domain": 8,
-            "scale_up_transport": "nvlink", "kv_backends": {"mooncake": ["rdma"]},
-        }}
-        with mock.patch.object(sweep_matrix, "PLATFORMS", platform):
-            shard, = sweep_matrix.resolve_matrix(suites="kv-transfer")["include"]
-        case, = shard["cases"]
-        argv = self._case_argv(["2", "2", "1", "8"], case=case, entrypoint="run_kv")
-        with mock.patch.object(argparse.ArgumentParser, "parse_args", autospec=True,
-                               side_effect=SystemExit) as parse:
-            with self.assertRaises(SystemExit):
-                run_kv.main()
-        args = vars(parse.call_args.args[0].parse_args(argv))
-        renamed = {"workload": "workload_name", "mode": "fabric"}
-        self.assertEqual({renamed.get(key, key): value for key, value in case.items()
-                          if renamed.get(key, key) in args},
-                         {key: args[key] for key in (renamed.get(k, k) for k in case)
-                          if key in args})
-        self.assertEqual((args["backend"], args["fabric"], args["runner"]),
-                         ("mooncake", "rdma", "h200-dgxc"))
-        args = argparse.Namespace(**args)
-        # run_kv recomputes the identity from its parsed factors and refuses a mismatch.
-        self.assertEqual(ep_harness.case_id("h200-dgxc", run_kv.kv_case(args)), case["case_id"])
-        self.assertEqual(args.out, f"results/h200-dgxc/{case['case_id']}.json")
-        with self.assertRaises(subprocess.CalledProcessError):
-            self._case_argv(["8", "1", "8", "8"], case=case, entrypoint="run_kv")
-
     def test_a_case_from_an_unknown_suite_cannot_reach_a_run(self) -> None:
         with self.assertRaises(subprocess.CalledProcessError):
             self._case_argv(["16", "2", "8", "8"], case={**self.CASE, "suite": "turbo"})
@@ -878,20 +1486,25 @@ class CaseArgvContract(unittest.TestCase):
         # identity and stop at the entrypoint gate with a python3 shim that records its argv.
         with tempfile.TemporaryDirectory() as directory:
             shim = Path(directory) / "python3"
-            shim.write_text('#!/bin/sh\necho "ARGV $*"\n')
+            # The shim also prints what a rank inherits: the thread policy, and a transport knob
+            # the launching shell left set, which the profile scrubs on one node too.
+            shim.write_text('#!/bin/sh\necho "ARGV $* omp=$OMP_NUM_THREADS mkl=$MKL_NUM_THREADS'
+                            ' sleep=${UCCL_RDMA_ADAPTIVE_SLEEP:-unset}"\n')
             shim.chmod(0o755)
             wrapper = run_common("collx_slurm_rank_wrapper").stdout.replace(
-                ". /ix/collectivex/runtime/common.sh || exit 68", ":")
+                ". /ix/collectivex/runtime/common.sh || exit 68",
+                f'. "{RUNTIME / "common.sh"}" || exit 68')
             env = {**os.environ, "PATH": f"{directory}:{os.environ['PATH']}",
                    "SLURM_PROCID": "0", "SLURM_NTASKS": "1", "SLURM_LOCALID": "0",
-                   "SLURM_NODEID": "0", "COLLX_NGPUS": "1", "COLLX_GPUS_PER_NODE": "1"}
+                   "SLURM_NODEID": "0", "COLLX_NGPUS": "1", "COLLX_GPUS_PER_NODE": "1",
+                   "COLLX_NODES": "1", "COLLX_TRANSPORT": "nvlink", "OMP_NUM_THREADS": "64",
+                   "UCCL_RDMA_ADAPTIVE_SLEEP": "1"}
+            rank_env = " omp=1 mkl=1 sleep=unset"
             for argv, rc, out in (
                 (["--entrypoint", "run_swap_blocks", "--layout", "random"], 0,
-                 "ARGV bench/run_swap_blocks.py --layout random"),
+                 "ARGV bench/run_swap_blocks.py --layout random" + rank_env),
                 (["--entrypoint", "run_ep", "--backend", "mori"], 0,
-                 "ARGV bench/run_ep.py --backend mori"),
-                (["--entrypoint", "run_kv", "--backend", "nixl"], 0,
-                 "ARGV bench/run_kv.py --backend nixl"),
+                 "ARGV bench/run_ep.py --backend mori" + rank_env),
                 (["--entrypoint", "../../bin/sh"], 67, ""),
                 (["--backend", "mori"], 67, ""),
             ):
@@ -958,30 +1571,6 @@ class WeightedCombineSemanticsTests(unittest.TestCase):
 
 
 @unittest.skipUnless(_torch is not None, "combine-oracle math checks require torch")
-class TopkSlotTreeReductionTests(unittest.TestCase):
-    """Pin the payload-dtype reduction against a value measured on the real kernel.
-
-    Eight contributions of 1.0 and 7 x 2^-9 reduce to three different answers depending on
-    the model, which is what makes this case worth pinning: FP32-then-narrow gives
-    1.015625, a sequential BF16 sum gives 1.0, and the pairwise BF16 tree gives 1.0078125.
-    gb200 returns 1.0078125.
-    """
-
-    def _tree(self, values):
-        torch = _torch
-        slots = [torch.full((1, 1), v, dtype=torch.float32) for v in values]
-        destination = torch.arange(len(values)).unsqueeze(0)
-        messages = torch.stack(slots)
-        return ep_oracle.topk_slot_tree_combine(
-            torch, destination, torch.ones_like(destination, dtype=torch.bool),
-            messages, torch.bfloat16,
-        ).item()
-
-    def test_matches_the_value_the_kernel_returns(self):
-        self.assertEqual(self._tree([1.0] + [2.0**-9] * 7), 1.0078125)
-
-
-@unittest.skipUnless(_torch is not None, "combine-oracle math checks require torch")
 class RankFp32ReductionTests(unittest.TestCase):
     """Rank-major combine keeps its unique-rank accumulator in FP32."""
 
@@ -1021,14 +1610,17 @@ class FusedQuantizeGate(unittest.TestCase):
         x = torch.randn(8, 256, dtype=torch.bfloat16)
 
         def eager(t):
-            return t.to(torch.float8_e4m3fn), t.float().abs().amax(dim=1)
+            return t.to(torch.float8_e4m3fn), t.float().view(t.shape[0], 2, 128).abs().amax(dim=2)
 
         def divergent(t):
             values, scales = eager(t)
             return values, scales + 1          # one differing scale is enough to red a cell
-        with self.assertRaises(RuntimeError):
-            ep_backend.EPBackend.assert_quantize_identity(
-                types.SimpleNamespace(mode="normal"), eager, divergent, x)
+        backend = types.SimpleNamespace(
+            mode="normal", name="stub", fp8_quantizer="stub",
+            _quantize_mismatch=ep_backend.EPBackend._quantize_mismatch)
+        with self.assertRaisesRegex(RuntimeError, "not bitwise identical"):
+            ep_backend.EPBackend.assert_quantize_identity(backend, eager, divergent, x)
+        ep_backend.EPBackend.assert_quantize_identity(backend, eager, lambda t: eager(t), x)
 
 
 class GpuHealthProbe(unittest.TestCase):

@@ -1,0 +1,139 @@
+name: Video Quality
+run-name: >-
+  Video quality - run ${{ inputs.run_id || github.event.workflow_run.id }}
+  attempt ${{ inputs.run_attempt || github.event.workflow_run.run_attempt }}
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] reads the triggering run's artifacts only as data
+    workflows: [Run Sweep]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run whose h3-results artifacts to score
+        type: string
+        required: true
+      run_attempt:
+        description: Attempt that names the quality artifact
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: video-quality-${{ inputs.run_id || github.event.workflow_run.id }}-${{ inputs.run_attempt || github.event.workflow_run.run_attempt }}
+  cancel-in-progress: false
+
+env:
+  RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+  RUN_ATTEMPT: ${{ inputs.run_attempt || github.event.workflow_run.run_attempt }}
+
+jobs:
+  find:
+    name: Find h3-results artifacts
+    # Fork runs are scored only by an explicit dispatch.
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.repository == 'SemiAnalysisAI/InferenceX'
+      && github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # List the run's artifacts.
+    outputs:
+      artifacts: ${{ steps.list.outputs.artifacts }}
+    steps:
+      - name: List the newest h3-results bundle of each deployment
+        id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$RUN_ATTEMPT" =~ ^[0-9]+$ ]] || {
+            echo "::error::run_id and run_attempt must be numeric"
+            exit 1
+          }
+          # Names are h3-results-<run>-<attempt>-<fingerprint>; a rerun's bundle replaces the
+          # earlier attempt's, and a bundle from a later attempt is never scored.
+          artifacts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" \
+            --jq '.artifacts[] | select((.expired | not) and (.name | startswith("h3-results-"))) | {id, name}' \
+            | jq -sc --arg run "$RUN_ID" --argjson attempt "$RUN_ATTEMPT" '
+                [.[] | (.name | split("-")) as $p
+                  | select(($p | length) == 5 and $p[2] == $run and ($p[3] | tonumber) <= $attempt)
+                  | {id, attempt: ($p[3] | tonumber), fingerprint: $p[4]}]
+                | group_by(.fingerprint) | map(max_by(.attempt).id) | sort')
+          echo "artifacts=$artifacts" >> "$GITHUB_OUTPUT"
+          [[ "$artifacts" != "[]" ]] || echo "Run $RUN_ID has no h3-results artifacts; nothing to score."
+
+  score:
+    name: Score ${{ matrix.workload }} clips against references
+    needs: find
+    if: needs.find.outputs.artifacts != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: read # Download the run's h3-results artifacts.
+      contents: read # Check out main and download the reference release.
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each descriptor scores only bundles of its spec and set (and of its GPUs when it lists
+        # `hardware`). The artifact name is what the app reads: the descriptor's name with
+        # `-quality`, except `h3-quality`, which the app already stores under that name.
+        include:
+          - workload: h3-v2 release-v1
+            descriptor: h3-v2.json
+            artifact: h3-quality
+          - workload: h3-v2 release-v2
+            descriptor: h3-v2-release-v2.json
+            artifact: h3-v2-release-v2-quality
+          - workload: wan22 release-v1 Hopper
+            descriptor: wan22-hopper.json
+            artifact: wan22-hopper-quality
+          - workload: wan22-v2 release-v1 Hopper
+            descriptor: wan22-v2-hopper.json
+            artifact: wan22-v2-hopper-quality
+          - workload: wan22-v2 release-v1 Blackwell
+            descriptor: wan22-v2-blackwell.json
+            artifact: wan22-v2-blackwell-quality
+    env:
+      DESCRIPTOR: ${{ matrix.descriptor }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Download references and result bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACTS: ${{ needs.find.outputs.artifacts }}
+        run: |
+          tag=$(jq -r .release.tag "video-generation/reference/$DESCRIPTOR")
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.mp4' \
+            --dir "$RUNNER_TEMP/references"
+          mkdir "$RUNNER_TEMP/bundles"
+          for id in $(jq -r '.[]' <<< "$ARTIFACTS"); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/bundles/$id.zip"
+          done
+      - name: Score every measured clip
+        working-directory: video-generation
+        run: |
+          bundles=()
+          for zip in "$RUNNER_TEMP"/bundles/*.zip; do
+            bundles+=("$(basename "$zip" .zip)=$zip")
+          done
+          uv run --no-project --python 3.12 --with 'av==16.1.0' --with 'numpy==2.3.5' \
+            --with 'pyyaml==6.0.3' python -m evaluator.cli score-quality "${bundles[@]}" \
+            --descriptor "reference/$DESCRIPTOR" --references "$RUNNER_TEMP/references" \
+            --run-id "$RUN_ID" --source-revision "$GITHUB_SHA" --output "$RUNNER_TEMP/quality"
+      - name: Keep the attachment only when it lists a bundle
+        id: listed
+        run: |
+          listed=$(jq '(.pairs + .unscored + .unreadable) | length > 0' "$RUNNER_TEMP/quality/quality.json")
+          echo "listed=$listed" >> "$GITHUB_OUTPUT"
+      - if: steps.listed.outputs.listed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}-${{ env.RUN_ID }}-${{ env.RUN_ATTEMPT }}
+          path: ${{ runner.temp }}/quality
+          if-no-files-found: error

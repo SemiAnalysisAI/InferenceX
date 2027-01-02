@@ -30,6 +30,7 @@ POINT = {
     "ENABLE_AGENTX_POWER": "0",
     "REQUIRE_POWER": "0",
     "TP": "3",
+    "GPU_COUNT": "12",
     "PP_SIZE": "2",
     "PCP_SIZE": "2",
     "IS_AGENTIC": "1",
@@ -132,20 +133,45 @@ def _events(tmp_path: Path) -> list[str]:
             "  - RESULT_FILENAME\n  - AIPERF_EXPERIMENTAL_FAST",
         ),
         ({"KV_OFFLOAD_BACKEND": "lmcache"}, "KV_OFFLOAD_BACKEND must be empty"),
-        ({"KV_OFFLOADING": "dram", "TOTAL_CPU_DRAM_GB": "2400"}, "KV_OFFLOAD_BACKEND is required"),
+        ({"KV_OFFLOADING": "dram"}, "KV_OFFLOAD_BACKEND is required"),
         (
-            {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "none", "TOTAL_CPU_DRAM_GB": "2400"},
+            {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "none"},
             "KV_OFFLOAD_BACKEND is required",
         ),
+        ({"KV_OFFLOADING": "nvme"}, "KV_OFFLOAD_BACKEND is required when KV_OFFLOADING=nvme"),
         (
-            {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "lmcache", "TOTAL_CPU_DRAM_GB": "0"},
-            "TOTAL_CPU_DRAM_GB must be a positive integer",
+            {"KV_OFFLOADING": "dram-nvme"},
+            "KV_OFFLOAD_BACKEND is required when KV_OFFLOADING=dram-nvme",
         ),
         ({"KV_OFFLOADING": "cpu"}, "unsupported KV_OFFLOADING value 'cpu'"),
         ({"KV_OFFLOADING": None}, "  - KV_OFFLOADING"),
         (
             {"IS_AGENTIC": None, "SCENARIO_TYPE": "agentic-coding", "KV_OFFLOADING": None},
             "  - KV_OFFLOADING",
+        ),
+        ({"KV_OFFLOAD_DRAM_SIZE": "64GB"}, "KV_OFFLOAD_DRAM_SIZE must be empty when KV_OFFLOADING=none"),
+        (
+            {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "vllm-simple"},
+            "KV_OFFLOAD_DRAM_SIZE is required when KV_OFFLOADING=dram",
+        ),
+        (
+            {
+                "KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "umbp",
+                "KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB",
+            },
+            "KV_OFFLOAD_NVME_SIZE must be empty when KV_OFFLOADING=dram",
+        ),
+        (
+            {"KV_OFFLOADING": "nvme", "KV_OFFLOAD_BACKEND": "umbp"},
+            "KV_OFFLOAD_NVME_SIZE is required when KV_OFFLOADING=nvme",
+        ),
+        (
+            {"KV_OFFLOADING": "dram-nvme", "KV_OFFLOAD_BACKEND": "umbp", "KV_OFFLOAD_NVME_SIZE": "2000GB"},
+            "KV_OFFLOAD_DRAM_SIZE is required when KV_OFFLOADING=dram-nvme",
+        ),
+        (
+            {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "umbp", "KV_OFFLOAD_DRAM_SIZE": "64"},
+            "KV_OFFLOAD_DRAM_SIZE must be a whole number followed by GB, GiB, TB or TiB",
         ),
         ({"CONC_LIST": "4 8"}, "CONC_LIST='4 8' must equal CONC='8'"),
         ({"CONC_LIST": ""}, "CONC_LIST='' must equal CONC='8'"),
@@ -156,6 +182,9 @@ def _events(tmp_path: Path) -> list[str]:
             {"IS_MULTINODE": "true", "ENABLE_AGENTX_POWER": None, "REQUIRE_POWER": None},
             "  - ENABLE_AGENTX_POWER\n  - REQUIRE_POWER",
         ),
+        ({"IDLE_WINDOW_SECONDS": "5"}, "IDLE_WINDOW_SECONDS must be 0 or from 30 to 600, got 5"),
+        ({"IDLE_WINDOW_SECONDS": "601"}, "IDLE_WINDOW_SECONDS must be 0 or from 30 to 600, got 601"),
+        ({"IDLE_WINDOW_SECONDS": "60s"}, "IDLE_WINDOW_SECONDS must be a whole number of seconds"),
     ],
 )
 def test_points_that_cannot_be_measured_fail_before_setup(tmp_path, overrides, message):
@@ -168,6 +197,34 @@ def test_standalone_srt_slurm_point_needs_no_kv_offload_declaration(tmp_path):
     assert plan.result_filename == "agentx"
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "vllm-simple", "KV_OFFLOAD_DRAM_SIZE": "160GB"},
+        {
+            "KV_OFFLOADING": "nvme", "KV_OFFLOAD_BACKEND": "umbp",
+            "KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB",
+        },
+        {"KV_OFFLOADING": "nvme", "KV_OFFLOAD_BACKEND": "umbp", "KV_OFFLOAD_NVME_SIZE": "2000GB"},
+        {
+            "KV_OFFLOADING": "dram-nvme", "KV_OFFLOAD_BACKEND": "umbp",
+            "KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB",
+        },
+    ],
+)
+def test_kv_offload_point_with_required_pool_sizes_is_measurable(tmp_path, overrides):
+    plan = Plan.from_env(_point(tmp_path, **overrides))
+    assert plan.result_filename == "agentx"
+
+
+def test_eval_only_offload_point_needs_no_pool_sizes(tmp_path):
+    plan = Plan.from_env(_point(
+        tmp_path, KV_OFFLOADING="dram", KV_OFFLOAD_BACKEND="vllm-simple", EVAL_ONLY="true",
+        EVAL_ENDPOINT_READY_TIMEOUT_SECONDS="60", EVAL_MODEL_STABILIZATION_SECONDS="0",
+    ))
+    assert plan.chat_budget is not None
+
+
 WINDOW = {
     "IS_MULTINODE": "true", "ENABLE_AGENTX_POWER": "1", "REQUIRE_POWER": "0",
     "SRT_MEASUREMENT_WINDOW_DIR": "/w",
@@ -175,7 +232,7 @@ WINDOW = {
 MISSING = {"IS_MULTINODE": "true", "ENABLE_AGENTX_POWER": "1", "REQUIRE_POWER": "1"}
 MARK = "adapter --result-dir {results}/conc_8 --concurrency 8 --write-multinode-window"
 OFFSET = "agentic_power_timezone_offset.txt"
-REPLAYED = {"benchmark.log", "benchmark_command.txt"}
+REPLAYED = {"benchmark.log", "benchmark_command.txt", "client_packages.txt"}
 
 
 def test_single_node_native_power_records_windows_without_local_sampler(tmp_path):
@@ -203,7 +260,7 @@ def test_single_node_native_power_records_windows_without_local_sampler(tmp_path
         ),
         pytest.param(
             {**WINDOW, "ENABLE_AGENTX_POWER": "0", "KV_OFFLOADING": "dram",
-             "KV_OFFLOAD_BACKEND": "lmcache", "TOTAL_CPU_DRAM_GB": "2400"},
+             "KV_OFFLOAD_BACKEND": "lmcache", "KV_OFFLOAD_DRAM_SIZE": "160GB"},
             0,
             ["replay", "aggregate agentx_conc8", "analyze", "validate"],
             {f"conc_8/{name}" for name in REPLAYED},
@@ -265,6 +322,32 @@ def test_point_shape_decides_the_steps_status_and_artifacts(tmp_path, overrides,
     assert written == files
     for offset in results.rglob(OFFSET):
         assert re.fullmatch(r"[+-]\d{4}\n", offset.read_text())
+
+
+@pytest.mark.parametrize(
+    ("overrides", "events", "idle_file"),
+    [
+        (WINDOW, ["idle 60", f"{MARK} running", "replay"], "conc_8/idle_window.json"),
+        ({"ENABLE_AGENTX_POWER": "0"}, ["replay"], None),
+    ],
+    ids=["measured", "power-off"],
+)
+def test_idle_window_precedes_the_formal_window_only_when_power_is_measured(
+    tmp_path, monkeypatch, overrides, events, idle_file
+):
+    from infx.bench import idle_window
+
+    def sleep(seconds):
+        with open(tmp_path / "events.log", "a") as log:
+            log.write(f"idle {seconds}\n")
+
+    monkeypatch.setattr(idle_window.time, "sleep", sleep)
+    assert _run(tmp_path, IDLE_WINDOW_SECONDS="60", **overrides) == 0
+
+    results = tmp_path / "results"
+    assert _events(tmp_path)[: len(events)] == [event.format(results=results) for event in events]
+    written = {str(path.relative_to(results)) for path in results.rglob("idle_window.json")}
+    assert written == ({idle_file} if idle_file else set())
 
 
 @pytest.mark.parametrize(
@@ -387,6 +470,7 @@ esac
 """
 
 
+@pytest.mark.repo_data
 def test_srt_shim_builds_the_runtime_waits_for_the_server_and_writes_the_point(
     tmp_path, http_server
 ):
@@ -408,6 +492,7 @@ def test_srt_shim_builds_the_runtime_waits_for_the_server_and_writes_the_point(
         tmp_path,
         PATH=f"{tools}:/usr/bin:/bin",
         HOME=str(tmp_path),
+        AGENTX_HARNESS_VERSION="~=1.0.14",
         FAKE_AIPERF_SCRIPT=str(script),
         REPLAY_ARGV=str(tmp_path / "replay-argv"),
         HF_HUB_CACHE=str(tmp_path / "hf"),

@@ -10,6 +10,7 @@ import zipfile
 from typing import Any
 
 from infx import github
+from infx.results.video_artifacts import VIDEO_ARTIFACT
 
 # trusted-external-sweep.yml dispatches e2e-tests.yml on main with this title.
 TRUSTED_EXTERNAL_PATH = ".github/workflows/e2e-tests.yml"
@@ -18,11 +19,9 @@ SOURCE_IDENTITY_ARTIFACT = "source-identity"
 SOURCE_IDENTITY_FILE = "source_identity.json"
 SOURCE_IDENTITY_FLAGS = ("evals_only", "agentx_fast", "all_evals", "fail_fast")
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
+FULL_SWEEP_LABELS = ("full-sweep-enabled", "non-canary-full-sweep-enabled", "full-sweep-fail-fast")
 
-REUSABLE_AGGREGATE_ARTIFACTS = {
-    "results_bmk",
-    "eval_results_all",
-}
+REUSABLE_AGGREGATE_ARTIFACTS = {"results_bmk", "eval_results_all"}
 
 
 def completed_pr_runs(
@@ -45,12 +44,7 @@ def pr_commit_shas(repo: str, pr_number: int, token: str) -> set[str]:
     ``run.pull_requests`` loses the association when the PR head changes.
     The commit list still identifies earlier sweep commits after a main merge.
     """
-    commits = github.paginate(
-        repo,
-        f"/pulls/{pr_number}/commits",
-        token,
-        "",
-    )
+    commits = github.paginate(repo, f"/pulls/{pr_number}/commits", token, "")
     return {
         str(commit.get("sha"))
         for commit in commits
@@ -78,12 +72,11 @@ def source_identity(repo: str, run: dict[str, Any], token: str) -> dict[str, Any
     match = TRUSTED_EXTERNAL_TITLE.fullmatch(str(run.get("display_title") or ""))
     if trusted_external_pr(run) is None or match is None:
         return None
-    artifacts = github.paginate(repo, f"/actions/runs/{run['id']}/artifacts", token, "artifacts")
     artifact = next(
         (
             item
-            for item in artifacts
-            if item.get("name") == SOURCE_IDENTITY_ARTIFACT and not item.get("expired", False)
+            for item in unexpired_artifacts(repo, run["id"], token)
+            if item.get("name") == SOURCE_IDENTITY_ARTIFACT
         ),
         None,
     )
@@ -139,23 +132,23 @@ def run_pr_number(repo: str, run: dict[str, Any], token: str) -> int | None:
 
 def has_reusable_result_artifacts(names: set[str]) -> bool:
     """Return whether a run produced ingest-relevant result artifacts."""
-    return bool(names & REUSABLE_AGGREGATE_ARTIFACTS) or any(
-        name.startswith("bmk_agentic_") for name in names
+    return (
+        bool(names & REUSABLE_AGGREGATE_ARTIFACTS)
+        or any(name.startswith("bmk_agentic_") for name in names)
+        or (
+            "video-sweep-manifest" in names
+            and any(VIDEO_ARTIFACT.fullmatch(name) for name in names)
+        )
     )
+
+
+def unexpired_artifacts(repo: str, run_id: int, token: str) -> list[dict[str, Any]]:
+    """Return the artifacts of a workflow run that have not expired."""
+    artifacts = github.paginate(repo, f"/actions/runs/{run_id}/artifacts", token, "artifacts")
+    return [artifact for artifact in artifacts if not artifact.get("expired", False)]
 
 
 def artifact_names(repo: str, run_id: int, token: str) -> set[str]:
     """Return unexpired artifact names from a workflow run."""
-    artifacts = github.paginate(
-        repo,
-        f"/actions/runs/{run_id}/artifacts",
-        token,
-        "artifacts",
-    )
-    return {
-        str(artifact.get("name"))
-        for artifact in artifacts
-        if isinstance(artifact, dict)
-        and artifact.get("name")
-        and not artifact.get("expired", False)
-    }
+    artifacts = unexpired_artifacts(repo, run_id, token)
+    return {str(artifact["name"]) for artifact in artifacts if artifact.get("name")}

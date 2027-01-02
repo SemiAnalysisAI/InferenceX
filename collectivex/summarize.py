@@ -64,8 +64,8 @@ def _wire_basis(document: dict) -> str:
     """Which copy basis this backend's kernels actually move.
 
     Low-latency deepep-v2/uccl-ep/nccl-ep expert-major receive one copy per (token, expert); MoRI's
-    InterNodeV1LL and nccl-ep rank-major deduplicate by destination rank, so they move fewer copies
-    (~1.5x fewer at EP8) and do not do equal work.
+    InterNodeV1LL and nccl-ep rank-major deduplicate by destination rank. Kimi EP8 decode at
+    T=64 has 8,192 assignments and 3,604 distinct token-rank copies (a 2.27x ratio).
     """
     rows = document["measurement"]["rows"]
     copies = (rows[0] if rows else {}).get("logical_copies") or {}
@@ -120,71 +120,7 @@ def _invalid_banner(documents: list[dict]) -> list[str]:
             "the leg fails; see the outcome column below.", ""]
 
 
-def _kv_cell(rows: list[dict], kind: str, op: str, batch: str = "min"):
-    """(GB/s, p50 ms, batch) of a (kind, op) family's largest-ISL row -- the
-    bandwidth-bound point -- at its smallest or largest measured batch."""
-    matching = [r for r in rows if r.get("kind") == kind and r.get("op") == op]
-    if not matching:
-        return "-", "-", "-"
-    isl = max(r["isl"] for r in matching)
-    pick = min if batch == "min" else max
-    row = pick((r for r in matching if r["isl"] == isl), key=lambda r: r["batch"])
-    return row["gbps_p50"], row["latency_ms"]["p50"], row["batch"]
-
-
-def render_kv(documents: list[dict]) -> str:
-    """kv-transfer table: paged bandwidth at the bandwidth-bound ISL plus the contiguous
-    baseline and the paged latency, with the fields that tell rows apart (network, the
-    library's transport and version, the largest batch the point actually ran)."""
-    def key(document):
-        factors = document["identity"]["case_factors"]
-        case = factors["case"]
-        return factors["sku"], case["backend"], case["mode"], case["workload"], case["precision"]
-
-    lines = ["## CollectiveX KV-transfer results", "", *_invalid_banner(documents),
-             "| ver | sku | backend | version | fabric | network | transport | workload "
-             "| outcome | op | paged GB/s b1 | paged GB/s bmax | contig GB/s | paged ms b1 |",
-             "|--:|---|---|---|---|---|---|---|---|---|--:|--:|--:|--:|"]
-    for document in sorted(documents, key=key):
-        sku, backend, fabric, workload, _precision = key(document)
-        rows = document["measurement"]["rows"]
-        implementation = document.get("implementation") or {}
-        network = (document.get("topology") or {}).get("network") or "-"
-        # Cells read the pull lane when measured, else the push lane (vLLM's Mooncake
-        # connector only pushes); the op column names which lane the numbers come from.
-        op = next((candidate for candidate in ("pull", "push")
-                   if _kv_cell(rows, "paged", candidate)[0] != "-"), "pull")
-        paged_gbps, paged_ms, _ = _kv_cell(rows, "paged", op)
-        bmax_gbps, _, bmax = _kv_cell(rows, "paged", op, batch="max")
-        bulk_gbps, _, _ = _kv_cell(rows, "bulk", op)
-        lines.append(
-            f"| {document['version']} | {sku} | `{backend}` | "
-            f"{implementation.get('library_version') or '-'} | {fabric} | {network} | "
-            f"{implementation.get('transport') or '-'} | {workload} | "
-            f"{document['outcome']['status']} | {op} | {paged_gbps} | "
-            f"{bmax_gbps} @b{bmax} | {bulk_gbps} | {paged_ms} |"
-        )
-    lines.append(
-        "\n> Largest ISL; b1 = one request per burst, bmax @bN = the largest batch under the "
-        "burst-token cap; contig = the same bytes as one descriptor. One GPU pair in isolation; "
-        "see docs/kv-transfer.md."
-    )
-    return "\n".join(lines)
-
-
 def render(documents: list[dict]) -> str:
-    """One table per suite present; the EP table also renders when nothing was found."""
-    kv, ep = [], []
-    for document in documents:
-        is_kv = document["identity"]["case_factors"].get("case", {}).get("suite") == "kv-transfer"
-        (kv if is_kv else ep).append(document)
-    parts = [render_ep(ep)] if ep or not kv else []
-    if kv:
-        parts.append(render_kv(kv))
-    return "\n\n".join(parts)
-
-
-def render_ep(documents: list[dict]) -> str:
     documents = sorted(documents, key=_identity)
     lines = ["## CollectiveX EP results", "", *_invalid_banner(documents)]
     lines += [
@@ -214,6 +150,17 @@ def render_ep(documents: list[dict]) -> str:
             f"\n> **{len(slow)} case(s) ran a slow or throttled GPU** (`runtime.gpu_clocks.slow_gpu`; "
             "slowest/fastest rank clock in brackets): "
             + ", ".join(f"`{case}` ({'n/a' if ratio is None else f'{ratio:.2f}'})" for case, ratio in slow)
+        )
+    multimodal = [
+        document["identity"]["case_id"] for document in documents
+        if any(((row.get("chain_health") or {}).get("trials") or {}).get("multimodal")
+               for row in (document.get("measurement") or {}).get("rows") or [])
+    ]
+    if multimodal:
+        lines.append(
+            f"\n> **{len(multimodal)} case(s) have a pair period whose chain trials settled on "
+            "different levels** (`chain_health.trials.multimodal`; the p50 is the median of those "
+            "levels and may sit between them): " + ", ".join(f"`{case}`" for case in multimodal)
         )
     if not documents:
         lines.append("\n> No valid native outcome documents found.")

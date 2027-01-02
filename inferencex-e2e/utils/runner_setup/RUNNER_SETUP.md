@@ -66,6 +66,10 @@ Required permissions (all of these endpoints require **admin access to the repos
 2. The host needs `curl`, `tar`, and `tmux`. Run the setup from a normal login shell so
    that the runner captures a sane `PATH`, including Slurm binaries such as `sinfo`,
    `srun`, and `sbatch`. The runner snapshots `PATH` into `.path` at configuration time.
+   Hosts that launch srt-slurm jobs also need `make`, `wget`, `dpkg-deb`, and `file` on
+   that `PATH`: srt-slurm's `make setup` downloads NATS, etcd, and process-exporter with
+   them. Without root, the `wget` and `file` binaries from the distribution packages can
+   go in the runner user's `~/.local/bin`.
 
 ## Setup
 
@@ -179,8 +183,9 @@ Labels can be edited later on the runners settings page without re-registering.
 
 ### Dynamic Slurm node leases
 
-The optional node-slot scheduler performs weighted admission across every job
-size in one physical Slurm cluster. A job that needs three nodes adds
+When `PRIORITY_SCHEDULER_ENABLED=true`, the priority controller performs
+weighted admission across every job size in one physical Slurm cluster. Every
+priority-scheduled job carries `nodes:N`, so a job that needs three nodes adds
 `nodes:3` to its queued `runs-on` labels. `nodes:N` is request metadata for the
 trusted priority controller, not a permanent runner capability label.
 
@@ -203,33 +208,41 @@ and periodic reconciliation remove orphaned leases. Every managed GPU workflow
 must require its unique `ci-job-*` label; a workflow that targets only a generic
 hardware label bypasses admission accounting.
 
-Set `NODE_SLOT_SCHEDULER_ENABLED=true` only after the deployed priority
-controller supports `nodes:N` and `ci-lease-*`. `PRIORITY_SCHEDULER_ENABLED`
-must also remain enabled. If either variable is disabled, workflows omit
-`nodes:N` and retain the existing unweighted behavior. The priority score also
-subtracts `0.001` per additional node so otherwise equal work prefers smaller
-allocations without overriding the existing business-priority signals.
+If `PRIORITY_SCHEDULER_ENABLED` is disabled, workflows omit `nodes:N`, `ci-job-*`,
+and `ci-attempt-*` and target the plain runner label. When it is enabled, each
+workflow's setup job uploads a `scheduling-facts.json` artifact keyed by the
+token in every `ci-job-<token>` label. The priority scheduler scores jobs from
+those facts, node count included, with weights kept outside this repository.
 
-Aggregated multi-node search-space entries must declare one aggregate `worker`
-role and `num-nodes`; that value becomes the generated `node-count` directly.
-The worker may set `num-worker` when the aggregate engine uses multiple process
-replicas, otherwise it defaults to one. The generator expands this role into
-the legacy internal prefill/decode matrix shape expected by the launcher.
+Aggregated multi-node search-space entries declare one aggregate `worker`
+role. The worker may set `num-worker` when the aggregate engine uses multiple
+process replicas, otherwise it defaults to one. The generator expands this role
+into the internal prefill/decode matrix shape expected by the launcher.
 Aggregate master entries cannot declare separate `prefill` or `decode` roles.
 
-Disaggregated entries must declare `prefill` and `decode`, and reject both
-`worker` and `num-nodes`. Their generated `node-count` is derived from, in
-precedence order:
-
-1. checked-in srt-slurm recipe `resources`;
-2. explicit `PREFILL_NODES` and `DECODE_NODES` settings; or
-3. worker GPU footprints divided by the relevant hardware's GPUs per node.
+Disaggregated entries declare `prefill` and `decode`, and reject `worker`.
+For both topologies, the generated `node-count` reads the SRT recipe’s declared worker
+node reservations, accounting for colocated roles and auxiliary nodes.
 
 Runner leases account for GitHub-managed work only. Slurm remains the final
 capacity authority for external users, reservations, offline compute nodes,
 and allocations submitted outside this admission path.
 
 ## Storage layout
+
+### GB200: two separate clusters
+
+`cluster:gb200-nv-new` is its own Slurm cluster (`dsxe-sa-gb200-prd0`, 17 nodes of four
+GB200 GPUs), not a partition of `cluster:gb200-nv`. Nothing is shared between the two: the
+new cluster keeps caches and squash images on Lustre under
+`/data/home/sa-gha-runner/gharunners` and stages checkpoints on each node's NVMe at
+`/scratch/models`, with a shared copy in `/data/models`.
+
+Runners `gb200-nv-new_00` through `gb200-nv-new_16` run as `sa-gha-runner` on the login node,
+in the `gha-gb200-nv-new` tmux session, with tags `slurm,cluster:gb200-nv-new`. They do not
+carry the `gb200` label, so a job reaches this cluster only when its master config names
+`cluster:gb200-nv-new`. Add `gb200` to the runners and to the `gb200` inventory label once
+the workloads that label routes have been run here.
 
 ### GB300: one cluster, two allocation partitions
 
@@ -272,6 +285,35 @@ Do not replace the existing `github-actions` tmux session. No custom runner
 service or second collector identity is needed. Existing historical telemetry
 for `gb300-nv` is preserved.
 
+### Vera Rubin NVL72: one rack with node-local checkpoints
+
+`cluster:vr200-nv` is one NVIDIA Vera Rubin NVL72 rack: 18 nodes (`vr-r42-cn01` through
+`vr-r42-cn18`), each with four Rubin GPUs and 352 CPUs. Slurm runs in Kubernetes pods and
+has one partition, `batch`, which is `Exclusive=NODE` (every job gets its whole node) with a
+16-minute default and a 24-hour maximum time limit.
+
+Runners `vr200-nv_00` through `vr200-nv_17` run as `sa-shared-1` on the login node
+`slurm-login-sa`, which is reachable only over the cluster VPN. Log in with a personal
+account, then `sudo -iu sa-shared-1`. The runner base directory is
+`/home/sa-shared-1/gharunners`, the tmux session is `gha-vr200-00-17`, and the tags are
+`slurm,vr200,cluster:vr200-nv`. The hosts are aarch64, so register with the
+`actions-runner-linux-arm64` tarball; the runners carry `ARM64` in place of `X64`. The
+dashboard collector runs as the same user on the same node, in the
+`inferencex-collector-vr200-nv` tmux session.
+
+The login node is a pod without systemd. Both tmux sessions end when the pod restarts and
+have to be started again by hand.
+
+`/home` is the only shared filesystem, an NFS export that is nearly full. It holds the runner
+work directories and, under `/home/sa-shared-1/gharunners`, `hf-hub-cache`, `aiperf-cache` and
+`squash`. Checkpoints are on each compute node's NVMe at `/raid/common-models`, which the
+operator stages and the login node does not have. A model without a `models.entries` record
+downloads into `hf-hub-cache` on the NFS home, so have a large checkpoint staged on `/raid`
+and recorded before a job needs it. Squash images are imported on a compute node, where
+enroot's scratch is on the NVMe.
+
+Every job's prolog drops the node's page cache, so each job loads its checkpoint cold.
+
 ### Barite MI325X on the shared MI300X login host
 
 `mi325x-amd` is the nine-node `MI325X-UBUNTU` partition on Barite, not the
@@ -303,6 +345,71 @@ nodes and jobs; the MI300X collector must retain only `MI300X-UBUNTU`.
 `quanta-ccs-aus-k11-45` is included in the nine-node pool. The provider validated
 it for single-node use but had not yet qualified its multi-node fabric at
 handoff; GPU enumeration alone does not validate cross-node collectives.
+
+### CoreWeave A100 outside the priority controller
+
+`a100-cw` is a two-node CoreWeave SUNK cluster with eight A100 80 GB GPUs per node (Slurm
+partition `a100`, account `cw-sup`). Runners `a100-cw_00` and `a100-cw_01` run as `oren` on
+the login pod, under `/mnt/home/oren/gharunners/gharunnerNN/actions-runner`, in the default
+`github-actions` tmux session. Provision with `setup.sh` and tags
+`slurm,a100,a100-cw,cluster:a100-cw`. The login node is a Kubernetes pod without systemd, so
+start the listeners again after a pod restart:
+
+```sh
+bash ~/gharunners/start_runners.sh 0 1 ~/gharunners
+```
+
+Caches live on the shared `/mnt/data` volume: `hf-hub-cache`, `aiperf-cache` and `squash`.
+A video job downloads a missing model snapshot into `hf-hub-cache` from the login pod before it
+submits; H3 takes about 355 GB.
+Image imports run on a compute node; the login pod cannot write enroot's default paths.
+
+The cluster runs no Slurm collector, so the priority controller has no telemetry for it and
+fences both runners with `ci-slurm-unavailable`. Its benchmark jobs skip admission instead:
+`benchmark-tmpl.yml` requests the job's runner label alone (`a100`, `cluster:a100-cw` or a
+node name) and GitHub dispatches each job to an idle runner. Every single-node job takes a
+whole node, so two runners match the two nodes and Slurm queues anything beyond that. The
+other workflows (profiling, SpeedBench, multi-node) keep their admission labels and cannot
+run here. Deploy a collector and remove that exception before the cluster shares capacity
+with multi-node or externally submitted work.
+
+### CoreWeave RTX PRO 6000 outside the priority controller
+
+`rtx6000pro-cw` is a one-node CoreWeave SUNK cluster with eight RTX PRO 6000 Blackwell Server
+Edition 96 GB GPUs (Slurm partition `rtx6000-bw`, account `cw-sup`). Runner `rtx6000pro-cw_00`
+runs as `wenyao` on the login pod, under `/mnt/home/wenyao/gharunners/gharunner00/actions-runner`,
+in the default `github-actions` tmux session. Provision with `setup.sh` and tags
+`slurm,rtx6000pro,cluster:rtx6000pro-cw`.
+
+The cluster is set up like `a100-cw` above: caches on `/mnt/data`, image imports on the compute
+node, and a listener to start again after a pod restart:
+
+```sh
+bash ~/gharunners/start_runners.sh 0 0 ~/gharunners
+```
+
+It runs no Slurm collector either, so `benchmark-tmpl.yml` requests a `cluster:rtx6000pro-cw` or
+node-name label alone. Target `cluster:rtx6000pro-cw` in a config, not the `rtx6000pro` SKU:
+`rtx6000pro-exo` shares that SKU with four GPUs per node and goes through admission.
+
+### Exo Labs RTX workstations
+
+`rtx5090-exo` (two RTX 5090 32 GB GPUs, Slurm partition `rtx5090`) and `rtx6000pro-exo`
+(four RTX PRO 6000 Blackwell Max-Q 96 GB GPUs, partition `rtxpro6000`) are single-node Slurm
+workstations lent by Exo Labs. Each host is both the login and the compute node, so the runner
+home and every cache sit on its local disk under `/home/inferencex`. One runner per host,
+`rtx5090-exo_00` or `rtx6000pro-exo_00`, runs as `inferencex` in the default `github-actions`
+tmux session. Provision with tags `slurm,rtx5090,cluster:rtx5090-exo` or
+`slurm,rtx6000pro,cluster:rtx6000pro-exo`.
+
+The hosts reach the internet only through an HTTP proxy set in `/etc/environment`. An SSH login
+shell loads it, so runners started from one with `start_runners.sh` inherit it, and their Slurm
+jobs inherit it from the runner. A systemd unit does not read that file: the dashboard collector
+units load it with `EnvironmentFile=-/etc/environment`, and without it name resolution fails.
+
+Both hosts run the dashboard collector, so the priority controller admits their jobs like any
+other cluster. The RTX 5090 host holds neither H3 nor Wan2.2 in bf16 across its 64 GB, so no
+video config targets it yet.
 
 The login node (where the runners live) and the Slurm compute nodes (where benchmarks
 run) exchange everything through the filesystem, so every path the CI touches must be

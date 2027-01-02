@@ -21,7 +21,6 @@ base:
   roles:
     agg:
       nodes: 1
-      workers: 1
       args:
         served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
         language-model-only: true
@@ -37,7 +36,8 @@ base:
         # The indexer buffer scales linearly with batched tokens: 4096 puts it at
         # 8 GiB, and anything larger did not fit next to the weights on this SKU.
         max-num-batched-tokens: 4096
-        gpu-memory-utilization: 0.92
+        # gpu-memory-utilization stays unset: the extensible KV cache sizes itself
+        # from memory measured after warmup, and an explicit 0.92 caps it 2.55 GiB lower.
         disable-uvicorn-access-log: true
       env:
         VLLM_USE_RUST_FRONTEND: '1'
@@ -55,7 +55,6 @@ base:
 override_tp8_c1:
   roles:
     agg:
-      gpus: 8
       args:
         tensor-parallel-size: 8
         max-num-seqs: 2
@@ -67,7 +66,6 @@ override_tp8_c1:
 override_tp8_c2:
   roles:
     agg:
-      gpus: 8
       args:
         tensor-parallel-size: 8
         max-num-seqs: 4
@@ -79,7 +77,6 @@ override_tp8_c2:
 override_tp8_c4:
   roles:
     agg:
-      gpus: 8
       args:
         tensor-parallel-size: 8
         max-num-seqs: 8
@@ -91,7 +88,6 @@ override_tp8_c4:
 override_tp8_c8:
   roles:
     agg:
-      gpus: 8
       args:
         tensor-parallel-size: 8
         max-num-seqs: 16
@@ -103,7 +99,6 @@ override_tp8_c8:
 override_tp8_c16:
   roles:
     agg:
-      gpus: 8
       args:
         tensor-parallel-size: 8
         max-num-seqs: 32
@@ -115,7 +110,6 @@ override_tp8_c16:
 override_tp8_c20:
   roles:
     agg:
-      gpus: 8
       args:
         tensor-parallel-size: 8
         max-num-seqs: 40
@@ -127,7 +121,6 @@ override_tp8_c20:
 override_tp8_c24:
   roles:
     agg:
-      gpus: 8
       args:
         tensor-parallel-size: 8
         max-num-seqs: 48
@@ -139,7 +132,6 @@ override_tp8_c24:
 override_tp8_c28:
   roles:
     agg:
-      gpus: 8
       args:
         tensor-parallel-size: 8
         max-num-seqs: 56

@@ -18,6 +18,25 @@ def nic_power_baseline(nic_name: str, idle_power_w: float, active_power_w: float
     )
 
 
+POLLARA_NIC_BASELINE = Provenance(
+    profile_id="pollara-state-power",
+    version="2",
+    source="nicctl total_power_drawn calibration on an MI355X host",
+    kind="estimated",
+    input_boundary="One scale-out NIC; excludes separately modeled transceivers and switches",
+    assumptions=(
+        "Power is 34.5 W per card in both states: total_power_drawn averaged 38.65 W during a "
+        "DeepSeek-R1 InferenceX run, plus a 10% margin, minus the separately modeled 8 W "
+        "transceiver.",
+        "total_power_drawn includes the QSFP-400G-DR4 transceiver.",
+        "InferenceX prefill/decode runs on two MI355X nodes with KV cache over Pollara read the "
+        "same as idle: DeepSeek-R1 at about 1 Gbit/s per NIC, and AgentX Kimi-K3 at 3.5 Gbit/s "
+        "per NIC with 38.4-39.4 W per card.",
+        "Synthetic RDMA at full 400 Gbit/s line rate both ways reads 42.6 W, within the margin.",
+    ),
+)
+
+
 def system_side_transceiver_baseline(bandwidth_gbps: int, power_w: float) -> Provenance:
     return Provenance(
         profile_id=f"system-side-{bandwidth_gbps}g-transceiver",
@@ -67,6 +86,57 @@ GRACE_SOCKET_INPUT = Provenance(
         "cold-plate heat. Routing all ~42 W to air would add up to ~0.5 kW of rack IT power.",
     ),
 )
+VERA_SOCKET_IDLE = Provenance(
+    profile_id="vera-socket-idle",
+    version="2",
+    kind="estimated",
+    source=(
+        "ACPI 'Total Input Power' meter per Vera socket, measured idle on vr200-nv 2026-12-17: "
+        "164.8-196.1 W on socket 0 and 182.5-192.8 W on socket 1 over two samples"
+    ),
+    input_boundary="One Vera socket as its ACPI total input meter reports it",
+    assumptions=(
+        "184 W per socket in the idle workload state, the mean of the four idle samples.",
+        "The total sits 68-110 W above the CPU rail, SOC rail and DRAM input meters (72-97, "
+        "5.8-6.4 and 7.3-9.7 W); that remainder is unattributed.",
+        "No separate DRAM line: no public SOCAMM LPDDR5X power coefficients exist.",
+    ),
+)
+VERA_SOCKET_SERVING = Provenance(
+    profile_id="vera-socket-serving",
+    version="1",
+    kind="assumed",
+    source=(
+        "Measured 184 W Vera idle socket total plus Grace's measured serving-minus-idle socket "
+        "delta (grace-workload-baseline)"
+    ),
+    input_boundary="One Vera socket as its ACPI total input meter reports it",
+    assumptions=(
+        "194 W per socket in every serving workload state: 184 W idle plus 10 W, the midpoint "
+        "of the 8-12 W that load moves the Grace socket total. Assumed from Grace's serving "
+        "delta until a Vera serving measurement.",
+        "Upper bound: the NVIDIA Vera CPU performance tuning guide lists 350 W CPU power, OEM "
+        "configurable 250-450 W "
+        "(https://docs.nvidia.com/dccpu/vera-perf-tuning-guide/vera-cpu-and-superchip.html); "
+        "it does not say whether the figure includes SOCAMM memory.",
+    ),
+)
+VERA_SOCKET_INPUT = Provenance(
+    profile_id="vera-socket-input",
+    version="1",
+    source=(
+        "cpu_and_dram_measured_power_per_socket argument; "
+        "ACPI 'Total Input Power' average per Vera socket"
+    ),
+    kind="measured",
+    input_boundary="One Vera socket as its ACPI total input meter reports it",
+    assumptions=(
+        "Covers at least the CPU rail, SOC rail and DRAM inputs plus a 68-110 W idle remainder "
+        "that is unattributed.",
+        "Replaces the modeled Vera socket; no Vera-side loss is added.",
+        "Assumed downstream of the compute-tray DC/DC converter, which stays modeled.",
+    ),
+)
 X86_CPU_SOCKET_INPUT = Provenance(
     profile_id="x86-cpu-socket-input",
     version="1",
@@ -101,6 +171,33 @@ GRACE_CPU_SOCKET_INPUT = Provenance(
     input_boundary="One Grace CPU without its LPDDR5X memory pool",
     assumptions=("Replaces modeled GraceCPU power; LPDDR5X remains modeled.",),
 )
+BIANCA_OTHER_MODULE_POWER = Provenance(
+    profile_id="bianca-other-module-power",
+    version="1",
+    kind="estimated",
+    source=(
+        "Measured on the 12 current published AgentX points whose 4-GPU host of two boards meters "
+        "every GPU (2 GB200, 10 GB300): NVML module power less 2 x DCGM GPU power less the ACPI "
+        "Grace socket, per board"
+    ),
+    input_boundary=(
+        "One Bianca board inside the NVML module, outside both GPU meters and the Grace socket "
+        "meter; excludes tray DC/DC loss"
+    ),
+    assumptions=(
+        "39.3 W per board: median of the 12 fitted points, range 37.1 to 46.2 W. Checked on 13 "
+        "earlier full-module points: median 40.2 W (33.1 to 45.2 W); module minus board after the "
+        "term -6.2 to +5.9 W.",
+        "Flat from 314 to 1,065 W per GPU on those points (slope 0.0012 +/- 0.0038 W/W) and "
+        "38-42 W from idle to full load on one GB200 probe, so one value is used in every "
+        "workload state; fixed-sequence serving is not measured.",
+        "Not split into parts: board regulation, LPDDR5X outside the socket meter and other "
+        "module rails are candidates.",
+        "Grace firmware that moves a rail into the socket meter would shrink this remainder.",
+        "Assumed cold-plate heat: as tray air heat it would add up to about 0.5 kW per rack, "
+        "less once the tray fans run at full speed.",
+    ),
+)
 NVME_BASELINE = Provenance(
     profile_id="hgx-idle-nvme",
     version="1",
@@ -109,15 +206,41 @@ NVME_BASELINE = Provenance(
     input_boundary="One NVMe drive",
     assumptions=("Idle is the only supported state.", "Idle power is 5 W per drive."),
 )
+VR200_E1S_NVME_IDLE = Provenance(
+    profile_id="vr200-e1s-nvme",
+    version="1",
+    source=(
+        "NVIDIA Vera Rubin NVL72 tuning guide: 4 Gen6 E1.S data SSDs and 1 Gen5 E1.S boot SSD "
+        "per tray (https://docs.nvidia.com/dccpu/vera-mn-perf-tuning-guide/system.html); "
+        "Solidigm D7-PS1010 Gen5 E1.S datasheet: 5 W idle, 23 W active "
+        "(https://www.solidigm.com/products/data-center/d7/ps1010.html); Micron 9650 Gen6 E1.S "
+        "product brief: up to 18 W sequential read, 25 W maximum (https://www.micron.com/9650)"
+    ),
+    kind="assumed",
+    input_boundary="One E1.S NVMe drive",
+    assumptions=(
+        "Idle in every workload state: the data drives are a RAID 0 dataset and checkpoint "
+        "cache and the boot drive holds the OS, so serving loaded weights does not touch them.",
+        "NVIDIA names no drive model. 5 W is the Gen5 E1.S datasheet idle; no Gen6 E1.S "
+        "datasheet publishes idle power, so the data drives reuse it.",
+        "At the 25 W E1.S maximum, the 90 drives would draw 2.25 kW per rack instead of 0.45 kW.",
+    ),
+)
 DDR5_BASELINE = Provenance(
     profile_id="ddr5-dimm-offload",
-    version="1",
-    source="User-specified model baseline",
-    kind="assumed",
+    version="2",
+    source="BMC Power_Memory calibration on an MI325X (Quanta) host",
+    kind="estimated",
     input_boundary="One DDR5 system-memory DIMM; excludes CPU and fan power",
     assumptions=(
-        "Idle power is 3.8 W per DIMM.",
-        "Active power during CPU offloading is 7 W per DIMM.",
+        "Power is 2.75 W per DIMM in both states: the 58-61 W node total over 24 DIMMs, "
+        "idle and serving, plus a 10% margin.",
+        "CPU offloading leaves it unchanged: Qwen3.5 HiCache with up to 81% of reused prefix "
+        "tokens from host DRAM (about 1.3 GB/s) stayed within 1 W of idle.",
+        "Host-GPU copies add about 0.21 W per GB/s read and 0.26 W per GB/s written per node, "
+        "so offload traffic of a few GB/s is negligible.",
+        "Measured on 96 GB DDR5-6000 RDIMMs with 2x EPYC 9655; other DIMMs and hosts reuse it.",
+        "The sensor's electrical boundary is undocumented and not validated against wall power.",
         "The model workload_state determines CPU offloading and the state of all DDR5 DIMMs.",
     ),
 )

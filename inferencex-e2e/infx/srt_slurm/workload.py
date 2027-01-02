@@ -9,27 +9,32 @@ replaces ``'@fabric.<name>'`` values with the job's cluster facts.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
 from infx import yamlio
 from infx.config import repository_root
+from infx.core.cluster import CPU_POWER_SOURCES, resolve_fabric
+from infx.core.engines import ENGINES
+from infx.core.values import POWER_FLAGS, parse_component_metadata
 from infx.fastcopy import deepcopy
-from infx.results.metadata import parse_component_metadata
+from infx.srt_slurm import BIND_ERRORS
+from infx.srt_slurm.memory import bind_memory, bind_worker_resources
+from infx.srt_slurm.output_parsers import disable_output_parsers
+from infx.srt_slurm.resources import worker_resources
 from infx.srt_slurm.spec_identity import speculation_facts
-from infx.srt_slurm.synthetic_acceptance import (
-    ENGINES,
-    generation_role,
-    selected_recipes,
-    spec_parameters,
-)
+from infx.srt_slurm.synthetic_acceptance import generation_role, selected_recipes, spec_parameters
 from infx.srt_slurm.variants import expand_variants
+
+if TYPE_CHECKING:
+    from infx.clusters.slurm import CpuPowerSource
 
 SHARED_BLOCKS = {
     (False, False): Path("configs/srt-recipes/fixed-sequence-single.yaml"),
@@ -39,9 +44,8 @@ SHARED_BLOCKS = {
 }
 BOUND_RECIPE = "recipe.yaml"
 TELEMETRY_BLOCK = Path("configs/srt-recipes/telemetry-dcgm.yaml")
-# The CPU power exporter sources a cluster declares (srt-slurm.cpu-power-exporter).
-CpuPowerSource = Literal["acpi", "rapl"]
 NATIVE_TELEMETRY_BLOCK = Path("configs/srt-recipes/telemetry-native.yaml")
+VIDEO_BLOCK = Path("configs/srt-recipes/video.yaml")
 # How a recipe measures GPU power: the DCGM telemetry block with its exporter on this port, or
 # NATIVE, the cluster's own GPU exporter.
 NATIVE = "native"
@@ -59,7 +63,7 @@ _POINT_KEYS = (
 )
 _FIXED_ENV = ("MODEL", "ISL", "OSL", "CONC", "CONC_LIST", "RANDOM_RANGE_RATIO", "USE_CHAT_TEMPLATE")
 _AGENTIC_ENV = ("CONC", "CONC_LIST", "RESULT_DIR", "AGENTIC_OUTPUT_DIR", "HF_HUB_CACHE",
-                "HUGGINGFACE_HUB_CACHE")  # fmt: skip
+                "HUGGINGFACE_HUB_CACHE", "AGENTX_HARNESS_VERSION")  # fmt: skip
 _WORKFLOW_ENV = (
     "IMAGE", "MODEL_PREFIX", "FRAMEWORK", "PRECISION", "DISAGG", "DURATION", "MAX_MODEL_LEN",
     "KV_OFFLOAD_BACKEND", "KV_OFFLOAD_BACKEND_METADATA", "ROUTER_METADATA", "KV_P2P_TRANSFER",
@@ -67,9 +71,9 @@ _WORKFLOW_ENV = (
     "SPEC_ALGORITHM", "SPEC_DRAFT_MODEL",
 )  # fmt: skip
 _MULTINODE_ENV = (
-    "SPEC_DECODING", "KV_OFFLOADING", "TOTAL_CPU_DRAM_GB", "DECODE_CPU_DRAM_GB", "PREFILL_DWDP_SIZE",
+    "SPEC_DECODING", "KV_OFFLOADING", "PREFILL_DWDP_SIZE",
     *(f"{role}_{field}" for role in ("PREFILL", "DECODE")
-      for field in ("NUM_WORKERS", "TP", "PP_SIZE", "DCP_SIZE", "PCP_SIZE", "EP", "DP_ATTN")),
+      for field in ("NUM_WORKERS", "GPUS_PER_WORKER", "TP", "PP_SIZE", "DCP_SIZE", "PCP_SIZE", "EP", "DP_ATTN")),
 )  # fmt: skip
 _SINGLE_NODE_ENV = (
     "TP", "EP_SIZE", "PP_SIZE", "DCP_SIZE", "PCP_SIZE", "DP_ATTENTION", "GPU_COUNT", "SPEC_DECODING",
@@ -82,6 +86,7 @@ BOUND_ENV = {
         *_AGENTIC_ENV,
         *_WORKFLOW_ENV,
         *_SINGLE_NODE_ENV,
+        "AIPERF_DATASET_MMAP_CACHE_DIR",
         "ENABLE_AGENTX_POWER",
     ),
     (True, True): (
@@ -94,10 +99,11 @@ BOUND_ENV = {
         "ENABLE_AGENTX_POWER",
     ),
 }
-FABRIC_REFERENCE = "@fabric."
 INSTALLERS = {
     "tokenspeed-nightly.sh": ("router", "smg"),
+    "tokenspeed-nightly-rocm.sh": ("router", "smg"),
     "glm5.3-tilert-rocm.sh": ("router", "tilert-pd-router"),
+    "dsv41flash-tilert-nv.sh": ("router", "tilert-pd-router"),
     "vllm-mooncake.sh": ("kv-offload-backend", "mooncake"),
     "vllm-router.sh": ("router", "vllm-router"),
 }
@@ -149,8 +155,8 @@ def _fragment_versions(block: Any, path: str) -> Iterator[str]:
                 yield from _fragment_versions(value, where)
 
 
-def check_fragment(raw: Mapping[str, Any], source: Path, *, agentic: bool, multinode: bool) -> None:
-    """Reject a fragment that sets a bound key, even to the value the binder would write."""
+def _bound_keys(raw: Mapping[str, Any], *, agentic: bool, multinode: bool) -> list[str]:
+    """Where a fragment sets a bound key, even to the value the binder would write."""
     keys = (
         *_POINT_KEYS,
         *(("benchmark", "env", name) for name in BOUND_ENV[agentic, multinode]),
@@ -168,11 +174,13 @@ def check_fragment(raw: Mapping[str, Any], source: Path, *, agentic: bool, multi
             if present and not (conc_allowed and key == ("benchmark", "env", "CONC")):
                 found.append(f"{'.'.join(filter(None, (name, *key)))} (= {value!r})")
         found.extend(_fragment_versions(block, name or ""))
-    if found:
-        raise ValueError(
-            f"{source}: remove {', '.join(found)} from the fragment; "
-            "the launcher or the workflow sets them"
-        )
+    return found
+
+
+@functools.lru_cache(maxsize=512)
+def _text_bound_keys(text: str, agentic: bool, multinode: bool) -> tuple[str, ...]:
+    """``_bound_keys`` of the fragment with this YAML ``text``, computed once per process."""
+    return tuple(_bound_keys(yamlio.safe_load(text), agentic=agentic, multinode=multinode))
 
 
 def _block(path: Path) -> dict[str, Any]:
@@ -213,10 +221,15 @@ def compose_recipe(
     ``gpu_power`` adds its telemetry block, and ``cpu_power_source`` the cluster's CPU power
     exporter to the telemetry block.
     """
-    raw = yamlio.safe_load(path.read_text())
+    text = path.read_text()
+    raw = yamlio.safe_load(text)
     if not isinstance(raw, dict):
         raise ValueError(f"{path}: recipe must be a mapping")
-    check_fragment(raw, path, agentic=agentic, multinode=multinode)
+    if found := _text_bound_keys(text, agentic, multinode):
+        raise ValueError(
+            f"{path}: remove {', '.join(found)} from the fragment; "
+            "the launcher or the workflow sets them"
+        )
     shared = _block(root / SHARED_BLOCKS[agentic, multinode])
     if gpu_power == NATIVE:
         shared = merge_blocks(shared, _block(root / NATIVE_TELEMETRY_BLOCK))
@@ -247,6 +260,11 @@ def _positive(value: str, name: str) -> int:
     if not value.isascii() or not value.isdecimal() or int(value) <= 0:
         raise ValueError(f"{name} must be a positive integer: {value!r}")
     return int(value)
+
+
+def point_concurrency(environment: Mapping[str, str]) -> int:
+    """Return the point's CONC, or raise ValueError if it is blank or not a positive integer."""
+    return _positive(_required(environment, "CONC"), "CONC")
 
 
 def parse_concurrencies(conc_list: str) -> list[int]:
@@ -332,6 +350,15 @@ def bind_workload(
         identity["container"]["image"] = image.replace("#", "/", 1)
     benchmark = bound.setdefault("benchmark", {})
     workload = benchmark.setdefault("env", {})
+    for name in (
+        "GPU_COUNT",
+        "PREFILL_NUM_WORKERS",
+        "DECODE_NUM_WORKERS",
+        "PREFILL_GPUS_PER_WORKER",
+        "DECODE_GPUS_PER_WORKER",
+    ):
+        if name in environment:
+            workload[name] = environment[name]
     if not agentic:
         workload.update(
             (name, str(_positive(_required(environment, name), name))) for name in ("ISL", "OSL")
@@ -339,7 +366,7 @@ def bind_workload(
     if multinode:
         concurrencies = parse_concurrencies(_required(environment, "CONC_LIST"))
     else:
-        conc = _positive(_required(environment, "CONC"), "CONC")
+        conc = point_concurrency(environment)
         if "CONC" in workload and str(workload["CONC"]) != str(conc):
             raise ValueError(f"CONC: recipe {workload['CONC']} != point {conc}")
         workload.update(MODEL=model, CONC=str(conc))
@@ -360,7 +387,7 @@ def bind_workload(
     )
     if (bound.get("telemetry") or {}).get("enabled") is True:
         benchmark["concurrencies"] = concurrencies
-        required = environment.get("REQUIRE_POWER", "0") in {"1", "true", "TRUE", "yes", "YES"}
+        required = environment.get("REQUIRE_POWER", "0") in POWER_FLAGS
         # A multi-node point measures power by default; only its power field makes srtctl skip
         # the benchmark when telemetry fails.
         required = required or (multinode and environment.get("POWER") == "1")
@@ -371,6 +398,9 @@ def bind_workload(
         workload["ENABLE_AGENTX_POWER"] = (
             "1" if (bound.get("telemetry") or {}).get("enabled") is True else "0"
         )
+    # An eval needs the recipe's parsers; an AgentX throughput launch serves with them off.
+    if agentic and "true" not in (environment.get("EVAL_ONLY"), environment.get("RUN_EVAL")):
+        disable_output_parsers(bound)
     _bind_components(bound, environment)
     return bound
 
@@ -398,6 +428,7 @@ def bind_multinode(
     bound = bind_workload(
         selected, environment, agentic=agentic, multinode=True, client_env=client_env
     )
+    bind_worker_resources(bound, worker_resources(environment))
     bind_speculation(bound, environment)
     return name, bound
 
@@ -457,6 +488,33 @@ def selects_dedicated_discovery(recipe: str, *, agentic: bool, root: Path) -> bo
     return discovery_on_dedicated_node(selected)
 
 
+def selects_frontend_image(recipe: str, *, agentic: bool, root: Path) -> str | None:
+    """The image of its own that the frontend of the variant ``recipe`` selects runs in, if any.
+
+    The launcher stages it like the job's main image: steps that share a registry image on
+    one node otherwise import it at once and collide in enroot's layer cache.
+    """
+    _, selected = select_multinode(recipe, agentic=agentic, root=root, expand=expand_variants)
+    return (selected.get("frontend") or {}).get("container_image") or None
+
+
+def selects_role_images(recipe: str, *, agentic: bool, root: Path) -> list[str]:
+    """The images of their own that the roles of the variant ``recipe`` selects run in.
+
+    The launcher stages them like the frontend's: srtctl hands an image missing from
+    ``containers`` to Pyxis as written, and Enroot cannot import a ``tag@digest`` reference.
+    """
+    _, selected = select_multinode(recipe, agentic=agentic, root=root, expand=expand_variants)
+    roles = selected.get("roles")
+    if not isinstance(roles, Mapping):
+        return []  # the binder reports the malformed recipe
+    return [
+        role["container"]
+        for role in roles.values()
+        if isinstance(role, Mapping) and isinstance(role.get("container"), str)
+    ]
+
+
 def bind_speculation(recipe: dict[str, Any], environment: Mapping[str, str]) -> None:
     """Fail unless the matrix's SPEC_DECODING says whether the generation worker drafts, and
     give the client the algorithm and draft model it drafts with."""
@@ -473,35 +531,11 @@ def bind_speculation(recipe: dict[str, Any], environment: Mapping[str, str]) -> 
         )
     if spec:
         algorithm, draft_model = speculation_facts(_required(environment, "MODEL_PREFIX"), spec)
+        # A recipe may point the drafter at a relinked copy of the served checkpoint.
+        if draft_model == environment.get("MODEL"):
+            draft_model = "native"
         workload = recipe.setdefault("benchmark", {}).setdefault("env", {})
         workload.update(SPEC_ALGORITHM=algorithm, SPEC_DRAFT_MODEL=draft_model)
-
-
-def resolve_fabric(node: Any, fabric: Mapping[str, str | None], where: str = "") -> Any:
-    """``node`` with each ``'@fabric.<name>'`` value replaced by the cluster's rendering.
-
-    ``fabric`` maps every field name to its rendering, None where the cluster sets none.
-    """
-    if isinstance(node, Mapping):
-        return {
-            key: resolve_fabric(value, fabric, f"{where}.{key}" if where else str(key))
-            for key, value in node.items()
-        }
-    if isinstance(node, list):
-        return [
-            resolve_fabric(item, fabric, f"{where}[{index}]") for index, item in enumerate(node)
-        ]
-    if not isinstance(node, str) or FABRIC_REFERENCE not in node:
-        return node
-    name = node.removeprefix(FABRIC_REFERENCE)
-    if name == node or name not in fabric:
-        raise ValueError(
-            f"{where}: {node!r} is not a whole '@fabric.<name>' value naming one of: "
-            + ", ".join(fabric)
-        )
-    if (value := fabric[name]) is None:
-        raise ValueError(f"{where}: this cluster sets no srt-slurm.fabric.{name}")
-    return value
 
 
 def add_fabric_argument(parser: argparse.ArgumentParser) -> None:
@@ -519,7 +553,7 @@ def add_cpu_power_source_argument(parser: argparse.ArgumentParser) -> None:
     """``--cpu-power-source``: the cluster's CPU power exporter source, for a cpu-power point."""
     parser.add_argument(
         "--cpu-power-source",
-        choices=get_args(CpuPowerSource),
+        choices=CPU_POWER_SOURCES,
         help="bind the cluster's CPU power exporter with this source",
     )
 
@@ -558,6 +592,8 @@ def main(argv: list[str] | None = None) -> None:
         help="a launcher-owned benchmark client setting",
     )
     add_fabric_argument(parser)
+    parser.add_argument("--available-memory-mib", type=int, required=True)
+    parser.add_argument("--gpus-per-node", type=int, required=True)
     args = parser.parse_args(argv)
     try:
         root = repository_root()
@@ -570,8 +606,11 @@ def main(argv: list[str] | None = None) -> None:
             client_env=dict(args.client_env),
         )
         bound = resolve_fabric(bound, args.fabric)
+        bind_memory(
+            bound, args.available_memory_mib, args.gpus_per_node, worker_resources(os.environ)
+        )
         check_setup_script(bound, Path(args.recipe.partition(":")[0]), root)
-    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as error:
+    except BIND_ERRORS as error:
         parser.error(str(error))
     args.output.write_text(yaml.safe_dump(bound, sort_keys=False))
 

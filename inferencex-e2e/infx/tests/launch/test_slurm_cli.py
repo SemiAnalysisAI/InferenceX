@@ -1,12 +1,16 @@
 """Slurm CLI wrappers of the Slurm backend against fake salloc/srun/squeue/sacct/scontrol binaries."""
 
 import json
+import os
+import shlex
 import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from infx.clusters import load_inventory
 from infx.launch.backends import slurm
@@ -17,6 +21,7 @@ from infx.launch.backends.slurm.cli import (
     Resources,
     SlurmError,
     final_status,
+    follow_log,
     queue_state,
     salloc,
     srun_argv,
@@ -44,7 +49,7 @@ def fake_bin(tmp_path, monkeypatch):
 def recorder(log: Path) -> str:
     """Bash snippet appending the invocation's argv as a JSON line to ``log``."""
     return (
-        f"{sys.executable} -c 'import json,sys; print(json.dumps(sys.argv[1:]))' \"$@\" >> {log}"
+        f"{shlex.quote(sys.executable)} -c 'import json,sys; print(json.dumps(sys.argv[1:]))' \"$@\" >> {shlex.quote(str(log))}"
     )
 
 
@@ -90,7 +95,19 @@ def test_final_status_maps_allocation_accounting(fake_bin, tmp_path, record, sta
     fake_bin("sacct", f"{recorder(log)}\necho '{record}'")
     status = final_status(Job("42"), delay_s=0)
     assert (status.state, status.exit_code, status.nodes) == (state, exit_code, nodes)
-    assert calls(log) == [["-X", "-n", "-P", "-j", "42", "--format=State,ExitCode,NodeList,Submit,Start,End"]]
+    assert calls(log) == [["-X", "-n", "-P", "-j", "42",
+                           "--format=State,ExitCode,NodeList,Submit,Start,End,AllocTRES"]]
+
+
+def test_observe_fills_missing_accounting_alloc_tres_from_matching_controller(fake_bin):
+    allocation = "cpu=16,gres/gpu=8,mem=128G,node=1"
+    fake_bin("sacct", "echo 'COMPLETED|0:0|gpu03|1791547200|1791548100|1791551700|Unknown'")
+    fake_bin("scontrol", f"echo 'JobId=42 JobState=FAILED ExitCode=1:0 NodeList=gpu03 AllocTRES={allocation}'")
+
+    status = cli.observe(Job("42"))
+
+    assert status.state is JobState.SUCCEEDED
+    assert status.alloc_tres == allocation
 
 
 def test_final_status_reads_the_accounting_times_as_epoch_seconds(fake_bin):
@@ -157,12 +174,57 @@ def test_waiting_for_a_log_accepts_one_created_just_before_the_job_left_the_queu
     assert "ERROR" not in capsys.readouterr().err
 
 
+def test_waiting_for_a_log_outlasts_a_squeue_outage(fake_bin, tmp_path, monkeypatch):
+    batch_log, polls = tmp_path / "batch.log", tmp_path / "polls"
+    fake_bin("squeue", f"echo poll >> {polls}; "
+             f"if [ \"$(wc -l < {polls})\" -le 3 ]; then exit 1; fi; "
+             f"echo started > {batch_log}; echo '77|RUNNING'")
+    monkeypatch.setattr(cli, "SQUEUE_RETRY_S", 0)
+    wait_for_log(Job("77"), batch_log, wait_s=0)
+    assert batch_log.read_text() == "started\n"
+
+
+def test_following_a_log_outlasts_a_squeue_outage(fake_bin, tmp_path, monkeypatch):
+    batch_log, polls = tmp_path / "batch.log", tmp_path / "polls"
+    batch_log.write_text("")
+    fake_bin("squeue", f"echo poll >> {polls}; n=$(wc -l < {polls}); "
+             "if [ \"$n\" -le 3 ]; then exit 1; fi; "
+             "if [ \"$n\" -eq 4 ]; then echo '77|RUNNING'; fi")
+    monkeypatch.setattr(cli, "SQUEUE_RETRY_S", 0)
+    monkeypatch.setattr(cli.time, "sleep", lambda seconds: None)
+    follow_log(Job("77"), batch_log)
+    assert len(polls.read_text().splitlines()) == 5
+
+
+def test_following_a_log_ends_when_accounting_reports_the_job_over_during_an_outage(
+    fake_bin, tmp_path, monkeypatch
+):
+    batch_log, polls = tmp_path / "batch.log", tmp_path / "polls"
+    batch_log.write_text("")
+    fake_bin("squeue", f"echo poll >> {polls}; [ \"$(wc -l < {polls})\" -gt 9 ] || exit 1")
+    fake_bin("sacct", "echo 'FAILED|1:0|n1|1|2|3|cpu=1'")
+    monkeypatch.setattr(cli, "SQUEUE_RETRY_S", 0)
+    monkeypatch.setattr(cli.time, "sleep", lambda seconds: None)
+    follow_log(Job("77"), batch_log)
+    assert len(polls.read_text().splitlines()) == 3
+
+
 def slurm_backend() -> slurm.SlurmBackend:
     """A Slurm backend for runner ``c_0`` of a minimal cluster."""
     record = {"gpus-per-node": 8, "arch": "x86_64", "scheduler": "slurm",
               "slurm": {"partition": "p", "exclusive": True}}  # fmt: skip
     cluster = load_inventory({"labels": {"cluster:c": ["c_0"]}, "clusters": {"c": record}}).clusters["c"]
     return slurm.SlurmBackend(cluster, LaunchRequest.from_env({"RUNNER_NAME": "c_0"}), Lifecycle())
+
+
+def test_failed_container_check_blocks_submission(fake_bin, tmp_path):
+    log = tmp_path / "srun.log"
+    fake_bin("srun", f"{recorder(log)}\nexit 1")
+    with pytest.raises(SlurmError, match="container startup"):
+        slurm_backend().check_container_start("/cache/video.sqsh")
+    [argv] = calls(log)
+    assert {"--time=2", "--container-image=/cache/video.sqsh", "nvidia-smi"} <= set(argv)
+    assert not [flag for flag in argv if flag.startswith("--immediate")]
 
 
 def test_backend_cancel_waits_until_a_listed_job_leaves_the_queue(fake_bin, tmp_path, monkeypatch):
@@ -204,19 +266,32 @@ def test_backend_cancel_skips_a_job_squeue_reports_as_purged(fake_bin, tmp_path,
     assert calls(scancel) == []
 
 
-def test_workflow_cleanup_cancels_the_runners_jobs_and_those_srtctl_submitted(fake_bin, tmp_path, monkeypatch):
+@pytest.mark.parametrize(("phase", "suffix"), [("pre", "9001-2"), ("post", "9002-1")])
+def test_workflow_cleanup_cancels_the_runners_jobs_and_those_srtctl_submitted(
+    fake_bin, tmp_path, monkeypatch, phase, suffix
+):
     scancel, squeue = tmp_path / "scancel.log", tmp_path / "squeue.log"
     fake_bin("scancel", recorder(scancel))
-    fake_bin("squeue", recorder(squeue))
+    fake_bin("squeue", f'{recorder(squeue)}\n'
+             'if [[ "$*" == *"--format=%j"* ]]; then\n'
+             '  echo inferencex-b300-dsxe_03-9001-2\n'
+             '  echo inferencex-b300-dsxe_031-9001-2\n'
+             '  echo inferencex-b300-dsxe_03-other\n'
+             'fi')
     monkeypatch.setenv("USER", "runner")
+    monkeypatch.setenv("INFX_CLEANUP_PHASE", phase)
+    monkeypatch.setenv("GITHUB_RUN_ID", "9002")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
 
     slurm.SlurmBackend.cleanup(None, "b300-dsxe_03")
 
+    owner = f"--user={os.getuid()}"
     assert calls(scancel) == [
-        ["--user=runner", "--name=b300-dsxe_03"], ["--user=runner", "--name=inferencex-b300-dsxe_03"],
+        [owner, "--name=b300-dsxe_03"], [owner, "--name=inferencex-b300-dsxe_03"],
+        [owner, f"--name=inferencex-b300-dsxe_03-{suffix}"],
     ]
-    [query] = calls(squeue)
-    assert "--name=b300-dsxe_03,inferencex-b300-dsxe_03" in query
+    assert all(owner in query for query in calls(squeue))
+    assert f"--name=b300-dsxe_03,inferencex-b300-dsxe_03,inferencex-b300-dsxe_03-{suffix}" in calls(squeue)[-1]
 
 
 def test_workflow_cleanup_stops_waiting_for_a_job_that_never_leaves_the_queue(fake_bin, monkeypatch, capsys):
@@ -279,3 +354,78 @@ def test_a_running_allocation_records_no_end_from_the_controllers_projection(fak
 def test_srun_rejects_env_value_that_would_split_export():
     with pytest.raises(ValueError, match="UCX_NET_DEVICES"):
         srun_argv(None, ["true"], container=ContainerSpec(image="i", env={"UCX_NET_DEVICES": "a,b"}))
+
+
+ENDED = ["COMPLETED", "FAILED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "BOOT_FAIL",
+         "PREEMPTED", "CANCELLED", "CANCELLED by 1001"]  # fmt: skip
+PATCHES_SLURM = settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
+
+
+@given(state=st.sampled_from(ENDED), code=st.integers(0, 255), signal=st.integers(0, 200))
+def test_an_ended_job_exits_128_plus_its_signal_or_else_with_its_status(state, code, signal):
+    status = cli.job_status(state, f"{code}:{signal}")
+
+    if (state, code, signal) == ("COMPLETED", 0, 0):
+        assert (status.state, status.exit_code) == (JobState.SUCCEEDED, 0)
+    else:
+        assert status.state in {JobState.FAILED, JobState.CANCELLED}
+        assert status.exit_code == (128 + signal if 1 <= signal <= 64 else code)
+
+
+@PATCHES_SLURM
+@given(
+    state=st.sampled_from(["PENDING", "CONFIGURING", "RUNNING", "COMPLETED", "FAILED", "TIMEOUT"]),
+    times=st.lists(st.integers(1_700_000_000, 1_900_000_000), min_size=3, max_size=3).map(sorted),
+    accounting=st.booleans(),
+)
+def test_an_unfinished_job_reports_no_projected_start_or_end(monkeypatch, state, times, accounting):
+    submitted, started, ended = times
+    fields = f"JobState={state} ExitCode=0:0 NodeList=gpu01 SubmitTime={submitted} StartTime={started} EndTime={ended}"
+    answers = {
+        "sacct": f"{state}|0:0|gpu01|{submitted}|{started}|{ended}|cpu=1" if accounting else "",
+        "scontrol": f"JobId=42 {fields} AllocTRES=cpu=1",
+    }
+    monkeypatch.setattr(cli, "_query", lambda argv, env=None: answers[argv[0]])
+
+    status = cli.observe(Job("42"))
+
+    def moment(epoch):
+        return datetime.fromtimestamp(epoch, UTC)
+
+    assert status.submitted_at == moment(submitted)
+    assert status.started_at == (None if state == "PENDING" else moment(started))
+    finished = state not in {"PENDING", "CONFIGURING", "RUNNING"}
+    assert status.ended_at == (moment(ended) if finished else None)
+
+
+LOST = {"NODE_FAIL": "JobNodeFail", "BOOT_FAIL": "JobBootFail", "PREEMPTED": "JobPreempted",
+        "CANCELLED": "JobCancelled", "CANCELLED by 1001": "JobCancelled"}  # fmt: skip
+
+
+class FinishedStep:
+    """A container step that already exited with ``returncode``."""
+
+    def __init__(self, returncode: int) -> None:
+        self.returncode = returncode
+
+    def poll(self) -> int:
+        return self.returncode
+
+
+@PATCHES_SLURM
+@given(
+    allocation=st.sampled_from([*LOST, "RUNNING", "COMPLETING", "COMPLETED", "FAILED", "TIMEOUT", ""]),
+    returncode=st.integers(1, 255) | st.integers(-64, -1),
+)
+def test_a_failed_container_step_is_retriable_exactly_when_its_allocation_was_lost(
+    monkeypatch, allocation, returncode
+):
+    monkeypatch.setattr(cli, "observe", lambda job: cli.job_status(allocation, "0:0"))
+    backend = slurm_backend()
+
+    backend.state(slurm.SlurmJob("42", step=FinishedStep(returncode)))
+
+    error = backend.life.event.finish(1).error
+    assert (error.type, error.retriable) == (
+        (LOST[allocation], True) if allocation in LOST else ("JobFailed", False)
+    )

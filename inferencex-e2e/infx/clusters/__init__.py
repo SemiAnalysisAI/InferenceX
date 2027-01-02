@@ -24,9 +24,7 @@ from infx import yamlio
 from infx.clusters.base import Record, SchedulerSettings
 from infx.clusters.slurm import Fabric, SlurmSettings
 from infx.config import RUNNER_CONFIG, repository_root
-from infx.srt_slurm.workload import resolve_fabric
-
-CLUSTER_LABEL_PREFIX = "cluster:"
+from infx.core.cluster import CLUSTER_LABEL_PREFIX, resolve_fabric
 
 SCHEDULERS: dict[str, type[SchedulerSettings]] = {"slurm": SlurmSettings}
 
@@ -223,7 +221,7 @@ def load_inventory(runner_config: str | Path | Mapping[str, Any] | None = None) 
         data = runner_config
     else:
         with open(runner_config) as file:
-            data = yamlio.safe_load(file)
+            data = yamlio.load(file, yamlio.UniqueKeySafeLoader)
         if not isinstance(data, Mapping):
             raise ValueError(f"{runner_config}: runner config must be a mapping")
     return RunnerInventory.model_validate(data)
