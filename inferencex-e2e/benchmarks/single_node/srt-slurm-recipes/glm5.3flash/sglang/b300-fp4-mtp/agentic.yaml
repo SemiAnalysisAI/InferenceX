@@ -69,3 +69,5 @@ override_dram:
   benchmark:
     env:
       KV_OFFLOADING: dram
+      # Logged host pools per rank: 253.97 GB KV + 81.36 GB Mamba + 16.37 GB DSA indexer; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2814GB'

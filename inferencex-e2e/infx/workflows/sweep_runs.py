@@ -10,7 +10,6 @@ import zipfile
 from typing import Any
 
 from infx import github
-from infx.results.eval_artifacts import LEGACY_EVAL_AGGREGATE, is_eval_artifact
 from infx.results.video_artifacts import VIDEO_ARTIFACT
 
 # trusted-external-sweep.yml dispatches e2e-tests.yml on main with this title.
@@ -22,6 +21,7 @@ SOURCE_IDENTITY_FLAGS = ("evals_only", "agentx_fast", "all_evals", "fail_fast")
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 FULL_SWEEP_LABELS = ("full-sweep-enabled", "non-canary-full-sweep-enabled", "full-sweep-fail-fast")
 
+LEGACY_EVAL_AGGREGATE = "eval_results_all"
 REUSABLE_AGGREGATE_ARTIFACTS = {"results_bmk", LEGACY_EVAL_AGGREGATE}
 BENCHMARK_ARTIFACT_PREFIX = "bmk_"
 
@@ -29,6 +29,15 @@ BENCHMARK_ARTIFACT_PREFIX = "bmk_"
 def is_benchmark_artifact(name: str) -> bool:
     """Return whether ``name`` is a per-job fixed-sequence or AgentX benchmark artifact."""
     return name.startswith(BENCHMARK_ARTIFACT_PREFIX) and len(name) > len(BENCHMARK_ARTIFACT_PREFIX)
+
+
+def is_eval_artifact(name: str) -> bool:
+    """Whether the artifact is a per-job eval result, not a summary or server log."""
+    return (
+        name.startswith("eval_")
+        and name not in {"eval_", LEGACY_EVAL_AGGREGATE}
+        and not name.startswith("eval_server_logs_")
+    )
 
 
 def completed_pr_runs(

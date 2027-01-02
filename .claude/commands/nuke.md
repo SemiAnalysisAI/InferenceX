@@ -1,5 +1,5 @@
 ---
-description: Bump single-node inference-engine image tags (vLLM or SGLang) across recipes, one [Klaud Cold] PR per model+precision+SKU
+description: Bump single-node inference-engine image tags (vLLM or SGLang) across recipes, one PR per model+precision+SKU
 argument-hint: <vllm|sglang> <target-tag> [model/sku filter]
 ---
 
@@ -31,6 +31,22 @@ Arguments (`$ARGUMENTS`): `<engine> <target-tag> [filter]`
    SKUs in the same PR. (fp4 vs fp8 vs int4 are different precisions → separate PRs.)
 4. Skip `*-agentic` recipes unless the user explicitly opts in. They are
    deliberately diverged/pinned.
+
+## Image rules
+
+These apply to every engine image bump, with or without this command.
+
+- Take the new image from the current image's repository and tag series. Switch only when that
+  series has no newer image, and say why in the PR.
+- Pin a mutable tag (`nightly`, `latest`) by digest.
+- Compare the old and new engine source for changed defaults and renamed or removed flags the
+  recipe uses. Release notes alone are not enough.
+- Never change a reasoning or tool-call parser, chat template or other setting that alters what
+  the server returns to pass a gate. Follow an upstream rename only if behavior is identical.
+- Config keys that form one AgentX curve move to the same image in one PR, because the newest run
+  replaces the whole curve.
+- After a registry or Hugging Face rate limit (HTTP 429), wait for the limit to reset before
+  rerunning the failed jobs.
 
 ## Step 1 — discover candidate recipes
 
@@ -109,15 +125,15 @@ For each family, run strictly sequentially because git checkouts can't be parall
 
 ```bash
 git checkout main -q && git reset --hard origin/main -q
-branch="klaud/<basekey>-<TAG>"
+branch="image-bump/<basekey>-<TAG>"
 git checkout -b "$branch" -q
 python3 /tmp/edit_image.py <master.yaml> <NEW_IMAGE> <key> [<key>-mtp]
 python3 /tmp/append_changelog.py inferencex-e2e/perf-changelog.yaml "<DESC>" <key> [<key>-mtp]
 git add -A
-git commit -q -m "[Klaud Cold] Update <basekey>[ (+mtp)] <PHRASE> to <TAG>"
+git commit -q -m "chore: update <basekey>[ (+mtp)] <PHRASE> to <TAG>"
 git push -u origin "$branch" -q --force-with-lease
 url=$(gh pr create --repo SemiAnalysisAI/InferenceX --base main --head "$branch" \
-      --title "[Klaud Cold] Update <basekey>[ (+mtp)] <PHRASE> to <TAG>" \
+      --title "Update <basekey>[ (+mtp)] <PHRASE> to <TAG> / 将 <basekey>[ (+mtp)] 的 <PHRASE> 升级到 <TAG>" \
       --body "<BODY>" --label full-sweep-fail-fast | grep -o 'https://github.com/[^ ]*')
 # patch the changelog pr-link with the real URL, then amend + force-push
 # (read first, then write: open(f,'w') truncates before a same-line read runs)

@@ -129,10 +129,9 @@ artifact paths; a smoke result does not establish full-suite quality.
 ### Artifact reuse
 
 Full sweeps with default or `all-evals` eval selection may reuse their eval
-artifacts. Reuse checks each job’s `meta_env.json` and latest result per
-concurrency. It rejects malformed metadata, duplicate identities and incomplete
-or failed batches. For older runs with a summary, its identities must match
-the per-job results. See
+artifacts. Reuse checks the run's identity and that it uploaded benchmark or
+eval results, either per job or as an older run's summary. It does not read the
+files inside them. See
 [workflow reuse](../../../.github/workflows/README.md#reusing-an-approved-pr-full-sweep).
 
 ## How?
@@ -463,7 +462,8 @@ engine-specific. Current common mappings are Kimi K3 (`kimi_k3`), MiniMax M3
 `qwen3_coder` in vLLM/SGLang, with `qwen3_xml` for vLLM's XML variant and
 `qwen3` for the corresponding TensorRT-LLM parser. The model recipe and
 installed engine version are authoritative; BFCL does not replace a missing or
-mismatched parser/chat template.
+mismatched parser/chat template. Keep these parsers in the recipe: AgentX
+throughput launches turn them off at bind time, and eval launches keep them.
 
 `bfcl_report.json` is the native report. `results_bfcl.json` is the
 `inferencex-eval-v1` compatibility result consumed by the eval command's artifact
@@ -641,8 +641,6 @@ that fails or times out fails the eval, and the `exact_match,strict-match` score
 - Both tasks land in one `results_*.json`, as collection and reuse read one result file per
   eval. The suite stays `gsm8k`; rows are told apart by task. `gpqa_report.json` records the
   outcome, settings and score, or the reason the job skipped GPQA.
-  Klaud validates `gpqa_diamond` as its own suite, with the same
-  regression check and score floor as GSM8K.
 - `Idavidrein/gpqa` is gated on Hugging Face: the job's `HF_TOKEN` must belong to an account that
   has accepted its terms. Multi-node evals receive `HF_TOKEN` through `post_eval.passthrough_env`.
 
@@ -670,14 +668,18 @@ From `inferencex-e2e/`, read the latest result for each job and concurrency:
 ```bash
 gh run download <RUN_ID> --repo SemiAnalysisAI/InferenceX -n benchmark-points-v1 -D ./evals
 uv run --locked python - <<'PY'
+import json
 from pathlib import Path
-from infx.results.eval_artifacts import inspect_eval_rows
+from infx.results.evals import build_rows, read_eval_results, result_concurrency, select_latest_results
 
-rows, errors = inspect_eval_rows(Path("evals"))
-for row in rows:
-    print(row["hw"], row["framework"], row["conc"], row["task"], row["score"], row["n_eff"])
-if errors:
-    raise SystemExit("\n".join(errors))
+for meta_path in sorted(Path("evals").glob("eval_*/meta_env.json")):
+    meta = json.loads(meta_path.read_text())
+    batched = "eval_concs" in meta
+    results = read_eval_results(meta_path.parent.glob("results*.json"))
+    for path in select_latest_results(results, batched=batched):
+        conc = result_concurrency(path.name) if batched else meta["conc"]
+        for row in build_rows(results[path], {**meta, "conc": conc}, source=str(path)):
+            print(row["hw"], row["framework"], row["conc"], row["task"], row["score"], row["n_eff"])
 PY
 ```
 
@@ -712,6 +714,7 @@ attempt cannot replace a newer failed retry.
 | `EVAL_TASKS_DIR` | `infx/evals/gsm8k.yaml` | lm-eval task YAML (or task name), relative to `inferencex-e2e/` |
 | `EVAL_MAX_MODEL_LEN` | unset | Explicit lm-eval request budget. Unset means `MAX_MODEL_LEN` capped at the model's native maximum, or 16384 when neither is known |
 | `EVAL_CONC` | Workflow-selected; srt-slurm falls back to the highest benchmark concurrency | Multi-node eval concurrency, passed as `--concurrency`. A space-separated list enables sequential batched evals against one live engine |
+| `EVAL_GPQA_PRIVATE_CACHE` | unset | Set to `1` on GB200 so online GPQA calls download Hub blobs and processed datasets into temporary storage writable by the eval process. GSM8K in the same call shares that storage. Offline calls retain their preloaded caches. The model server keeps its existing checkpoint. |
 | `EVAL_GPQA_TIMEOUT_S` | `7200` | Deadline of the agentic lm-eval call that runs GSM8K and GPQA Diamond |
 | `EVAL_LIMIT` | empty | Limit eval to first N instances (smoke tests). Empty means the full set |
 

@@ -188,15 +188,16 @@ def test_installed_eval_reader_loads_job_artifact(tmp_path, run_installed):
         """
 import json
 from pathlib import Path
-from infx.results.eval_artifacts import inspect_eval_rows
-rows, errors = inspect_eval_rows(Path("evals"))
-print(json.dumps([rows, errors]))
+from infx.results.evals import build_rows, read_eval_results
+artifact = Path("evals/eval_job")
+meta = json.loads((artifact / "meta_env.json").read_text())
+[(path, data)] = read_eval_results(artifact.glob("results*.json")).items()
+print(json.dumps(build_rows(data, meta, source=str(path))))
 """,
     )
 
     assert result.returncode == 0, result.stderr
-    rows, errors = json.loads(result.stdout)
-    assert not errors
+    rows = json.loads(result.stdout)
     assert [(r["task"], r["score"], r["conc"], r["hw"], r["n_eff"]) for r in rows] == [
         ("fixture-task", 0.75, 4, "GPU", 4),
     ]

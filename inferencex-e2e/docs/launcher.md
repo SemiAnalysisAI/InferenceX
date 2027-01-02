@@ -40,8 +40,17 @@ sequenceDiagram
     L-->>WF: done
 ```
 
-If the run fails or is cancelled, the launcher still cancels the GPU job and writes
-`job_event.json`.
+CI submits Slurm jobs as `inferencex-<runner>-<run ID>-<attempt>`. The physical
+runner name still selects the cluster and appears in `job_event.json`. On failure
+or cancellation, the launcher uses the returned Slurm job ID for cleanup. If a
+signal interrupts a pending allocation before Slurm returns an ID, the launcher
+uses the account and exact job name.
+
+Before checkout, the workflow looks for interrupted attempts owned by this Unix
+account on this runner. After the run, cleanup targets the current attempt. Both
+also cover the account's bare and `inferencex-` prefixed runner names because the
+measured checkout may use a different launcher revision. Each physical runner name
+must identify one active worker per Unix account.
 
 ## Two ideas
 

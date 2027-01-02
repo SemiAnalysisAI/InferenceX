@@ -100,8 +100,9 @@ def test_a_recipe_that_does_not_draft_has_no_gate(golden_dir):
     assert al_gate.plan(vllm_recipe(), "vllm", EVAL, golden_dir=golden_dir) is None
 
 
-def test_exempt_framework_is_skipped_with_its_reason(golden_dir):
-    gate = al_gate.plan(vllm_recipe(MTP3), "tilert", EVAL, golden_dir=golden_dir)
+@pytest.mark.parametrize("framework", ["tilert", "dynamo-tilert"])
+def test_exempt_framework_is_skipped_with_its_reason(golden_dir, framework):
+    gate = al_gate.plan(vllm_recipe(MTP3), framework, EVAL, golden_dir=golden_dir)
 
     assert (gate["status"], gate["result_filename"], gate["eval_framework"]) == (
         "skipped", "point", "lm-eval",

@@ -546,9 +546,19 @@ assert hasattr(Buffer, "low_latency_dispatch") and hasattr(Buffer, "get_dispatch
 PY
 }
 
+uccl_relaxed_ordering() {
+  [ "${COLLX_UCCL_RELAXED_ORDERING:-}" = 1 ] && [ "${COLLX_RDMA_FABRIC:-}" != efa ]
+}
+
+uccl_build_gen() {
+  if uccl_relaxed_ordering; then printf '%s-ro' "$UCCL_BUILD_GEN"; else printf '%s' "$UCCL_BUILD_GEN"; fi
+}
+
 uccl_record_build() {
+  local flags="${3:-${UCCL_BUILD_FLAGS[*]}}"
+  if uccl_relaxed_ordering; then flags+=" UCCL_RELAXED_ORDERING=1"; fi
   python3 - "$1/site/$UCCL_BUILD_RECORD" "$COLLX_UCCL_COMMIT" \
-    "${3:-${UCCL_BUILD_FLAGS[*]}}" "$2" <<'PY'
+    "$flags" "$2" <<'PY'
 import json
 import sys
 
@@ -573,7 +583,7 @@ uccl_efa_build() {
 uccl_cache_root() {
   local arch
   arch="$(printf '%s' "$1" | tr -cs 'A-Za-z0-9_.-' '-')"
-  backend_cache_root uccl-ep "${arch#-}" "${COLLX_UCCL_COMMIT:0:12}" "$UCCL_BUILD_GEN"
+  backend_cache_root uccl-ep "${arch#-}" "${COLLX_UCCL_COMMIT:0:12}" "$(uccl_build_gen)"
 }
 
 # CDNA needs UCCL's aggressive host-atomic path.
@@ -610,6 +620,10 @@ uccl_install() {
     || { collx_log "ERROR: UCCL nanobind install failed"; return 1; }
   collx_materialize_source "uccl-$COLLX_UCCL_COMMIT" "$source_dir" \
     || { collx_log "ERROR: UCCL staged source is invalid"; return 1; }
+  if uccl_relaxed_ordering; then
+    python3 "$COLLX_RUNTIME_DIR/patch_uccl_relaxed_ordering.py" "$source_dir/ep/src/rdma.cpp" \
+      || { collx_log "ERROR: UCCL relaxed ordering patch failed"; return 1; }
+  fi
   # No low-latency shape patch: UCCL's kernels take top-16, and the benchmark pads hidden 3584 to
   # the stock 4096 kernels, as vLLM does.
   if [ "${COLLX_VENDOR:-nvidia}" = amd ]; then
@@ -681,7 +695,7 @@ uccl_prepare() {
   efa="$(uccl_efa_build)"
   shared="$(uccl_cache_root "$arch${efa:+-$efa}")" || shared=""
   prepare_site_cache UCCL-EP UCCL "$COLLX_UCCL_COMMIT" "$shared" \
-    "/tmp/collectivex-uccl-cache-$COLLX_UCCL_COMMIT-$UCCL_BUILD_GEN${efa:+-$efa}" uccl_install "$arch" || return 1
+    "/tmp/collectivex-uccl-cache-$COLLX_UCCL_COMMIT-$(uccl_build_gen)${efa:+-$efa}" uccl_install "$arch" || return 1
   uccl_activate "$CACHE_ROOT" || return 1
   uccl_probe "$CACHE_ROOT" || { collx_log "ERROR: UCCL import probe failed"; return 1; }
   collx_log "UCCL-EP ready ($COLLX_UCCL_COMMIT, deep_ep wrapper over uccl.ep CPU-proxy runtime)"

@@ -11053,9 +11053,9 @@
     "transport": "xgmi-rdma",
     "workload": "kimi-k3.1-pro"
    },
-   "detail": null,
-   "disposition": "runnable",
-   "reason": null,
+   "detail": "MI355X EP16 prefill stalls after MoRI's 6 GiB heap registration reports ENOMEM.",
+   "disposition": "unsupported",
+   "reason": "phase-unsupported",
    "sku": "mi355x"
   },
   {
@@ -11091,9 +11091,9 @@
     "transport": "xgmi-rdma",
     "workload": "kimi-k3.1-pro"
    },
-   "detail": null,
-   "disposition": "runnable",
-   "reason": null,
+   "detail": "MI355X EP16 prefill stalls after MoRI's 6 GiB heap registration reports ENOMEM.",
+   "disposition": "unsupported",
+   "reason": "phase-unsupported",
    "sku": "mi355x"
   },
   {

@@ -29,7 +29,7 @@ gh api --paginate "repos/SemiAnalysisAI/InferenceX/actions/runs/$RUN_ID/artifact
 | --- | --- |
 | `benchmark-points-v1/` | Check the raw job directories in the bundle for completed sweeps. If packaging failed or a newer job superseded it, rebuild the bundle. Do not overlay it with individual copies. |
 | `bmk_*/` | Check each point's model, hardware, topology, scenario, attempt and concurrency. Older runs can also contain `results_bmk/agg_bmk.json`. Never count that copy as another point. |
-| `eval_*` | Check each job’s `meta_env.json`, latest `results*.json` per concurrency, and samples where needed. Reuse rejects failed batches. Exclude `eval_server_logs_*` and do not count a legacy summary as another job. |
+| `eval_*` | Check each job’s `meta_env.json`, latest `results*.json` per concurrency, and samples where needed. Reuse does not read these files, so check `failed_eval_concs` for incomplete batches. Exclude `eval_server_logs_*` and do not count a legacy summary as another job. |
 | `bmk_agentic_<suffix>` and `agentic_<suffix>` | Pair exact suffixes, including `_concN`; raw `profile_export.jsonl` is required. Preserve dataset identity, request accounting, and relevant `server_logs_*`. `num_requests_successful` counts profiled records only, while `num_requests_total` also counts warmup drops, so their ratio is not an error rate. Read `request_accounting.records_error_dropped` and `error_categories` instead. |
 | Power audits | Retained diagnostics or `power_valid` alone do not prove successful requests, answer quality, or publishable power. Inspect the outcome and each required window's validity. |
 
@@ -150,6 +150,10 @@ uv run --project inferencex-e2e --extra workflows python -m infx.workflows.recov
 # then: ... create-pr ... --execute --ai-disclosure "<model and role>" [--post-use]
 ```
 
+After `--execute`, set `RECOVERY_PR` and `BRANCH` from its output. In the same checkout,
+set `RECOVERY_COMMIT=$(git rev-parse "refs/heads/$BRANCH")`, the commit it validated
+and pushed.
+
 The manual procedure it automates:
 
 Create an empty bootstrap branch/commit from current `origin/main`, then open the
@@ -210,12 +214,27 @@ skipped. Merge only with explicit authorization; never bypass failed or pending
 checks. Admin merge is allowed only when passing checks leave repository policy as
 the sole blocker. Do not use `merge_with_reuse` here. It posts its own
 `/use <run_id>` chosen from the recovery PR's commits, which supersedes the pinned
-source and finds no sweep. Merge directly:
+source and finds no sweep. Merge Ingest publishes only the run the squash commit pins,
+so merge directly with the pin trailers as the commit body.
+
+Pin what was validated above: `RECOVERY_COMMIT` and the `SOURCE_RUN_ATTEMPT` whose
+artifacts were inspected. In a new shell, set every variable again to those values.
+Never read the PR head or run attempt from GitHub at merge time, or a later push or
+rerun is merged and pinned unchecked.
 
 ```bash
+: "${RECOVERY_PR:?}" "${RECOVERY_COMMIT:?}" "${SOURCE_RUN_ID:?}" "${SOURCE_RUN_ATTEMPT:?}" &&
+test "$(gh api "repos/SemiAnalysisAI/InferenceX/actions/runs/$SOURCE_RUN_ID" \
+  --jq '"\(.status) \(.run_attempt)"')" = "completed $SOURCE_RUN_ATTEMPT" &&
 gh pr merge "$RECOVERY_PR" -R SemiAnalysisAI/InferenceX --squash --admin \
-  --match-head-commit "$(git rev-parse HEAD)"
+  --match-head-commit "$RECOVERY_COMMIT" --body "Reuse-Run-Id: $SOURCE_RUN_ID
+Reuse-Run-Attempt: $SOURCE_RUN_ATTEMPT
+Reuse-Head-Sha: $RECOVERY_COMMIT"
 ```
+
+Run it as one `&&` chain so a failed check stops the merge: it refuses when a
+variable is unset, the source run is not completed at `SOURCE_RUN_ATTEMPT`, or the
+PR head differs from `RECOVERY_COMMIT`.
 
 ## Verify the exact publication
 

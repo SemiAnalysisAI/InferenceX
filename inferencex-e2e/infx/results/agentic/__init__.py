@@ -263,7 +263,7 @@ def build_result(
         aggregate.get("theoretical_prefix_cache_hit")
     )
     agg["request_signals"] = signals
-    # Klaud and power validation need counts before the app reads the job.
+    # Power validation needs the input count before the app reads the job.
     agg["request_metrics"] = {
         "tokens": {
             key: {"total": sum(values)} if values else {}
