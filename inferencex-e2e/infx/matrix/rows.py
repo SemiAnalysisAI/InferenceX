@@ -51,7 +51,7 @@ ROW_KEYS = {
     ),
     ("video-generation", False): row_keys(
         DEPLOYMENT,
-        "spec set gpus conc-list srt-recipe eval-srt-recipe exp-name scenario-type",
+        "spec set gpus node-count conc-list srt-recipe eval-srt-recipe exp-name scenario-type",
         "spec-decoding disagg dp-attn run-eval",
     ),
 }
@@ -415,6 +415,7 @@ def video_rows(
         "spec": spec,
         "set": video_set,
         "gpus": gpus,
+        **{key: benchmark[key] for key in ("node-count",) if key in benchmark},
         "exp-name": f"{config['model-prefix']}_video_{Path(spec).stem}_{video_set}_g{gpus}",
         "scenario-type": "video-generation",
         "spec-decoding": "none",
