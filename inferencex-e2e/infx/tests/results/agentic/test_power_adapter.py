@@ -7,10 +7,12 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from hypothesis import given, strategies as st
 
 from infx.tests.results.power.test_aggregate_power_multinode import PRODUCER_SHA, build_package
 
@@ -26,16 +28,19 @@ TRUSTED_CACHE_FIELDS = {
 
 
 @pytest.mark.parametrize("require_power", [False, True])
-@pytest.mark.parametrize("failure", [None, "samples_csv_missing", "agentic_gpu_topology_invalid",
-                                     "producer_commit_mismatch", "power_artifacts_missing"])
+@pytest.mark.parametrize(("failure", "legacy"), [
+    (None, False), (None, True), ("samples_csv_missing", False),
+    ("agentic_gpu_topology_invalid", False), ("producer_commit_mismatch", False),
+    ("power_artifacts_missing", False),
+])
 def test_single_node_collector_finalizes_native_agentx_power(
-    tmp_path: Path, require_power: bool, failure: str | None,
+    tmp_path: Path, require_power: bool, failure: str | None, legacy: bool,
 ) -> None:
     from infx.launch.drivers.srt.collect import finalize_single_node_results
     from infx.launch.lifecycle import Lifecycle
 
     pkg = build_package(tmp_path, bench_extra={
-        "input_lens": [2048] * 6 + [4096, 16384], "output_lens": [256] * 6 + [512, 2048],
+        "input_lens": [2560] * 6 + [4096, 13312], "output_lens": [512] * 8,
     })
     result_dir = pkg.logs_root / "agentic"
     result_dir.mkdir()
@@ -57,11 +62,15 @@ def test_single_node_collector_finalizes_native_agentx_power(
     )
     manifest_path.write_text(json.dumps(manifest))
     aggregate_path = pkg.logs_root / "point.json"
+    fields = TRUSTED_CACHE_FIELDS.copy()
+    if not legacy:
+        del fields["server_metrics"]
+        fields["server_metrics_metadata"] = {"version": 1, "endpoint_roles": {}}
     aggregate_path.write_text(json.dumps({
         "conc": 4, "num_gpus": 0 if failure == "agentic_gpu_topology_invalid" else 4,
         "is_multinode": False, "disagg": False,
         "power_valid": 1, "avg_power_w": 999, "total_gpu_energy_j": 999,
-        **TRUSTED_CACHE_FIELDS,
+        **fields,
     }))
     if failure == "samples_csv_missing":
         (pkg.power_dir / "samples.csv").unlink()
@@ -93,9 +102,9 @@ def test_single_node_collector_finalizes_native_agentx_power(
         assert aggregate["power_audit"]["expected_gpu_count"] == 4
         assert aggregate["power_audit"]["producer_sha"] == PRODUCER_SHA
         assert aggregate["power_invalid_reasons"] == []
-        assert aggregate["active_token_weight_source"] == "uniform_share"
-        assert aggregate["active_token_joules_per_query_p50"] == 5250
-        assert aggregate["active_token_joules_per_query_p90"] == 19950
+        assert aggregate["active_token_weight_source"] == ("uniform_share" if legacy else "total_tokens")
+        assert aggregate["active_token_joules_per_query_p50"] == (7350 if legacy else 7000)
+        assert aggregate["active_token_joules_per_query_p90"] == (16170 if legacy else 16800)
     else:
         assert "avg_power_w" not in aggregate
         assert "total_gpu_energy_j" not in aggregate
@@ -684,3 +693,25 @@ def test_multinode_failure_clears_stale_metrics_when_verdict_write_fails(
     aggregate = json.loads(aggregate_path.read_text())
     assert aggregate["power_valid"] == 0
     assert "avg_power_w" not in aggregate
+
+
+NON_OBJECT_JSON = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False) | st.text(max_size=5),
+    lambda children: st.lists(children, max_size=3),
+    max_leaves=5,
+)
+
+
+@given(non_object=NON_OBJECT_JSON, in_aggregate=st.booleans())
+def test_any_non_object_profile_json_is_an_invalid_power_artifact(non_object, in_aggregate):
+    from infx.results.agentic.power_adapter import build_power_window
+
+    with tempfile.TemporaryDirectory() as tmp:
+        result_dir = _write_artifacts(Path(tmp))
+        artifacts = result_dir / "aiperf_artifacts"
+        if in_aggregate:
+            (artifacts / "profile_export_aiperf.json").write_text(json.dumps(non_object))
+        else:
+            with (artifacts / "profile_export.jsonl").open("a") as rows:
+                rows.write(json.dumps(non_object) + "\n")
+        assert build_power_window(result_dir) == (None, ["profile_artifacts_invalid"])

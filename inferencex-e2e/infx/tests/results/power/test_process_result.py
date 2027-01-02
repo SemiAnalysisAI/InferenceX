@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from infx.results.power.multinode import ROLE_METRIC_KEYS, WHOLE_METRIC_KEYS
+from infx.results.power import ROLE_METRIC_KEYS, WHOLE_METRIC_KEYS
 from test_aggregate_power_multinode import PRODUCER_SHA, _rewrite_samples, build_package
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -18,7 +18,8 @@ MODULE_COMMAND = [sys.executable, "-m", "infx.results.fixed_sequence"]
 def test_long_multinode_names_survive_result_and_power_processing(
     tmp_path, multinode_env_vars, sample_benchmark_result, fingerprint
 ):
-    from infx.results.result_filename import point_filename, result_stem
+    from infx.core.names import point_filename
+    from infx.results.result_filename import result_stem
 
     base = ('example_8k1k_fp4_dynamo-sglang_prefill-tp4-pp1-dcp1-pcp1-ep1-dpfalse-nw1_'
             'decode-tp4-pp1-dcp1-pcp1-ep1-dpfalse-nw1_disagg-true_spec-none_'
@@ -684,6 +685,7 @@ class TestEdgeCases:
 
 
 
+@pytest.mark.repo_data
 @pytest.mark.parametrize("workflow_name,step_name", [
     ("benchmark-tmpl.yml", "Process result"),
     ("profile.yml", "Process result (json -> agg)"),
@@ -1055,6 +1057,7 @@ def test_single_node_gpu_count_must_match_the_manifest(tmp_path, single_node_env
     assert 'topology_row_mismatch' in aggregate['power_invalid_reasons']
 
 
+@pytest.mark.repo_data
 @pytest.mark.parametrize('conc_token,rate_suffix', [
     ('c', ''), ('conc', ''),
     ('concurrency_', '_req_rate_1'), ('concurrency_', '_req_rate_inf'),

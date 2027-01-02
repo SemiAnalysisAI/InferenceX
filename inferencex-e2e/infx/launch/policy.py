@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
+from infx.core.scenario import VIDEO_GENERATION
 from infx.launch.context import LaunchError
 from infx.launch.request import RequestError
 
@@ -78,12 +79,9 @@ BATCH_WRAPPED_LANES: dict[str, Match] = {
 }
 
 
-VIDEO_SCENARIO = "video-generation"
-
-
 def launch_path(cluster_id: str, request: LaunchRequest) -> LaunchPath:
     """Return the launch path that runs ``request`` on the cluster ``cluster_id``."""
-    if request.scenario_type == VIDEO_SCENARIO:
+    if request.scenario_type == VIDEO_GENERATION:
         if request.is_multinode or request.is_agentic:
             raise LaunchError("video-generation points are single-node and not agentic")
         return LaunchPath.SRT_VIDEO
@@ -167,11 +165,6 @@ def point_settings(request: LaunchRequest) -> frozenset[str]:
 
 def table_problems(clusters: Mapping[str, Cluster], only: str | None = None) -> list[str]:
     """Rows of this module's tables that ``clusters`` contradicts; only ``only``'s rows if given."""
-
-    def keys(table: Mapping[str, object]) -> list[str]:
-        """Return the keys of ``table`` within the checked scope."""
-        return [key for key in table if only in (None, key)]
-
     tables: dict[str, Mapping[str, object]] = {
         "NATIVE_SRT_LANES": NATIVE_SRT_LANES,
         "BATCH_WRAPPED_LANES": BATCH_WRAPPED_LANES,
@@ -180,6 +173,6 @@ def table_problems(clusters: Mapping[str, Cluster], only: str | None = None) -> 
     return [
         f"{name}[{key!r}]: no such cluster"
         for name, table in tables.items()
-        for key in keys(table)
-        if key not in clusters
+        for key in table
+        if only in (None, key) and key not in clusters
     ]

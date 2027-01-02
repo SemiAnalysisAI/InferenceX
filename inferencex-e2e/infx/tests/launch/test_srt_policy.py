@@ -70,6 +70,12 @@ def test_each_cluster_routes_requests_to_its_launch_path(cluster_id, env, path):
     assert launch_path(cluster_id, request(**env)) is path
 
 
+@pytest.mark.parametrize("env", [MULTI, dict(SINGLE, IS_AGENTIC="1")], ids=["multi-node", "agentic"])
+def test_a_multi_node_or_agentic_video_point_is_refused(env):
+    with pytest.raises(LaunchError, match="single-node and not agentic"):
+        launch_path("h100-cw", request(SCENARIO_TYPE="video-generation", **env))
+
+
 def test_a_path_without_a_lane_on_the_cluster_is_refused():
     with pytest.raises(LaunchError, match="cluster 'h100-cw' has no srt-multi srt-slurm lane"):
         srt_lane("h100-cw", LaunchPath.SRT_MULTI)
@@ -170,7 +176,8 @@ def test_minimax_shared_cache_keeps_m31_but_excludes_retired_m3(tmp_path, model,
 
 
 
-def test_video_models_download_only_where_the_login_node_fills_the_cache(tmp_path, monkeypatch):
+@pytest.mark.parametrize("site", ["a100-cw", "rtx6000pro-cw"])
+def test_video_models_download_only_where_the_login_node_fills_the_cache(tmp_path, monkeypatch, site):
     calls: list[list] = []
     monkeypatch.setattr(
         models.proc, "run", lambda argv, env: calls.append(argv) or subprocess.CompletedProcess(argv, 0)
@@ -179,7 +186,7 @@ def test_video_models_download_only_where_the_login_node_fills_the_cache(tmp_pat
     models.download_video_model(c, {}, tmp_path, "MiniMaxAI/MiniMax-H3", "a" * 40)
     assert calls == []
 
-    c.bind_id("a100-cw")
+    c.bind_id(site)
     models.download_video_model(c, {}, tmp_path, "MiniMaxAI/MiniMax-H3", "a" * 40)
     [argv] = calls
     files = ["Ref2VA/model_index.json", "Ref2VA/transformer/w.safetensors", "FL2VA/w.safetensors"]

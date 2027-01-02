@@ -299,6 +299,8 @@ base:
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
       AIPERF_SERVER_METRICS_COLLECTION_INTERVAL: '1.0'
+      # Mooncake stores (GB read as GiB): 348 + 349 GiB on the prefill node, 698 + 698 GiB on the decode node.
+      KV_OFFLOAD_DRAM_SIZE: '2093GiB'
     placement:
       node: dedicated
   srun_options:
@@ -424,6 +426,10 @@ override_2p1d_dep2_dep8_bs3:
         data-parallel-size: 8
         max-num-seqs: 3
         compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY","max_decode_cudagraph_capture_requests":3,"decode_cudagraph_capture_request_sizes":[1,2,3]}'
+  benchmark:
+    env:
+      # Mooncake stores (GB read as GiB): 697 + 698 GiB on the prefill node, 1200 + 1200 GiB on the decode node.
+      KV_OFFLOAD_DRAM_SIZE: '3795GiB'
 
 # 250 tokens/s per user, conc 480: 8 DEP2 prefill on two nodes + 1 DEP8 decode capped at 8 requests per rank.
 override_8p1d_dep2_dep8_bs8:
@@ -524,6 +530,9 @@ override_8p1d_dep2_dep8_bs8:
         max-num-seqs: 8
         compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY","max_decode_cudagraph_capture_requests":8,"decode_cudagraph_capture_request_sizes":[1,2,3,4,5,6,7,8]}'
   benchmark:
+    env:
+      # Mooncake stores (GB read as GiB): 900 + 900 GiB on each of 2 prefill nodes, 1000 + 1000 GiB on the decode node.
+      KV_OFFLOAD_DRAM_SIZE: '5600GiB'
     # 256 short requests before the AgentX client: prefill and decode then set up their NIXL connections
     # (one per prefill-rank/decode-rank pair) while the GPUs are nearly idle. Left to the AgentX warmup,
     # that setup overlaps 480 long prefills, and three deployments in a row lost a prefill worker to a
