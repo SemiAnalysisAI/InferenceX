@@ -752,6 +752,27 @@ def test_single_node_jobs_sharing_a_node_never_request_more_than_its_dram(
         assert 0 < share * per_node <= dram * count < (share + 1) * per_node
 
 
+@pytest.mark.parametrize("check", [True, False])
+def test_only_a_cluster_that_asks_checks_the_video_container_first(tmp_path, check):
+    record = {
+        "gpus-per-node": 8, "arch": "x86_64", "scheduler": "slurm",
+        "slurm": {"partition": "batch", "exclusive": True,
+                  "srt-slurm": {"network-interface": "", "video-container-check": check}},
+    }  # fmt: skip
+    node = load_inventory({"labels": {"cluster:c": ["c_0"]}, "clusters": {"c": record}}).clusters["c"]
+    checked = []
+    backend = SimpleNamespace(
+        stage_image=lambda image, single_node: SimpleNamespace(reference="/sq/i.sqsh"),
+        check_container_start=checked.append,
+    )
+    run = SimpleNamespace(
+        cluster=node, srt=slurm_settings(node).srt_slurm, workspace=tmp_path, account=None, backend=backend
+    )
+    request = VideoRequest.model_construct(gpu_count=8, node_count=1, image="i", model="org/m")
+    write_single_node_job(run, request, SimpleNamespace(root=tmp_path), "60")
+    assert checked == (["/sq/i.sqsh"] if check else [])
+
+
 @pytest.mark.parametrize(
     ("nodes", "multi_exclusive", "single_exclusive", "exclude", "exclusive", "mem"),
     [
