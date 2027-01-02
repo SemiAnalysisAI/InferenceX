@@ -15673,3 +15673,12 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - minimaxm31flash-fp4-h200-vllm-agentic-dspark-metrics-c8
+  scenario-type:
+    - agentic-coding
+  no-evals: true
+  description:
+    - "Compare warmup and profiling token counts on the existing H200 MiniMax M3.1 Flash TP8 recipe at c8. Diagnostic only; do not publish."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5685
