@@ -208,10 +208,11 @@ every item under its `Checklist` heading is checked, except conditional items
 ("If ...", "Before merging ...") that do not apply yet. The checklist is read
 when the sweep starts, so later edits count from the next sweep. Trusted
 external sweeps classify the approved PR diff the same way. Manual
-`e2e-tests.yml` and `profile.yml` dispatches of a revision not yet on `main`
-classify its diff from the merge base only for patchwork, so engine-patching
-branches are still flagged. Dispatches with `background: true` and revisions already on `main` stay
-unclassified and report every fact of each job.
+`e2e-tests.yml`, `profile.yml`, `speedbench-al.yml`, `collectivex-sweep.yml` and
+`operatorx-sweep.yml` dispatches of a revision not yet on `main` classify its
+diff from the merge base only for patchwork, so engine-patching branches are
+still flagged. Dispatches with `background: true` and revisions already on
+`main` stay unclassified and report every fact of each job.
 
 Patchwork classification requires concrete evidence of engine/runtime source
 changes, a local engine build, or a fork/image containing unmerged changes.
@@ -247,6 +248,17 @@ external ones, the bot also posts the list on the PR and cancels the run. Push a
 fix to start a new sweep; external PRs also need their primary label removed and
 re-added. The job fails as well when the scan returns no result. Re-run it in
 that case.
+
+The steps above come from the revision that started the run, so a manual run
+from an older branch, or a branch that edits the scan, may not run `main`'s
+version. [`scan-branch-copies.yml`](scan-branch-copies.yml) covers those. It
+always runs from `main`, checks every same-repository run of the six workflows,
+and scans the revision when its workflow file or scan action differs from
+`main`'s, or when a PR sweep is re-run. If the scan finds something or cannot
+finish, it cancels the run. It works alongside the run, so a cluster job can
+start before the cancel. It scans the commit the run was started from, not a
+different `ref` input, and it does not classify: priority still comes from the
+revision's own classifier.
 
 ## Speculative acceptance gate
 

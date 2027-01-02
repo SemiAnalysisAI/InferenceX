@@ -118,3 +118,69 @@ def test_missing_result_fails_without_a_report(repo, result):
 
     assert code != 0
     assert output == ""
+
+
+WORKFLOW = ".github/workflows/e2e-tests.yml"
+ACTION_PATH = ".github/actions/security-scan/action.yml"
+
+
+def compare(repo: Path, event: str, *, attempt: int = 1) -> tuple[int, str]:
+    """Run the branch-copy comparison on repo; return its exit code and step outputs."""
+    workflow = ACTION.parents[2] / "workflows/scan-branch-copies.yml"
+    steps = yaml.safe_load(workflow.read_text())["jobs"]["scan"]["steps"]
+    [script] = [step["run"] for step in steps if step.get("id") == "compare"]
+    output = repo.parent / "output"
+    output.write_text("")
+    env = os.environ | {
+        "ROOT": str(repo),
+        "DEFAULT_BRANCH": "main",
+        "RUN_EVENT": event,
+        "ATTEMPT": str(attempt),
+        "WORKFLOW_PATH": WORKFLOW,
+        "GITHUB_OUTPUT": str(output),
+    }
+    command = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script]
+    code = subprocess.run(command, env=env, check=False, capture_output=True).returncode
+    return code, output.read_text()
+
+
+def commit_file(repo: Path, path: str, text: str) -> None:
+    """Commit text at path in repo."""
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+    (repo / path).write_text(text)
+    git(repo, "add", path)
+    git(repo, "commit", "-q", "-m", path)
+
+
+@pytest.fixture
+def stale_branch(repo: Path) -> Path:
+    """Return the repo with main one scan commit ahead of the checked-out branch."""
+    branch = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "--detach", "origin/main")
+    commit_file(repo, ACTION_PATH, "scan")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "checkout", "-q", "--detach", branch)
+    return repo
+
+
+def test_dispatch_from_a_branch_without_the_scan_is_scanned(stale_branch):
+    assert compare(stale_branch, "workflow_dispatch") == (0, "differs=true\n")
+
+
+def test_pull_request_behind_main_already_runs_the_scan(stale_branch):
+    assert compare(stale_branch, "pull_request") == (0, "")
+
+
+def test_rerun_of_a_pull_request_is_scanned(repo):
+    assert compare(repo, "pull_request", attempt=2) == (0, "differs=true\n")
+
+
+@pytest.mark.parametrize("path", [WORKFLOW, ACTION_PATH])
+def test_pull_request_that_edits_the_scan_is_scanned(stale_branch, path):
+    commit_file(stale_branch, path, "edited")
+
+    assert compare(stale_branch, "pull_request") == (0, "differs=true\n")
+
+
+def test_dispatch_with_the_same_scan_is_not_scanned_twice(repo):
+    assert compare(repo, "workflow_dispatch") == (0, "")

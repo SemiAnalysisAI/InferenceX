@@ -1,0 +1,106 @@
+name: Scan Branch Copies
+run-name: Security scan for run ${{ github.event.workflow_run.id }}
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] runs default-branch code; the triggering revision is only read
+    workflows:
+      - Run Sweep
+      - End-to-End Tests
+      - Profile
+      - SpeedBench AL Collection
+      - CollectiveX Sweep
+      - OperatorX Sweep
+    # `requested` does not fire for re-runs.
+    types: [in_progress]
+
+permissions: {}
+
+concurrency:
+  group: scan-branch-copies-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: scan
+    if: >-
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch != github.event.repository.default_branch &&
+      (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.name == 'Run Sweep')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      report: ${{ steps.security-scan.outputs.report }}
+    steps:
+      - name: Checkout the revision under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          path: .measured
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare the run's scan with the default branch's
+        id: compare
+        env:
+          ROOT: .measured
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          # A re-run keeps the merge commit of its first attempt, which may predate the scan.
+          if [ "$RUN_EVENT" = pull_request ] && [ "$ATTEMPT" != 1 ]; then
+            echo "Re-run of a pull request sweep."
+            echo "differs=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A pull request runs its merge with the default branch, so only its own edits count.
+          range="origin/$DEFAULT_BRANCH..HEAD"
+          if [ "$RUN_EVENT" = pull_request ]; then
+            range="origin/$DEFAULT_BRANCH...HEAD"
+          fi
+          changed=$(git -C "$ROOT" diff --name-only "$range" -- \
+            "${WORKFLOW_PATH%%@*}" .github/actions/security-scan .github/actions/setup-claude-code)
+          if [ -z "$changed" ]; then
+            echo "The run uses the default branch's scan."
+            exit 0
+          fi
+          printf 'The run uses its own copy of:\n%s\n' "$changed"
+          echo "differs=true" >> "$GITHUB_OUTPUT"
+      - name: Scan changes for security problems
+        id: security-scan
+        if: steps.compare.outputs.differs == 'true'
+        uses: $/.github/actions/security-scan
+        with:
+          path: .measured
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }} # zizmor: ignore[secrets-outside-env]
+          github-token: ${{ github.token }}
+
+  cancel:
+    name: cancel
+    needs: scan
+    if: ${{ failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # Cancel the scanned run.
+      pull-requests: write # Publish PR feedback.
+    steps:
+      - name: Comment on the PR and cancel the scanned run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          PR_NUMBER: ${{ github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0].number || '' }}
+          REPORT: ${{ needs.scan.outputs.report }}
+        run: |
+          if [ -n "$PR_NUMBER" ] && [ -n "$REPORT" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -f body="$REPORT" --silent ||
+              echo "::warning::Could not post the scan report"
+          fi
+          state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '"\(.run_attempt) \(.status)"')
+          if [ "${state%% *}" != "$ATTEMPT" ] || [ "${state#* }" = completed ]; then
+            echo "Attempt $ATTEMPT is over; nothing to cancel."
+            exit 0
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/cancel" --silent
