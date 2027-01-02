@@ -5,7 +5,7 @@
 This package is the client and server side of the `video-generation` benchmark
 scenario. In each job:
 
-- one diffusion engine serves the model (MiniMax-H3 or Wan2.2) on one node;
+- one diffusion engine serves the model (MiniMax-H3 or Wan2.2) on one or two nodes.
 - the selected frozen YAML workload is sent at each concurrency in the deployment's
   `conc-list` (C1 in every current deployment);
 - each generated clip is decoded and validated;

@@ -48,6 +48,19 @@ def test_video_generation_and_smoke_keep_one_server_job(master):
     assert generate_config_matrix(["video"], master, RUNNERS) == []
 
 
+def test_a_two_node_row_carries_its_node_count_to_the_scheduler(master):
+    [space] = master["video"]["scenarios"]["video-generation"][0]["search-space"]
+    space.update({"gpus": 8, "node-count": 2})
+    rows = generate_config_matrix(["video"], master, RUNNERS, scenario_types=VIDEO)
+    validate_matrix(rows)
+    [row], facts = annotate_jobs(rows)
+    assert (row["gpus"], row["node-count"], facts[row["queue-token"]]["node-count"]) == (8, 2, 2)
+
+    space["gpus"] = 7
+    with pytest.raises(ValueError, match="'gpus' 7 does not split over 2 nodes"):
+        _master_entries(master)
+
+
 @settings(max_examples=60, deadline=None)
 @given(conc=st.one_of(st.just([1]), st.lists(st.integers(1, 4096), max_size=4)))
 def test_a_video_row_and_its_master_entry_list_exactly_concurrency_one(conc):

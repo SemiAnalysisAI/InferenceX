@@ -262,7 +262,7 @@ def finalize_video_results(run: SrtRun, logs: Path, producer_sha: str) -> int:
     rc = validate_video_results(
         request.inferencex_results_python, run.workspace, logs, producer_sha,
         result_filename=request.result_filename, concurrencies=request.conc_list,
-        gpu_count=int(request.env["GPU_COUNT"]),
+        gpu_count=int(request.env["GPU_COUNT"]), node_count=run.request.node_count,
         identity={
             "cluster": run.cluster.id, "model": request.env["MODEL"], "image": request.image,
             "framework": request.framework, "precision": request.precision,

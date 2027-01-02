@@ -5,13 +5,15 @@ Scope:
 - Models: MiniMax-H3 ([`specs/h3-v2.yaml`](specs/h3-v2.yaml) set `release-v2`) and
   Wan2.2-T2V-A14B ([`specs/wan22-v2.yaml`](specs/wan22-v2.yaml) set `release-v1`),
   which share the same 20 prompts, seeds and warmup.
-- Deployments: one node with 1, 2, 4 or 8 GPUs at concurrency 1, on SGLang and
-  vLLM-Omni. The [deployment list](../inferencex-e2e/docs/video-generation.md) has
-  the GPU counts each one runs.
+- Deployments: one SGLang or vLLM-Omni server at concurrency 1. It can use
+  1, 2, 4 or 8 GPUs on one node or 4 GPUs on each of two nodes (8 total).
+  See the [deployment list](../inferencex-e2e/docs/video-generation.md).
 - Precision: BF16 only; see [Precision](#precision).
 
-Changing a rule bumps the version. A new model under unchanged rules does not: its
-PR adds its spec with a `release-v1` set.
+The two-node layout in rule 3 stays in v0.1 because it uses the same
+workload, timing and validation requirements. Other rule changes require
+a new version. Adding a model under unchanged rules keeps the version.
+Its PR adds a spec with a `release-v1` set.
 [Trust boundary](#trust-boundary) states what a merge requires.
 
 ## Rules for a result
@@ -23,7 +25,7 @@ defines the latency metric; every other rule blocks a result that breaks it.
 | --- | --- | --- |
 | 1 | Every measured deployment runs a released set, `release-v<N>`, of its model's spec in [`specs/`](specs/), and a released set never changes: a prompt, seed or run-count change adds the next `release-v<N>` to the same file, and a change to its `model`, `generation` or `fairness` block, such as denoising steps or resolution, adds a new spec file starting at `release-v1`. | Deployments with the same plan hash ran the same work. |
 | 2 | The image is pinned by SHA256 digest, the engine by its 40-character commit (`VIDEO_RUNTIME_REVISION`) and the model by revision. | Anyone can rerun the exact point. |
-| 3 | Each deployment is one node at one GPU count and names a `video/agg-<layout>.yaml` recipe whose `<layout>` states the GPU split; a degree without a number, as in `agg-ulysses.yaml`, takes the row's GPU count. | Each layout qualifies on its own sweep. |
+| 3 | Each deployment uses one server with a fixed [node and GPU layout](#node-and-gpu-layouts). It names a `video/agg-<layout>.yaml` recipe whose `<layout>` states the GPU split. A degree without a number, as in `agg-ulysses.yaml`, takes the row's GPU count. | One node with 8 GPUs and two nodes with 4 GPUs each qualify separately. |
 | 4 | Concurrency 1. | Rule 11's zero failure tolerance and fixed sample count assume one request at a time. |
 | 5 | Every engine encodes with libx264 `ultrafast`, CRF 18 and yuv420p; H3 adds AAC audio at 32 kHz stereo. | Encoding time is inside the measured latency. |
 | 6 | No work is reused across requests: the prompt-embedding (conditioning) cache is off. | Each request's latency covers its full work. |
@@ -34,6 +36,28 @@ defines the latency metric; every other rule blocks a result that breaks it.
 | 11 | A deployment qualifies only when its warmup clip is valid, all 20 measured clips are valid and its native power is valid. | The median is taken over the complete population. |
 | 12 | Latency per clip is `submit_to_media_seconds`, from submit until the finished MP4 is downloaded, including encoding and polling; charts use its median over the valid measured clips, without the warmup. | One definition for every engine. |
 | 13 | The qualifying run is a full regular sweep from any PR, selected by a maintainer with `/use <run_id>`, whose video rows carry the merged commit's recipe fingerprints and whose `validate-video-results` job passed; merging publishes that run without rerunning anything on `main`. | The published number is the reviewed number. |
+
+## Node and GPU layouts
+
+Report the node count and GPUs per node. Set `gpus` to the total across
+the server. Omit `node-count` for one node. For two nodes, set
+`node-count: 2` and `gpus: 8` and check the following requirements.
+
+- Both nodes serve each request together. Run one warmup and 20 measured
+  clips in sequence for the whole server. Two independent four-GPU runs
+  cannot be combined into one eight-GPU result.
+- Match each GPU ID and host in the launch record to native power samples
+  from the same measurement window. The eight distinct GPUs must split
+  evenly across two distinct hosts.
+- Use the [reviewed launch settings](../inferencex-e2e/docs/video-generation.md)
+  for SGLang distributed execution or vLLM-Omni with Ray. The
+  [Ray waiver](../inferencex-e2e/docs/waiver/6090.md) covers only the
+  listed vLLM-Omni deployments.
+
+An earlier sweep can qualify without a rerun if its original records
+show the layout and meet every rule above. Rule 13 requires the full set
+of recipe fingerprints to match the merged rows. Changing the node count
+changes the fingerprint.
 
 ## Precision
 
@@ -123,7 +147,7 @@ part of the rule) or Not checked.
 | --- | --- | --- | --- |
 | 1 | Partial | Config validation ([`validation.py`](../inferencex-e2e/infx/matrix/validation.py)) accepts only a `release-v<N>` set. The binder ([`srt_slurm/video.py`](../inferencex-e2e/infx/srt_slurm/video.py)) writes the selected set's plan hash into the bound recipe, so the recipe fingerprint covers it, and serve and client refuse a plan that does not hash to it (`selected_plan`, [`srt_selected.py`](evaluator/srt_selected.py)). [`released_sets.py`](specs/released_sets.py) requires every released set since `283fb864d` to keep the plan hash it first had. It runs in [Test Video Harness](../.github/workflows/test-video-harness.yml) on pull requests and pushes that touch the video paths (advisory), and in Merge Ingest before a video publication (refuses). `require_merged_rows` ([`video_artifacts.py`](../inferencex-e2e/infx/results/video_artifacts.py)) refuses a merge whose video rows differ in fingerprint from the reused run's. | Merge Ingest runs the released-set check only on a push that publishes video, so an edit in any other push lands on `main`; the next video publication then refuses until the edit is reverted. A PR that edits `released_sets.py` is checked by its own edit ([level b](#trust-boundary)). |
 | 2 | Partial | Config validation (`VideoMatrixEntry`, [`validation.py`](../inferencex-e2e/infx/matrix/validation.py)) requires a video row's image to be pinned by digest, and Merge Ingest's plan step checks it again. The binder requires a 40-character `VIDEO_RUNTIME_REVISION` and model revision. The serve step records the declared digest as `image_digest` ([`srt_selected.py`](evaluator/srt_selected.py)). | Known v0.1 gap: nothing observes the image that ran. A cached squash file at the image's path is reused without a digest check (`reuse_or_registry`, [`squash.py`](../inferencex-e2e/infx/launch/backends/slurm/squash.py)), and nothing compares the engine commit with the image. |
-| 3 | Partial | Config validation ([`validation.py`](../inferencex-e2e/infx/matrix/validation.py)) allows video only as a single-node scenario and checks the recipe name. The binder requires `--num-gpus` to equal the row's `gpus` (`_bind_command`), `serve` ([`srt_selected.py`](evaluator/srt_selected.py)) refuses to start when the visible GPU count differs, and `validate_video_artifacts` ([`video_artifacts.py`](../inferencex-e2e/infx/results/video_artifacts.py)) requires the bundle to record as many distinct GPU UUIDs as the row's `gpus`. | Nothing compares the layout in the recipe name with the engine's parallel flags, so `agg-cfg2.yaml` could run Ulysses 2. |
+| 3 | Partial | [Config validation](../inferencex-e2e/infx/matrix/validation.py) checks the recipe name and allows one node or an even split across two. The [binder](../inferencex-e2e/infx/srt_slurm/video.py) checks the total GPU count and engine flags. [Serve](evaluator/srt_selected.py) checks each node's visible GPUs. [Finalization](../inferencex-e2e/infx/results/video.py) checks distinct hosts and equal GPU shares against power records. [Publication](../inferencex-e2e/infx/results/video_artifacts.py) checks the distinct GPU count. | Review must check that a two-node SGLang row uses eight GPUs and that the layout in the recipe name matches the engine's parallel flags. |
 | 4 | Enforced | Config and matrix validation ([`validation.py`](../inferencex-e2e/infx/matrix/validation.py)) accept only `conc-list: [1]` for a video row; `validate_video_artifacts` requires the cells to match it. |  |
 | 5 | Enforced | [`h3-v2.yaml`](specs/h3-v2.yaml) and [`wan22-v2.yaml`](specs/wan22-v2.yaml) are schema 2 specs, which put the encoding in the plan hash. The runner ([`runner.py`](evaluator/runner.py)) refuses a schema 2 plan without a preset and CRF and requests that encoding from each engine; [`media.py`](evaluator/media.py) checks codec, pixel format and AAC and reads CRF and preset from the x264 SEI header. | Nothing refuses a row that names the schema 1 `wan22.yaml`, which still holds a `release-v1` set; such a row would run with no encoding request or check. |
 | 6 | Enforced | The binder ([`srt_slurm/video.py`](../inferencex-e2e/infx/srt_slurm/video.py)) requires SGLang `--disable-conditioning-cache` and vLLM-Omni `OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0` for every spec. The SGLang attestation requires `disable_conditioning_cache`. | vLLM-Omni is checked only as declared; see rule 7. |
