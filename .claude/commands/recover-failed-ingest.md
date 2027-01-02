@@ -138,10 +138,11 @@ intended entries from the original PR diff or stop on ambiguity.
 merge-ingest push run for its merge commit is pending or succeeded, and that the
 source is completed, belongs to the PR, carries unexpired results, and passes the
 pinned `/use` reuse rules. It then extracts the merge's changelog append and fails
-closed on any ambiguity. It is a dry run by default; review the printed entries,
-then add `--execute`, which runs every step below through the push in a temporary
-worktree. `--post-use` also posts `/use`; post it yourself if you are not an
-authorized maintainer.
+closed on any ambiguity.
+
+Review the dry run first. With write access, add
+`--execute --post-use` to open a draft PR, validate the append in a temporary
+worktree and post `/use` before pushing the commit that triggers the reuse checks.
 
 ```bash
 uv run --project inferencex-e2e --extra workflows python -m infx.workflows.recover_failed_ingest \
@@ -149,14 +150,19 @@ uv run --project inferencex-e2e --extra workflows python -m infx.workflows.recov
 # then: ... create-pr ... --execute --ai-disclosure "<model and role>" [--post-use]
 ```
 
-After `--execute`, set `RECOVERY_PR` and `BRANCH` from its output. In the same checkout,
-set `RECOVERY_COMMIT=$(git rev-parse "refs/heads/$BRANCH")`, the commit it validated
-and pushed.
+After `--execute`, set `RECOVERY_PR`, `BRANCH` and `RECOVERY_COMMIT` from the returned
+`recovery_pr`, `branch` and `recovery_commit`. With `--post-use`, the output also includes
+`squash_body` for that exact head. Check it against the reviewed run and attempt
+after CI passes. Any change to the head or source invalidates that body.
+
+If you omit `--post-use`, the draft has no sweep request.
+Have a maintainer post `/use $SOURCE_RUN_ID`, then push a fresh commit with the
+`Sweep-Request` line below and update `RECOVERY_COMMIT` to that checked head.
 
 The manual procedure it automates:
 
 Create an empty bootstrap branch/commit from current `origin/main`, then open the
-PR before changing the changelog. Use a bilingual title/body and the required AI
+draft PR before changing the changelog. Use a bilingual title/body and the required AI
 disclosure; set `BRANCH` and `RECOVERY_PR` to its branch and number.
 
 Reuse needs no sweep label. If a primary label is present, allow only one.
@@ -169,7 +175,9 @@ and `scenario-type`; use the new recovery PR URL. Put recovery IDs in the PR
 body, not the description shown in the app. Do not later remove the recovery entry:
 it is permanent publication metadata, not a transient trigger.
 
-Commit the append, set `RECOVERY_COMMIT=$(git rev-parse HEAD)`, and validate:
+Include `Sweep-Request: $SOURCE_RUN_ID/$SOURCE_RUN_ATTEMPT` on its own line in
+the append commit message, using the reviewed values. This lets the reuse check
+catch a changed run or attempt. Set `RECOVERY_COMMIT=$(git rev-parse HEAD)` and validate.
 
 ```bash
 (
@@ -182,20 +190,18 @@ Commit the append, set `RECOVERY_COMMIT=$(git rev-parse HEAD)`, and validate:
 )
 ```
 
-Require only the intended recovery scope; current matrix row counts may differ
-from the source. Push the append, which starts no GPU jobs while the PR has no
-primary sweep label:
+Verify the intended recovery scope. Current matrix row counts may differ from the source.
 
 ```bash
 test "$(git diff --name-only origin/main...HEAD)" = "inferencex-e2e/perf-changelog.yaml" || exit 1
 git diff --check origin/main...HEAD || exit 1
-git push origin "$BRANCH"
 ```
 
-A maintainer with write access to the repository then pins the source with
-`/use $SOURCE_RUN_ID` (legacy `/reuse-sweep-run <run_id>` is also accepted). The
-source commit belongs to the original PR, not the recovery PR, so expect the bot to
-react 👍 and post an outside-PR warning comment. Require the 👍 before merging.
+Have a maintainer with write access post `/use $SOURCE_RUN_ID` on the draft
+**before** running `git push origin "$BRANCH"`. The push checks the selected run
+and attempt against the commit. With no primary sweep label it starts no GPU jobs.
+Expect an outside-PR warning because the source commit belongs to the original PR.
+Require the bot's 👍 before merging.
 A 👎 explains itself only in the matching `reuse-sweep-comment.yml` run log
 (`Reuse rejected / 复用请求未接受: ...`).
 
@@ -207,14 +213,20 @@ test "$(gh pr diff "$RECOVERY_PR" -R SemiAnalysisAI/InferenceX --name-only)" = \
 gh pr checks "$RECOVERY_PR" -R SemiAnalysisAI/InferenceX --watch --fail-fast
 ```
 
-Wait for the `run-sweep.yml` run at the PR head, not just early comment checks.
-Require passing `check-changelog` and `reuse-sweep-gate`, with `setup` and GPU jobs
-skipped. Merge only with explicit authorization; never bypass failed or pending
+Wait for `run-sweep.yml` at `RECOVERY_COMMIT`. Require passing `check-changelog`,
+`reuse-sweep-gate` and `video-reuse-check`, with `setup` and GPU jobs skipped.
+Verify staging for the selected run and attempt, then mark the draft ready for review.
+
+Merge only with explicit authorization. Never bypass failed or pending
 checks. Admin merge is allowed only when passing checks leave repository policy as
 the sole blocker. Do not use `merge_with_reuse` here. It posts its own
 `/use <run_id>` chosen from the recovery PR's commits, which supersedes the pinned
-source and finds no sweep. Merge Ingest publishes only the run the squash commit pins,
-so merge directly with the pin trailers as the commit body.
+source and finds no sweep.
+
+GitHub's default squash omits the `Reuse-*` trailers,
+so even a successfully staged run would remain unpublished. Use the command below
+to put the original run ID, its reviewed attempt and the full recovery PR head SHA
+in the squash commit body.
 
 Pin what was validated above: `RECOVERY_COMMIT` and the `SOURCE_RUN_ATTEMPT` whose
 artifacts were inspected. In a new shell, set every variable again to those values.

@@ -28,7 +28,7 @@ def make_request_case(monkeypatch) -> dict:
         "pr": {"state": "open", "labels": [], "head": {"ref": "feature"}},
         "run": {"id": 123, "event": "pull_request", "status": "completed",
                 "conclusion": "success", "path": ".github/workflows/run-sweep.yml",
-                "head_sha": "tested-sha"},
+                "head_sha": "tested-sha", "run_attempt": 3},
         "commits": [{"sha": "tested-sha"}],
         "artifacts": [{"name": "results_bmk", "expired": False}],
         "reactions": [], "writes": [], "posted": [],
@@ -135,11 +135,16 @@ def test_source_outside_pr_is_accepted_then_warned_once(request_case, capsys):
         {"number": 5, "head": {"ref": "other-branch"}},
     ]
     event = event_for(request_case)
-    for _ in range(2):
+    for attempt in (3, 4):
+        request_case["run"]["run_attempt"] = attempt
         assert acknowledgment.acknowledge("example/project", event, "test-token") == 0
     assert bot_status(request_case) == ["+1"]
-    assert len(request_case["posted"]) == 1
-    assert "(from PR #5, commit `tested-sha`)" in request_case["posted"][0]["body"]
+    [warning] = request_case["posted"]
+    body = warning["body"]
+    assert "(from PR #5, commit `tested-sha`)" in body
+    assert "Reuse-Run-Id: 123" in body and "Reuse-Run-Attempt" in body
+    assert "Reuse-Run-Attempt: 3" not in body
+    assert "Reuse-Head-Sha" in body and "PR #7" in body and "Reuse-Head-Sha: tested-sha" not in body
     assert "::warning::Reuse source run 123 head tested-sha is not part of PR #7" in capsys.readouterr().out
 
 

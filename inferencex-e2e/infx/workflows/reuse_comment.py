@@ -38,16 +38,20 @@ def warn_outside_pr(
     source_pr = sweep_runs.run_pr_number(repo, run, token)
     origin_en = f"from PR #{source_pr}, " if source_pr else ""
     origin_zh = f"来自 PR #{source_pr}，" if source_pr else ""
-    body = (
-        f"{marker}\n"
-        f"⚠️ Reuse source run [{run['id']}]({run.get('html_url', '')}) "
-        f"({origin_en}commit `{head_sha[:12]}`) is not part of this PR. Its results will "
-        f"publish under this PR's changelog entry at merge.\n\n"
-        f"<details>\n<summary>中文</summary>\n\n"
-        f"⚠️ 复用的来源运行 [{run['id']}]({run.get('html_url', '')})，{origin_zh}"
-        f"提交 `{head_sha[:12]}`，不属于本 PR，合并后其结果将以本 PR 的 changelog 条目发布。\n\n"
-        f"</details>"
+    warning_en = (
+        f"⚠️ Run [{run['id']}]({run.get('html_url', '')}) "
+        f"({origin_en}commit `{head_sha[:12]}`) comes from outside PR #{pr_number}. "
+        "GitHub's default squash omits the `Reuse-*` trailers required for publication.\n\n"
+        f"Put `Reuse-Run-Id: {run['id']}`, `Reuse-Run-Attempt` and `Reuse-Head-Sha` on separate "
+        f"lines in the squash message. Use the reviewed attempt number and the full SHA of "
+        f"PR #{pr_number}'s reviewed head. Recheck both after a rerun."
     )
+    warning_zh = (
+        f"⚠️ 复用的运行 [{run['id']}]({run.get('html_url', '')}) {origin_zh}"
+        f"提交 `{head_sha[:12]}` 不属于本 PR。默认 squash 缺少入库所需的 `Reuse-*` 字段。"
+        f"请逐行填写运行编号、已审核的尝试次数和 PR #{pr_number} 已审核提交的完整 SHA。重跑后请重新核对。"
+    )
+    body = f"{marker}\n{warning_en}\n\n<details>\n<summary>中文</summary>\n\n{warning_zh}\n\n</details>"
     github.api(repo, f"/issues/{pr_number}/comments", token, method="POST", data={"body": body})
 
 
@@ -127,7 +131,7 @@ def acknowledge(repo: str, event: dict[str, Any], token: str) -> int:
                 print(f"::warning::Could not post outside-PR warning comment: {exc}")
             print(
                 f"::warning::Reuse source run {run['id']} head {head_sha} is not part of "
-                f"PR #{pr_number}; its results will publish under this PR's changelog."
+                f"PR #{pr_number}. GitHub's default squash omits the required Reuse-* trailers."
             )
         code = 0
     except Exception as exc:  # noqa: BLE001
