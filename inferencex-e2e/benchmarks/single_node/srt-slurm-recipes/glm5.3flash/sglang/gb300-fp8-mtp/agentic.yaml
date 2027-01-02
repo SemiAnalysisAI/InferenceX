@@ -68,3 +68,5 @@ override_hicache:
   benchmark:
     env:
       KV_OFFLOADING: dram
+      # Logged host pools per rank: 128.00 GB KV + 41.75 GB Mamba + 8.25 GB DSA indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '712GB'

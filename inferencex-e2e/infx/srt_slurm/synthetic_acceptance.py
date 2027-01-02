@@ -43,8 +43,6 @@ TOKENSPEED_BACKEND_DRAFTS = ((0, 1, 1), 20261218)
 TOKENSPEED_VERSION_FORM = re.compile(r"(\d+)\.(\d+)\.(\d+)(rc\d+)?(?:\.post(\d+))?")
 # A TokenSpeed role, as ``recipe_roles`` returns it, carries its recipe's TokenSpeed version here.
 TOKENSPEED_VERSION = "tokenspeed-version"
-# Synthetic acceptance streams unverified draft tokens. Kimi's parsers stop streaming on them.
-KIMI_VLLM_PARSER_ARGS = ("enable-auto-tool-choice", "tool-call-parser", "reasoning-parser")
 
 
 def is_integer(value: Any) -> bool:
@@ -504,21 +502,12 @@ def _unset(mapping: Mapping[str, Any] | None, keys: tuple[str, ...], prefix: str
     return arguments
 
 
-def _vllm_overrides(
-    prefix: str,
-    role: Mapping[str, Any],
-    spec: dict[str, Any],
-    al: float | None,
-    environment: Mapping[str, str],
-) -> list[str]:
+def _vllm_overrides(prefix: str, spec: dict[str, Any], al: float | None) -> list[str]:
     """Simulate ``al`` in a speculative-config, or turn a synthetic one into block verification."""
     if not spec:
         return []
-    arguments = []
     if al is not None:
         spec.update(rejection_sample_method="synthetic", synthetic_acceptance_length=al)
-        if environment["MODEL_PREFIX"].startswith("kimi"):
-            arguments = _unset(role.get("args"), KIMI_VLLM_PARSER_ARGS, f"{prefix}.args")
     elif (
         spec.get("rejection_sample_method") == "synthetic" or "synthetic_acceptance_length" in spec
     ):
@@ -526,7 +515,7 @@ def _vllm_overrides(
         spec.pop("synthetic_acceptance_length", None)
     else:
         return []
-    return [*arguments, "--set", f"{prefix}.args.speculative-config={json.dumps(spec)}"]
+    return ["--set", f"{prefix}.args.speculative-config={json.dumps(spec)}"]
 
 
 def _tokenspeed_overrides(
@@ -634,7 +623,7 @@ def build_overrides(
         if engine == "tilert" and (worker_al is None or not spec):
             overrides += _unset(role.get("env"), TILERT_VARIABLES, f"{prefix}.env")
         if worker_engine == "vllm":
-            overrides += _vllm_overrides(prefix, role, spec, worker_al, environment)
+            overrides += _vllm_overrides(prefix, spec, worker_al)
         elif worker_engine == "tokenspeed":
             overrides += _tokenspeed_overrides(
                 prefix, role, spec, worker_al, sampled_flashinfer=sampled_flashinfer
