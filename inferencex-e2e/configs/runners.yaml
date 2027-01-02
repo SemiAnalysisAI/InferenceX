@@ -865,6 +865,7 @@ clusters:
         Ergo: {root: common-models, dir: ergo}
         GLM-5.2-NVFP4: {root: common-models, dir: glm-5.2-nvfp4}
         GLM-5.3-NVFP4: {root: common-models, dir: glm-5.3-nvfp4}
+        GLM-5.4: {root: runner-models, dir: glm-5.4}
         Kimi-K3.1-Pro: {root: common-models, dir: kimi-k3.1-pro}
         MiniMax-M3-NVFP4: {root: common-models, dir: minimax-m3-nvfp4}
         MiniMax-M3.1-Flash: {root: common-models, dir: minimax-m3.1-flash}
@@ -884,6 +885,8 @@ clusters:
         hf-hub-cache: {path: /home/sa-shared-1/gharunners/hf-hub-cache}
         aiperf-cache: {path: /home/sa-shared-1/gharunners/aiperf-cache}
         common-models: {path: /raid/common-models, visibility: node-local}
+        # The shared home's quota cannot hold a 780 GB checkpoint; the runner account stages it on each node's NVMe.
+        runner-models: {path: /raid/users/sa-shared-1/models, visibility: node-local}
       squash:
         dir: /home/sa-shared-1/gharunners/squash
         visibility: shared
