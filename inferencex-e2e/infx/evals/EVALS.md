@@ -642,8 +642,7 @@ that fails or times out fails the eval, and the `exact_match,strict-match` score
 - Both tasks land in one `results_*.json`, as collection and reuse read one result file per
   eval. The suite stays `gsm8k`; rows are told apart by task. `gpqa_report.json` records the
   outcome, settings and score. `collect-evals` lists every report, skipped ones included, in a
-  "GPQA Diamond" table. Klaud validates `gpqa_diamond` as its own suite, with the same
-  regression check and score floor as GSM8K.
+  "GPQA Diamond" table.
 - `Idavidrein/gpqa` is gated on Hugging Face: the job's `HF_TOKEN` must belong to an account that
   has accepted its terms. Multi-node evals receive `HF_TOKEN` through `post_eval.passthrough_env`.
 
