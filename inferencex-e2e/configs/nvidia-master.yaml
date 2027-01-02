@@ -3625,6 +3625,32 @@ qwen3.8next-fp8-b200-sglang-agentic-mtp:
       - { gpus-per-worker: 1, tp: 1, ep: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [6], srt-recipe: agentic.yaml }
       - { gpus-per-worker: 1, tp: 1, ep: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [10, 16, 20], srt-recipe: agentic.yaml }
 
+qwen3.8next-fp8-b200-dynamo-sglang-agentic-agg-mtp-metrics-c96:
+  image: lmsysorg/sglang:nightly-dev-20261128-96367507@sha256:59f1dd900b4dcad7152790d5e921058736cd578ef95a466816ab86960ab55b3b
+  model: Qwen/Qwen3.8-Flash-Next-FP8
+  model-prefix: qwen3.8next
+  runner: cluster:b200-nscale
+  precision: fp8
+  framework: dynamo-sglang
+  router: { name: dynamo-router, version: "1.8.0.dev20261127" }
+  multinode: true
+  disagg: false
+  srt-recipe-dir: qwen3.8next/sglang/b200-fp8/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        conc-list: [96]
+        srt-recipe: agg-variants.yaml:override_tp2_c96_hicache
+        worker:
+          num-worker: 1
+          gpus-per-worker: 2
+          tp: 2
+          ep: 2
+          dp-attn: false
+
 qwen3.8next-fp8-b200-dynamo-sglang-agentic-agg-mtp:
   image: lmsysorg/sglang:nightly-dev-20261128-96367507@sha256:59f1dd900b4dcad7152790d5e921058736cd578ef95a466816ab86960ab55b3b
   model: Qwen/Qwen3.8-Flash-Next-FP8

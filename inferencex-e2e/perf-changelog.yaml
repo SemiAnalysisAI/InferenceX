@@ -15673,3 +15673,12 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - qwen3.8next-fp8-b200-dynamo-sglang-agentic-agg-mtp-metrics-c96
+  scenario-type:
+    - agentic-coding
+  no-evals: true
+  description:
+    - "Validate host and device cache accounting across warmup and profiling with the unchanged B200 TP2 HiCache recipe at c96. Diagnostic only; do not publish."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5684
