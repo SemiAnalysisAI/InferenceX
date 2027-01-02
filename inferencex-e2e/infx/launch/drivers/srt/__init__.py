@@ -154,12 +154,12 @@ def run_video(launch: Launch) -> int:
         selected, bound, runtime_args = submit.bound_arguments(root / "arguments")
         event.set(recipe=selected.removeprefix(f"{run.workspace}/"))
         plan = collect.stage_video_identity(run, Path(bound))
-        models.download_video_model(
-            run.cluster, run.env, hf_cache, request.model, plan["model_revision"]
-        )
         fetched = root / "fetched-outputs"
         submitted = submit.Submitted(manifest=run.workspace / submit.VIDEO_SUBMISSION)
         run.life.callback(collect.finish_video, run, submitted, fetched)
+        models.download_video_model(
+            run.cluster, run.env, hf_cache, request.model, plan["model_revision"]
+        )
         image, reference = config.stage_gpu_exporter(run, single_node=True)
         write_single_node_job(
             run,
@@ -198,12 +198,17 @@ def write_single_node_job(
     time_limit: str,
     **fields: Any,
 ) -> None:
-    """Write the single-node srtslurm.yaml; ``fields`` are the job's own SrtJob inputs."""
+    """Write the job's srtslurm.yaml; ``fields`` are the job's own SrtJob inputs."""
+    nodes = request.node_count if isinstance(request, VideoRequest) else 1
+    single_node = nodes == 1
+    exclusive = run.srt.single_node_exclusive if single_node else run.backend.settings.exclusive
     job_mib = (
         0
-        if run.srt.single_node_exclusive
+        if exclusive
         else gpu_share_mib(
-            run.cluster.available_cpu_dram_mib, request.gpu_count, run.cluster.gpus_per_node
+            run.cluster.available_cpu_dram_mib,
+            request.gpu_count // nodes,
+            run.cluster.gpus_per_node,
         )
     )
     job_config = config.SrtJob(
@@ -211,12 +216,15 @@ def write_single_node_job(
         workspace=run.workspace,
         time_limit=time_limit,
         image=request.image,
-        container=run.backend.stage_image(request.image, single_node=True).reference,
-        single_node=True,
+        model=request.model,
+        container=run.backend.stage_image(request.image, single_node=single_node).reference,
+        single_node=single_node,
         account=run.account,
         mem_mib=job_mib,
         **fields,
     )
+    if isinstance(request, VideoRequest) and run.srt.video_container_check:
+        run.backend.check_container_start(job_config.container)
     config.create_volume_mounts(run)
     config.write(checkout.root / "srtslurm.yaml", config.render(run.cluster, job_config))
 
