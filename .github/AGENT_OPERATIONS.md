@@ -142,6 +142,7 @@ NVIDIA Grace (ACPI):
 - The meters nest ([NVIDIA Grace power guide](https://docs.nvidia.com/dccpu/grace-perf-tuning-guide/power-thermals.html)). `Grace Power Socket N`, and so the headline keys, is the whole socket: CPU rail, SysIO rail, LPDDR5X and regulator loss. The rails are a breakdown inside it, so never add them to or subtract them from the headline total. A GB300 socket reads about 97 W while its rails sum to about 55 W.
 - The DRAM rail is blank on the CI NVL72 firmware.
 - Module power: srt-slurm v2.59.0+ writes NVML superchip module power as `module_w` (CPU samples schema v3) when its exporter can load NVML (the aarch64 glibc build, srt-slurm #609). The aggregate then publishes `avg_total_module_power_w` / `total_module_energy_j` under the same every-socket, gap-free rule. The module includes both GPUs, so never add it to the CPU or GPU totals.
+- Vera Rubin has no module meter ([NVIDIA/DCGM#340](https://github.com/NVIDIA/DCGM/issues/340)). On a `vr200` run whose every host has all 4 GPUs sampled, the aggregate publishes `avg_total_vera_plus_gpu_power_w` / `total_vera_plus_gpu_energy_j`: both Vera `Total Input Power` sockets plus those GPUs, NVIDIA's per-socket stand-in summed per host. A host the run only partly uses gets no value.
 
 AMD EPYC (RAPL):
 
