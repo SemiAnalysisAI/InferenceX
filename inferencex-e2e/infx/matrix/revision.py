@@ -357,9 +357,10 @@ class _ForkServer:
 
 
 @contextmanager
-def snapshot(ref: str) -> Iterator[Revision]:
+def snapshot(ref: str, *, data_only: bool = False) -> Iterator[Revision]:
     """Extract the matrix inputs at git ``ref`` into a temporary directory and yield its Revision.
 
+    Use data_only with the current planner to keep revision code out of a trusted check.
     Raise ValueError when a blob cannot be read or the configs needed to generate are missing.
     """
     repository = git_repository_root()
@@ -383,7 +384,17 @@ def snapshot(ref: str) -> Iterator[Revision]:
     objects = {}
     for entry in listing.split(b"\0")[:-1]:
         metadata, path = entry.split(b"\t", 1)
-        objects[os.fsdecode(path)] = metadata.split()[2]
+        name = os.fsdecode(path)
+        if data_only:
+            location = name.removeprefix(NESTED_PROJECT)
+            yaml_input = location.startswith(
+                ("configs/", "benchmarks/", VIDEO_SPEC_DIR + "/")
+            ) and location.endswith((".yaml", ".yml"))
+            if not yaml_input and location != "benchmarks/single_node/vr200-omni.sh":
+                continue
+            if metadata.split()[0] not in (b"100644", b"100755") or ".." in Path(name).parts:
+                raise ValueError(f"Expected a regular input file at {name!r}")
+        objects[name] = metadata.split()[2]
     nested = any(path.startswith(NESTED_PROJECT) for path in objects)
     if nested:
         kept = (NESTED_PROJECT, *(path + "/" for path in REPOSITORY_PATHS))
@@ -408,6 +419,11 @@ def snapshot(ref: str) -> Iterator[Revision]:
             destination = Path(temp_dir, path)
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(content)
+        if data_only:
+            # The video binder loads a Python helper beside the YAML specs.
+            helper = Path(VIDEO_SPEC_DIR, "video_spec.py")
+            Path(temp_dir, helper).parent.mkdir(parents=True, exist_ok=True)
+            Path(temp_dir, helper).write_bytes((repository / helper).read_bytes())
         revision = Revision(Path(temp_dir, NESTED_PROJECT) if nested else Path(temp_dir))
         inputs = [*revision.master_configs, revision.runner_config]
         if missing := [

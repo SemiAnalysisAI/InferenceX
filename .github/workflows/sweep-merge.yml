@@ -1,0 +1,198 @@
+name: Pinned sweep merge
+
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] trusted main reads changelog blobs with a read-only token
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+        type: string
+      head:
+        description: Reviewed 40-character PR head SHA
+        required: true
+        type: string
+      run:
+        description: Reviewed sweep run ID
+        required: true
+        type: string
+      attempt:
+        description: Reviewed sweep run attempt
+        required: true
+        type: string
+      subject:
+        description: 'Squash subject ending in (#PR)'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: sweep-merge-${{ github.event_name }}-${{ github.event.number || inputs.pr }}
+  cancel-in-progress: false
+
+jobs:
+  classify:
+    name: Check whether the PR publishes results
+    if: >-
+      github.repository == 'SemiAnalysisAI/InferenceX' &&
+      github.event_name == 'pull_request_target' &&
+      vars.SWEEP_MERGE_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # Validate the selected run at synchronization.
+      contents: read # Read the trusted code and changelog blobs.
+      issues: read # Resolve the authorized selection on the PR.
+      pull-requests: read # Read the PR and its staging result.
+    outputs:
+      direct-head: ${{ steps.policy.outputs.direct-head }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: "false"
+      - name: Check the PR changelog against its merge base
+        id: policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: inferencex-e2e
+        run: uv run --locked python -m infx.workflows.sweep_merge
+      - name: Record the selection verified by the base branch
+        if: steps.policy.outputs.receipt != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.policy.outputs.receipt }}
+          path: ${{ runner.temp }}/selection.txt
+          if-no-files-found: error
+
+  direct:
+    name: Allow a direct merge
+    needs: classify
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      needs.classify.outputs.direct-head == github.event.pull_request.head.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write # Mint a status token in a job that never checks out the PR.
+    steps:
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: status
+        with:
+          client-id: ${{ vars.SWEEP_MERGE_CLIENT_ID }}
+          permission-statuses: write
+      - name: Permit an ordinary merge only for this head
+        env:
+          GH_TOKEN: ${{ steps.status.outputs.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f context='InferenceX / direct merge' -f state=success \
+            -f description='No new sweep results to publish' --silent
+
+  validate:
+    name: Validate the merged plan with the main branch tools
+    if: >-
+      github.repository == 'SemiAnalysisAI/InferenceX' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      vars.SWEEP_MERGE_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read # Verify the sweep run and artifacts.
+      checks: read # Check the tested head.
+      contents: read # Read the trusted code and changelog blobs.
+      issues: read # Read the authorized reuse request.
+      pull-requests: read # Read the PR and its staging result.
+      statuses: read # Verify the head’s commit statuses.
+    outputs:
+      tested: ${{ steps.plan.outputs.tested }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: "false"
+
+      - name: Plan the tested merge with trusted code
+        id: plan
+        working-directory: inferencex-e2e
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_REPO: ${{ vars.APP_REPO || 'SemiAnalysisAI/InferenceX-app' }}
+        run: uv run --locked --extra workflows python -m infx.workflows.sweep_merge
+      - name: Download the selected video bundles and matrix
+        if: steps.plan.outputs.video == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run }}
+          pattern: '{h3-results-*,video-sweep-manifest}'
+          path: ${{ runner.temp }}/video-artifacts
+      - name: Check video identity, rows and fingerprints
+        if: steps.plan.outputs.video == 'true'
+        working-directory: inferencex-e2e
+        env:
+          RUN_ID: ${{ inputs.run }}
+          ATTEMPT: ${{ inputs.attempt }}
+          SOURCE_SHA: ${{ steps.plan.outputs.source }}
+        run: |
+          uv run --locked python -m infx.results.video_artifacts \
+            --artifacts-dir "$RUNNER_TEMP/video-artifacts" --run-id "$RUN_ID" \
+            --run-attempt "$ATTEMPT" --head-sha "$SOURCE_SHA" --merged-plan "$RUNNER_TEMP/plan.json"
+
+  merge:
+    name: Squash with the reviewed sweep
+    needs: validate
+    if: >-
+      github.repository == 'SemiAnalysisAI/InferenceX' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read # Verify the sweep run and artifacts.
+      checks: read # Check the tested head.
+      contents: read # Read the trusted code and changelog blobs.
+      issues: read # Read the authorized reuse request.
+      pull-requests: read # Read the PR and its staging result.
+      statuses: read # Verify the head’s commit statuses.
+      id-token: write # Only a manual dispatch on main can enter this job.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: "false"
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.SWEEP_MERGE_CLIENT_ID }}
+          permission-contents: write
+      - name: Recheck the requested sweep and squash at the reviewed head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_REPO: ${{ vars.APP_REPO || 'SemiAnalysisAI/InferenceX-app' }}
+          VERIFIED_MERGE: ${{ needs.validate.outputs.tested }}
+          MERGE_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          CLIENT_ID: ${{ vars.SWEEP_MERGE_CLIENT_ID }}
+        working-directory: inferencex-e2e
+        run: |
+          set -eo pipefail
+          source benchmarks/check_env.sh
+          check_env_vars GH_TOKEN VERIFIED_MERGE MERGE_TOKEN APP_SLUG CLIENT_ID APP_REPO
+          app_id=$(GH_TOKEN="$MERGE_TOKEN" gh api "apps/$APP_SLUG" |
+            jq -er 'select(.client_id == env.CLIENT_ID) | .id | numbers | select(. > 0)')
+          MERGE_APP_ID="$app_id" uv run --locked --extra workflows python -m infx.workflows.sweep_merge

@@ -26,7 +26,10 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Authorize exact external revision and dispatch
+              id: dispatch
               uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+              env:
+                  REQUIRE_RECEIPT: ${{ vars.SWEEP_MERGE_CLIENT_ID != '' }}
               with:
                   github-token: ${{ github.token }}
                   script: |
@@ -131,7 +134,23 @@ jobs:
 
                       const marker = `External PR #${pull.number} @ ${pull.head.sha.slice(0, 12)}`;
                       const dispatchStarted = Date.now();
-                      await github.rest.actions.createWorkflowDispatch({
+                      const requireReceipt = process.env.REQUIRE_RECEIPT === 'true';
+                      if (requireReceipt) {
+                        const snapshots = [eventPull, pull, mergePull];
+                        if (snapshots.some(pr => pr.base.ref !== 'main' || pr.base.sha !== mergeParents[0])) {
+                          throw new Error('The base changed. Re-add the label to approve the current merge.');
+                        }
+                        const sweepLabels = [...primaryLabels, 'all-evals', 'evals-only', 'agentx-fast'];
+                        if (snapshots.some(pr => {
+                          const selected = new Set(pr.labels.map(({name}) => name));
+                          return pr.state !== 'open' || pr.draft ||
+                            sweepLabels.some(name => selected.has(name) !== labels.includes(name));
+                        })) {
+                          throw new Error('The PR or sweep labels changed. Review the selection and re-add the label.');
+                        }
+                      }
+                      const {data: dispatched} = await github.rest.actions.createWorkflowDispatch({
+                        ...(requireReceipt && {headers: {'X-GitHub-Api-Version': '2026-03-10'}}),
                         owner: context.repo.owner,
                         repo: context.repo.repo,
                         workflow_id: 'e2e-tests.yml',
@@ -151,6 +170,20 @@ jobs:
                       });
 
                       let dispatchedRun;
+                      if (requireReceipt) {
+                        // A title match can also find a manual dispatch of the same revision.
+                        const run = dispatched?.workflow_run_id;
+                        if (!Number.isSafeInteger(run) || run <= 0) {
+                          throw new Error('Missing workflow run ID in dispatch response.');
+                        }
+                        dispatchedRun = dispatched;
+                        if (!labels.includes('evals-only') && !labels.includes('agentx-fast')) {
+                          const approval = `approved-sweep-${run}-${pull.number}-${pull.head.sha}-${mergeSha}`;
+                          const file = require('node:path').join(process.env.RUNNER_TEMP, 'approval.txt');
+                          require('node:fs').writeFileSync(file, approval);
+                          core.setOutput('approval', approval);
+                        }
+                      }
                       for (let attempt = 0; attempt < 15 && !dispatchedRun; attempt += 1) {
                         await new Promise((resolve) => setTimeout(resolve, 2000));
                         const runs = await github.rest.actions.listWorkflowRuns({
@@ -188,3 +221,11 @@ jobs:
                           `Sweep dispatched successfully, but the PR comment failed: ${error.message}`,
                         );
                       }
+
+            - name: Record the approved checkout and the dispatched run
+              if: steps.dispatch.outputs.approval != ''
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: ${{ steps.dispatch.outputs.approval }}
+                  path: ${{ runner.temp }}/approval.txt
+                  if-no-files-found: error

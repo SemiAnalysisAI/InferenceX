@@ -276,6 +276,14 @@ def test_nested_snapshot_keeps_the_video_specs_the_binder_loads(generation_repo,
     expected = video.load_spec("h3-v2.yaml", root=ROOT, set_id="release-v1")
     with revision.snapshot("HEAD") as inputs:
         assert video.load_spec("h3-v2.yaml", root=inputs.root, set_id="release-v1") == expected
+    helper = root / VIDEO_SPEC_DIR / "video_spec.py"
+    helper.write_text('raise AssertionError("the PR helper must never be loaded")')
+    git("add", ".")
+    git("commit", "-qm", "change the PR helper")
+    shutil.copy(ROOT.parent / VIDEO_SPEC_DIR / helper.name, helper)
+    with revision.snapshot("HEAD", data_only=True) as inputs:
+        assert not (inputs.root / "infx").exists()
+        assert video.load_spec("h3-v2.yaml", root=inputs.root, set_id="release-v1") == expected
 
 
 LEGACY_GENERATOR = """\

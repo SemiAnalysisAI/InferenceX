@@ -380,6 +380,85 @@ command, remove and re-add the primary sweep label.
 When staging fails, the staging comment gives the `/stage-results <run_id>` command
 that stages the run again and lists any names the app could not map.
 
+### Protect the squash that publishes results
+
+On a repository that requires `InferenceX / direct merge`, use
+[`Pinned sweep merge`](sweep-merge.yml) for every PR that adds results.
+A missing direct-merge status is intentional on these PRs. The required status
+stays absent even after a successful `/use`, because a passing status would also
+enable GitHub's ordinary squash button. The workflow grants the status to the exact
+head of an unrelated change, a link correction or a retirement-only PR.
+Update a retirement PR to the latest main so the planner can verify that every
+retired config existed on main and was removed by the PR.
+
+1. Prepare the source for the type of PR.
+   - **Same branch**. Add `--prepare-only` to the helper below. It prepares the sync
+     commit, waits for checks and prints the PR, head, run and attempt.
+   - **Recovery**. Keep the original source. Comment `/use <run_id>` before pushing
+     the final recovery commit with `Sweep-Request: <run_id>/<attempt>`. This lets
+     Run Sweep check the selected results against that exact PR head.
+   - **Fork**. Use the trusted external sweep of the current PR head. The dispatch
+     workflow must record GitHub's returned run ID with the approved PR, head and
+     test merge. A manual run with the same title lacks that approval. Comment
+     `/use <run_id>` on the PR.
+2. Verify the source, staging and final head. For an internal PR the base branch
+   independently records the run, attempt and head on synchronization. Push a
+   fresh prepared commit if that record is missing. Obtain the required reviews,
+   including a writer's approval on the final head.
+   Post a fresh `/use <run_id>` if staging failed, was rejected or predates setup.
+   The App must confirm the same PR, run, attempt, request and acknowledgment in a
+   successful report job. A standalone `/stage-results` does not grant approval.
+   Only successful sweep attempts qualify for this opt-in workflow.
+   Run **Pinned sweep merge** on `main` in Actions. Enter the reviewed PR number,
+   full **PR head** (even for a recovery), source run ID, attempt and a single-line
+   squash subject ending in `(#<PR>)`. A rerun or new head needs a fresh review of
+   the inputs. Use a new dispatch instead of rerunning an old merge job.
+3. Check **Validate the merged plan**. A read-only job uses main's planner and
+   the proposed deployment data to check the test merge, including the video
+   bundles. A fork's recorded checkout must match that merge. If main advances,
+   update the PR and repeat the affected checks. A fork needs a new approved
+   checkout. Land a new planner before a sweep that requires it.
+4. Verify the resulting squash and the downstream Merge Ingest job. A separate
+   job checks the App's own bypass rights and rechecks the selection before
+   squashing with the expected head and all three trailers. Reviews still apply.
+   Merge Ingest refuses to publish a different attempt.
+
+#### One-time repository setup
+
+Merging this workflow alone leaves direct merges unchanged. Install the App-side
+staging report change first. Verify that manual recovery tools post `/use` before
+pushing the request commit. Do not enable enforcement for repositories that still
+require publishing partial sweeps, fork runs without a dispatch record or
+recovery without successful staging. Test the rollout in isolation first.
+
+1. Install a dedicated private GitHub App on this repository only. Grant write
+   access to commit statuses and contents. Configure [workload federation](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/workload-federation-in-github-apps)
+   for this repository's `.github/workflows/sweep-merge.yml` on `main` only, with
+   `pull_request_target` and `workflow_dispatch`. Set the repository variable
+   `SWEEP_MERGE_CLIENT_ID` to its client ID. No private key goes into a PR job.
+   The merge API only checks the head atomically. Confirm repository rules deny
+   this App updates to other branches if a PR changes target. Keep the variable
+   unset until that restriction and workload federation have been verified.
+2. Confirm a separate [strict required check](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch)
+   protects `main` against a concurrent base change. The merge API checks only
+   the PR head. Strict checks can require unrelated PRs to update too. Leave
+   enforcement off until the owners accept that effect or preserve their
+   existing paths. Never grant this App a bypass on that rule or on reviews.
+3. Create a **separate** branch ruleset for `refs/heads/main`. Require only the
+   `InferenceX / direct merge` status from that specific App. Give only this App
+   a **pull request only** bypass for this ruleset. Keep every existing ruleset
+   and its reviewers intact, including at least one required approval. With the
+   App token verify the App ID and confirm that `current_user_can_bypass`
+   is `pull_requests_only` for this rule and `never` for all others. Missing
+   information stops the merge.
+4. Check cross-repository access to staging jobs and exercise recovery and fork
+   paths. Verify that a code PR can merge directly, a result PR cannot, and the
+   App refuses missing reviews, changed inputs and a racing update to main.
+   Refresh open PRs before enforcing the rule. To roll back, disable the new
+   direct-merge rule and unset the variable. Keep the pin checks in Merge Ingest.
+
+### Merging without the direct-merge ruleset
+
 `uv run --extra workflows python -m infx.workflows.merge_with_reuse <pr-number>` is the supported merge path for reuse.
 It merges `main`, preserves changelog bytes, fixes an appended `XXX` PR link,
 pushes a synchronization commit, waits for checks, then squash-merges. The sync commit
