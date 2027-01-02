@@ -15673,3 +15673,10 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - glm5.4-fp8-mi355x-tokenspeed-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Install the same four 20261229 TokenSpeed wheels, built from lightseekorg/tokenspeed@34850fb0eaafccbea7b048f4a1d6aaf47493cd52, from a fixed release, because the nightly release replaced its files. The SHA256 pins and every other setting are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6077
