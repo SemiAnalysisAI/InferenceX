@@ -15673,3 +15673,12 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - dsv41flash-fp4-h100-sglang-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Run nine DeepSeek-V4.1-Flash AgentX points on 8xH100 with image lmsysorg/sglang-agentx:dsv41-flash-h200-20261230 (built from sgl-project/sglang dsv41-flash-h200-agentx/consolidated at 543b411a24c with DeepGEMM b23aba83) and five-token DSpark block verification. Keep KV on GPU and place Engram on the host with mem-fraction-static 0.80."
+    - "Use Humming with MXFP4 experts and dynamic FP8 activations in groups of 128 at TP8 EP1 C1/C2/C4/C8 and TP8 EP8 C16 (chunked-prefill-size 8192, max-prefill-tokens 8192, prefill-decode-interval 16), enabling Hopper block-FP8 GEMV, SM90 DeepGEMM prefill and TP verify indexer row sharding."
+    - "Use MegaMoE with attention DP8 and EP8 at C24/C48/C64/C96 (chunked-prefill-size 65536, max-prefill-tokens 8192, prefill-decode-interval 16) with session-aware routing."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6109
