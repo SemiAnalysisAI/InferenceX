@@ -15673,3 +15673,11 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - dsv41flash-fp4-gb200-dynamo-sglang-agentic-dspark-disagg-hicache
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun the full GB200 DeepSeek-V4.1-Flash Dynamo SGLang HiCache configuration with the updated collector to capture decode follower metrics. The image and serving recipes are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5712
