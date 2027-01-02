@@ -15673,3 +15673,12 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-sglang-agentic-dspark-disagg-infera034
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add dsv41flash-fp4-mi355x-sglang-agentic-dspark-disagg-infera034: DeepSeek-V4.1-Flash FP4 AgentX prefill/decode on one MI355X node with stock, unpatched SGLang (lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261111, pinned by digest) behind Infera router 0.3.4 (amd-infera 0.3.4 installed by infera-sglang.sh). Workers start through infera.engine.sglang and register in etcd; the router routes kv-aware with prefill session affinity, prefill guard release on completion, and decode input demand with request weight 1,000,000."
+    - "Two TP2 / EP2 DP-attention prefills with HiCache at a host-to-device ratio of 1.5 (about 525 GB per deployment) and one TP4 / EP4 DP-attention decode, DSpark block 5 on both roles, Mooncake KV transfer on one RDMA rail, at concurrency 768, 896 and 1024."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5589
