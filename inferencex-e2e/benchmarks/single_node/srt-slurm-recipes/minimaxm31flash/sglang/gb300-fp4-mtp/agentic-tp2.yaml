@@ -66,3 +66,5 @@ zip_override_tp2_hicache:
     env:
       CONC: ['20', '24', '28', '36']
       KV_OFFLOADING: dram
+      # hicache-size 180 GB per TP rank, two ranks.
+      KV_OFFLOAD_DRAM_SIZE: '360GB'
