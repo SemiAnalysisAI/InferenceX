@@ -490,7 +490,7 @@ def test_processor_aggregates_e2e_normalized_interactivity_from_slow_tail(
             isl=100,
             osl=50,
             ttft_ms=30.0,
-            e2e_ms=1_000.0,
+            e2e_ms=300.0,
             itl_ms=10.0,
             start_ns=1_000_000_000,
             end_ns=2_000_000_000,
@@ -501,12 +501,14 @@ def test_processor_aggregates_e2e_normalized_interactivity_from_slow_tail(
             isl=100,
             osl=50,
             ttft_ms=30.0,
-            e2e_ms=2_000.0,
+            e2e_ms=400.0,
             itl_ms=10.0,
             start_ns=2_000_000_000,
             end_ns=4_000_000_000,
         ),
     ]
+    records[0]["metrics"]["full_response_request_latency"] = {"value": 1000, "unit": "ms"}
+    records[1]["metrics"]["full_decode_duration"] = {"value": 1970, "unit": "ms"}
     with open(artifact / "profile_export.jsonl", "w") as f:
         for record in records:
             f.write(json.dumps(record) + "\n")
@@ -514,7 +516,9 @@ def test_processor_aggregates_e2e_normalized_interactivity_from_slow_tail(
         json.dump({"request_count": len(records)}, f)
 
     agg = _run_processor(result_dir, tmp_path / "out")
-    metric = agg["request_metrics"]["latency"]["e2e_norm_intvty"]
+    latency = agg["request_metrics"]["latency"]
+    assert latency["e2el"]["p90"] == pytest.approx(1.9)
+    metric = latency["e2e_norm_intvty"]
 
     assert metric["mean"] == pytest.approx(33.33333)
     assert metric["p75"] == pytest.approx(28.57143)
@@ -523,6 +527,41 @@ def test_processor_aggregates_e2e_normalized_interactivity_from_slow_tail(
     assert metric["p50"] >= metric["p75"] >= metric["p90"] >= metric["p95"]
     assert "p99" not in metric
     _assert_stable_request_metrics_schema(agg)
+
+
+def test_e2e_latency_uses_the_best_available_timing_per_request():
+    records = [
+        {
+            "metrics": {
+                "full_response_request_latency": 2000,
+                "time_to_first_token": 100,
+                "full_decode_duration": 1800,
+                "output_sequence_length": 20,
+            }
+        },
+        {
+            "metrics": {
+                "time_to_first_token": 100,
+                "full_decode_duration": 0,
+                "output_sequence_length": 1,
+            }
+        },
+        {
+            "metrics": {
+                "time_to_first_token": 200,
+                "full_decode_duration": float("inf"),
+                "request_latency": 500,
+                "output_sequence_length": 5,
+            }
+        },
+        {"metrics": {"full_response_request_latency": -5, "full_decode_duration": 50}},
+    ]
+
+    flat, nested = compute_request_metrics(records)
+
+    assert flat["p50_e2el"] == pytest.approx(0.5)
+    assert nested["latency"]["e2el"]["mean"] == pytest.approx(2.6 / 3)
+    assert nested["latency"]["e2e_norm_intvty"]["mean"] == pytest.approx(10.0)
 
 
 def test_e2e_normalized_interactivity_pairs_metrics_within_each_record():
