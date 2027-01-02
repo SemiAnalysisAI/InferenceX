@@ -83,8 +83,78 @@ class _LLBackend:
         return out.index_add_(0, h.slot_token, rows).to(p.x.dtype)
 
 
+def _padded_ll_backend(hidden, experts, cap, corrupt=None):
+    """ep_legacy_ll's low-latency path over a one-rank loopback of the legacy Buffer kernels, which
+    move whatever width they are handed. `corrupt` writes a padding column on receive or in the
+    combined output."""
+    import ep_legacy_ll
+
+    torch = _torch
+
+    class Buffer:
+        def low_latency_dispatch(self, x, topk_idx, slots_per_rank, num_experts, **kwargs):
+            recv = torch.zeros(num_experts, slots_per_rank, x.shape[1], dtype=x.dtype)
+            count = torch.zeros(num_experts, dtype=torch.int32)
+            slots = torch.zeros_like(topk_idx)
+            for token, chosen in enumerate(topk_idx.tolist()):
+                for k, expert in enumerate(chosen):
+                    slots[token, k] = count[expert]
+                    recv[expert, count[expert]] = x[token]
+                    count[expert] += 1
+            if corrupt == "dispatch":
+                recv[int(topk_idx[0, 0]), 0, -1] = 1.0
+            return recv, count, slots, None, lambda: None
+
+        def low_latency_combine(self, x, topk_idx, weights, handle, out=None, **kwargs):
+            rows = x[topk_idx, handle].float() * weights.unsqueeze(-1)
+            out.copy_(rows.sum(dim=1).to(out.dtype))
+            if corrupt == "combine":
+                out[0, -1] = 1.0
+            return out, None, lambda: None
+
+    class Backend(ep_legacy_ll.LegacyBufferLL, ep_backend.EPBackend):
+        name = "ll-loopback"
+        SUPPORTED_MODES = ("low-latency",)
+        ll_recv_hook = True
+
+    args = types.SimpleNamespace(mode="low-latency", precision="bf16", hidden=hidden, experts=experts)
+    backend = Backend(args, 0, 1, 0, "cpu")
+    backend._enable_ll("loopback")
+    backend.buffer, backend.max_tokens, backend.num_local_experts = Buffer(), cap, experts
+    return backend
+
+
 @unittest.skipUnless(_torch is not None, "low-latency oracle e2e check requires torch")
 class LowLatencyOracleEndToEnd(unittest.TestCase):
+    def test_padded_transport_keeps_the_oracle_on_the_models_columns(self):
+        # vLLM runs a 3584-wide layer 4096 wide in low-latency: both collectives carry the padding,
+        # the oracle still judges the 3584 real columns, and nonzero padding fails the case.
+        import routing
+
+        T, hidden, topk, experts = 4, 3584, 4, 16
+        idx, gates = routing.build_global_routing(T, experts, topk, "uniform", 67)
+        x = routing.rank_activations(T, hidden, 67, 0, "cpu")
+        for corrupt in (None, "dispatch", "combine"):
+            with self.subTest(corrupt=corrupt), mock.patch.object(_torch.cuda, "synchronize"):
+                backend = _padded_ll_backend(hidden, experts, T, corrupt)
+                problem = backend.make_problem(T, idx.clone(), gates.clone(), x)
+                self.assertEqual((tuple(problem.x.shape), tuple(problem.dispatch_x.shape),
+                                  tuple(problem.combine_output.shape)),
+                                 ((T, hidden), (T, 4096), (T, 4096)))
+                self.assertFalse(bool(problem.dispatch_x[:, hidden:].any()))
+                report = ep_oracle.run_expert_oracle(
+                    _torch, routing, backend, problem, idx, gates, 0, experts, 1, 67)
+                self.assertEqual(report["passed"], corrupt is None)
+                if corrupt == "combine":
+                    self.assertFalse(report["checks"]["combine_values"])
+                    self.assertTrue(report["checks"]["payload"])
+                # The timed pair combines into the preallocated output and returns its real columns.
+                handle = backend.dispatch(problem)
+                backend.stage(problem, handle)
+                combined = backend.combine(problem, handle)
+                self.assertEqual(tuple(combined.shape), (T, hidden))
+                self.assertEqual(combined.data_ptr(), problem.combine_output.data_ptr())
+
     def test_each_pattern_consumes_one_dispatch_even_if_inspection_fails(self):
         import routing
 
@@ -524,6 +594,25 @@ class BandwidthMath(unittest.TestCase):
                 self.assertEqual(bandwidth._wire_bytes(row, "dispatch"), copies * 132)
                 self.assertEqual(bandwidth._wire_bytes(row, "combine"), copies * 256)
                 self.assertEqual(bandwidth._wire_bytes(row, "roundtrip"), copies * 388)
+
+    def test_padded_low_latency_widens_the_wire_bytes_and_leaves_the_logical_ones(self):
+        # DeepEP / UCCL-EP low-latency send vLLM's 4096-wide layer for a 3584-wide model: bandwidth
+        # divides what moved, the logical block stays comparable across libraries.
+        args = types.SimpleNamespace(hidden=3584)
+        for precision, value_bytes, scales, logical, wire in (
+            ("bf16", 2, (0, 0), (7168, 7168, 14336), (8192, 8192, 16384)),
+            ("fp8", 1, (112, 128), (3696, 7168, 10864), (4224, 8192, 12416)),
+        ):
+            with self.subTest(precision=precision):
+                backend = types.SimpleNamespace(
+                    dispatch_value_bytes=value_bytes, dispatch_scale_bytes_per_copy=scales[0],
+                    transport_hidden=4096, transport_scale_bytes_per_copy=scales[1])
+                sweep = ep_harness.Sweep(args, backend, mock.Mock(), mock.Mock(), "cpu", 0, 1)
+                for blocks, expected in ((sweep._bytes(1), logical), (sweep._bytes(1, wire=True), wire)):
+                    self.assertEqual(tuple(b["total_logical_bytes"] for b in blocks), expected)
+                # A backend that pads nothing declares no transport width.
+                del backend.transport_hidden, backend.transport_scale_bytes_per_copy
+                self.assertEqual(sweep._bytes(1, wire=True), sweep._bytes(1))
 
     def test_headings_group_attempts_by_workload_and_routing(self) -> None:
         out = bandwidth.render([

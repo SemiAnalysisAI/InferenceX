@@ -30,6 +30,11 @@ base:
         tool-call-parser: auto
         watchdog-timeout: 1800
         enable-metrics: true
+        # The pinned image defaults this model to 0.25 and extra_buffer_lazy at checkpoint level 2;
+        # these keep the 0.9 state pool and an eager state checkpoint at every prefill chunk.
+        mamba-full-memory-ratio: 0.9
+        mamba-radix-cache-strategy: extra_buffer
+        hybrid-cache-checkpoints-level: 3
       env:
         PYTHONNOUSERSITE: '1'
         # Outlast AIPerf's 300 s client connection pool.
@@ -81,6 +86,7 @@ override_hicache_c40:
     env:
       CONC: '40'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '1468GB'
 
 override_hicache_c48:
   roles:
@@ -91,3 +97,4 @@ override_hicache_c48:
     env:
       CONC: '48'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '1468GB'

@@ -25,6 +25,58 @@ def stub_torch(**attrs):
     return {"torch": torch, "torch.distributed": dist}
 
 
+def stub_vllm(torch, ue8m0=False, fnuz=False, native=True, version="0.32.0"):
+    """vLLM's block quantize as ep_backend.vllm_timed_quantizer binds it, against a fake `torch`:
+    the modules to install, with the calls recorded on `modules["vllm"].quantized`. `native=False`
+    leaves the `_C` operator unregistered, as a build without vLLM's extension would."""
+    names = (
+        "vllm", "vllm.model_executor", "vllm.model_executor.layers",
+        "vllm.model_executor.layers.quantization", "vllm.model_executor.layers.quantization.utils",
+        "vllm.model_executor.layers.quantization.utils.fp8_utils",
+        "vllm.model_executor.layers.quantization.utils.quant_utils",
+        "vllm.platforms", "vllm.utils", "vllm.utils.deep_gemm",
+    )
+    modules = {name: types.ModuleType(name) for name in names}
+    for name, module in modules.items():
+        module.__path__ = []
+        parent, _, child = name.rpartition(".")
+        if parent:
+            setattr(modules[parent], child, module)
+    vllm = modules["vllm"]
+    vllm.__version__, vllm.quantized = version, []
+
+    def per_token_group_quant_fp8(x, group_size, **kwargs):
+        vllm.quantized.append((x, group_size, kwargs))
+        return f"vllm-q({x})", f"vllm-s({x})"
+
+    dtype = torch.float8_e4m3fnuz if fnuz else torch.float8_e4m3fn
+    limit = 224.0 if fnuz else 448.0
+    modules[names[5]].per_token_group_quant_fp8 = per_token_group_quant_fp8
+    modules[names[6]].get_fp8_min_max = lambda: (-limit, limit)
+    modules["vllm.platforms"].current_platform = types.SimpleNamespace(
+        fp8_dtype=lambda: dtype, is_cuda_alike=lambda: True)
+    modules["vllm.utils.deep_gemm"].is_deep_gemm_e8m0_used = lambda: ue8m0
+    torch.ops = types.SimpleNamespace(_C=types.SimpleNamespace(
+        **({"per_token_group_fp8_quant": object()} if native else {})))
+    return modules
+
+
+def stub_aiter(version="0.1.9"):
+    """AITER's `get_hip_quant` as vLLM's MoRI prepare() calls it; calls land on `.quantized`."""
+    aiter = types.ModuleType("aiter")
+    aiter.__version__, aiter.quantized = version, []
+    aiter.QuantType = types.SimpleNamespace(per_1x128="per_1x128", per_Token="per_Token")
+
+    def get_hip_quant(kind):
+        def quantize(x, **kwargs):
+            aiter.quantized.append((kind, x, kwargs))
+            return f"aiter-q({x})", f"aiter-s({x})"
+        return quantize
+
+    aiter.get_hip_quant = get_hip_quant
+    return {"aiter": aiter}
+
+
 def fresh_import(name, modules, also_pop=()):
     """A fresh import of `name` against the fake `modules`, which are withdrawn afterwards: a fake
     torch left in sys.modules makes genuinely torch-dependent tests error instead of skipping."""

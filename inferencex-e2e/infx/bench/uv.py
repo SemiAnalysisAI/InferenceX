@@ -25,7 +25,12 @@ def find(install_dir: Path | None = None) -> str:
     uv = install_dir / "uv"
     if not (uv.is_file() and os.access(uv, os.X_OK)):
         install_dir.mkdir(parents=True, exist_ok=True)
-        environ = {**os.environ, "UV_INSTALL_DIR": str(install_dir), "UV_NO_MODIFY_PATH": "1"}
+        environ = {
+            **os.environ,
+            "UV_INSTALL_DIR": str(install_dir),
+            "UV_NO_MODIFY_PATH": "1",
+            "UV_PRINT_QUIET": "1",
+        }
         proc.call(["sh", "-c", f"curl -LsSf {INSTALLER} | sh"], environ)
     if not (uv.is_file() and os.access(uv, os.X_OK)):
         raise env.BenchError(f"uv installation did not create {uv}")
