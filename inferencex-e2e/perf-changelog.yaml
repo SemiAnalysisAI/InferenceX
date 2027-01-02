@@ -15673,3 +15673,12 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - dsv41flash-fp4-gb200-sglang-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Set dsv4-attn-backend to flashmla_mega for DEP4 HiCache concurrency 64, 96, 160 and 256 and to flashmla for TP4/EP1 concurrency 32."
+    - "Move concurrency 16 from TP4/EP4 to TP4/EP1."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5666

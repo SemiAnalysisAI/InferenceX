@@ -110,12 +110,12 @@ override_tp4ep1_c8:
       CONC: '8'
       AGENTIC_WARMUP_GRACE_PERIOD: '1800'
 
-override_tp4_c16:
+override_tp4ep1_c16:
   roles:
     agg:
       args:
         tensor-parallel-size: 4
-        expert-parallel-size: 4
+        expert-parallel-size: 1
         chunked-prefill-size: 8192
         max-running-requests: 32
         mem-fraction-static: 0.76
@@ -134,7 +134,7 @@ override_tp4ep1_c32:
         tensor-parallel-size: 4
         expert-parallel-size: 1
         chunked-prefill-size: 8192
-        dsv4-attn-backend: trtllm
+        dsv4-attn-backend: flashmla
         max-running-requests: 64
         mem-fraction-static: 0.76
         prefill-decode-interval: 80
@@ -167,7 +167,7 @@ override_dep4_hicache_c64:
         enable-dp-attention: true
         chunked-prefill-size: 65536
         cuda-graph-backend-prefill: disabled
-        dsv4-attn-backend: trtllm
+        dsv4-attn-backend: flashmla_mega
         enable-dp-attention-local-control-broadcast: true
         enable-dp-lm-head: true
         enable-hierarchical-cache: true
@@ -218,7 +218,7 @@ override_dep4_hicache_c96:
         enable-dp-attention: true
         chunked-prefill-size: 65536
         cuda-graph-backend-prefill: disabled
-        dsv4-attn-backend: trtllm
+        dsv4-attn-backend: flashmla_mega
         enable-dp-attention-local-control-broadcast: true
         enable-dp-lm-head: true
         enable-hierarchical-cache: true
@@ -320,7 +320,7 @@ override_dep4_hicache_c160:
         enable-dp-attention: true
         chunked-prefill-size: 65536
         cuda-graph-backend-prefill: disabled
-        dsv4-attn-backend: trtllm
+        dsv4-attn-backend: flashmla_mega
         enable-dp-attention-local-control-broadcast: true
         enable-dp-lm-head: true
         enable-hierarchical-cache: true
@@ -371,7 +371,7 @@ override_dep4_hicache_c256:
         enable-dp-attention: true
         chunked-prefill-size: 65536
         cuda-graph-backend-prefill: disabled
-        dsv4-attn-backend: trtllm
+        dsv4-attn-backend: flashmla_mega
         enable-dp-attention-local-control-broadcast: true
         enable-dp-lm-head: true
         enable-hierarchical-cache: true
