@@ -141,11 +141,14 @@ def get_config_keys_from_master(config_keys: list[str], master_config: dict) -> 
     return list(resolved_keys)
 
 
+def _offload_mode(entry: dict) -> str:
+    """Return whether a matrix row offloads KV cache: ``"on"`` or ``"off"``."""
+    return "off" if entry.get("kv-offloading") in (None, "", "none") else "on"
+
+
 def _matrix_visual_series_key(entry: dict) -> tuple:
     """Return the fields that place a matrix row on one visual curve of the dashboard."""
     agentic = is_agentic(entry)
-    kv_offloading = entry.get("kv-offloading", "none")
-    offload_mode = "off" if kv_offloading in (None, "", "none") else "on"
     prefill = entry.get("prefill") or {}
     decode = entry.get("decode") or {}
     return (
@@ -158,7 +161,7 @@ def _matrix_visual_series_key(entry: dict) -> tuple:
         "agentic_traces" if agentic else "single_turn",
         None if agentic else entry.get("isl"),
         None if agentic else entry.get("osl"),
-        offload_mode,
+        _offload_mode(entry),
         "" if agentic else entry.get("spec-decoding", "none"),
         prefill.get("hardware"),
         decode.get("hardware"),
@@ -181,7 +184,8 @@ def append_only_delta(base_entries: list[dict], head_entries: list[dict]) -> lis
     """Return the head rows trimmed to the concurrency points the base revision lacks.
 
     Raise ValueError when head removes base curves or points, adds nothing, or adds points to a
-    curve without exactly one unchanged image.
+    curve without exactly one unchanged image. An agentic curve spans its offload modes, so
+    points in an offload mode the base lacks must match the image of the curve's other mode.
     """
     base_groups: dict[tuple, set[int]] = defaultdict(set)
     head_groups: dict[tuple, set[int]] = defaultdict(set)
@@ -234,6 +238,11 @@ def append_only_delta(base_entries: list[dict], head_entries: list[dict]) -> lis
     for entry in delta:
         series_key = _matrix_visual_series_key(entry)
         base_images = base_images_by_series.get(series_key, set())
+        if not base_images and is_agentic(entry):
+            other_mode = _matrix_visual_series_key(
+                {**entry, "kv-offloading": "none" if _offload_mode(entry) == "on" else "dram"}
+            )
+            base_images = base_images_by_series.get(other_mode, set())
         image = entry.get("image")
         if image is None or base_images != {image}:
             raise ValueError(
