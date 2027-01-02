@@ -15673,3 +15673,11 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-vllm-agentic-ab-warm-r1
+    - dsv41flash-fp4-mi355x-vllm-agentic-ab-warm-r2
+  scenario-type: [agentic-coding]
+  description:
+    - "Compile-cache A/B, phase 2 (scratch, not for merge): two warm-cache replicas on the shared per-image cache primed in phase 1."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5962
