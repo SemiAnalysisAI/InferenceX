@@ -208,10 +208,11 @@ every item under its `Checklist` heading is checked, except conditional items
 ("If ...", "Before merging ...") that do not apply yet. The checklist is read
 when the sweep starts, so later edits count from the next sweep. Trusted
 external sweeps classify the approved PR diff the same way. Manual
-`e2e-tests.yml` and `profile.yml` dispatches of a revision not yet on `main`
-classify its diff from the merge base only for patchwork, so engine-patching
-branches are still flagged. Dispatches with `background: true` and revisions already on `main` stay
-unclassified and report every fact of each job.
+`e2e-tests.yml`, `profile.yml`, `speedbench-al.yml`, `collectivex-sweep.yml` and
+`operatorx-sweep.yml` dispatches of a revision not yet on `main` classify its
+diff from the merge base only for patchwork, so engine-patching branches are
+still flagged. Dispatches with `background: true` and revisions already on
+`main` stay unclassified and report every fact of each job.
 
 Patchwork classification requires concrete evidence of engine/runtime source
 changes, a local engine build, or a fork/image containing unmerged changes.
@@ -247,6 +248,27 @@ external ones, the bot also posts the list on the PR and cancels the run. Push a
 fix to start a new sweep; external PRs also need their primary label removed and
 re-added. The job fails as well when the scan returns no result. Re-run it in
 that case.
+
+The steps above come from the revision that started the run, so a manual run
+from an older branch, or a branch that edits the scan, may not run `main`'s
+version. [`check-branch-copies.yml`](check-branch-copies.yml) covers those. It
+always runs from `main` and checks every same-repository run of the six
+workflows:
+
+- **Scan:** it scans the revision when its workflow file or scan action differs
+  from `main`'s, or when a PR sweep is re-run. A difference alone does not stop
+  the run. A finding, or a scan that cannot finish, cancels it.
+- **Classifier:** it cancels the run when its classifier action, or the step that
+  calls it, is missing or differs from `main`'s at the time the run was created
+  (taken from commit times).
+  Merge `main` into the branch, undo any edits to the classifier, and start a new
+  run. PR sweeps run the merge with `main`, so only PRs that edit the classifier
+  are affected. Revisions already on `main` are exempt, a comparison that fails
+  only warns, and nothing is checked while the priority scheduler is disabled.
+
+If the check cannot check out the revision, it also cancels the run.
+It works alongside the run, so a cluster job can start before the cancel. It
+checks the commit the run was started from, not a different `ref` input.
 
 ## Speculative acceptance gate
 
