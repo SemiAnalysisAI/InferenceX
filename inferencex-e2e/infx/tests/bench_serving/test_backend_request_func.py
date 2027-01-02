@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import urllib.request
+from pathlib import Path
 
 import pytest
 from aiohttp import web
@@ -92,6 +94,60 @@ def test_sse_comment_and_event_lines_are_not_parsed_as_data(endpoint):
     assert output.error == ""
     assert output.success is True
     assert output.generated_text == "hi"
+
+
+@pytest.fixture
+def netrc_path(monkeypatch, tmp_path):
+    """Clear the proxy variables and point ``NETRC`` at a file that does not exist yet."""
+    for name in ("http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
+    # env_configured calls urllib.request.getproxies(), which also reads the system proxy
+    # settings on macOS and Windows.
+    monkeypatch.setattr(urllib.request, "getproxies", urllib.request.getproxies_environment)
+    path = tmp_path / "netrc"
+    monkeypatch.setenv("NETRC", str(path))
+    return path
+
+
+def test_no_proxy_and_no_netrc_entry_leave_the_environment_untrusted(netrc_path):
+    assert not req.env_configured()
+
+
+def test_a_proxy_for_any_scheme_is_trusted(netrc_path, monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.internal:3128")
+    assert req.env_configured()
+
+
+def test_a_proxy_is_trusted_when_no_proxy_lists_the_host(netrc_path, monkeypatch):
+    # A redirect can leave the host in NO_PROXY for one that needs the proxy.
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.internal:3128")
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1")
+    assert req.env_configured()
+
+
+@pytest.mark.parametrize(
+    ("content", "trusted"),
+    [
+        # A redirect can go to a host other than the benchmark host.
+        ("machine bench.internal login user password secret\n", True),
+        ("default login user password secret\n", True),
+        ("", False),
+        ("machine", False),
+    ],
+)
+def test_netrc_entries(netrc_path, content, trusted):
+    netrc_path.write_text(content)
+    assert req.env_configured() is trusted
+
+
+def test_no_home_directory_leaves_the_environment_untrusted(netrc_path, monkeypatch):
+    def no_home(cls: type[Path]) -> Path:
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.delenv("NETRC")
+    monkeypatch.setattr(Path, "home", classmethod(no_home))
+    assert not req.env_configured()
 
 
 LINE = st.text(st.characters(blacklist_categories=("Cs", "Cc")), max_size=12)
