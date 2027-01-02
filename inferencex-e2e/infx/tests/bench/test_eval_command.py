@@ -470,6 +470,13 @@ def test_lm_eval_install_drops_torchvision_on_atom_and_falls_back_to_the_archive
     assert [uv_step(argv) for argv in trace(tmp_path / "uv.jsonl")] == expected
 
 
+@pytest.mark.parametrize("images", [True, False])
+def test_lm_eval_install_adds_pillow_only_for_the_image_eval(base_env, tmp_path, images):
+    lm_eval.install({**base_env, **({"EVAL_IMAGES": "1"} if images else {})})
+
+    assert any("pillow" in argv for argv in trace(tmp_path / "uv.jsonl")) is images
+
+
 def test_lm_eval_install_only_warns_when_uv_is_unavailable(base_env, monkeypatch, capfd):
     def unavailable() -> str:
         raise BenchError("uv installation did not create /scratch/uv")

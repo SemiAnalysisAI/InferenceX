@@ -40,6 +40,7 @@ def install(environ: Mapping[str, str]) -> None:
     """Install lm-eval at ``REF`` into this interpreter. Failures only warn, as images may ship it.
 
     The ``huggingface-hub`` range keeps lm-eval from upgrading it past what transformers 5.x accepts.
+    ``EVAL_IMAGES=1`` adds Pillow, which decodes the screenshots and which some images lack.
     """
     try:
         uv.find()
@@ -48,7 +49,9 @@ def install(environ: Mapping[str, str]) -> None:
         return
     if "atom" in environ.get("IMAGE", ""):
         _pip(environ, "uninstall", "torchvision")
-    constraints = ("huggingface-hub>=1.5,<2",)
+    constraints = ["huggingface-hub>=1.5,<2"]
+    if environ.get("EVAL_IMAGES") == "1":
+        constraints.append("pillow")
     git = shutil.which("git", path=environ.get("PATH"))
     if git and _pip(
         environ, "install", f"lm-eval[api,hf] @ git+{REPOSITORY}.git@{REF}", *constraints
