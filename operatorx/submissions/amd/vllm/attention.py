@@ -847,10 +847,11 @@ def _paged(eng, blocks: list, layer_name: str, owner: torch.Tensor, entry: torch
     return block * per + entry % per, per
 
 
-def _dsv4_store(module, cache: torch.Tensor, rows: torch.Tensor, slots: torch.Tensor, per: int) -> None:
+def _dsv4_store(module, cache: torch.Tensor, rows: torch.Tensor, slots: torch.Tensor, per: int,
+                fnuz: bool = False) -> None:
     """Latent rows [N, 512] into a DeepSeek-V4 latent cache at their slots: the packed fp8 record
-    (bytes) through vLLM's own writer, plain bf16 rows as they are, plain fp8 rows in units of the
-    layer's KV scale."""
+    (bytes) through vLLM's own writer, in FNUZ or OCP fp8, plain bf16 rows as they are, plain fp8
+    rows in units of the layer's KV scale."""
     if not len(rows):
         return
     if cache.dtype == torch.uint8:
@@ -858,7 +859,7 @@ def _dsv4_store(module, cache: torch.Tensor, rows: torch.Tensor, slots: torch.Te
         flat = cache.view(cache.shape[0], -1)
         for piece in torch.arange(len(rows), device=rows.device).split(1 << 20):
             quantize_and_insert_k_cache(rows[piece].to(torch.bfloat16).contiguous(), flat,
-                                        slots[piece].contiguous(), block_size=per)
+                                        slots[piece].contiguous(), block_size=per, use_fnuz=fnuz)
         return
     if cache.dim() != 3 or cache.shape[1] != per or cache.shape[2] != rows.shape[1]:
         raise LookupError(f"the latent cache is {list(cache.shape)} {cache.dtype}, not [blocks, {per}, {rows.shape[1]}]")
@@ -882,12 +883,12 @@ def _dsv4_inputs(eng, module, seen: dict, t: dict, a: dict) -> None:
     window cache, the compressed latents in the layer's own cache, the index keys in the indexer's
     (through vLLM's index-K writer) and the compressors' states, each at the slot the request's
     blocks give its position."""
+    from vllm.platforms import current_platform
     ratio, blocks = a["compress_ratio"], seen["blocks"]
-    if ratio == 128 and _cached_tokens(a["batch"]):  # relative error 0.62 to 0.65 on MI300X with them
-        raise LookupError("ratio-128 cached rows are not loaded on ROCm: vLLM's output has not matched the reference with them")
     swa = module.swa_cache_layer
     slots, per = _paged(eng, blocks, swa.prefix, t["window_request"], t["window_positions"])
-    _dsv4_store(module, swa.kv_cache, t["window_kv"], slots, per)
+    # vLLM reads the window cache in the platform's fp8 (FNUZ on MI300X), the compressed one in OCP
+    _dsv4_store(module, swa.kv_cache, t["window_kv"], slots, per, current_platform.is_fp8_fnuz())
     if ratio:
         slots, per = _paged(eng, blocks, module.prefix, t["comp_request"], t["comp_index"], ratio)
         _dsv4_store(module, module.kv_cache, t["comp_kv"], slots, per)
