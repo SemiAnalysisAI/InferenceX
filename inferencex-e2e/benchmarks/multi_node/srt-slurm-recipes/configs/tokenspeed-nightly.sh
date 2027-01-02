@@ -16,3 +16,27 @@ python3 -m flashinfer download-kernels \
     --cuda-version "$TOKENSPEED_CUDA_VERSION" \
     --flashinfer-version "$TOKENSPEED_FLASHINFER_VERSION"
 python3 -m pip check
+
+if [[ -n "${FUTURETENSOR_VERSION:-}" ]]; then
+    "${pip_install[@]}" "futuretensor==$FUTURETENSOR_VERSION"
+    python3 -c 'import futuretensor, torch; from tokenspeed.runtime.configs.load_config import LoadFormat; print(LoadFormat("futuretensor"), "nccl", torch.cuda.nccl.version())'
+    python3 -m pip check
+fi
+if [[ -n "${EVICT_MODEL_PAGE_CACHE:-}" ]]; then
+    python3 - "$EVICT_MODEL_PAGE_CACHE" <<'PY'
+import os, sys, time
+from pathlib import Path
+import futuretensor._C as native
+files = sorted(str(path) for path in Path(sys.argv[1]).glob("*.safetensors"))
+assert files, "no safetensors files to evict"
+before = native.page_cache_bytes(files)
+start = time.monotonic()
+for path in files:
+    fd = os.open(path, os.O_RDONLY)
+    os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    os.close(fd)
+after = native.page_cache_bytes(files)
+print(f"model_page_cache files={len(files)} before={before} after={after} "
+      f"uring_unavailable={native.uring_unavailable_reason()!r} evict_s={time.monotonic() - start:.1f}", flush=True)
+PY
+fi
