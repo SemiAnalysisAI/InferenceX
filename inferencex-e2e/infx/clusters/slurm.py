@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
 from pydantic import AfterValidator, Field, PlainSerializer, field_validator, model_validator
 
 from infx.clusters.base import Record, SchedulerSettings, Visibility, Volume
-from infx.srt_slurm.workload import CpuPowerSource, resolve_fabric
+from infx.core.cluster import resolve_fabric
 
 if TYPE_CHECKING:
     from infx.clusters import Cluster
@@ -173,6 +173,10 @@ class Fabric(Record):
         return self.model_dump(by_alias=True)
 
 
+# The CPU power exporter sources a cluster declares (srt-slurm.cpu-power-exporter).
+CpuPowerSource = Literal["acpi", "rapl"]
+
+
 class CpuPowerExporter(Record):
     """The CPU power exporter srt-slurm scrapes on this cluster's nodes.
 
@@ -200,6 +204,9 @@ class SrtSlurmSettings(Record):
     gpus_per_node_directive: bool | None = Field(default=None, alias="gpus-per-node-directive")
     segment_directive: bool | None = Field(default=None, alias="segment-directive")
     single_node_exclusive: bool = Field(default=True, alias="single-node-exclusive")
+    # Run nvidia-smi in the staged image on one GPU before a video job is submitted.
+    video_container_check: bool = Field(default=False, alias="video-container-check")
+    multi_node_exclude: tuple[str, ...] = Field(default=(), alias="multi-node-exclude")
     container_aliases: tuple[str, ...] = Field(default=(), alias="container-aliases")
     nginx_aliases: tuple[str, ...] = Field(default=(), alias="nginx-aliases")
     host_setup: HostSetup | None = Field(default=None, alias="host-setup")
@@ -212,6 +219,9 @@ class SrtSlurmSettings(Record):
         default_factory=dict, alias="agentic-volume-mounts"
     )
     mounts: dict[str, str] = Field(default_factory=dict)
+    # A shared volume where engine JIT and compile caches persist across jobs, one directory
+    # per serving image and model. Unset keeps each job's caches inside its own container.
+    compile_cache: str | None = Field(default=None, alias="compile-cache")
     workspace_mounts: dict[str, str] = Field(default_factory=dict, alias="workspace-mounts")
     power_exporter_port: int | None = Field(default=None, alias="power-exporter-port", gt=0)
     cpu_power_exporter: CpuPowerExporter | None = Field(default=None, alias="cpu-power-exporter")

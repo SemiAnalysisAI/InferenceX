@@ -1,17 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 
+from __future__ import annotations
+
 import json
 import os
 import sys
 import time
 import traceback
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 import huggingface_hub.constants
-from tqdm.asyncio import tqdm
-from transformers import AutoTokenizer, PreTrainedTokenizer, PreTrainedTokenizerFast
+
+if TYPE_CHECKING:
+    from tqdm.asyncio import tqdm
+    from transformers import PreTrainedTokenizer, PreTrainedTokenizerFast
 
 AIOHTTP_TIMEOUT = aiohttp.ClientTimeout(total=6 * 60 * 60)
 
@@ -543,6 +547,8 @@ def get_tokenizer(
                 "to use mistral tokenizer mode."
             ) from e
         return MistralTokenizer.from_pretrained(str(pretrained_model_name_or_path))
+    from transformers import AutoTokenizer
+
     tokenizer = AutoTokenizer.from_pretrained(
         pretrained_model_name_or_path,
         trust_remote_code=trust_remote_code,

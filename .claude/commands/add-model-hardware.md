@@ -1,10 +1,10 @@
 ---
-description: Add a new model+hardware single-node benchmark recipe (srt-slurm recipe + master-config entry + perf-changelog), open a [Klaud Cold] PR, label full-sweep-fail-fast, and monitor CI
+description: Add a new model+hardware single-node benchmark recipe (srt-slurm recipe + master-config entry + perf-changelog), open a PR, label full-sweep-fail-fast, and monitor CI
 argument-hint: <model-link> <gpu-sku> [recipes-link] [draft-model-link] [mtp]
 ---
 
 Add a new single-node benchmark recipe for a `model × hardware` combination, basing it on the
-closest existing sibling recipe, then ship it as one `[Klaud Cold]` PR with a full GPU sweep.
+closest existing sibling recipe, then ship it as one PR with a full GPU sweep.
 
 Inputs from `$ARGUMENTS` (links first, then SKU. The rest are optional and order-tolerant):
 
@@ -26,7 +26,7 @@ Inputs from `$ARGUMENTS` (links first, then SKU. The rest are optional and order
 
 **engine** defaults to `vllm`. Infer otherwise from the sibling / recipes page.
 
-Standing prefs: Prefix the PR title with `[Klaud Cold]`. Add `full-sweep-fail-fast` (strongly recommended over `full-sweep-enabled`) through the REST API
+Standing prefs: Write the PR title in English and Chinese. Add `full-sweep-fail-fast` (strongly recommended over `full-sweep-enabled`) through the REST API
 because `gh pr edit` hits the projects-classic GraphQL bug. Fill the perf-changelog `pr-link` after
 the PR exists. Then monitor the sweep to a fail/success conclusion and report the job
 breakdown. Do **not** invent image tags. Verify them on the registry first.
@@ -50,7 +50,7 @@ sed -n '/def select_recipe/,/^def runtime_arguments/p' inferencex-e2e/infx/srt_s
 - **Read multiple sibling recipes** end-to-end for the exact engine args, env vars and serve shape (`VLLM_*`,
   `SGLANG_*`, device mapping, download/cache handling, `--enforce-eager` vs graph capture,
   KV-cache dtype, attention/MoE backend, parsers, `setup_script`). These are the truth for each runner.
-- **Compare several master-config search spaces** (e.g. `dsr1`, `qwen3.5`, the same model on a
+- **Compare several master-config search spaces** (e.g. `dsr1`, `glm5.2`, the same model on a
   sibling SKU) to choose `{tp, ep, dp-attn} × concurrency` combos that fit *this* hardware's
   memory. Small-memory SKUs like h100/mi300x go TP8-only, while bigger SKUs add tp4/tp2/DEP.
 - **Internalize the fixed-seq-len nuances from the existing configs**: `8k1k` runs do **not**
@@ -166,7 +166,7 @@ values, `spec-decoding` set where intended. Ensure both yaml files keep a traili
 git add -A && git commit -m "<key>: <one-line>"
 git push -u origin feat/<model>-<sku>[-mtp]-dayzero
 gh pr create --repo SemiAnalysisAI/InferenceX --base main \
-  --title "[Klaud Cold] <key>: day-zero <MODEL> <SKU> recipe" --body "<summary>"
+  --title "<key>: day-zero <MODEL> <SKU> recipe / <key>：新增 <MODEL> <SKU> 首日配方" --body "<summary>"
 # fill perf-changelog pr-link with the real URL → commit → push
 gh api -X POST repos/SemiAnalysisAI/InferenceX/issues/<PR>/labels -f "labels[]=full-sweep-fail-fast" --jq '.[].name'
 ```

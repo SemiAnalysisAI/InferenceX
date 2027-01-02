@@ -9,20 +9,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .artifacts import find_artifact_dir
 
-def _resolve_aggregate_path(artifact_dir: Path) -> Path:
-    """Find aiperf's aggregate JSON in the direct or per-run artifact layout."""
-    direct = artifact_dir / "profile_export_aiperf.json"
-    if direct.is_file():
-        return direct
-
-    if artifact_dir.is_dir():
-        for child in sorted(artifact_dir.iterdir()):
-            candidate = child / "profile_export_aiperf.json"
-            if child.is_dir() and candidate.is_file():
-                return candidate
-
-    return direct
+AGGREGATE_FILENAME = "profile_export_aiperf.json"
 
 
 def _metric_avg(aggregate: dict[str, Any], name: str) -> float | None:
@@ -47,7 +36,7 @@ def _metric_avg(aggregate: dict[str, Any], name: str) -> float | None:
 
 def validate_result(artifact_dir: Path, failed_request_threshold: float) -> list[str]:
     """Return validation errors for an aiperf artifact directory."""
-    aggregate_path = _resolve_aggregate_path(artifact_dir)
+    aggregate_path = find_artifact_dir(artifact_dir, AGGREGATE_FILENAME) / AGGREGATE_FILENAME
     if not aggregate_path.is_file():
         return [f"{aggregate_path} not found"]
 

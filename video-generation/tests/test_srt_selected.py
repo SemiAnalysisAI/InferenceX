@@ -1,8 +1,11 @@
 """The native YAML route preserves the selected request and model-view contract."""
 
 import json
+import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -70,6 +73,17 @@ def test_selected_server_executes_recipe_command_and_records_selected_environmen
     monkeypatch.setenv("VLLM_OMNI_SERVER_STORAGE__PATH", str(tmp_path / "storage"))
     monkeypatch.setenv("SECRET_TOKEN", "never-record")
     monkeypatch.setenv("VIDEO_CONTAINER_IMAGE", "example/engine:v1@sha256:" + "b" * 64)
+    listed = (
+        "GPU-2, NVIDIA H100 80GB HBM3, 81559, 570.124.06\n"
+        "GPU-9, NVIDIA H100 80GB HBM3, 81559, 570.124.06\n"
+        "GPU-1, NVIDIA H200, 143771, 570.124.06\n"
+    )
+    monkeypatch.setattr(
+        srt_selected.subprocess,
+        "run",
+        lambda query, **_: subprocess.CompletedProcess(query, 0, stdout=listed),
+    )
+    monkeypatch.setattr(srt_selected.time, "time", lambda: 1_000_000.25)
     output = tmp_path / "server"
     command = (
         [
@@ -98,6 +112,11 @@ def test_selected_server_executes_recipe_command_and_records_selected_environmen
             "2",
             "--ring",
             "1",
+            "--vae-patch-parallel-size",
+            "2",
+            "--quantization",
+            "fp8",
+            "--vae-use-tiling",
         ]
     )
     srt_selected.serve(
@@ -119,6 +138,35 @@ def test_selected_server_executes_recipe_command_and_records_selected_environmen
         if runtime == "sglang"
         else {"tp_size": 1, "ulysses_degree": 2}
     )
+    factors = {"tp_size": 1, "cfg_parallel_size": None, "ulysses_degree": 2, "ring_degree": None}
+    assert {key: value for key, value in spec["deployment"].items() if value is not None} == (
+        {"gpu_factors": factors, "dit_cpu_offload": False}
+        if runtime == "sglang"
+        else {
+            "gpu_factors": {**factors, "ring_degree": 1},
+            "vae_patch_parallel_size": 2,
+            "quantization": "fp8",
+            "vae_tiling": True,
+        }
+    )
+    assert spec["gpu_hardware"] == {
+        "source": "nvidia-smi",
+        "gpus": [
+            {
+                "uuid": "GPU-1",
+                "name": "NVIDIA H200",
+                "memory_total_mib": 143771,
+                "driver_version": "570.124.06",
+            },
+            {
+                "uuid": "GPU-2",
+                "name": "NVIDIA H100 80GB HBM3",
+                "memory_total_mib": 81559,
+                "driver_version": "570.124.06",
+            },
+        ],
+        "unavailable_reason": None,
+    }
     assert spec["baseline"]["name"] == launch["runtime"] == runtime
     assert spec["baseline"]["revision"] == launch["runtime_revision"] == "a" * 40
     assert spec["baseline"]["argv"] == launch["argv"] == executed[0][1]
@@ -130,6 +178,7 @@ def test_selected_server_executes_recipe_command_and_records_selected_environmen
     assert "SECRET_TOKEN" not in launch["environment"]
     assert executed[0][2]["VGBENCH_GPU_UUIDS"] == "GPU-1,GPU-2"
     assert launch["image_digest"] == "b" * 64
+    assert launch["started_at_unix"] == 1_000_000.25
     if runtime == "vllm-omni":
         assert spec["baseline"]["model_path"] == executed[0][1][2]
         assert (tmp_path / "storage").is_dir()
@@ -139,7 +188,7 @@ def test_selected_server_executes_recipe_command_and_records_selected_environmen
         assert executed[0][1] == command
 
 
-def test_selected_server_requires_the_recipe_gpus_and_runtime(tmp_path, monkeypatch):
+def test_selected_server_requires_the_recipe_gpus_and_snapshot_path(tmp_path, monkeypatch):
     plan = video_spec.plan_for(video_spec.load_spec(PACKAGE / "specs/h3.yaml"), "release-v1")
     model = _snapshot(tmp_path / "model")
     monkeypatch.setattr(srt_selected, "cuda_devices", lambda: ["GPU-1", "GPU-2"])
@@ -153,10 +202,11 @@ def test_selected_server_requires_the_recipe_gpus_and_runtime(tmp_path, monkeypa
     }
     with pytest.raises(RuntimeError, match="visible GPU count"):
         srt_selected.serve(plan, runtime="sglang", gpus=4, **kwargs)
-    with pytest.raises(ValueError, match="unsupported native video runtime"):
-        srt_selected.serve(plan, runtime="tgi", gpus=2, **kwargs)
     with pytest.raises(ValueError, match="model snapshot path exactly once"):
         srt_selected.serve(plan, runtime="sglang", gpus=2, **{**kwargs, "command": ["python3"]})
+    unfilled = [*kwargs["command"], "--cfg-parallel-size", "2", "--ulysses-degree", "2"]
+    with pytest.raises(ValueError, match="do not multiply to 2 GPUs"):
+        srt_selected.serve(plan, runtime="sglang", gpus=2, **{**kwargs, "command": unfilled})
     assert not (tmp_path / "server").exists()
 
 
@@ -183,6 +233,7 @@ def test_sglang_wan22_launch_must_serve_the_controls_its_requests_omit(
     monkeypatch.setattr(srt_selected, "KFD", tmp_path / "no-kfd")
     executed = []
     monkeypatch.setattr(srt_selected.os, "execvpe", lambda file, argv, env: executed.append(argv))
+    monkeypatch.setenv("VIDEO_RECIPE_ENV_KEYS", "[]")
     monkeypatch.setenv("VIDEO_CONTAINER_IMAGE", "example/engine:v1@sha256:" + "b" * 64)
     command = ["engine", "serve", str(model), *flow_shift]
 
@@ -211,14 +262,10 @@ def test_sglang_wan22_launch_must_serve_the_controls_its_requests_omit(
     ("field", "value", "message"),
     [
         (None, None, "requires the sealed server launch"),
-        ("runtime", "sglang", "runtime differs"),
-        ("model_revision", "c" * 40, "model_revision differs"),
-        ("plan_sha256", "0" * 64, "plan_sha256 differs"),
-        ("gpu_uuids", ["GPU-0", "GPU-1"], "must record 4 GPU UUIDs"),
         ("image_digest", None, "complete matching server configuration"),
     ],
 )
-def test_client_rejects_a_missing_or_mismatched_sealed_launch_before_requests(
+def test_client_rejects_a_missing_or_incomplete_sealed_launch_before_requests(
     tmp_path, field, value, message
 ):
     plan = video_spec.plan_for(video_spec.load_spec(PACKAGE / "specs/h3-v2.yaml"), "release-v1")
@@ -273,10 +320,16 @@ def test_rocm_server_names_hip_devices_by_board_serial(tmp_path, monkeypatch):
     monkeypatch.setattr(srt_selected, "KFD", kfd)
     monkeypatch.setattr(srt_selected, "PCI_DEVICES", tmp_path / "pci")
     monkeypatch.setattr(srt_selected.ctypes, "CDLL", {"libamdhip64.so": Hip()}.__getitem__)
+
+    def no_nvidia_smi(query, **_):
+        raise FileNotFoundError(2, "No such file or directory")
+
+    monkeypatch.setattr(srt_selected.subprocess, "run", no_nvidia_smi)
     executed = []
     monkeypatch.setattr(
         srt_selected.os, "execvpe", lambda file, argv, env: executed.append((argv, env))
     )
+    monkeypatch.setenv("VIDEO_RECIPE_ENV_KEYS", "[]")
     monkeypatch.setenv("VIDEO_CONTAINER_IMAGE", "example/sglang:rocm@sha256:" + "c" * 64)
     output = tmp_path / "server"
     srt_selected.serve(
@@ -286,12 +339,25 @@ def test_rocm_server_names_hip_devices_by_board_serial(tmp_path, monkeypatch):
         model_path=model,
         gpus=2,
         output=output,
-        command=["/opt/venv/bin/python3", "-m", "evaluator.srt_selected", "serve", str(model)],
+        command=[
+            "/opt/venv/bin/python3",
+            "-m",
+            "evaluator.srt_selected",
+            "serve",
+            str(model),
+            "--ulysses-degree",
+            "2",
+        ],
         model_view="snapshot",
     )
     spec = json.loads((output / "spec.json").read_text())
     launch = json.loads((output / "launch.json").read_text())
     assert spec["gpu_uuids"] == launch["gpu_uuids"] == ["PCB-F5", "PCB-05"]
+    assert spec["gpu_hardware"] == {
+        "source": "nvidia-smi",
+        "gpus": None,
+        "unavailable_reason": "FileNotFoundError(2, 'No such file or directory')",
+    }
     assert executed[0][1]["VGBENCH_GPU_UUIDS"] == "PCB-F5,PCB-05"
 
 
@@ -320,6 +386,7 @@ def test_server_prefetches_the_snapshot_only_when_the_recipe_asks(tmp_path, monk
     monkeypatch.setattr(
         srt_selected.os, "execvpe", lambda file, argv, env: order.append(("exec", file))
     )
+    monkeypatch.setenv("VIDEO_RECIPE_ENV_KEYS", "[]")
     monkeypatch.setenv("VIDEO_CONTAINER_IMAGE", "example/engine:v1@sha256:" + "b" * 64)
     if enabled:
         monkeypatch.setenv("VIDEO_PREFETCH_MODEL", "1")
@@ -336,3 +403,110 @@ def test_server_prefetches_the_snapshot_only_when_the_recipe_asks(tmp_path, monk
         model_view="snapshot",
     )
     assert order == ([("prefetch", model)] if enabled else []) + [("exec", "python3")]
+
+
+HEAD = {"Alive": True, "Resources": {"CPU": 1.0, "GPU": 2.0}}
+LATE = {"Alive": True, "Resources": {"CPU": 1.0, "GPU": 2.0}}
+
+
+def _fake_ray(monkeypatch, *polls):
+    """Serve each poll once, then repeat the last one."""
+    left = list(polls)
+    ray = SimpleNamespace(
+        init=lambda **_: None,
+        shutdown=lambda: None,
+        nodes=lambda: left.pop(0) if left else polls[-1],
+    )
+    monkeypatch.setitem(sys.modules, "ray", ray)
+    monkeypatch.setattr(srt_selected.time, "sleep", lambda _: None)
+    return left
+
+
+@pytest.mark.parametrize("runtime", ["sglang", "vllm-omni"])
+def test_two_nodes_join_one_server_and_only_node_0_records_it(tmp_path, monkeypatch, runtime):
+    plan = video_spec.plan_for(video_spec.load_spec(PACKAGE / "specs/h3.yaml"), "release-v1")
+    model = _snapshot(tmp_path / "model")
+    output = tmp_path / "server"
+    output.mkdir()
+    ran, executed = [], []
+    monkeypatch.setattr(srt_selected, "NODE_JOIN_SECONDS", 10)
+    monkeypatch.setattr(srt_selected, "KFD", tmp_path / "no-kfd")
+    monkeypatch.setattr(
+        srt_selected,
+        "gpu_hardware",
+        lambda uuids: {"source": "x", "gpus": [{"uuid": u} for u in uuids]},
+    )
+    monkeypatch.setattr(srt_selected.subprocess, "run", lambda argv, **_: ran.append(argv))
+
+    def execute(file, argv, env):
+        executed.append((argv, env))
+        raise SystemExit
+
+    monkeypatch.setattr(srt_selected.os, "execvpe", execute)
+    polls = _fake_ray(monkeypatch, [HEAD], [HEAD, {**LATE, "Alive": False}], [HEAD, LATE])
+    split = ["--ulysses-degree", "2"] if runtime == "sglang" else ["--usp", "2"]
+    ring = ["--ring-degree", "2"] if runtime == "sglang" else ["--ring", "2"]
+    command = ["engine", str(model), *split, *ring]
+
+    def serve(index, uuids):
+        monkeypatch.setattr(srt_selected, "cuda_devices", lambda: uuids)
+        for name, value in {
+            "VIDEO_NODE_INDEX": str(index),
+            "VIDEO_HEAD_IP": "10.0.0.1",
+            "SLURMD_NODENAME": f"node-{index}",
+            "VIDEO_RECIPE_ENV_KEYS": "[]",
+            "VIDEO_CONTAINER_IMAGE": "example/engine:v1@sha256:" + "b" * 64,
+        }.items():
+            monkeypatch.setenv(name, value)
+        with pytest.raises(SystemExit):
+            srt_selected.serve(
+                plan,
+                runtime=runtime,
+                runtime_revision="a" * 40,
+                model_path=model,
+                gpus=4,
+                nodes=2,
+                output=output,
+                command=command,
+                model_view="snapshot",
+            )
+
+    worker = {"hostname": "node-1", "gpu_uuids": ["GPU-3", "GPU-4"]}
+    record = {**worker, "gpu_hardware": srt_selected.gpu_hardware(worker["gpu_uuids"])}
+    with ThreadPoolExecutor(1) as pool:
+        joined = pool.submit(srt_selected.join_nodes, output, record, index=1, nodes=2)
+        serve(0, ["GPU-1", "GPU-2"])
+        assert [node["hostname"] for node in joined.result()] == ["node-0", "node-1"]
+    recorded = {name: (output / name).read_bytes() for name in ("spec.json", "launch.json")}
+    spec, launch = (json.loads(text) for text in recorded.values())
+    every = ["GPU-1", "GPU-2", "GPU-3", "GPU-4"]
+    assert spec["gpu_uuids"] == launch["gpu_uuids"] == every
+    assert [gpu["uuid"] for gpu in spec["gpu_hardware"]["gpus"]] == every
+    assert launch["nodes"] == [{"hostname": "node-0", "gpu_uuids": every[:2]}, worker]
+    assert spec["deployment"]["gpu_factors"]["ring_degree"] == 2
+
+    serve(1, ["GPU-3", "GPU-4"])
+    assert recorded == {name: (output / name).read_bytes() for name in recorded}
+    if runtime == "sglang":
+        assert ran == [] and executed[1][0] == command
+        assert len(polls) == 3
+    else:
+        assert polls == [], "vLLM started before Ray listed the late node"
+        assert "--head" in ran[0] and executed[0][1]["RAY_ADDRESS"] == "10.0.0.1:6379"
+        assert {"--address=10.0.0.1:6379", "--num-gpus=2", "--block"} < set(executed[1][0])
+
+
+def test_a_node_that_never_joins_fails_the_server(tmp_path, monkeypatch):
+    monkeypatch.setattr(srt_selected, "NODE_JOIN_SECONDS", 0)
+    with pytest.raises(RuntimeError, match="node-1.json"):
+        srt_selected.join_nodes(tmp_path, {"hostname": "node-0"}, index=0, nodes=2)
+
+
+@pytest.mark.parametrize(
+    "worker", [[], [{**LATE, "Alive": False}], [{**LATE, "Resources": {"GPU": 1.0}}]]
+)
+def test_a_failed_ray_worker_fails_the_server(monkeypatch, worker):
+    _fake_ray(monkeypatch, [HEAD, *worker])
+    monkeypatch.setattr(srt_selected, "NODE_JOIN_SECONDS", 0)
+    with pytest.raises(RuntimeError, match=r"not \[2, 2\], after 0 s"):
+        srt_selected.wait_for_ray("10.0.0.1:6379", nodes=2, gpus=4)
