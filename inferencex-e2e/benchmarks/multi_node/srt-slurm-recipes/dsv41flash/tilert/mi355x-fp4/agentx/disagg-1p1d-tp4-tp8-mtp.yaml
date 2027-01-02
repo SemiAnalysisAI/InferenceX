@@ -32,6 +32,7 @@ roles:
       VLLM_ENGINE_READY_TIMEOUT_S: "3600"
       # Register the VRAM staging buffer with the ionic HCAs through dmabuf.
       MOONCAKE_DISABLE_HIP_DMABUF: "0"
+      MC_FORCE_TCP: "1"
       # vLLM's Rust front end (as the MI355X vLLM DeepSeek-V4.1-Flash recipes run it): parses the
       # router's token-id request and returns the first token without the Python front end's
       # detokenization of the whole prompt.

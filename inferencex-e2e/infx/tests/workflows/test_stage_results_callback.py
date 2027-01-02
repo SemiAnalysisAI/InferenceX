@@ -67,7 +67,7 @@ def test_main_outputs_the_staged_comment_id(monkeypatch, tmp_path, comment_id, m
 
     callback.main()
 
-    assert calls == [(method, path)]
+    assert calls == ([("GET", path)] if comment_id else []) + [(method, path)]
     assert (tmp_path / "outputs").read_text() == "comment-id=81\n"
 
 
@@ -186,3 +186,13 @@ def test_completed_comment_records_the_result_before_an_invalid_payload_raises(
     [body] = bodies
     assert body.startswith(f"{marker(status)}\n@reviewer ")
     assert invalid_text not in body
+
+def test_callback_preserves_request_through_start_completion_and_retry(monkeypatch):
+    identity = "<!-- stage-request run=123 attempt=2 comment=79 -->"
+    body = f"{identity}\nAcknowledged"
+    for fields in (STARTED, SUCCEEDED, STARTED, FAILED):
+        bodies = comment_bodies(monkeypatch, body)
+        report(**fields)
+        [body] = bodies
+        assert identity in body.splitlines()[:2]
+    assert body.startswith(marker("failed"))
