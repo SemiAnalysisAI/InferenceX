@@ -15673,3 +15673,13 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - dsv41flash-fp4-gb200-llmd-vllm-agentic-dspark-agg
+    - dsv41flash-fp4-gb200-llmd-vllm-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add DeepSeek-V4.1-Flash FP4 AgentX disaggregated curves for llm-d vLLM on GB200 behind the llm-d router, with external-LB DP4/EP4 prefill workers whose per-GPU steps share the job's full node memory via roles.prefill.shared_host_memory, a 70 GiB CPU KV tier per prefill rank for 3P1D and 90 GiB for the other points (840/1080/1440/1800 GiB deployment-wide) to match the Dynamo vLLM GB200 tiers, NIXL pull KV transfer, DSpark MTP speculative decoding with block verification in the recipe, with AgentX golden acceptance applied by the sweep as for the Dynamo baselines, and EPLB on decode."
+    - "Four points: 3P1D DEP16 at concurrency 3018, 3P8D DEP32 at 3018, 4P1D DEP16 at 4096, and 5P1D DEP16 at 5600. The 5P1D decode enables the fused DSpark Markov sampler; the other points keep it off."
+    - "Add the matching aggregated curve: single-node TP4 points at concurrency 4, 10 and 16 with expert parallelism, symmetric-memory all-reduce, async scheduling depth 4, FlashInfer MLA sparse attention at 10 and 16, and per-point active-sequence limits of 16, 3 and 4."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5683
