@@ -1,0 +1,81 @@
+base:
+  schema: 2
+  name: musespark-fp4-rtx6000pro-sglang-agentic
+  resources:
+    gpu_type: rtx6000pro
+    gpus_per_node: 8
+  slurm:
+    time_limit: '4:00:00'
+  frontend:
+    type: sglang
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine: sglang
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: meta-models/Muse-Spark-Open-816B-A42B-NVFP4
+        trust-remote-code: true
+        tensor-parallel-size: 8
+        expert-parallel-size: 8
+        quantization: modelopt_fp4
+        moe-runner-backend: marlin
+        fp4-gemm-backend: marlin
+        # FA3 is Hopper-only and FA4 targets SM90/SM100; Triton runs on SM120.
+        attention-backend: triton
+        kv-cache-dtype: fp8_e4m3
+        # The 533 GB checkpoint leaves ~29 GB per 96 GB card, between H100 and H200.
+        mem-fraction-static: 0.93
+        # Bound prefill activations while retaining the full request context.
+        chunked-prefill-size: 2048
+        # Full-attention KV must fit 256k prompts; SWA retains its 2048-token window.
+        swa-full-tokens-ratio: 0.1
+        disable-prefill-cuda-graph: true
+        # DFlash2 verifies 8 tokens per step: the current token plus 7 drafts.
+        speculative-algorithm: DFLASH
+        speculative-draft-model-path: RadixArk/Muse-Spark-Open-DFlash2
+        speculative-draft-attention-backend: triton
+        speculative-num-draft-tokens: 8
+        mm-feature-transport: cpu
+        reasoning-parser: muse
+        tool-call-parser: muse
+        watchdog-timeout: 3600
+        enable-metrics: true
+      env:
+        PYTHONNOUSERSITE: '1'
+        PYTHONUNBUFFERED: '1'
+        # Eager sampling supports admission above the captured graph batch size.
+        SGLANG_DFLASH_EAGER_DRAFT_SAMPLER: '1'
+        # Outlast AIPerf's pooled connections past Uvicorn's keep-alive.
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 5
+  benchmark:
+    env:
+      # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
+
+# The GPU KV pool is small, so agentic prefixes evict between turns; HiCache
+# keeps them in host DRAM instead of recomputing them.
+zip_override_tp8_hicache:
+  roles:
+    agg:
+      args:
+        # Admission stays at the decode graph batch: eager batches above it OOMed on H100.
+        max-running-requests: [2, 4, 8, 16, 16]
+        cuda-graph-max-bs-decode: [2, 4, 8, 16, 16]
+        enable-hierarchical-cache: true
+        # 64 GB per rank plus the 22.73 GB DFlash draft pool fits the 952 GB host.
+        hicache-size: 64
+  benchmark:
+    env:
+      CONC: ['1', '2', '4', '8', '16']
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '694GB'

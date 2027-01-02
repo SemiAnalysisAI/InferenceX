@@ -5,11 +5,13 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import given, strategies as st
 
 from infx.matrix import changed
 from infx.matrix.revision import Revision
@@ -22,8 +24,8 @@ from infx.tests.srt_recipes import (
     write_shared_blocks,
     write_video_specs,
 )
+from infx.tests.trees import copy_package
 
-ROOT = Path(__file__).resolve().parents[3]
 RECIPES = "benchmarks/single_node/srt-slurm-recipes/fixture"
 UNBOUND_RECIPE = "video/agg-ulysses.yaml"
 
@@ -42,7 +44,7 @@ def git(root: Path, *args: str) -> str:
 
 def test_keys_with_changed_recipes_or_points_are_listed(tmp_path, monkeypatch, capsys):
     project = tmp_path / "inferencex-e2e"
-    shutil.copytree(ROOT / "infx", project / "infx", ignore=shutil.ignore_patterns("__pycache__"))
+    copy_package(project / "infx")
     (project / RECIPES / "video").mkdir(parents=True)
     write_shared_blocks(project)
     write_video_specs(tmp_path)
@@ -129,7 +131,7 @@ def fixed_project(
 ) -> None:
     """A project of fixed-sequence keys with the real generator and extra ``recipes``, tagged ``base``."""
     repository = repository or root
-    shutil.copytree(ROOT / "infx", root / "infx", ignore=shutil.ignore_patterns("__pycache__"))
+    copy_package(root / "infx")
     (root / RECIPES).mkdir(parents=True, exist_ok=True)
     write_shared_blocks(root)
     (root / ".gitignore").write_text("__pycache__/\n")
@@ -207,7 +209,7 @@ def test_a_base_with_the_same_code_and_recipes_still_reports_every_difference(tm
     assert "HEAD could not generate its matrix" in untracked.stderr
 
 
-BINDER = "infx/srt_slurm/generate.py"
+BINDER = "infx/srt_slurm/bind.py"
 WARMED = {"warmup-num-frames": "7"}
 RENDERS = """
 _bind = bound_variant
@@ -411,3 +413,35 @@ def test_a_head_config_error_wins_over_a_base_that_cannot_generate(tmp_path, mon
 
     with pytest.raises(yaml.YAMLError, match="while parsing a flow sequence"):
         changed.main(["--base", "missing-ref"])
+
+
+UNBOUND_ROWS = st.dictionaries(
+    st.sampled_from([1, 2, 4, 8, 16]),
+    st.lists(st.sampled_from([4, 8, 16]), unique=True, min_size=1, max_size=3),
+    max_size=4,
+)
+
+
+@given(base_rows=UNBOUND_ROWS, head_rows=UNBOUND_ROWS)
+def test_rows_without_fingerprints_report_exactly_the_points_that_differ(base_rows, head_rows):
+    def matrix(rows: dict[int, list[int]], root: Path) -> changed.Matrix:
+        return {"key": changed._points([
+            {"exp-name": "key", "gpus-per-worker": tp, "tp": tp, "ep": 1, "conc": concs,
+             "srt-recipe": "gone.yaml"}
+            for tp, concs in rows.items()
+        ], root)}
+
+    def pairs(rows: dict[int, list[int]]) -> list[tuple[int, int]]:
+        return [(tp, conc) for tp, concs in rows.items() for conc in concs]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        changes = changed.compare(matrix(base_rows, Path(tmp)), matrix(head_rows, Path(tmp)))
+    added = [pair for pair in pairs(head_rows) if pair not in pairs(base_rows)]
+    removed = [pair for pair in pairs(base_rows) if pair not in pairs(head_rows)]
+    by_conc = lambda pair: pair[1]  # noqa: E731
+    expected = [(sorted(added, key=by_conc), sorted(removed, key=by_conc))] if added or removed else []
+    assert [
+        ([(p["tp"], p["conc"]) for p in change["added"]],
+         [(p["tp"], p["conc"]) for p in change["removed"]])
+        for change in changes
+    ] == expected

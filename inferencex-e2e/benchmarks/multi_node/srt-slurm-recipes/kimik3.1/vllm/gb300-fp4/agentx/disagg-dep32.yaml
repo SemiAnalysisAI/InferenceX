@@ -216,7 +216,7 @@ override_1p1d_dep32:
   benchmark:
     placement:
       node: dedicated
-  roles:
+  roles: &dep32_c960_roles
     prefill:
       # One DEP32 prefill engine (28 experts per rank) instead of two DEP16 engines, so each rank has room for an 80 GiB KV cache.
       nodes: 8
@@ -313,3 +313,8 @@ override_1p1d_dep32_eval:
         dyn-tool-call-parser: kimi_k3
         dyn-reasoning-parser: kimi_k3
         dyn-enable-structural-tag: true
+
+override_1p1d_dep32_head:
+  # override_1p1d_dep32's engines with the client on the prefill head node (the base placement), so the
+  # job takes 16 nodes instead of 17 and fits a GB300 partition under the Slurm node exclude list.
+  roles: *dep32_c960_roles
