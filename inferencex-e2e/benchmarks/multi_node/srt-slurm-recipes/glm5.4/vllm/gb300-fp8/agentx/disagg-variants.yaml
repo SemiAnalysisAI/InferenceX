@@ -307,6 +307,23 @@ override_3p_dep16_c160: &o_3p_dep16
 override_3p_dep16_c192: *o_3p_dep16
 
 # 5 prefill trays + DP16 with EP16 decode, 36 GPUs.
+# Prefill has the concurrency 256 settings: without them one of the five prefill engines stalled in
+# warmup at 99.3% KV use.
+override_5p_dep16_c320:
+  roles:
+    prefill:
+      nodes: 5
+      args:
+        max-num-inflight-kv-loads: 1
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"transfer_mode":"pull","enforce_handshake_compat":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"lookup_timeout_s":60}}]}}'
+    decode:
+      nodes: 4
+      args: *dep16_args
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '5760GiB'
+
+# 5 prefill trays + DP16 with EP16 decode, 36 GPUs.
 override_5p_dep16_c384: &o_5p_dep16
   roles:
     prefill: { nodes: 5 }
