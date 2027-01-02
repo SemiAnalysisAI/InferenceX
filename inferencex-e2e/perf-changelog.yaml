@@ -15673,3 +15673,13 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - ergo-fp4-h100-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878) and the current agentx-harness, which times E2E latency to the end of the HTTP response. With a parser on, E2E latency was timed to the last text chunk and came out too low."
+    - "Mount the host's EFA libraries so the two nodes use RDMA. The cluster's container hooks stopped providing them after the published sweep, and NCCL fell back to TCP sockets."
+    - "Update the vLLM image from amazon-fmr-ergo to ergo-agentx-x86_64-cu130-7db3c47."
+    - "At concurrency 16, set max-num-seqs to 20 and draft-kv-pool-cache-fraction to 1. At the old limit of 32 the new image's defaults cut the main KV cache from 4.9M tokens to 2.2M; these settings give 4.7M."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5895
