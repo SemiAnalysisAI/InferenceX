@@ -9,9 +9,8 @@ import pytest
 import yaml
 
 from infx.config import repository_root
-from infx.klaud import api
 from infx.matrix.revision import Revision, snapshot
-from infx.results import published_curve as curve
+from infx.results import dashboard_api as api, published_curve as curve
 
 POINT_FIELDS = ("recipe-fingerprint", "conc", "srt-recipe", "framework", "runner", "exp-name",
                 "image", "model", "model-prefix", "precision", "scenario-type")

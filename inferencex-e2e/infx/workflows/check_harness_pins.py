@@ -11,8 +11,8 @@ from infx.agentx_harness import harness_versions
 def main() -> None:
     policy = harness_versions(Path.cwd())
     base = yamlio.load(sys.stdin.read(), yamlio.UniqueKeySafeLoader)
-    policy.check_base(base["default"], base["legacy"])
-    for constraint in sorted({policy.default, *policy.legacy.values()}):
+    policy.check_base(base["default"], base.get("pinned", {}) | base["legacy"])
+    for constraint in sorted({policy.default, *policy.pinned.values(), *policy.legacy.values()}):
         subprocess.run(
             [
                 "uv",
