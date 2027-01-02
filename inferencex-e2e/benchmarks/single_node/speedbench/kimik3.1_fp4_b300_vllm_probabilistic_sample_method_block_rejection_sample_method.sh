@@ -12,6 +12,7 @@ set -o pipefail
 repo_root="$(cd "$(dirname "$0")/../../.." && pwd)"
 source "$repo_root/benchmarks/check_env.sh"
 check_env_vars \
+    AL_MAX_PASSES AL_MIN_PASSES AL_TARGET_REL_CI \
     CATEGORY CHAT_TEMPLATE_KWARGS_ON DP_ATTENTION EP_SIZE MODEL MODEL_PATH \
     MTP_LIST OUT_YAML PORT SPEEDBENCH_OUTPUT_LEN THINKING_MODES TP
 
@@ -43,6 +44,11 @@ CHAT_TEMPLATE_KWARGS_OFF='{"thinking": false}'
 
 SPEEDBENCH_DIR="/workspace/speed_bench_data"
 RESULTS_DIR="/workspace/speedbench_results"
+AL_PASSES_DIR="$RESULTS_DIR/al_passes"
+
+infx_bench() {
+    PYTHONSAFEPATH=1 PYTHONPATH="$repo_root${PYTHONPATH:+:$PYTHONPATH}" python3 -m infx.bench "$@"
+}
 
 export NCCL_DMABUF_ENABLE="0"
 export VLLM_ALLREDUCE_USE_FLASHINFER="1"
@@ -230,7 +236,7 @@ run_cell() {
     vllm serve "$SERVE_MODEL" "${serve_args[@]}" > "$server_log" 2>&1 &
     SERVER_PID=$!
 
-    if ! PYTHONSAFEPATH=1 PYTHONPATH="$repo_root${PYTHONPATH:+:$PYTHONPATH}" python3 -m infx.bench wait \
+    if ! infx_bench wait \
             --url "http://0.0.0.0:${PORT}/health" --pid "$SERVER_PID" --log "$server_log"; then
         echo "  -> server failed to start (thinking=$mode dspark=$mtp), recording N/A"
         AL_RESULT["${mode}_${mtp}"]="N/A"
@@ -238,44 +244,37 @@ run_cell() {
         return
     fi
 
-    local acc_before drf_before acc_after drf_after
-    acc_before=$(fetch_metric "$PORT" "vllm:spec_decode_num_accepted_tokens_total")
-    drf_before=$(fetch_metric "$PORT" "vllm:spec_decode_num_drafts_total")
-
-    python3 "$BENCH_DRIVER" \
-        --model "$SERVE_MODEL" \
-        --port "$PORT" \
-        --dataset-name speed_bench \
-        --dataset-path "$SPEEDBENCH_DIR" \
-        --speed-bench-category "$CATEGORY" \
-        --speed-bench-output-len "$SPEEDBENCH_OUTPUT_LEN" \
-        --num-prompts -1 \
-        --max-concurrency "$CONCURRENCY" \
-        --save-result \
-        --save-detailed \
-        --result-dir "$RESULTS_DIR" \
-        --result-filename "speedbench_${mode}_mtp${mtp}" \
-        --trust-remote-code \
-        --temperature "$temperature" \
-        --top-p "$TOP_P" \
-        "${think_args[@]}"
-    local bench_rc=$?
-    if [[ $bench_rc -ne 0 ]]; then
-        echo "  -> benchmark client exited rc=$bench_rc (thinking=$mode dspark=$mtp); cell will be N/A"
-    fi
-
-    acc_after=$(fetch_metric "$PORT" "vllm:spec_decode_num_accepted_tokens_total")
-    drf_after=$(fetch_metric "$PORT" "vllm:spec_decode_num_drafts_total")
-
-    local delta_acc delta_drf al
-    delta_acc=$(awk "BEGIN {printf \"%d\", $acc_after - $acc_before}")
-    delta_drf=$(awk "BEGIN {printf \"%d\", $drf_after - $drf_before}")
-    if [[ "$delta_drf" -gt 0 ]]; then
-        al=$(awk "BEGIN {printf \"%.2f\", 1 + ($delta_acc / $delta_drf)}")
+    # Each pass sends every prompt once; passes repeat until the pooled AL's 95% interval
+    # meets AL_TARGET_REL_CI, so one cell's sampling noise does not set the golden value.
+    local summary="$AL_PASSES_DIR/thinking_${mode}/${mtp}.json" al
+    if infx_bench al-passes run \
+            --metrics-url "http://localhost:${PORT}/metrics" \
+            --accepted-metric vllm:spec_decode_num_accepted_tokens_total \
+            --drafts-metric vllm:spec_decode_num_drafts_total \
+            --result-filename "speedbench_${mode}_mtp${mtp}" \
+            --summary "$summary" \
+            -- python3 "$BENCH_DRIVER" \
+            --model "$SERVE_MODEL" \
+            --port "$PORT" \
+            --dataset-name speed_bench \
+            --dataset-path "$SPEEDBENCH_DIR" \
+            --speed-bench-category "$CATEGORY" \
+            --speed-bench-output-len "$SPEEDBENCH_OUTPUT_LEN" \
+            --num-prompts -1 \
+            --max-concurrency "$CONCURRENCY" \
+            --save-result \
+            --save-detailed \
+            --result-dir "$RESULTS_DIR" \
+            --trust-remote-code \
+            --temperature "$temperature" \
+            --top-p "$TOP_P" \
+            "${think_args[@]}"; then
+        al=$(python3 -c 'import json, sys; print("%.2f" % json.load(open(sys.argv[1]))["al"])' "$summary")
     else
+        echo "  -> AL passes failed (thinking=$mode dspark=$mtp); cell will be N/A"
         al="N/A"
     fi
-    echo "  -> thinking=$mode DSPARK=$mtp AL=$al (accepted=$delta_acc drafts=$delta_drf)"
+    echo "  -> thinking=$mode DSPARK=$mtp AL=$al"
     AL_RESULT["${mode}_${mtp}"]="$al"
 
     cleanup_server
@@ -302,6 +301,8 @@ emit_mode_block() {
         echo "# thinking_off: temperature=0.6, chat_template_kwargs: $CHAT_TEMPLATE_KWARGS_OFF"
     fi
     echo "# Measured on $MODEL_KEY (B300, vLLM DSpark, draft: $DRAFT_MODEL @ ${DRAFT_REVISION:0:8}${DRAFT_KV_CACHE_DTYPE:+, draft KV cache $DRAFT_KV_CACHE_DTYPE}), per num_speculative_tokens."
+    echo "# Each value pools $AL_MIN_PASSES to $AL_MAX_PASSES passes over the prompts, stopping once the"
+    echo "# 95% interval is within $AL_TARGET_REL_CI of AL; al_stats records each cell's passes."
     echo "# Auto-generated by benchmarks/single_node/speedbench/$COLLECTOR (speedbench-al.yml)."
     echo "#"
     echo "# key = num_speculative_tokens (DSpark level); value = golden AL"
@@ -314,6 +315,7 @@ emit_mode_block() {
         echo "  thinking_off:"
         emit_mode_block off
     fi
+    infx_bench al-passes stats "$AL_PASSES_DIR"
 } > "$OUT_YAML"
 
 echo ""

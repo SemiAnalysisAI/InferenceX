@@ -25,7 +25,8 @@ class Curve:
     ``collection`` holds the SPEED-Bench client settings that measured the curve (the YAML's
     reserved ``collection`` key), which the acceptance-length gate replays; None if unrecorded.
     ``source_run`` is the URL of the Actions run that measured the values (reserved
-    ``source_run`` key).
+    ``source_run`` key). ``al_stats`` holds each value's per-pass ALs and 95% interval for a
+    multi-pass collection (reserved ``al_stats`` key); None if unrecorded.
     """
 
     name: str
@@ -33,6 +34,7 @@ class Curve:
     modes: Mapping[str, Mapping[int, Any]]
     collection: Mapping[str, Any] | None = None
     source_run: str | None = None
+    al_stats: Mapping[str, Mapping[int, Mapping[str, Any]]] | None = None
 
     def tokens(self, thinking: str) -> list[int]:
         """Return the sorted draft lengths measured for one thinking mode."""
@@ -75,6 +77,7 @@ def load_curve(name: str, golden_dir: Path = GOLDEN_DIR) -> Curve:
     data = yamlio.safe_load(path.read_text())
     collection = data.pop("collection", None) if isinstance(data, dict) else None
     source_run = data.pop("source_run", None) if isinstance(data, dict) else None
+    al_stats = data.pop("al_stats", None) if isinstance(data, dict) else None
     if not isinstance(data, dict) or len(data) != 1:
         raise ValueError(f"Expected one model in golden curve {path.name}")
     [(model, modes)] = data.items()
@@ -83,8 +86,15 @@ def load_curve(name: str, golden_dir: Path = GOLDEN_DIR) -> Curve:
     for mode, cells in modes.items():
         if cells is not None and not isinstance(cells, dict):
             raise ValueError(f"Expected draft lengths in {mode} of golden curve {path.name}")
+    if al_stats is not None and not isinstance(al_stats, dict):
+        raise ValueError(f"Expected thinking modes in al_stats of golden curve {path.name}")
     return Curve(
-        name=name, model=str(model), modes=modes, collection=collection, source_run=source_run
+        name=name,
+        model=str(model),
+        modes=modes,
+        collection=collection,
+        source_run=source_run,
+        al_stats=al_stats,
     )
 
 
