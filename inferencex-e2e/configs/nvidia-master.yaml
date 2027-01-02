@@ -10473,7 +10473,7 @@ ergo-fp4-gb300-vllm-agentic-dspark-disagg:
 # query on FlashInfer sparse MLA, FP8 indexer K cache. Weights come from the shared Hub cache at
 # revision cd20088dd857fdd2f08cf7a040e7d82a1133e32c. One TP8 engine over two trays, specialized decode.
 glm5.4-fp8-gb300-vllm-agentic-mtp-agg:
-  image: vllm/vllm-openai:glm54@sha256:bde579c2994540ae6b205f1fa139b0323893f207f5499236687dd7e4652e4238
+  image: vllm/vllm-openai:glm54@sha256:d8f9034630ce33c80c8891e013ef340401b6ccee274a5357ed6896f82bbd98e0
   model: zai-org/GLM-5.4
   model-prefix: glm5.4
   runner: cluster:gb300-nv
@@ -10515,7 +10515,7 @@ glm5.4-fp8-gb300-vllm-agentic-mtp-agg:
 # Each prefill tray runs one TP4 engine; decode is TP4 or TP8 specialized decode at low
 # concurrency and DP8 or DP16 with EP above it.
 glm5.4-fp8-gb300-vllm-agentic-mtp-disagg:
-  image: vllm/vllm-openai:glm54@sha256:bde579c2994540ae6b205f1fa139b0323893f207f5499236687dd7e4652e4238
+  image: vllm/vllm-openai:glm54@sha256:d8f9034630ce33c80c8891e013ef340401b6ccee274a5357ed6896f82bbd98e0
   model: zai-org/GLM-5.4
   model-prefix: glm5.4
   runner: cluster:gb300-nv
