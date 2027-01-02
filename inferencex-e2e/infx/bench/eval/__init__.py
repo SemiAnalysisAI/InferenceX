@@ -111,6 +111,7 @@ def evaluate(
         context_length=lm_eval.prepare(environ) if name == "lm-eval" else 0,
         suite=suite,
         env=environ,
+        batched=len(concurrencies) > 1,
     )
     if len(concurrencies) > 1:
         return _batched(FRAMEWORKS[name], context, concurrencies, destination, environ)

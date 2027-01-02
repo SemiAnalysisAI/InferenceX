@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import types
 from importlib import metadata
@@ -18,13 +19,24 @@ os.environ["MORI_SHMEM_HEAP_SIZE"] = "6G"
 import torch
 import torch.distributed as dist
 
-from ep_backend import FP8_BLOCK, EPBackend, blockwise_fp8_codec
+from ep_backend import (
+    ENGINE_AMAX_FLOOR, FP8_BLOCK, EPBackend, aiter_fp8_reference, aiter_timed_quantizer,
+    blockwise_fp8_codec,
+)
 
 try:
     import mori  # type: ignore
 except Exception as exc:  # pragma: no cover - requires the benchmark image
     print(f"ERROR: mori import failed: {exc!r}", file=sys.stderr)
     raise
+
+
+def _heap_request_bytes(text) -> int | None:
+    """MORI_SHMEM_HEAP_SIZE as MoRI's ParseSizeString reads it: every K/M/G suffix is binary."""
+    match = re.fullmatch(r"(\d+)(?:([kmg])(?:i?b)?)?", (text or "").strip(), re.IGNORECASE)
+    if not match:
+        return None
+    return int(match.group(1)) << {"": 0, "k": 10, "m": 20, "g": 30}[(match.group(2) or "").lower()]
 
 
 class _Launch(NamedTuple):
@@ -48,9 +60,14 @@ _VLLM_INTERNODE_V1 = {
     "gfx942": _Launch("InterNodeV1", "inter-node-v1-vllm", "vllm", 32, 16, 16, 1),
 }
 _VLLM_INTERNODE_V1LL = {
-    "gfx950": _Launch("InterNodeV1LL", "inter-node-v1ll-vllm", "vllm", 64, 32, 8, 1),
-    "gfx942": _Launch("InterNodeV1LL", "inter-node-v1ll-vllm", "vllm", 32, 16, 16, 1),
+    "gfx950": _Launch("InterNodeV1LL", "inter-node-v1ll-vllm-cap512", "vllm", 64, 32, 8, 1),
+    "gfx942": _Launch("InterNodeV1LL", "inter-node-v1ll-vllm-cap512", "vllm", 32, 16, 16, 1),
 }
+# Tokens per rank the low-latency communicator is built for ("-cap512" in the generation), fixed so
+# a partial ladder runs the same buffers as the full decode ladder. vLLM passes its scheduler's
+# max_num_batched_tokens here, and its 256-token batched-DP default covers deepep_low_latency
+# only (ParallelConfig.use_batched_dp_moe), so MoRI's low-latency ladder is not clamped to 256.
+_LL_CAPACITY = 512
 
 
 def _gfx_arch(device) -> str:
@@ -112,7 +129,8 @@ class MoRIBackend(EPBackend):
     # slices by the per-rung `recv_tokens`, fixed for a rung, so it is safe to capture.
     CUDA_GRAPH_MODES = ("normal", "low-latency")
     requires_fresh_pair = True
-    # InterNodeV1LL takes the caller-quantized tensor vLLM's prepare() builds, as IntraNode does.
+    # InterNodeV1LL takes the caller-quantized tensor vLLM's prepare() builds, as IntraNode does,
+    # so both modes time the same caller-side quantizer.
     ll_quantizes_in_kernel = False
 
     @property
@@ -155,10 +173,26 @@ class MoRIBackend(EPBackend):
                 (torch.float8_e4m3fn, 448.0, "fp8-e4m3fn") if arch == "gfx950"
                 else (torch.float8_e4m3fnuz, 240.0, "fp8-e4m3fnuz")
             )
-            self._enable_fp8(label, *blockwise_fp8_codec(self._fp8_dtype, fp8_max))
+            # vLLM's MoRI prepare() quantizes with AITER's get_hip_quant(QuantType.per_1x128) in
+            # both modes; the dispatch times that operator and the oracle an independent model of
+            # it. The maximum is the dtype's own, as AITER normalizes (not vLLM's 224 for fnuz).
+            timed, facts = aiter_timed_quantizer(self._fp8_dtype)
+            _, dequantize = blockwise_fp8_codec(self._fp8_dtype, fp8_max)
+            self._enable_fp8(
+                label, aiter_fp8_reference(self._fp8_dtype, fp8_max), dequantize,
+                timed_quantize=timed, quantizer="aiter-per_1x128", suffix="-fp8q-aiter",
+                facts={
+                    "fp8_amax_floor": ENGINE_AMAX_FLOOR, "fp8_max": fp8_max,
+                    "fp8_scale_rounding": "none", "fp8_quantizer_version": facts["version"],
+                },
+            )
         # External-input kernels consume the dispatch output directly, so stage has no copy of its
         # own; under FP8 it dequantizes the received payload with its scales (stage_device_work).
         self._library_config = {}
+
+    def buffer_cap(self, args):
+        """No ladder clamp in either mode: the communicator is sized to the ladder (see _LL_CAPACITY)."""
+        return None
 
     def create_buffer(self, spec):
         args, world_size, rank, launch = self.args, self.world_size, self.rank, self.launch
@@ -174,9 +208,11 @@ class MoRIBackend(EPBackend):
         # Every path, scale-out EP16 included, runs MoRI's default STATIC_HEAP: one
         # contiguous uncached allocation registered as a single MR. VMM_HEAP corrupts EP16
         # combine: ROCm 7.2's clr leaves VMM allocations requested uncached in the cached pool,
-        # so cross-node partials land in stale lines (ROCm/mori#610). Nothing is set here so the
-        # mode stays whatever MoRI ships as default; the guard below fails closed if that changes.
-        heap_mode = os.environ.get("MORI_SHMEM_MODE", "STATIC_HEAP").upper()
+        # so cross-node partials land in stale lines (ROCm/mori#610). MoRI reads the mode from the
+        # environment at shmem init and exposes no getter, so the default is set here: the recorded
+        # mode is then the one requested, whatever a later MoRI ships as its own default.
+        heap_mode = os.environ.setdefault("MORI_SHMEM_MODE", "STATIC_HEAP").upper()
+        heap_size = os.environ.get("MORI_SHMEM_HEAP_SIZE")
         if self._inter_node and heap_mode != "STATIC_HEAP":
             raise RuntimeError(
                 "MoRI scale-out requires STATIC_HEAP; VMM_HEAP corrupts inter-node combine on "
@@ -190,9 +226,17 @@ class MoRIBackend(EPBackend):
                 f"MoRI shmem created {shmem_qps} QPs per PE; {launch.num_qp_per_pe} required"
             )
 
-        # MoRI preallocates one communicator buffer for the case's entire ladder, at least the
-        # low-latency cap (see `buffer_cap`). Normal mode still takes the larger ladder maximum.
-        self._cap = max(self.LL_LADDER_CAP, spec.max_tokens_per_rank)
+        # MoRI preallocates one communicator buffer for the case's entire ladder: exactly
+        # _LL_CAPACITY in low-latency (the generation names it), the ladder maximum in normal mode.
+        if self.mode == "low-latency":
+            if spec.max_tokens_per_rank > _LL_CAPACITY:
+                raise RuntimeError(
+                    f"low-latency ladder maximum {spec.max_tokens_per_rank} exceeds the MoRI "
+                    f"communicator capacity {_LL_CAPACITY}"
+                )
+            self._cap = _LL_CAPACITY
+        else:
+            self._cap = max(self.LL_LADDER_CAP, spec.max_tokens_per_rank)
         scale_dim = args.hidden // FP8_BLOCK if self._fp8 else 0
         scale_type_size = torch.float32.itemsize if self._fp8 else 0
         # The engines' call: the launch tuple lives in the config and dispatch/combine pass no
@@ -242,6 +286,7 @@ class MoRIBackend(EPBackend):
         self._library_config = {
             "contract": launch.contract,
             "kernel": launch.kernel,
+            "max_num_inp_token_per_rank": self._cap,
             **realized,
             "realized_from": "handle" if isinstance(info, dict) else "request",
             # Shmem created at least this many (checked above), so the op keeps the request.
@@ -250,6 +295,10 @@ class MoRIBackend(EPBackend):
             "quant_type": "none",
             "sdma": self._sdma,
             "heap_mode": heap_mode,
+            # Requests MoRI read at shmem init, not values read back from it; null leaves the size
+            # to MoRI's own default for the mode.
+            "heap_size_requested": heap_size,
+            "heap_bytes_requested": _heap_request_bytes(heap_size),
             "launch_config_mode": "MANUAL",
         }
 

@@ -202,3 +202,27 @@ def test_corpus_is_uncapped_unless_explicitly_capped_or_pinned(prefix, override,
 
     assert (config.loader, config.dataset) == (loader, dataset)
     assert _value(replay_argv(config, "/venv/bin/agentx"), "--public-dataset") == loader
+
+
+def test_sglang_replay_uses_the_worker_urls_selected_by_srt_slurm():
+    argv = _argv(
+        FRAMEWORK="dynamo-sglang",
+        SRTCTL_FRONTEND_TYPE="dynamo",
+        PREFILL_DP_ATTN="true",
+        DECODE_DP_ATTN="false",
+        SRT_PREFILL_ENDPOINTS="10.0.0.1:6100",
+        SRT_DECODE_ENDPOINTS="10.0.0.2:6100",
+        AIPERF_SERVER_METRICS_URLS=(
+            "http://10.0.0.1:6100/metrics,http://10.0.0.2:6100/metrics,"
+            "http://10.0.0.1:9405/metrics,http://10.0.0.2:9405/metrics,"
+            "http://10.0.0.3:9405/metrics"
+        ),
+    )
+
+    assert argv[argv.index("--server-metrics") + 1 : argv.index("--output-artifact-dir")] == [
+        "http://10.0.0.1:6100/metrics",
+        "http://10.0.0.2:6100/metrics",
+        "http://10.0.0.1:9405/metrics",
+        "http://10.0.0.2:9405/metrics",
+        "http://10.0.0.3:9405/metrics",
+    ]

@@ -7,9 +7,12 @@ import itertools
 import json
 import math
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+from . import RequestTokens
 
 
 @dataclass(frozen=True)
@@ -25,6 +28,8 @@ class BenchmarkData:
     # "tokens": per-token energy needs positive token counts (the default).
     # "clips": the result counts generated clips; it carries no tokens to normalize by.
     energy_normalization: str = "tokens"
+    # The completed requests' tokens, when the result lists them and they add up to the totals.
+    requests: tuple[RequestTokens, ...] = ()
 
     @property
     def integration_duration_s(self) -> float:
@@ -71,14 +76,30 @@ def _interpolate_power(samples: list[tuple[float, float]], timestamp: float) -> 
     return left_power + fraction * (right_power - left_power)
 
 
-def _bracketing_sequence(times: tuple[float, ...], start: float, end: float) -> list[float] | None:
-    """Samples covering ``[start, end]``: the last at/before, the inside, the first at/after."""
+def max_sample_gap(times: Sequence[float], start: float, end: float) -> float | None:
+    """The widest gap between the samples covering ``[start, end]``, or None when not bracketed.
+
+    The covering samples are the last at/before ``start``, the inside and the first at/after ``end``.
+    """
     before = [value for value in times if value <= start]
     after = [value for value in times if value >= end]
     if not before or not after:
         return None
     inside = [value for value in times if start < value < end]
-    return [before[-1], *inside, after[0]]
+    covering = [before[-1], *inside, after[0]]
+    return max(later - earlier for earlier, later in itertools.pairwise(covering))
+
+
+def _clipped_curve(
+    samples: list[tuple[float, float]], start_unix: float, end_unix: float
+) -> list[tuple[float, float]]:
+    """The samples inside ``(start_unix, end_unix)`` with interpolated points at both ends."""
+    clipped = [(start_unix, _interpolate_power(samples, start_unix))]
+    clipped.extend(
+        (timestamp, power) for timestamp, power in samples if start_unix < timestamp < end_unix
+    )
+    clipped.append((end_unix, _interpolate_power(samples, end_unix)))
+    return clipped
 
 
 def _integrate_device(
@@ -88,16 +109,10 @@ def _integrate_device(
     end_unix: float,
 ) -> float:
     """Integrate one device over ``[start_unix, end_unix]``."""
-    start_power = _interpolate_power(samples, start_unix)
-    end_power = _interpolate_power(samples, end_unix)
-    clipped = [(start_unix, start_power)]
-    clipped.extend(
-        (timestamp, power) for timestamp, power in samples if start_unix < timestamp < end_unix
-    )
-    clipped.append((end_unix, end_power))
-
     energy_j = 0.0
-    for (left_time, left_power), (right_time, right_power) in itertools.pairwise(clipped):
+    for (left_time, left_power), (right_time, right_power) in itertools.pairwise(
+        _clipped_curve(samples, start_unix, end_unix)
+    ):
         energy_j += (right_time - left_time) * (left_power + right_power) / 2.0
     return energy_j
 
@@ -119,11 +134,8 @@ def _percentile_total_power(
     slope_changes: dict[float, float] = {start_unix: 0.0, end_unix: 0.0}
     total_power = 0.0
     for samples in device_samples:
-        first = _interpolate_power(samples, start_unix)
-        total_power += first
-        clipped = [(start_unix, first)]
-        clipped.extend((t, p) for t, p in samples if start_unix < t < end_unix)
-        clipped.append((end_unix, _interpolate_power(samples, end_unix)))
+        clipped = _clipped_curve(samples, start_unix, end_unix)
+        total_power += clipped[0][1]
         for (left_t, left_p), (right_t, right_p) in itertools.pairwise(clipped):
             slope = (right_p - left_p) / (right_t - left_t)
             slope_changes[left_t] = slope_changes.get(left_t, 0.0) + slope
@@ -231,10 +243,50 @@ def _load_benchmark_data(
             end_unix=end,
             reported_duration_s=duration,
             energy_normalization=normalization,
+            requests=_completed_requests(bench, counts) if normalization == "tokens" else (),
             **counts,
         ),
         reasons,
     )
+
+
+def _token_counts(value: Any) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(count, int) and not isinstance(count, bool) and count >= 0 for count in value
+    )
+
+
+def _completed_requests(
+    bench: Mapping[str, Any], counts: Mapping[str, int]
+) -> tuple[RequestTokens, ...]:
+    """The completed requests' ``input_lens``, ``output_lens`` and ``cached_lens``, or ().
+
+    The fixed-sequence client lists every request and records 0 output tokens for a failed
+    one; the AgentX formal result lists only completed requests. The lists count only when
+    they reproduce the result's completed count and token totals.
+    """
+    inputs, outputs = bench.get("input_lens"), bench.get("output_lens")
+    if not (_token_counts(inputs) and _token_counts(outputs) and len(inputs) == len(outputs)):
+        return ()
+    cached = bench.get("cached_lens")
+    # Cached counts only refine the split: a list that cannot be used, such as a decode worker
+    # counting more cached tokens than a prompt has, drops the counts, not the requests.
+    if not (
+        _token_counts(cached)
+        and len(cached) == len(inputs)
+        and all(hit <= prompt for hit, prompt in zip(cached, inputs, strict=True))
+    ):
+        cached = [None] * len(inputs)
+    requests = tuple(map(RequestTokens, inputs, outputs, cached))
+    if len(requests) != counts["completed"]:
+        requests = tuple(request for request in requests if request.output > 0)
+    if (
+        len(requests) != counts["completed"]
+        or sum(request.input for request in requests) != counts["total_input_tokens"]
+        or sum(request.output for request in requests) != counts["total_output_tokens"]
+    ):
+        return ()
+    return requests
 
 
 def _write_json_atomic(path: Path, data: dict) -> None:
@@ -290,10 +342,10 @@ def invalid_validation_payload(
     }
 
 
-def audit_metrics(metrics: Mapping[str, float | None]) -> dict[str, float]:
+def audit_metrics(metrics: Mapping[str, float | str | None]) -> dict[str, float | str]:
     """Keep finite sidecar metrics at audit precision, independent of display units."""
     return {
-        key: round(value, 6)
+        key: value if isinstance(value, str) else round(value, 6)
         for key, value in metrics.items()
-        if value is not None and math.isfinite(value)
+        if isinstance(value, str) or (value is not None and math.isfinite(value))
     }

@@ -6,6 +6,7 @@ import sqlite3
 import sys
 
 import pytest
+from hypothesis import given, strategies as st
 
 import infx.results.compare_results as compare
 
@@ -112,3 +113,14 @@ def test_sglang_disagg_finds_the_baseline_ingestion_stored_as_mori_sglang(
     )  # fmt: skip
 
     assert r"\text{+10.00}$ (+10.0%)" in out
+
+
+@given(
+    gpu=st.from_regex(r"[a-z][a-z0-9]{1,6}", fullmatch=True),
+    suffix=st.from_regex(r"[a-z0-9]+(-[a-z0-9]+){0,2}", fullmatch=True),
+    cluster=st.booleans(),
+    upper=st.booleans(),
+)
+def test_every_runner_label_resolves_to_the_gpu_it_names(gpu, suffix, cluster, upper):
+    label = ("cluster:" if cluster else "") + f"{gpu}-{suffix}"
+    assert compare.extract_hardware(label.upper() if upper else label) == gpu

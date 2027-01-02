@@ -306,6 +306,11 @@ def test_local_http_fixture_lifecycle_and_identity(
     calls, _ = mocked_media
     assert len(calls) == 5
     assert all(expected["timeout_seconds"] > 0 for _, expected in calls)
+    assert all(
+        {key: value for key, value in expected.items() if key.startswith("max_")}
+        == {"max_flat_fraction": 0.0, "max_repeated_fraction": 0.1}
+        for _, expected in calls
+    )
     first = server["posts"][0]
     if runtime == "sglang":
         assert first["target"] == {"duration_seconds": 4, "aspect_ratio": "16:9", "short_edge": 768}

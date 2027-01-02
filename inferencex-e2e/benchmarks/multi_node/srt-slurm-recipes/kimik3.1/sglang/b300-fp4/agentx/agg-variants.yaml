@@ -117,6 +117,10 @@ override_tp8_c1:
         cuda-graph-max-bs-decode: 2
         speculative-num-draft-tokens: 8
         gc-threshold: [700, 10, 100000]
+  benchmark:
+    env:
+      # Allocated host pools per rank: 121.13 GB KV + 108.92 GB Mamba + 24.37 GB DSA indexer; 8 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2035GB'
 
 override_tp8_c4:
   roles:
@@ -127,6 +131,10 @@ override_tp8_c4:
         speculative-num-draft-tokens: 8
         # Full collections run 10,000x less often than with the default threshold.
         gc-threshold: [700, 10, 100000]
+  benchmark:
+    env:
+      # Allocated host pools per rank: 120.62 GB KV + 109.42 GB Mamba + 24.27 GB DSA indexer; 8 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2034GB'
 
 override_tp8_ep2_dcp8_c32:
   roles:
@@ -146,6 +154,10 @@ override_tp8_ep2_dcp8_c32:
         speculative-num-draft-tokens: 6
         prefill-decode-interval: 32
         prefill-decode-interval-min-bs: 8
+  benchmark:
+    env:
+      # Allocated host pools per rank: 119.52 GB KV + 110.49 GB Mamba + 27.39 GB DSA indexer; 8 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2059GB'
 
 override_tp8_ep2_dcp8_c40:
   roles:
@@ -164,6 +176,10 @@ override_tp8_ep2_dcp8_c40:
         speculative-num-draft-tokens: 6
         prefill-decode-interval: 28
         prefill-decode-interval-min-bs: 8
+  benchmark:
+    env:
+      # Allocated host pools per rank: 119.52 GB KV + 110.49 GB Mamba + 27.39 GB DSA indexer; 8 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2059GB'
 
 override_tp8_ep2_dcp8_c48:
   roles:
@@ -184,6 +200,10 @@ override_tp8_ep2_dcp8_c48:
         speculative-num-draft-tokens: 5
         prefill-decode-interval: 16
         prefill-decode-interval-min-bs: 8
+  benchmark:
+    env:
+      # Allocated host pools per rank: 119.80 GB KV + 110.21 GB Mamba + 27.45 GB DSA indexer; 8 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2060GB'
 
 override_tp8_ep2_dcp8_c56:
   roles:
@@ -207,3 +227,7 @@ override_tp8_ep2_dcp8_c56:
         mamba-full-memory-ratio: 0.66
         max-mamba-cache-size: 240
         gc-threshold: [700, 10, 100000]
+  benchmark:
+    env:
+      # Allocated host pools per rank: 125.12 GB KV + 104.93 GB Mamba + 28.67 GB DSA indexer; 8 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2070GB'
