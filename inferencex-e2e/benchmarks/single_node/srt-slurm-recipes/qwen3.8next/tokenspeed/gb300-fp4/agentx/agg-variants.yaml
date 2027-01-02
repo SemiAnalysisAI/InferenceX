@@ -51,8 +51,6 @@ base:
   roles:
     agg:
       nodes: 1
-      workers: 1
-      gpus: 1
       env:
         TOKENSPEED_JIT_COMPILE_CHECK: error
         TOKENSPEED_HEALTH_CHECK_TIMEOUT: '600'
@@ -99,8 +97,9 @@ base:
         max-cudagraph-capture-size: 104
         cudagraph-capture-sizes: [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 84, 88, 92, 96, 100, 104]
         enable-prefix-caching: true
-        # Host L2 plus the retraction snapshot pool stay under the 241 GB per-GPU DRAM allowance.
-        kvstore-size: 236
+        # Host L2 and the retraction snapshot pool share the 241 GB per-GPU step limit with the
+        # offloaded PLE table and the engine, which leave 117 GB to pin.
+        kvstore-size: 108
         retraction-snapshot-host-gb: 4
         kvstore-io-backend: kernel
         kvstore-write-policy: write_back
@@ -118,8 +117,9 @@ base:
   benchmark:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'tokenspeed:'
-      TOTAL_CPU_DRAM_GB: '241'
       KV_OFFLOADING: dram
+      # kvstore-size on the point's one GPU.
+      KV_OFFLOAD_DRAM_SIZE: '108GB'
 
 override_tp1_c1:
   benchmark:

@@ -15,8 +15,6 @@ base:
   roles:
     agg:
       nodes: 1
-      workers: 1
-      gpus: 8
       args:
         served-model-name: meta-models/Muse-Spark-Open-816B-A42B-NVFP4
         trust-remote-code: true
@@ -56,6 +54,8 @@ base:
         SGLANG_FLASHINFER_NVFP4_PER_TOKEN_ACTIVATION: '0'
         SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
         HF_HUB_OFFLINE: '1'
+        # Concurrent jobs share one managed tactic store per rank; tune per launch instead.
+        SGLANG_FLASHINFER_AUTOTUNE_CACHE: '0'
   health_check:
     max_attempts: 1440
     interval_seconds: 5
@@ -78,6 +78,8 @@ override_tp8_c1:
         mem-fraction-static: 0.88
         stream-interval: 40
         swa-full-tokens-ratio: 0.3
+        # FlashInfer 0.7.7 re-profiles this op on every layer here; use its heuristic tactic.
+        flashinfer-autotune-skip-ops: flashinfer::trtllm_fp4_block_scale_moe
       env:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
@@ -141,7 +143,8 @@ override_tp8_c64:
         schedule-policy: shortest-prefill-first
         stream-interval: 20
         swa-full-tokens-ratio: 0.25
-        speculative-draft-attention-backend: null
+        # Unset resolves to fa4 for DFlash2 on SM100; keep the target backend.
+        speculative-draft-attention-backend: trtllm_mha
       env:
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '8192'
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
@@ -150,12 +153,13 @@ override_tp8_c64:
     env:
       CONC: '64'
       KV_OFFLOADING: dram
+      # hicache-size is the host pool per rank.
+      KV_OFFLOAD_DRAM_SIZE: '1280GB'
 
 
 override_tp4_c7:
   roles:
     agg:
-      gpus: 4
       args:
         chunked-prefill-size: 8192
         cuda-graph-max-bs-decode: 2
@@ -173,7 +177,7 @@ override_tp4_c7:
         swa-full-tokens-ratio: 0.1
         tensor-parallel-size: 4
         schedule-policy: shortest-prefill-first
-        speculative-draft-attention-backend: null
+        speculative-draft-attention-backend: trtllm_mha
       env:
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '2048'
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
@@ -181,12 +185,12 @@ override_tp4_c7:
     env:
       CONC: '7'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '480GB'
 
 
 override_tp4_c16:
   roles:
     agg:
-      gpus: 4
       args:
         chunked-prefill-size: 8192
         cuda-graph-max-bs-decode: 6
@@ -205,7 +209,7 @@ override_tp4_c16:
         stream-interval: 20
         swa-full-tokens-ratio: 0.1
         tensor-parallel-size: 4
-        speculative-draft-attention-backend: null
+        speculative-draft-attention-backend: trtllm_mha
       env:
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '2048'
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
@@ -213,12 +217,12 @@ override_tp4_c16:
     env:
       CONC: '16'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '480GB'
 
 
 override_tp4_c24:
   roles:
     agg:
-      gpus: 4
       args:
         chunked-prefill-size: 8192
         cuda-graph-max-bs-decode: 48
@@ -236,7 +240,8 @@ override_tp4_c24:
         swa-full-tokens-ratio: 0.1
         tensor-parallel-size: 4
         stream-interval: 20
-        speculative-draft-attention-backend: null
+        speculative-draft-attention-backend: trtllm_mha
+        flashinfer-autotune-skip-ops: flashinfer::trtllm_fp4_block_scale_moe
       env:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '2048'
@@ -245,12 +250,12 @@ override_tp4_c24:
     env:
       CONC: '24'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 
 override_tp4_c40:
   roles:
     agg:
-      gpus: 4
       args:
         chunked-prefill-size: 16384
         cuda-graph-max-bs-decode: 48
@@ -270,7 +275,8 @@ override_tp4_c40:
         tensor-parallel-size: 4
         disable-prefill-cuda-graph: true
         cuda-graph-backend-prefill: null
-        speculative-draft-attention-backend: null
+        speculative-draft-attention-backend: trtllm_mha
+        flashinfer-autotune-skip-ops: flashinfer::trtllm_fp4_block_scale_moe
       env:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '4096'
@@ -279,3 +285,4 @@ override_tp4_c40:
     env:
       CONC: '40'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '640GB'

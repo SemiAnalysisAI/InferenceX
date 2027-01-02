@@ -5,15 +5,18 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import given, strategies as st
 
 from infx.matrix import changed
 from infx.matrix.revision import Revision
 from infx.tests.srt_recipes import (
+    VIDEO_RECIPE,
     fixed_seq_entry,
     single_node_fragment,
     video_entry,
@@ -21,15 +24,16 @@ from infx.tests.srt_recipes import (
     write_shared_blocks,
     write_video_specs,
 )
+from infx.tests.trees import copy_package
 
-ROOT = Path(__file__).resolve().parents[3]
 RECIPES = "benchmarks/single_node/srt-slurm-recipes/fixture"
+UNBOUND_RECIPE = "video/agg-ulysses.yaml"
 
 
 def write(project: Path, master: dict, edited: dict, video: dict) -> None:
     (project / "configs/nvidia-master.yaml").write_text(yaml.safe_dump(master))
     (project / RECIPES / "edited.yaml").write_text(yaml.safe_dump(edited))
-    (project / RECIPES / "video.yaml").write_text(yaml.safe_dump(video))
+    (project / RECIPES / VIDEO_RECIPE).write_text(yaml.safe_dump(video))
 
 
 def git(root: Path, *args: str) -> str:
@@ -40,8 +44,8 @@ def git(root: Path, *args: str) -> str:
 
 def test_keys_with_changed_recipes_or_points_are_listed(tmp_path, monkeypatch, capsys):
     project = tmp_path / "inferencex-e2e"
-    shutil.copytree(ROOT / "infx", project / "infx", ignore=shutil.ignore_patterns("__pycache__"))
-    (project / RECIPES).mkdir(parents=True)
+    copy_package(project / "infx")
+    (project / RECIPES / "video").mkdir(parents=True)
     write_shared_blocks(project)
     write_video_specs(tmp_path)
     (project / "configs/amd-master.yaml").write_text("{}\n")
@@ -53,13 +57,13 @@ def test_keys_with_changed_recipes_or_points_are_listed(tmp_path, monkeypatch, c
     (project / RECIPES / "stable.yaml").write_text(yaml.safe_dump(single_node_fragment(4)))
     unbound = video_fragment()
     del unbound["services"][0]["env"]["VIDEO_RUNTIME_REVISION"]
-    (project / RECIPES / "unbound.yaml").write_text(yaml.safe_dump(unbound))
+    (project / RECIPES / UNBOUND_RECIPE).write_text(yaml.safe_dump(unbound))
     write(project, {
         "edited": fixed_seq_entry("edited.yaml", [2, 4]),
         "grown": fixed_seq_entry("stable.yaml", [2]),
         "same": fixed_seq_entry("stable.yaml", [8]),
         "video": video_entry(),
-        "unbound": video_entry("unbound.yaml"),
+        "unbound": video_entry(UNBOUND_RECIPE),
         "gone": fixed_seq_entry("stable.yaml", [2]),
     }, single_node_fragment(4), video_fragment())  # fmt: skip
     (tmp_path / ".gitignore").write_text("__pycache__/\n")
@@ -74,9 +78,9 @@ def test_keys_with_changed_recipes_or_points_are_listed(tmp_path, monkeypatch, c
         "grown": fixed_seq_entry("stable.yaml", [2, 4]),
         "same": fixed_seq_entry("stable.yaml", [8]),
         "video": video_entry(),
-        "unbound": video_entry("unbound.yaml"),
-    }, single_node_fragment(4, **{"max-running-requests": 16}), video_fragment(**{"max-running-requests": "7"}))  # fmt: skip
-    (project / RECIPES / "unbound.yaml").write_text(yaml.safe_dump(video_fragment()))
+        "unbound": video_entry(UNBOUND_RECIPE),
+    }, single_node_fragment(4, **{"max-running-requests": 16}), video_fragment(**{"warmup-num-frames": "7"}))  # fmt: skip
+    (project / RECIPES / UNBOUND_RECIPE).write_text(yaml.safe_dump(video_fragment()))
     monkeypatch.chdir(project)
 
     changed.main(["--base", "base", "--json"])
@@ -96,8 +100,8 @@ def test_keys_with_changed_recipes_or_points_are_listed(tmp_path, monkeypatch, c
     ]  # fmt: skip
     assert git(tmp_path, "status", "--porcelain").splitlines() == [
         f" M inferencex-e2e/{RECIPES}/edited.yaml",
-        f" M inferencex-e2e/{RECIPES}/unbound.yaml",
-        f" M inferencex-e2e/{RECIPES}/video.yaml",
+        f" M inferencex-e2e/{RECIPES}/{VIDEO_RECIPE}",
+        f" M inferencex-e2e/{RECIPES}/{UNBOUND_RECIPE}",
         " M inferencex-e2e/configs/nvidia-master.yaml",
     ]
 
@@ -122,10 +126,13 @@ def write_fixed(root: Path, master: dict, edited: dict) -> None:
     (root / RECIPES / "edited.yaml").write_text(yaml.safe_dump(edited))
 
 
-def fixed_project(root: Path, master: dict = BASE_MASTER, **recipes: dict) -> None:
+def fixed_project(
+    root: Path, master: dict = BASE_MASTER, repository: Path | None = None, **recipes: dict
+) -> None:
     """A project of fixed-sequence keys with the real generator and extra ``recipes``, tagged ``base``."""
-    shutil.copytree(ROOT / "infx", root / "infx", ignore=shutil.ignore_patterns("__pycache__"))
-    (root / RECIPES).mkdir(parents=True)
+    repository = repository or root
+    copy_package(root / "infx")
+    (root / RECIPES).mkdir(parents=True, exist_ok=True)
     write_shared_blocks(root)
     (root / ".gitignore").write_text("__pycache__/\n")
     (root / "configs/amd-master.yaml").write_text("{}\n")
@@ -138,12 +145,12 @@ def fixed_project(root: Path, master: dict = BASE_MASTER, **recipes: dict) -> No
     for name, recipe in recipes.items():
         (root / RECIPES / f"{name}.yaml").write_text(yaml.safe_dump(recipe))
     write_fixed(root, master, single_node_fragment(4))
-    git(root, "init", "-q")
-    git(root, "config", "user.name", "Test")
-    git(root, "config", "user.email", "test@example.com")
-    git(root, "add", ".")
-    git(root, "commit", "-qm", "base")
-    git(root, "tag", "base")
+    git(repository, "init", "-q")
+    git(repository, "config", "user.name", "Test")
+    git(repository, "config", "user.email", "test@example.com")
+    git(repository, "add", ".")
+    git(repository, "commit", "-qm", "base")
+    git(repository, "tag", "base")
 
 
 def changes(report: dict) -> list[tuple]:
@@ -200,6 +207,73 @@ def test_a_base_with_the_same_code_and_recipes_still_reports_every_difference(tm
     untracked = run_from(tmp_path, "--base", "HEAD")
     assert untracked.returncode == 1
     assert "HEAD could not generate its matrix" in untracked.stderr
+
+
+BINDER = "infx/srt_slurm/bind.py"
+WARMED = {"warmup-num-frames": "7"}
+RENDERS = """
+_bind = bound_variant
+def bound_variant(*args, **inputs):
+    name, recipe = _bind(*args, **inputs)
+    return name, {**recipe, "warm": True} if "warmup-num-frames" in str(recipe) else recipe
+"""
+REFUSES = """
+_bind = bound_variant
+def bound_variant(*args, **inputs):
+    name, recipe = _bind(*args, **inputs)
+    if "warmup-num-frames" in str(recipe):
+        raise ValueError("warmup-num-frames is retired")
+    return name, recipe
+"""
+
+
+@pytest.mark.parametrize(
+    ("head_binder", "head_arguments"),
+    [pytest.param(RENDERS, WARMED, id="renders"), pytest.param(REFUSES, {}, id="refuses")],
+)
+def test_base_recipes_are_fingerprinted_by_the_bases_own_binder(
+    tmp_path, head_binder, head_arguments
+):
+    project = tmp_path / "inferencex-e2e"
+    master = {
+        "same": fixed_seq_entry("stable.yaml", [8]),
+        "tuned": fixed_seq_entry("tuned.yaml", [2]),
+        "clip": video_entry(),
+    }
+    write_video_specs(tmp_path)
+    (project / RECIPES / "video").mkdir(parents=True)
+    (project / RECIPES / VIDEO_RECIPE).write_text(yaml.safe_dump(video_fragment(**WARMED)))
+    fixed_project(project, master, tmp_path, tuned=single_node_fragment(4, **WARMED))
+
+    with (project / BINDER).open("a") as binder:
+        binder.write(head_binder)
+    (project / RECIPES / "tuned.yaml").write_text(
+        yaml.safe_dump(single_node_fragment(4, **head_arguments))
+    )
+    (project / RECIPES / VIDEO_RECIPE).write_text(yaml.safe_dump(video_fragment(**head_arguments)))
+    report = json.loads(run_from(project, "--base", "base", "--json").stdout)
+
+    assert changes(report) == [("clip", 1, 1, [1], [1]), ("tuned", 1, 1, [2], [2])]
+    assert report["errors"] == []
+
+
+def test_a_base_row_the_bases_own_binder_refuses_is_reported_at_the_base(tmp_path):
+    master = {"tuned": fixed_seq_entry("tuned.yaml", [2])}
+    fixed_project(tmp_path, master, tuned=single_node_fragment(4, **WARMED))
+    binder = tmp_path / BINDER
+    released = binder.read_text()
+    binder.write_text(released + REFUSES)
+    git(tmp_path, "commit", "-qam", "refuse")
+    git(tmp_path, "tag", "-f", "base")
+
+    binder.write_text(released)
+    report = json.loads(run_from(tmp_path, "--base", "base", "--json").stdout)
+
+    assert changes(report) == [("tuned", 1, 1, [2], [2])]
+    assert report["errors"] == [{
+        "config-key": "tuned", "revision": "base",
+        "error": f"{RECIPES}/tuned.yaml (dsr1_1024_128 conc 2): warmup-num-frames is retired",
+    }]  # fmt: skip
 
 
 def test_only_keys_whose_entry_changed_run_the_bases_generator(tmp_path, monkeypatch, capsys):
@@ -304,7 +378,7 @@ def test_a_bases_points_are_reused_only_when_git_vouches_for_every_other_input(
 def test_rows_without_fingerprints_are_compared_individually(tmp_path):
     def matrix(*tps: int) -> changed.Matrix:
         rows = [
-            {"exp-name": f"key_tp{tp}", "tp": tp, "ep": 1, "conc": [4], "srt-recipe": "gone.yaml"}
+            {"exp-name": f"key_tp{tp}", "gpus-per-worker": (tp), "tp": tp, "ep": 1, "conc": [4], "srt-recipe": "gone.yaml"}
             for tp in tps
         ]
         return {"key": changed._points(rows, tmp_path)}
@@ -322,7 +396,7 @@ def test_rows_without_fingerprints_are_compared_individually(tmp_path):
 
 def test_points_sharing_a_name_and_concurrency_keep_generation_order(tmp_path):
     tps = [8, 4, 2, 1, 16, 32, 64, 128]
-    rows = [{"exp-name": "dsr1_8k1k", "tp": tp, "ep": 1, "conc": [32]} for tp in tps]
+    rows = [{"exp-name": "dsr1_8k1k", "gpus-per-worker": (tp), "tp": tp, "ep": 1, "conc": [32]} for tp in tps]
     head = {"key": changed._points(rows, tmp_path)}
 
     [change] = changed.compare({}, head)
@@ -339,3 +413,35 @@ def test_a_head_config_error_wins_over_a_base_that_cannot_generate(tmp_path, mon
 
     with pytest.raises(yaml.YAMLError, match="while parsing a flow sequence"):
         changed.main(["--base", "missing-ref"])
+
+
+UNBOUND_ROWS = st.dictionaries(
+    st.sampled_from([1, 2, 4, 8, 16]),
+    st.lists(st.sampled_from([4, 8, 16]), unique=True, min_size=1, max_size=3),
+    max_size=4,
+)
+
+
+@given(base_rows=UNBOUND_ROWS, head_rows=UNBOUND_ROWS)
+def test_rows_without_fingerprints_report_exactly_the_points_that_differ(base_rows, head_rows):
+    def matrix(rows: dict[int, list[int]], root: Path) -> changed.Matrix:
+        return {"key": changed._points([
+            {"exp-name": "key", "gpus-per-worker": tp, "tp": tp, "ep": 1, "conc": concs,
+             "srt-recipe": "gone.yaml"}
+            for tp, concs in rows.items()
+        ], root)}
+
+    def pairs(rows: dict[int, list[int]]) -> list[tuple[int, int]]:
+        return [(tp, conc) for tp, concs in rows.items() for conc in concs]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        changes = changed.compare(matrix(base_rows, Path(tmp)), matrix(head_rows, Path(tmp)))
+    added = [pair for pair in pairs(head_rows) if pair not in pairs(base_rows)]
+    removed = [pair for pair in pairs(base_rows) if pair not in pairs(head_rows)]
+    by_conc = lambda pair: pair[1]  # noqa: E731
+    expected = [(sorted(added, key=by_conc), sorted(removed, key=by_conc))] if added or removed else []
+    assert [
+        ([(p["tp"], p["conc"]) for p in change["added"]],
+         [(p["tp"], p["conc"]) for p in change["removed"]])
+        for change in changes
+    ] == expected

@@ -23,8 +23,6 @@ base:
   roles:
     agg:
       nodes: 1
-      workers: 1
-      gpus: 4
       args:
         served-model-name: nvidia/GLM-5.3-Flash-NVFP4
         tensor-parallel-size: 4
@@ -71,3 +69,5 @@ override_hicache:
   benchmark:
     env:
       KV_OFFLOADING: dram
+      # Logged host pools per rank: 129.84 GB KV + 41.79 GB Mamba + 8.37 GB DSA indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '720GB'

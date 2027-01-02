@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -18,10 +19,9 @@ from infx.config import git_path_at_ref
 from infx.matrix.validation import ChangelogEntry
 
 CANONICAL_PR_LINK = re.compile(r"https://github\.com/SemiAnalysisAI/InferenceX/pull/\d+")
-PR_LINK_PLACEHOLDERS = {
-    "XXX",
-    "https://github.com/SemiAnalysisAI/InferenceX/pull/XXX",
-}
+PR_LINK_PLACEHOLDERS = {"XXX", "https://github.com/SemiAnalysisAI/InferenceX/pull/XXX"}
+ENTRY_START = re.compile(rb"(?m)^- config-keys:[^\r\n]*\n")
+FORBIDDEN_BYTES = ((b"\r", "CR characters"), (b"\t", "tabs"), (b"\0", "NUL bytes"))
 
 
 class ChangelogValidationError(ValueError):
@@ -34,11 +34,7 @@ def read_git_file(ref: str, path: str) -> bytes:
         path = git_path_at_ref(ref, path)
     except ValueError as exc:
         raise ChangelogValidationError(str(exc)) from exc
-    result = subprocess.run(
-        ["git", "show", f"{ref}:{path}"],
-        check=False,
-        capture_output=True,
-    )
+    result = subprocess.run(["git", "show", f"{ref}:{path}"], check=False, capture_output=True)
     if result.returncode != 0:
         detail = result.stderr.decode("utf-8", errors="replace").strip()
         raise ChangelogValidationError(f"could not read {path} at {ref}: {detail}")
@@ -53,13 +49,9 @@ def parse_changelog(raw: bytes, label: str) -> list[dict[str, Any]]:
     """
     if not raw.endswith(b"\n"):
         raise ChangelogValidationError(f"{label} does not end with a newline")
-    if b"\r" in raw:
-        raise ChangelogValidationError(f"{label} contains CR characters")
-    if b"\t" in raw:
-        raise ChangelogValidationError(f"{label} contains tabs")
-    if b"\0" in raw:
-        raise ChangelogValidationError(f"{label} contains NUL bytes")
-
+    for byte, name in FORBIDDEN_BYTES:
+        if byte in raw:
+            raise ChangelogValidationError(f"{label} contains {name}")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -120,8 +112,13 @@ def compare_entries(
     base_entries: list[dict[str, Any]],
     head_entries: list[dict[str, Any]],
     pr_number: int | None,
+    already_merged: Sequence[dict[str, Any]] = (),
 ) -> tuple[list[dict[str, Any]], int]:
-    """Validate append-only ordering and canonical pr-link-only corrections."""
+    """Validate append-only ordering and canonical pr-link-only corrections.
+
+    Additions matching an ``already_merged`` entry apart from its pr-link (a stacked
+    parent PR's entry that main now carries) skip the pr-link check.
+    """
     if len(head_entries) < len(base_entries):
         raise ChangelogValidationError("perf-changelog.yaml entries were deleted")
 
@@ -155,84 +152,77 @@ def compare_entries(
             "do not mix historical pr-link corrections with new changelog entries"
         )
 
+    merged = [without_pr_link(entry) for entry in already_merged]
     for entry in additions:
+        if without_pr_link(entry) in merged:
+            continue
         validate_added_pr_link(str(entry.get("pr-link") or ""), pr_number)
 
     return additions, corrections
 
 
-def validate_raw_change(
-    base_raw: bytes,
-    head_raw: bytes,
-    additions: int,
-    corrections: int,
-) -> None:
+def _validate_appended_bytes(base_raw: bytes, head_raw: bytes, additions: int) -> None:
+    """Require head to be base plus additions entries, each after exactly one empty line."""
+    if not head_raw.startswith(base_raw):
+        raise ChangelogValidationError(
+            "appended entries changed historical perf-changelog.yaml bytes; "
+            "restore the base file byte-for-byte and append at the end"
+        )
+    suffix = head_raw[len(base_raw) :]
+    expected_start = b"- config-keys:" if base_raw.endswith(b"\n\n") else b"\n- config-keys:"
+    if not suffix.startswith(expected_start):
+        raise ChangelogValidationError(
+            "new changelog entries must be separated from history by one "
+            "empty line and appended at the end"
+        )
+    appended_starts = [match.start() for match in ENTRY_START.finditer(head_raw)][-additions:]
+    for start in appended_starts[1:]:
+        prefix = head_raw[:start]
+        if not prefix.endswith(b"\n\n") or prefix.endswith(b"\n\n\n"):
+            raise ChangelogValidationError(
+                "appended changelog entries must have exactly one empty separator line"
+            )
+    if re.search(rb"\n *\n\Z", head_raw):
+        raise ChangelogValidationError(
+            "the final appended changelog entry must end with one newline"
+        )
+
+
+def _validate_corrected_bytes(base_raw: bytes, head_raw: bytes, corrections: int) -> None:
+    """Require head to differ from base in exactly the corrected pr-link lines."""
+    base_lines = base_raw.splitlines(keepends=True)
+    head_lines = head_raw.splitlines(keepends=True)
+    if len(base_lines) != len(head_lines):
+        raise ChangelogValidationError("pr-link corrections may not add or delete lines")
+    changed = 0
+    for line_number, (base_line, head_line) in enumerate(
+        zip(base_lines, head_lines, strict=True), start=1
+    ):
+        if base_line == head_line:
+            continue
+        changed += 1
+        if not (
+            base_line.startswith(b"  pr-link:")
+            and head_line.startswith(b"  pr-link:")
+            and base_line.endswith(b"\n")
+            and head_line.endswith(b"\n")
+        ):
+            raise ChangelogValidationError(
+                f"historical bytes changed outside a pr-link line at line {line_number}"
+            )
+    if changed != corrections:
+        raise ChangelogValidationError(
+            f"expected {corrections} changed pr-link line(s), found {changed}"
+        )
+
+
+def validate_raw_change(base_raw: bytes, head_raw: bytes, additions: int, corrections: int) -> None:
     """Require historical bytes to remain exact outside explicit link fixes."""
     if additions:
-        if not head_raw.startswith(base_raw):
-            raise ChangelogValidationError(
-                "appended entries changed historical perf-changelog.yaml bytes; "
-                "restore the base file byte-for-byte and append at the end"
-            )
-
-        suffix = head_raw[len(base_raw) :]
-        expected_start = b"- config-keys:" if base_raw.endswith(b"\n\n") else b"\n- config-keys:"
-        if not suffix.startswith(expected_start):
-            raise ChangelogValidationError(
-                "new changelog entries must be separated from history by one "
-                "empty line and appended at the end"
-            )
-        entry_starts = [
-            match.start()
-            for match in re.finditer(
-                rb"(?m)^- config-keys:[^\r\n]*\n",
-                head_raw,
-            )
-        ]
-        appended_starts = entry_starts[-additions:]
-        for start in appended_starts[1:]:
-            prefix = head_raw[:start]
-            if not prefix.endswith(b"\n\n") or prefix.endswith(b"\n\n\n"):
-                raise ChangelogValidationError(
-                    "appended changelog entries must have exactly one empty separator line"
-                )
-        if re.search(rb"\n *\n\Z", head_raw):
-            raise ChangelogValidationError(
-                "the final appended changelog entry must end with one newline"
-            )
-        return
-
-    if corrections:
-        base_lines = base_raw.splitlines(keepends=True)
-        head_lines = head_raw.splitlines(keepends=True)
-        if len(base_lines) != len(head_lines):
-            raise ChangelogValidationError("pr-link corrections may not add or delete lines")
-
-        changed = 0
-        for line_number, (base_line, head_line) in enumerate(
-            zip(base_lines, head_lines, strict=False),
-            start=1,
-        ):
-            if base_line == head_line:
-                continue
-            changed += 1
-            if not (
-                base_line.startswith(b"  pr-link:")
-                and head_line.startswith(b"  pr-link:")
-                and base_line.endswith(b"\n")
-                and head_line.endswith(b"\n")
-            ):
-                raise ChangelogValidationError(
-                    f"historical bytes changed outside a pr-link line at line {line_number}"
-                )
-
-        if changed != corrections:
-            raise ChangelogValidationError(
-                f"expected {corrections} changed pr-link line(s), found {changed}"
-            )
-        return
-
-    if base_raw != head_raw:
+        _validate_appended_bytes(base_raw, head_raw, additions)
+    elif corrections:
+        _validate_corrected_bytes(base_raw, head_raw, corrections)
+    elif base_raw != head_raw:
         raise ChangelogValidationError(
             "changelog diff has no appended entry or pr-link correction; "
             "historical whitespace and formatting are immutable"
@@ -240,26 +230,11 @@ def validate_raw_change(
 
 
 def validate_generated_config(
-    base_ref: str,
-    head_ref: str,
-    path: str,
-    *,
-    all_evals: bool = False,
-    evals_only: bool = False,
+    base_ref: str, head_ref: str, path: str, *, all_evals: bool = False, evals_only: bool = False
 ) -> None:
     """Run the same changelog processor used by sweep setup."""
-    command = [
-        sys.executable,
-        "-P",
-        "-m",
-        "infx.matrix.plan",
-        "--changelog-file",
-        path,
-        "--base-ref",
-        base_ref,
-        "--head-ref",
-        head_ref,
-    ]
+    command = [sys.executable, "-P", "-m", "infx.matrix.plan", "--changelog-file", path]
+    command += ["--base-ref", base_ref, "--head-ref", head_ref]
     if all_evals:
         command.append("--all-evals")
     if evals_only:
@@ -281,25 +256,13 @@ def validate_generated_config(
 
 
 def validate_matrix_compatible_change(
-    base_ref: str,
-    head_ref: str,
-    path: str,
-    *,
-    all_evals: bool = False,
-    evals_only: bool = False,
+    base_ref: str, head_ref: str, path: str, *, all_evals: bool = False, evals_only: bool = False
 ) -> None:
     """Validate the final newline and the diff accepted by sweep setup."""
     head_raw = read_git_file(head_ref, path)
     if not head_raw.endswith(b"\n"):
         raise ChangelogValidationError(f"{path} at {head_ref} does not end with a newline")
-
-    validate_generated_config(
-        base_ref,
-        head_ref,
-        path,
-        all_evals=all_evals,
-        evals_only=evals_only,
-    )
+    validate_generated_config(base_ref, head_ref, path, all_evals=all_evals, evals_only=evals_only)
 
 
 def main() -> int:
