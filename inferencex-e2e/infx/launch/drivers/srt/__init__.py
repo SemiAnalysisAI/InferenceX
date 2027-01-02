@@ -110,6 +110,7 @@ def run_single_node(launch: Launch) -> int:
         collect.stamp_rows_on_exit(run, rows, require_power=request.require_power)
     run.life.callback(collect.finish_single_node, run, submitted, fetched)
     submit.request_al_gate(run)
+    submit.request_image_eval(run, Path(bound))
     eval_args = submit.eval_args(run.env, submit.SINGLE_NODE_EVAL_COMMAND)
 
     def finalize(logs: Path, job_id: str, status: JobStatus) -> int:
@@ -361,6 +362,7 @@ def run_multinode(launch: Launch) -> int:
             return rc
         prepare_recipe(Path(recipe), run.backend.srtctl_job_name, run.srt.dist_timeout_s)
         submit.request_al_gate(run)
+        submit.request_image_eval(run, Path(recipe))
         arguments = submit.multinode_arguments(run, lane, recipe, overrides, preflight=preflight)
         manifest = run.workspace / submit.MULTINODE_SUBMISSION
         submitted = submit.Submitted(manifest=manifest)

@@ -1,4 +1,5 @@
 import random
+from typing import Any
 
 import datasets
 
@@ -40,3 +41,22 @@ def process_docs(
             rows.append(new_doc)
 
     return datasets.Dataset.from_list(rows)
+
+
+def mmmu_pro_docs(
+    dataset: datasets.Dataset, per_subject: int = 13, seed: int = 3407
+) -> datasets.Dataset:
+    """Return the same per_subject questions of every subject each time; a larger count adds to them."""
+    by_subject: dict[str, list[int]] = {}
+    for index, subject in enumerate(dataset["subject"]):
+        by_subject.setdefault(subject, []).append(index)
+    rng = random.Random(seed)  # noqa: S311
+    chosen = []
+    for _, indices in sorted(by_subject.items()):
+        chosen += rng.sample(indices, len(indices))[:per_subject]
+    return dataset.select(chosen)
+
+
+def mmmu_pro_image(doc: dict[str, Any]) -> list[Any]:
+    """Return the question's screenshot, without the alpha channel servers disagree on."""
+    return [doc["image"].convert("RGB")]

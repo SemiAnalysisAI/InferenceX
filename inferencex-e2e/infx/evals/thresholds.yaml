@@ -25,7 +25,8 @@
     "bfcl_vllm_kimi_multi_turn_miss_func": 0.0,
     "bfcl_vllm_kimi_multi_turn_miss_param": 0.0,
     "bfcl_vllm_kimi_multi_turn_long_context": 0.0,
-    "gpqa_diamond": 0.80
+    "gpqa_diamond": 0.80,
+    "mmmu_pro_vision": 0.65
   },
   "models": {
     "dsr1": {
@@ -34,8 +35,17 @@
     "dsv4": {
       "gsm8k": 0.91
     },
+    "dsv41flash": {
+      "mmmu_pro_vision": 0.66
+    },
     "glm5": {
       "gsm8k": 0.94
+    },
+    "glm5.3flash": {
+      "mmmu_pro_vision": 0.72
+    },
+    "glm5.4": {
+      "mmmu_pro_vision": 0.74
     },
     "gptoss": {
       "gsm8k": 0.91

@@ -1,6 +1,6 @@
 # Evals
 
-Graded QA jobs (`gsm8k`, `gpqa`) catch accuracy regressions from parallelism,
+Graded QA jobs (`gsm8k`, `gpqa_diamond`, `mmmu_pro_vision`) catch accuracy regressions from parallelism,
 concurrency, kernels, and other throughput optimizations. They run separately
 from throughput. Selection lives in `mark_eval_entries()` in
 `infx.matrix.generate`.
@@ -30,6 +30,8 @@ from throughput. Selection lives in `mark_eval_entries()` in
   `thresholds.yaml` as fixed-sequence 8k1k evals.
 - **Agentic GPQA Diamond:** each agentic lm-eval eval also runs
   [GPQA Diamond](#agentic-gpqa-diamond) in the same lm-eval call as GSM8K, gated like GSM8K.
+- **Agentic MMMU-Pro:** a recipe that serves images sets `EVAL_IMAGES: '1'` in `benchmark.env`
+  to add [MMMU-Pro vision](#agentic-mmmu-pro-vision) to that call.
 - **Kimi K3 agentic, in addition:** every generated point automatically runs
   `kimi-vendor` with `kimi_tool_call_schema_full` (204 schema cases in two
   stream modes, 408 checks). The two-check smoke requires an explicit override.
@@ -637,7 +639,7 @@ that fails or times out fails the eval, and the `exact_match,strict-match` score
   context less 4096, capped at 262144. GSM8K's request settings are unchanged.
 - GPQA is skipped, with its reason, for a custom `EVAL_TASKS_DIR`, a batched concurrency list, a
   concurrency below 16, or a model without such settings; GSM8K then runs alone. A skipped GPQA
-  does not fail the eval. `EVAL_GPQA_TIMEOUT_S` (default 7200) bounds the combined call and each
+  does not fail the eval. `EVAL_GPQA_TIMEOUT_S` (default 14400) bounds the combined call and each
   of its requests.
 - Both tasks land in one `results_*.json`, as collection and reuse read one result file per
   eval. The suite stays `gsm8k`; rows are told apart by task. `gpqa_report.json` records the
@@ -645,6 +647,20 @@ that fails or times out fails the eval, and the `exact_match,strict-match` score
   "GPQA Diamond" table.
 - `Idavidrein/gpqa` is gated on Hugging Face: the job's `HF_TOKEN` must belong to an account that
   has accepted its terms. Multi-node evals receive `HF_TOKEN` through `post_eval.passthrough_env`.
+
+### Agentic MMMU-Pro vision
+
+With `EVAL_IMAGES=1`, the GPQA call also runs `infx/evals/mmmu_pro_vision.yaml`: the same 13
+questions from each of the 30 subjects of MMMU-Pro's `vision` config (390 requests). Each is one
+screenshot holding the question and up to 10 options; the text prompt only asks for an answer, so
+a server that drops or garbles images scores near chance. It uses GPQA's sampling, is skipped
+whenever GPQA is, and shares its deadline. `max_tokens` is the request context less 32768 for the
+image, capped at 262144 like GPQA's.
+
+Every run asks the same questions, so a model's score repeats within about 1.3 points (one standard
+error). A model's threshold is therefore 4 to 5 points below its normal score, averaged over its
+runs; GLM-5.4 on screenshots blurred to a quarter of their resolution loses 7 and fails. Models
+without an entry use `0.65` until they have a score.
 
 ### Workflow structure
 - `e2e-tests.yml`: `test-sweep-evals` (single-node fixed-seq-len), `test-sweep-multi-node-evals`
@@ -695,10 +711,16 @@ cat ./evals/agg_eval_all.json | jq '[.[] | select(.hw == "B200")]'
 | `em_strict` | Strict exact match (requires `####` format) |
 | `em_flexible` | Flexible extraction (looser number matching) |
 | `n_eff` | Number of samples evaluated |
+| `output_tokens_mean`, `_p50`, `_p90`, `_p99`, `_max` | Output tokens per lm-eval reply as the server's `usage` reports them, reasoning included. A change that keeps the score but lengthens replies shows here |
+| `output_truncated` | Share of lm-eval replies that hit their token limit |
+| `prompt_tokens_mean` | Mean prompt tokens per lm-eval request, image tokens included |
 | `task` | Eval task name (e.g., `gsm8k`) |
 | `eval_suite` | Explicit suite identity used for collection and artifact reuse |
 | `infrastructure_success` | `false` when setup, transport, timeout, sample-count, or score validation failed |
 | `integration_error` | Structured infrastructure failure type and message, otherwise `null` |
+
+The token metrics are not gated. `output_tokens_results.jsonl` in the eval artifact holds the
+counts of each request by task and `doc_id`, so two runs can be compared question by question.
 
 Collection retains the latest attempt for each artifact or batched concurrency.
 Raw compatibility artifacts encode infrastructure failures with `score: 0`,
@@ -719,7 +741,8 @@ attempt cannot replace a newer failed retry.
 | `EVAL_MAX_MODEL_LEN` | unset | Explicit lm-eval request budget. Unset means `MAX_MODEL_LEN` capped at the model's native maximum, or 16384 when neither is known |
 | `EVAL_CONC` | Workflow-selected; srt-slurm falls back to the highest benchmark concurrency | Multi-node eval concurrency, passed as `--concurrency`. A space-separated list enables sequential batched evals against one live engine |
 | `EVAL_GPQA_PRIVATE_CACHE` | unset | Set to `1` on GB200 so online GPQA calls download Hub blobs and processed datasets into temporary storage writable by the eval process. GSM8K in the same call shares that storage. Offline calls retain their preloaded caches. The model server keeps its existing checkpoint. |
-| `EVAL_GPQA_TIMEOUT_S` | `7200` | Deadline of the agentic lm-eval call that runs GSM8K and GPQA Diamond |
+| `EVAL_GPQA_TIMEOUT_S` | `14400` | Deadline of the agentic lm-eval call that runs GSM8K, GPQA Diamond and MMMU-Pro |
+| `EVAL_IMAGES` | unset | Set to `1` in the recipe of a server that accepts images to add MMMU-Pro vision to agentic evals |
 | `EVAL_LIMIT` | empty | Limit eval to first N instances (smoke tests). Empty means the full set |
 
 ### Score validation
@@ -752,10 +775,12 @@ attempt cannot replace a newer failed retry.
 
 - `lm_eval_sitecustomize.py`: reasoning-token handling
   (extracts `reasoning_content` when `message.content` is empty) and TRT
-  compatibility (no `{"type": "text"}` injection for non-HF tokenizers).
+  compatibility (no `{"type": "text"}` injection for non-HF tokenizers), image requests, and
+  output token counts.
   Each lm-eval run copies it into a temp dir as `sitecustomize.py` on `PYTHONPATH`.
 
 ## Task files
 The following files are task definitions from lm-eval. More information on changes lives within the files:
 - `infx/evals/gsm8k.yaml`
+- `infx/evals/mmmu_pro_vision.yaml`
 - `infx/evals/gpqa_diamond.yaml`
