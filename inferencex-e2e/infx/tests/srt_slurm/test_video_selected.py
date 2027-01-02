@@ -131,6 +131,19 @@ def test_selected_engine_revision_must_match_bound_point(native_fragment):
         video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
 
 
+@pytest.mark.repo_data
+@pytest.mark.parametrize(("host", "probe"), [
+    ("0.0.0.0", "http"), ("::", "http"), ("172.17.0.1", "log"),
+])  # fmt: skip
+def test_server_on_one_address_is_probed_through_its_log(native_fragment, host, probe):
+    raw, write = native_fragment
+    args = raw["services"][0]["args"]
+    args[args.index("--host") + 1] = host
+    args.append("--disable-conditioning-cache")
+    [bound] = video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)["services"]
+    assert {"http", "log"} & bound["readiness"].keys() == {probe}
+
+
 def _as_vllm(raw):
     [server] = raw["services"]
     server["args"] = [

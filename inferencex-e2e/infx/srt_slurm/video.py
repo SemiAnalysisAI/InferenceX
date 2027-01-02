@@ -58,6 +58,10 @@ VIDEO_ENV = (
 _SERVER = "video-server"
 _VR200_COMPILER = "benchmarks/single_node/vr200-omni.sh"
 _VR200_PREAMBLE = f"source /infmax-workspace/{_VR200_COMPILER}"
+# A server on one address does not answer at the node name srt-slurm probes, so its log shows the
+# start instead. The client then waits for /health.
+_SERVER_STARTED = "Application startup complete"
+_ANY_ADDRESS = frozenset({"0.0.0.0", "::"})  # noqa: S104 - compared, not bound
 _RAY = "benchmarks/single_node/ray-omni.sh"
 # docs/waiver/6090.md files the Ray wheel for these clusters and images only.
 _RAY_CLUSTERS = ("cluster:gb200-nv", "cluster:gb300-nv")
@@ -311,7 +315,9 @@ def _bind_command(
     for flag, value in expected.items():
         if _argument(command, flag) != value:
             raise ValueError(f"video engine {flag} must match the bound value {value!r}")
-    _argument(command, "--host")
+    if _argument(command, "--host") not in _ANY_ADDRESS:
+        del service["readiness"]["http"]
+        service["readiness"]["log"] = {"pattern": _SERVER_STARTED}
     return arguments
 
 
@@ -360,6 +366,13 @@ _REVIEWED = {
             "--performance-mode": frozenset({"speed"}),
             "--enable-torch-compile": None,
             "--dit-cpu-offload": None,
+            "--text-encoder-cpu-offload": frozenset({"true"}),
+            "--vae-cpu-offload": frozenset({"true"}),
+            "--layerwise-offload-components": frozenset(
+                {"dit,text_encoder", "dit,text_encoder,vae"}
+            ),
+            "--dit-offload-prefetch-size": frozenset({"1"}),
+            "--dit-layerwise-resident-layers": frozenset({"0", "8", "20"}),
             # The plan pins it; srt_selected and the attestation compare.
             "--flow-shift": None,
             # Copies SGLANG.dense_attention in attestation.py, which infx has no import path to.
@@ -386,7 +399,17 @@ _REVIEWED = {
     # is the only check of every other setting. --cache-config is judged by its JSON.
     "vllm-omni": _Reviewed(
         engine="vLLM-Omni",
-        switches=frozenset({"--omni", "--trust-remote-code", "--vae-use-tiling"}),
+        switches=frozenset(
+            {
+                "--omni",
+                "--trust-remote-code",
+                "--vae-use-tiling",
+                "--enforce-eager",
+                "--enable-cpu-offload",
+                "--enable-distributed-layerwise-offload",
+                "--dlo-no-use-allgather",
+            }
+        ),
         flags={
             "--served-model-name": None,
             "--host": None,
@@ -414,6 +437,10 @@ _REVIEWED = {
                 }
             ),
             "--cache-config": None,
+            "--diffusion-offload-config": frozenset(
+                {'{"mode":"layer","components":["dit","text_encoder"]}'}
+            ),
+            "--dlo-resident-layers": frozenset({"12", "20", "24", "40"}),
         },
         env={
             "HF_HUB_OFFLINE": None,
@@ -453,7 +480,14 @@ class _ReviewedModel:
 _REVIEWED_MODELS = {
     "MiniMaxAI/MiniMax-H3": _ReviewedModel(
         # The pipeline the spec's workload names.
-        flags={"sglang": {"--model-variant": frozenset({"fl2va"})}, "vllm-omni": {}},
+        flags={
+            "sglang": {
+                "--model-variant": frozenset({"fl2va"}),
+                # Only memory mode decodes one VAE tile at a time; no flag sets that.
+                "--performance-mode": frozenset({"speed", "memory"}),
+            },
+            "vllm-omni": {},
+        },
         vllm_omni_default_on=("minimax_h3_adaln_cache",),
     ),
 }
@@ -702,7 +736,8 @@ def bind_video(
             "NODE_COUNT": str(nodes),
             "VIDEO_NODE_INDEX": "{index}",
         }
-        del service["readiness"]["http"]
+        # Already gone when --host is one address.
+        service["readiness"].pop("http", None)
         service["readiness"]["log"] = {"pattern": _NODE_READY[runtime]}
         if runtime == "vllm-omni":
             _refuse_unwaived_ray(environment, gpus, nodes)
