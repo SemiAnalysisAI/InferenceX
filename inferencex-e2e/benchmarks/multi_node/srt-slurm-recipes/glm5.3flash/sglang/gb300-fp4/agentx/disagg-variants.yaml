@@ -8,13 +8,13 @@ base:
     container: {}
     frameworks:
       dynamo: 1.9.0.dev20261210
-      sglang: 0.0.0.dev1+g5c6826e5e
+      sglang: 0.0.0.dev1+g41d59c3c7
   resources:
     gpu_type: gb300
     gpus_per_node: 4
   slurm:
     time_limit: '4:00:00'
-  # The container image ships ai-dynamo 1.9.0.dev20261210, SGLang 5c6826e5e, and sgl-nvidia-mega 00a3751db1.
+  # The container image ships ai-dynamo 1.9.0.dev20261210, SGLang 41d59c3c75, and sgl-nvidia-mega ffc4fd0ee4.
   dynamo:
     install: false
   observability:
@@ -93,6 +93,10 @@ base:
         dsa-prefill-backend: trtllm
         dsa-decode-backend: trtllm
         moe-runner-backend: flashinfer_trtllm
+        speculative-algorithm: EAGLE
+        speculative-num-steps: 5
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 6
         disable-decode-cuda-graph: true
         disable-prefill-cuda-graph: true
         mamba-full-memory-ratio: 0.25
@@ -225,80 +229,6 @@ base:
     mem: '0'
     container-remap-root: ''
 
-override_1p2d_tp4_tp8_c12:
-  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p2d-tp4-tp8-c12
-  roles:
-    decode:
-      env:
-        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
-        SGLANG_ENABLE_METADATA_GLUE_GRAPH: '1'
-        SGLANG_SPEC_DRAFT_ARGMAX_EXCHANGE: '1'
-        SGLANG_SPEC_DRAFT_TOPK1_SINK: '1'
-        SGLANG_SPEC_DRAFT_INPUT_NO_COPY: '1'
-        SGLANG_NEXTN_MOE_DEFER_FINALIZE: '1'
-        SGLANG_OPT_MULTIMEM_AG_MNNVL: '1'
-        SGLANG_OPT_BF16_TGV_H4096_DISPATCH: '1'
-      args:
-        tensor-parallel-size: 8
-        enable-nvidia-megakernel: true
-        max-running-requests: 16
-        cuda-graph-max-bs-decode: 16
-
-override_1p2d_tp4_tp8_c24:
-  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p2d-tp4-tp8-c24
-  roles:
-    decode:
-      env:
-        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
-        SGLANG_ENABLE_METADATA_GLUE_GRAPH: '1'
-        SGLANG_SPEC_DRAFT_ARGMAX_EXCHANGE: '1'
-        SGLANG_SPEC_DRAFT_TOPK1_SINK: '1'
-        SGLANG_SPEC_DRAFT_INPUT_NO_COPY: '1'
-        SGLANG_NEXTN_MOE_DEFER_FINALIZE: '1'
-        SGLANG_OPT_MULTIMEM_AG_MNNVL: '1'
-        SGLANG_OPT_BF16_TGV_H4096_DISPATCH: '1'
-      args:
-        tensor-parallel-size: 8
-        enable-nvidia-megakernel: true
-        max-running-requests: 24
-        cuda-graph-max-bs-decode: 16
-
-override_1p4d_tp4_c32:
-  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p4d-tp4-c32
-  roles:
-    decode:
-      env:
-        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
-        SGLANG_ENABLE_METADATA_GLUE_GRAPH: '1'
-        SGLANG_SPEC_DRAFT_ARGMAX_EXCHANGE: '1'
-        SGLANG_SPEC_DRAFT_TOPK1_SINK: '1'
-        SGLANG_SPEC_DRAFT_INPUT_NO_COPY: '1'
-        SGLANG_NEXTN_MOE_DEFER_FINALIZE: '1'
-        SGLANG_OPT_MULTIMEM_AG_MNNVL: '1'
-        SGLANG_OPT_BF16_TGV_H4096_DISPATCH: '1'
-      args:
-        enable-nvidia-megakernel: true
-        max-running-requests: 32
-        cuda-graph-max-bs-decode: 16
-
-override_1p4d_tp4_c48:
-  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p4d-tp4-c48
-  roles:
-    decode:
-      env:
-        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
-        SGLANG_ENABLE_METADATA_GLUE_GRAPH: '1'
-        SGLANG_SPEC_DRAFT_ARGMAX_EXCHANGE: '1'
-        SGLANG_SPEC_DRAFT_TOPK1_SINK: '1'
-        SGLANG_SPEC_DRAFT_INPUT_NO_COPY: '1'
-        SGLANG_NEXTN_MOE_DEFER_FINALIZE: '1'
-        SGLANG_OPT_MULTIMEM_AG_MNNVL: '1'
-        SGLANG_OPT_BF16_TGV_H4096_DISPATCH: '1'
-      args:
-        enable-nvidia-megakernel: true
-        max-running-requests: 48
-        cuda-graph-max-bs-decode: 24
-
 override_1p4d_tp4_c64:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p4d-tp4-c64
   roles:
@@ -360,6 +290,10 @@ override_1p4d_tp2_c64:
 override_1p1d_tp4_dep8_c128:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p1d-tp4-dep8-c128
   roles:
+    prefill:
+      args:
+        speculative-num-steps: 4
+        speculative-num-draft-tokens: 5
     decode:
       nodes: 2
       env:
@@ -397,6 +331,8 @@ override_2p1d_tp2_dep8_c256:
     prefill:
       nodes: 1
       args:
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
         tensor-parallel-size: 2
         hicache-size: 180
     decode:
@@ -440,6 +376,8 @@ override_4p1d_tp2_dep8_c384:
     prefill:
       nodes: 2
       args:
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
         tensor-parallel-size: 2
         hicache-size: 180
     decode:
@@ -483,6 +421,8 @@ override_4p1d_tp2_dep8_c512:
     prefill:
       nodes: 2
       args:
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
         tensor-parallel-size: 2
         hicache-size: 180
     decode:
@@ -527,6 +467,8 @@ override_6p1d_tp2_dep8_c768:
     prefill:
       nodes: 3
       args:
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
         tensor-parallel-size: 2
         hicache-size: 180
     decode:

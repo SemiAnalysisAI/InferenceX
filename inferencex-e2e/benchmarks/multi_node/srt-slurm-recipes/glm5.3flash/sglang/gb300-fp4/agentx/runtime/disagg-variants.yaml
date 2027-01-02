@@ -1,0 +1,255 @@
+schema: 2
+
+base:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg
+  identity:
+    model:
+      revision: 1d00738646cbb0c6d0a9eb403dac5f366f1473a7
+    container: {}
+    frameworks:
+      dynamo: 1.9.0.dev20261210
+      sglang: 0.0.0.dev1+g41d59c3c7
+  resources:
+    gpu_type: gb300
+    gpus_per_node: 4
+  slurm:
+    time_limit: '4:00:00'
+  dynamo:
+    install: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  frontend:
+    type: dynamo
+    nginx_session_affinity: false
+    nginx_session_affinity_header: X-Dynamo-Session-ID
+    enable_multiple_frontends: false
+    env:
+      DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: '3600'
+      DYN_ROUTER_TEMPERATURE: '0'
+      DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: '10000'
+      DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: '10000'
+      DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: '10000'
+    args:
+      router-mode: kv
+      router-replica-sync: true
+      router-session-affinity-ttl-secs: '14400'
+      router-decode-active-request-weight: '10000000'
+      active-decode-blocks-threshold: None
+      active-prefill-tokens-threshold: None
+      active-prefill-tokens-threshold-frac: None
+  engine: sglang
+  roles:
+    prefill:
+      nodes: 1
+      kv_events: true
+      env:
+        TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE: '100000'
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '100000'
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '100000'
+        SGLANG_USE_MESSAGE_QUEUE_BROADCASTER: '0'
+        SGLANG_MOONCAKE_CUSTOM_MEM_POOL: NVLINK
+        SGLANG_MOONCAKE_NVLINK_LAYER_BATCHES: '3'
+        SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE: '0'
+        SGLANG_GLM_NEXTN_MOE_PTPC: '0'
+        SGLANG_MB16_A2A_FP8_COMBINE: '0'
+        SGLANG_ENABLE_MLP_SYNC_METADATA_FILL: '1'
+        MC_FORCE_MNNVL: '1'
+        MC_USE_TENT: '0'
+        MC_USE_TEV1: '0'
+        MC_ENABLE_PARALLEL_REG_MR: '0'
+        MC_TCP_BIND_ADDRESS: '{node}'
+        WITH_NVIDIA_PEERMEM: '0'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: '10000'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: '10000'
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: '10000'
+        NCCL_MNNVL_ENABLE: '1'
+        NCCL_CUMEM_ENABLE: '1'
+        NVSHMEM_REMOTE_TRANSPORT: none
+        NVSHMEM_IB_ENABLE_IBGDA: '0'
+        CUTE_DSL_ARCH: sm_103a
+        HF_HUB_OFFLINE: '1'
+        PYTHONUNBUFFERED: '1'
+        PYTHONNOUSERSITE: '1'
+        OMP_NUM_THREADS: '1'
+        OPENBLAS_NUM_THREADS: '1'
+        MKL_NUM_THREADS: '1'
+      args:
+        served-model-name: nvidia/GLM-5.3-Flash-NVFP4
+        trust-remote-code: true
+        watchdog-timeout: 1800
+        quantization: modelopt_fp4
+        kv-cache-dtype: fp8_e4m3
+        disaggregation-transfer-backend: mooncake
+        context-length: 1048576
+        tensor-parallel-size: 4
+        expert-parallel-size: 1
+        dsa-prefill-backend: trtllm
+        dsa-decode-backend: trtllm
+        moe-runner-backend: flashinfer_trtllm
+        disable-decode-cuda-graph: true
+        disable-prefill-cuda-graph: true
+        mamba-full-memory-ratio: 0.25
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        chunked-prefill-size: 16384
+        max-prefill-tokens: 16384
+        max-running-requests: 64
+        mem-fraction-static: 0.88
+        enable-hierarchical-cache: true
+        hicache-size: 120
+        hicache-write-policy: write_back
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+        router-mode: kv
+        router-replica-sync: true
+        router-session-affinity-ttl-secs: '14400'
+        weight-loader-prefetch-checkpoints: true
+        model-loader-extra-config: '{"enable_multithread_load":true}'
+        enable-metrics: true
+        enable-cache-report: true
+        enable-request-time-stats-logging: true
+    decode:
+      nodes: 4
+      env:
+        TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE: '100000'
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '100000'
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '100000'
+        SGLANG_USE_MESSAGE_QUEUE_BROADCASTER: '0'
+        SGLANG_MOONCAKE_CUSTOM_MEM_POOL: NVLINK
+        SGLANG_MOONCAKE_NVLINK_LAYER_BATCHES: '3'
+        SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE: '0'
+        SGLANG_GLM_NEXTN_MOE_PTPC: '0'
+        SGLANG_MB16_A2A_FP8_COMBINE: '0'
+        SGLANG_DISAGG_DECODE_NONBLOCKING_ADMIT: '1'
+        MC_FORCE_MNNVL: '1'
+        MC_USE_TENT: '0'
+        MC_USE_TEV1: '0'
+        MC_ENABLE_PARALLEL_REG_MR: '0'
+        MC_TCP_BIND_ADDRESS: '{node}'
+        WITH_NVIDIA_PEERMEM: '0'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: '10000'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: '10000'
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: '10000'
+        NCCL_MNNVL_ENABLE: '1'
+        NCCL_CUMEM_ENABLE: '1'
+        NVSHMEM_REMOTE_TRANSPORT: none
+        NVSHMEM_IB_ENABLE_IBGDA: '0'
+        CUTE_DSL_ARCH: sm_103a
+        SGLANG_FLASHINFER_NUM_MAX_DISPATCH_TOKENS_PER_RANK: '512'
+        SGLANG_CLIP_MAX_NEW_TOKENS_ESTIMATION: '8'
+        HF_HUB_OFFLINE: '1'
+        PYTHONUNBUFFERED: '1'
+        PYTHONNOUSERSITE: '1'
+        OMP_NUM_THREADS: '1'
+        OPENBLAS_NUM_THREADS: '1'
+        MKL_NUM_THREADS: '1'
+      args:
+        served-model-name: nvidia/GLM-5.3-Flash-NVFP4
+        trust-remote-code: true
+        watchdog-timeout: 1800
+        quantization: modelopt_fp4
+        kv-cache-dtype: fp8_e4m3
+        disaggregation-transfer-backend: mooncake
+        context-length: 1048576
+        tensor-parallel-size: 4
+        expert-parallel-size: 1
+        dsa-prefill-backend: trtllm
+        dsa-decode-backend: trtllm
+        moe-runner-backend: flashinfer_trtllm
+        speculative-algorithm: EAGLE
+        speculative-num-steps: 5
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 6
+        enable-linear-replayssm-spec: true
+        mamba-full-memory-ratio: 0.25
+        disaggregation-decode-extra-slots: 8
+        mem-fraction-static: 0.85
+        max-running-requests: 48
+        cuda-graph-max-bs-decode: 24
+        chunked-prefill-size: 8192
+        stream-interval: 60
+        skip-tokenizer-init: true
+        router-mode: kv
+        router-replica-sync: true
+        router-decode-active-request-weight: '10000000'
+        weight-loader-prefetch-checkpoints: true
+        model-loader-extra-config: '{"enable_multithread_load":true}'
+        enable-metrics: true
+        enable-cache-report: true
+        enable-request-time-stats-logging: true
+  health_check:
+    max_attempts: 720
+    interval_seconds: 10
+  benchmark:
+    env:
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"reasoning_effort":"max"},"temperature":1,"top_p":0.95}'
+      KV_OFFLOAD_DRAM_SIZE: 480GB
+  services:
+  - name: etcd
+    type: etcd
+    placement:
+      node: infra
+  - name: nats
+    type: nats
+    placement:
+      node: infra
+    options:
+      max_payload_mb: 64
+  - name: otel-collector
+    type: otel-collector
+    enabled: false
+  sbatch_directives:
+    mem: '0'
+    cpus-per-task: '144'
+  srun_options:
+    mem: '0'
+    container-remap-root: ''
+
+override_2p4d_tp2_tp4_c61:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-2p4d-tp2-tp4-c61
+  roles:
+    prefill:
+      env:
+        SGLANG_ENABLE_MHC_PREFILL_PREWARM: '1'
+        SGLANG_GLM53_FLASH_PROFILE: c61
+      args:
+        cuda-graph-max-bs-prefill: 4096
+        hicache-size: 180
+        mamba-ssm-dtype: float32
+        page-size: 256
+        speculative-algorithm: EAGLE
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 6
+        speculative-num-steps: 5
+        tensor-parallel-size: 2
+        disable-prefill-cuda-graph: null
+    decode:
+      env:
+        SGLANG_ENABLE_MHC_PREFILL_PREWARM: '0'
+        SGLANG_ENABLE_SERVING_WARMUP: '1'
+        SGLANG_GLM53_FLASH_PRESET: gb300-tp4-c48
+        SGLANG_OPT_PD_DECODE_OPEN_STEPS: '128'
+        SGLANG_OPT_PD_DECODE_SOFT_LIMIT: '2'
+        SGLANG_OPT_PD_DECODE_WAIT_STEPS: '96'
+        SGLANG_SERVING_WARMUP_MAX_BS: '8'
+        # srtctl expands worker env with str.format_map, so literal braces are doubled.
+        SGLANG_SERVING_WARMUP_SAMPLING: '{{"temperature":1,"top_p":0.95}}'
+        SGLANG_GLM53_FLASH_PROFILE: c61
+      args:
+        cuda-graph-max-bs-decode: 12
+        enable-nvidia-megakernel: true
+        freeze-gc-after-init: true
+        mamba-ssm-dtype: float32
+        max-running-requests: 12
+        page-size: 256
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 720GB

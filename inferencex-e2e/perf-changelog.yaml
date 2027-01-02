@@ -15673,3 +15673,14 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - glm5.3flash-fp4-gb300-dynamo-sglang-agentic-disagg
+    - glm5.3flash-fp4-gb300-dynamo-sglang-agentic-agg-megakernel
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move both configs from lmsysorg/sglang:dev-glm53-flash-agentx@sha256:0dd53a4da901e196f9af84923cc7b4464c78670cd05ffa1c948f719be30516d9 (SGLang 5c6826e5e, sgl-nvidia-mega 00a3751db1) to lmsysorg/sglang-agentx:glm53-flash-agentx-runtime-review-41d59c3@sha256:aecc2236bf305e1a2fb46db9fecf9efde9fd0eed15232b7ef543048963f804d7, built by sgl-project/sglang release-agentx-image.yml run 52905371580 from branch agentx/glm53-flash-runtime-review-1231 at 41d59c3c75 with sgl-nvidia-mega ffc4fd0ee4 and ai-dynamo 1.9.0.dev20261210. Both commits descend from the previous image's, so every point on the curve runs one image."
+    - "glm5.3flash-fp4-gb300-dynamo-sglang-agentic-agg-megakernel: aggregated megakernel workers at concurrency 1 on TP4 (1 tray), TP8 (2 trays) and TP16 (4 trays), from runtime/agg-mk-variants.yaml. Each sets SGLANG_GLM53_FLASH_PRESET (gb300-tp4-c1, gb300-tp8-c1, gb300-tp8-c1) and SGLANG_GLM53_FLASH_PROFILE (tp4-c1, tp8-c1, tp16-c1), which select the branch's opt-in kernel defaults for that topology."
+    - "glm5.3flash-fp4-gb300-dynamo-sglang-agentic-disagg: add 2 TP2 prefills with HiCache and 4 TP4 megakernel decodes at concurrency 61 (runtime/disagg-variants.yaml:override_2p4d_tp2_tp4_c61, preset gb300-tp4-c48, profile c61, at most 12 running requests per decode, page size 256, FP32 Mamba SSM state). Remove concurrency 12, 24 (1P4+2D8), 32 and 48 (1P4+4D4) and their recipe overrides. The remaining eight points (1P4+4D4 at 64, 1P4+4D2 at 48 and 64, DEP8 at 128 to 768) keep their decode recipes and flags and set no profile, so they run the image's default code path. Their prefills now run the same EAGLE MTP settings as their decodes (5 steps / 6 draft tokens, 4 / 5 at DEP8 concurrency 128, 3 / 4 at DEP8 256 to 768); without it the decode draft head had no draft KV for the prompt, and these points measured an acceptance length of 0.91 to 0.94 of golden."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6042
