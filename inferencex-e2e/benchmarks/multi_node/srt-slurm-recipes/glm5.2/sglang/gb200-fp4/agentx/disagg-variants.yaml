@@ -6,8 +6,8 @@ base:
     model: {}
     container: {}
     frameworks:
-      dynamo: 1.6.0.dev20261019
-      sglang: 0.0.0.dev1+gab580b2e0
+      dynamo: 1.9.0.dev20261214
+      sglang: 0.0.0.dev1+g2e64d25d1
   resources:
     gpu_type: gb200
     gpus_per_node: 4
@@ -65,7 +65,8 @@ base:
         chunked-prefill-size: 8192
         max-prefill-tokens: 8192
         max-running-requests: 64
-        disable-cuda-graph: true
+        disable-prefill-cuda-graph: true
+        disable-decode-cuda-graph: true
         moe-runner-backend: flashinfer_cutedsl
         fp4-gemm-backend: flashinfer_cutedsl
         weight-loader-prefetch-checkpoints: true
@@ -178,6 +179,10 @@ override_1p6d_pp8_tp4_c36:
         mem-fraction-static: 0.94
         max-running-requests: 24
         cuda-graph-max-bs-decode: 24
+  benchmark:
+    env:
+      # hicache-size 160 GB per prefill PP rank, eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1280GB'
 
 override_1p4d_pp8_tp4_c48:
   name: glm5.2-fp4-gb200-dynamo-sglang-agentx-disagg-1p4d-pp8-tp4-c48
@@ -196,6 +201,10 @@ override_1p4d_pp8_tp4_c48:
         mem-fraction-static: 0.94
         max-running-requests: 24
         cuda-graph-max-bs-decode: 24
+  benchmark:
+    env:
+      # hicache-size 160 GB per prefill PP rank, eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1280GB'
 
 override_1p2d_pp8_dep8_c64:
   name: glm5.2-fp4-gb200-dynamo-sglang-agentx-disagg-1p2d-pp8-dep8-c64
@@ -204,10 +213,9 @@ override_1p2d_pp8_dep8_c64:
       nodes: 4
       args:
         tensor-parallel-size: 8
-        data-parallel-size: 8
+        attn-dp-size: 8
         expert-parallel-size: 8
-        enable-dp-attention: true
-        moe-a2a-backend: flashinfer
+        moe-a2a-backend: flashinfer_nvlink_one_sided
         moe-runner-backend: flashinfer_trtllm
         speculative-moe-a2a-backend: none
         speculative-moe-runner-backend: flashinfer_trtllm
@@ -216,6 +224,10 @@ override_1p2d_pp8_dep8_c64:
         # Divided across the 8 DP ranks: 32 per rank, the decode graph batch.
         max-running-requests: 256
         cuda-graph-max-bs-decode: 32
+  benchmark:
+    env:
+      # hicache-size 160 GB per prefill PP rank, eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1280GB'
 
 override_1p2d_pp8_dep8_c96:
   name: glm5.2-fp4-gb200-dynamo-sglang-agentx-disagg-1p2d-pp8-dep8-c96
@@ -227,10 +239,9 @@ override_1p2d_pp8_dep8_c96:
       nodes: 4
       args:
         tensor-parallel-size: 8
-        data-parallel-size: 8
+        attn-dp-size: 8
         expert-parallel-size: 8
-        enable-dp-attention: true
-        moe-a2a-backend: flashinfer
+        moe-a2a-backend: flashinfer_nvlink_one_sided
         moe-runner-backend: flashinfer_trtllm
         speculative-moe-a2a-backend: none
         speculative-moe-runner-backend: flashinfer_trtllm
@@ -238,6 +249,10 @@ override_1p2d_pp8_dep8_c96:
         mem-fraction-static: 0.9
         max-running-requests: 256
         cuda-graph-max-bs-decode: 32
+  benchmark:
+    env:
+      # hicache-size 160 GB per prefill PP rank, eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1280GB'
 
 override_1p1d_pp8_dep8_c96:
   name: glm5.2-fp4-gb200-dynamo-sglang-agentx-disagg-1p1d-pp8-dep8-c96
@@ -251,10 +266,9 @@ override_1p1d_pp8_dep8_c96:
       nodes: 2
       args:
         tensor-parallel-size: 8
-        data-parallel-size: 8
+        attn-dp-size: 8
         expert-parallel-size: 8
-        enable-dp-attention: true
-        moe-a2a-backend: flashinfer
+        moe-a2a-backend: flashinfer_nvlink_one_sided
         moe-runner-backend: flashinfer_trtllm
         speculative-moe-a2a-backend: none
         speculative-moe-runner-backend: flashinfer_trtllm
@@ -262,6 +276,10 @@ override_1p1d_pp8_dep8_c96:
         mem-fraction-static: 0.9
         max-running-requests: 256
         cuda-graph-max-bs-decode: 32
+  benchmark:
+    env:
+      # hicache-size 100 GB per prefill PP rank, eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '800GB'
 
 override_2p1d_pp8_dep16_c224:
   name: glm5.2-fp4-gb200-dynamo-sglang-agentx-disagg-2p1d-pp8-dep16-c224
@@ -272,10 +290,9 @@ override_2p1d_pp8_dep16_c224:
       nodes: 4
       args:
         tensor-parallel-size: 16
-        data-parallel-size: 16
+        attn-dp-size: 16
         expert-parallel-size: 16
-        enable-dp-attention: true
-        moe-a2a-backend: flashinfer
+        moe-a2a-backend: flashinfer_nvlink_one_sided
         moe-runner-backend: flashinfer_trtllm
         speculative-moe-a2a-backend: none
         speculative-moe-runner-backend: flashinfer_trtllm
@@ -284,6 +301,10 @@ override_2p1d_pp8_dep16_c224:
         # Divided across the 16 DP ranks: 32 per rank, the decode graph batch.
         max-running-requests: 512
         cuda-graph-max-bs-decode: 32
+  benchmark:
+    env:
+      # hicache-size 160 GB per prefill PP rank, 16 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2560GB'
 
 override_3p1d_pp8_dep16_c336:
   name: glm5.2-fp4-gb200-dynamo-sglang-agentx-disagg-3p1d-pp8-dep16-c336
@@ -294,10 +315,9 @@ override_3p1d_pp8_dep16_c336:
       nodes: 4
       args:
         tensor-parallel-size: 16
-        data-parallel-size: 16
+        attn-dp-size: 16
         expert-parallel-size: 16
-        enable-dp-attention: true
-        moe-a2a-backend: flashinfer
+        moe-a2a-backend: flashinfer_nvlink_one_sided
         moe-runner-backend: flashinfer_trtllm
         speculative-moe-a2a-backend: none
         speculative-moe-runner-backend: flashinfer_trtllm
@@ -305,3 +325,7 @@ override_3p1d_pp8_dep16_c336:
         mem-fraction-static: 0.94
         max-running-requests: 512
         cuda-graph-max-bs-decode: 32
+  benchmark:
+    env:
+      # hicache-size 160 GB per prefill PP rank, 24 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '3840GB'
