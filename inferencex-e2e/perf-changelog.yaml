@@ -15673,3 +15673,12 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - glm5.4-fp8-b300-sglang-agentic-mtp-dram
+  scenario-type: [agentic-coding]
+  description:
+    - "Add a separate GLM-5.4 SGLang DRAM curve on eight B300 GPUs. HiCache uses direct I/O and write-back with 282 GB of host KV per rank, about 2,395 GB per node including the DSA indexer. Sweep TP8 at concurrency 8 to 32 and MegaMoE with attention DP8 and EP8 at 24 to 192."
+    - "Native MXFP8 weights, FP8 E4M3 KV and native MTP (K=3)."
+    - "On DEP8, sgl-router uses the AgentX session ID to keep each session on one attention rank so later turns can reuse its cached prefix. TP8 still serves requests directly."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5994
