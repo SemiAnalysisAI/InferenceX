@@ -400,7 +400,11 @@ def bind_workload(
         )
     # An eval needs the recipe's parsers; an AgentX throughput launch serves with them off.
     if agentic and "true" not in (environment.get("EVAL_ONLY"), environment.get("RUN_EVAL")):
-        disable_output_parsers(bound)
+        router = parse_component_metadata(
+            environment.get(_METADATA_ENV["router"]), _METADATA_ENV["router"], version_optional=True
+        )
+        smg_version = (router or {}).get("version") if (router or {}).get("name") == "smg" else None
+        disable_output_parsers(bound, smg_version)
     _bind_components(bound, environment)
     return bound
 

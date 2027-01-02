@@ -1345,7 +1345,7 @@ glm5.3-fp4-mi355x-tokenspeed-agentic-mtp:
   precision: fp4
   framework: tokenspeed
   multinode: false
-  router: { name: smg, version: 1.17.1.post20261217 }
+  router: { name: smg, version: 1.18.0.post20261224 }
   srt-recipe-dir: glm5.3/tokenspeed/mi355x-fp4/agentx
   scenarios:
     agentic-coding:

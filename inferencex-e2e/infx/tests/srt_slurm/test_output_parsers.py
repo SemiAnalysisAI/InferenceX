@@ -1,6 +1,7 @@
 """AgentX throughput binds turn every output parser off; eval servers keep them."""
 
 import copy
+import json
 from typing import Any
 
 import pytest
@@ -20,11 +21,11 @@ def vllm(frontend: str | None = None, **role: Any) -> dict[str, Any]:
     return recipe
 
 
-def off(recipe: dict[str, Any]) -> dict[str, Any]:
+def off(recipe: dict[str, Any], smg_version: str | None = None) -> dict[str, Any]:
     """The recipe with its parsers off, after checking a second pass changes nothing."""
-    disable_output_parsers(recipe)
+    disable_output_parsers(recipe, smg_version)
     once = copy.deepcopy(recipe)
-    disable_output_parsers(recipe)
+    disable_output_parsers(recipe, smg_version)
     assert recipe == once
     return recipe
 
@@ -124,3 +125,49 @@ def test_smg_and_tilert_routers_pass_text_through() -> None:
     assert off(smg)["frontend"]["args"] == {**plain, "policy": "random"}
     assert off(bare)["frontend"]["args"] == plain
     assert off(tilert)["frontend"]["args"] == {"parser": "none", "port": 1}
+
+
+@pytest.mark.parametrize(
+    ("version", "symphony"),
+    [
+        (None, True),
+        ("1.13.0.post20261027", True),
+        ("1.15.9", True),
+        ("1.16.0", False),
+        ("1.18.0.post20261224", False),
+        ("2.0.0", False),
+        ("nightly", True),
+    ],
+)
+def test_only_smg_before_1_16_is_started_with_the_symphony_parser(
+    version: str | None, symphony: bool
+) -> None:
+    plain = {"reasoning-parser": "plain", "tool-call-parser": "plain"}
+    flag = {"parser": "symphony"} if symphony else {}
+
+    assert off({"frontend": {"type": "smg"}}, version)["frontend"]["args"] == {**flag, **plain}
+
+
+@pytest.mark.parametrize(
+    ("router", "symphony"),
+    [
+        ({"name": "smg", "version": "1.13.0.post20261027"}, True),
+        ({"name": "smg", "version": "1.18.0.post20261224"}, False),
+        ({"name": "smg"}, True),
+        (None, True),
+    ],
+)
+def test_a_throughput_bind_reads_the_smg_version_from_the_master_config(
+    router: dict[str, str] | None, symphony: bool
+) -> None:
+    recipe = {"schema": 2, "engine": "tokenspeed", "frontend": {"type": "smg"}}
+    recipe["benchmark"] = {"env": {}}
+    flags = {"EVAL_ONLY": "false", "RUN_EVAL": "false"}
+    if router is not None:
+        flags["ROUTER_METADATA"] = json.dumps(router)
+
+    bound = bind_workload(recipe, {**POINT, **flags}, agentic=True, multinode=True)
+
+    plain = {"reasoning-parser": "plain", "tool-call-parser": "plain"}
+    flag = {"parser": "symphony"} if symphony else {}
+    assert bound["frontend"]["args"] == {**flag, **plain}

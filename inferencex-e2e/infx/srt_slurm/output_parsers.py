@@ -8,9 +8,13 @@ client reads a low end-to-end latency. Evals need the recipe's parsers and keep 
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 PARSERS = ("reasoning-parser", "tool-call-parser")
+# The first SMG that reads the plain parser table under its default parser. Older SMG needs
+# --parser symphony for it; newer builds may not take that flag (TokenSpeed's SMG 1.18 rejects it).
+SMG_DEFAULT_READS_PLAIN = (1, 16)
 DYNAMO_PARSERS = ("dyn-reasoning-parser", "dyn-tool-call-parser")
 # vLLM rejects auto tool choice without a tool parser.
 VLLM_TOOL_ARGS = ("enable-auto-tool-choice", "tool-strict-level")
@@ -50,7 +54,16 @@ def _rust_frontend(recipe: dict[str, Any], role: dict[str, Any], engine: dict[st
     )
 
 
-def disable_output_parsers(recipe: dict[str, Any]) -> None:
+def _smg_needs_symphony_flag(smg_version: str | None) -> bool:
+    """Whether SMG ``smg_version`` reads the plain table only with ``--parser symphony``.
+
+    A version that does not start with ``major.minor``, or no version, gets the flag.
+    """
+    match = re.match(r"(\d+)\.(\d+)", smg_version or "")
+    return match is None or (int(match[1]), int(match[2])) < SMG_DEFAULT_READS_PLAIN
+
+
+def disable_output_parsers(recipe: dict[str, Any], smg_version: str | None) -> None:
     """Turn off every reasoning and tool-call parser in a bound ``recipe``, in place.
 
     Omitting the flag turns a parser off except where the server then picks the model's own:
@@ -58,14 +71,21 @@ def disable_output_parsers(recipe: dict[str, Any]) -> None:
     which SMG before 1.16 rejects under its default parser. SGLang has no such value: requests to
     Muse Spark, which it parses anyway, set ``separate_reasoning`` false, so reasoning streams
     as content. AgentX requests carry no tools, which leaves its tool-call parser idle.
+
+    Args:
+        recipe: The bound recipe, changed in place.
+        smg_version: The point's SMG version from the master config, or None if it declares
+            none. Only SMG before 1.16, or an unknown version, is started with
+            ``--parser symphony``.
     """
     dynamo = recipe.get("dynamo") or {}
     _drop_flags(dynamo.get("sidecar_args") or [], tuple(f"--{name}" for name in DYNAMO_PARSERS))
     frontend = recipe.get("frontend") or {}
     if frontend.get("type") == "smg":
+        symphony = {"parser": "symphony"} if _smg_needs_symphony_flag(smg_version) else {}
         frontend["args"] = {
             **(frontend.get("args") or {}),
-            "parser": "symphony",
+            **symphony,
             **dict.fromkeys(PARSERS, "plain"),
         }
     elif frontend.get("type") == "tilert-router" and "parser" in (frontend.get("args") or {}):
