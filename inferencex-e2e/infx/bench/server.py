@@ -6,6 +6,7 @@ import argparse
 import codecs
 import http.client
 import json
+import math
 import os
 import sys
 import time
@@ -60,9 +61,15 @@ def process_alive(pid: int) -> bool:
 
 
 def wait_ready(
-    url: str, *, pid: int | None = None, log: Path | None = None, poll_s: float = POLL_S
+    url: str,
+    *,
+    pid: int | None = None,
+    log: Path | None = None,
+    poll_s: float = POLL_S,
+    timeout_s: float = math.inf,
 ) -> None:
     """Poll ``url`` until it answers below 400, streaming ``log``; fail once ``pid`` exits."""
+    deadline = time.monotonic() + timeout_s
     offset = 0
     inode: int | None = None
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -91,6 +98,8 @@ def wait_ready(
         if pid is not None and not process_alive(pid):
             stream()
             raise NotReadyError(f"process {pid} died before {url} became ready")
+        if time.monotonic() > deadline:
+            raise NotReadyError(f"{url} was not ready within {timeout_s:.0f}s")
         time.sleep(poll_s)
 
 
