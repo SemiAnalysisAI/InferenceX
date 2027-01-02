@@ -1,5 +1,5 @@
-name: Scan Branch Copies
-run-name: Security scan for run ${{ github.event.workflow_run.id }}
+name: Check Branch Copies
+run-name: Scan and classifier check for run ${{ github.event.workflow_run.id }}
 
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] runs default-branch code; the triggering revision is only read
@@ -16,7 +16,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: scan-branch-copies-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+  group: check-branch-copies-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
   cancel-in-progress: false
 
 jobs:
@@ -31,7 +31,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      report: ${{ steps.security-scan.outputs.report }}
+      report: ${{ steps.security-scan.outputs.report || steps.classifier.outputs.report }}
     steps:
       - name: Checkout the revision under test
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,6 +40,12 @@ jobs:
           path: .measured
           fetch-depth: 0
           persist-credentials: false
+      - name: Checkout the default branch's tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .tooling
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Compare the run's scan with the default branch's
         id: compare
         env:
@@ -76,6 +82,41 @@ jobs:
           path: .measured
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }} # zizmor: ignore[secrets-outside-env]
           github-token: ${{ github.token }}
+      - name: Require the default branch's classifier
+        id: classifier
+        if: vars.PRIORITY_SCHEDULER_ENABLED == 'true'
+        env:
+          CREATED_AT: ${{ github.event.workflow_run.created_at }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
+          PYTHONPATH: .tooling/inferencex-e2e
+        run: |
+          args=(--repo .measured --default-ref "origin/$DEFAULT_BRANCH" --created-at "$CREATED_AT"
+            --workflow "${WORKFLOW_PATH%%@*}")
+          if [ "$RUN_EVENT" = pull_request ]; then
+            args+=(--merged)
+          fi
+          code=0
+          problem=$(uv run --no-project --exclude-newer PT12H --python 3.12 --with pyyaml \
+            python -P -m infx.workflows.classifier_copy "${args[@]}") || code=$?
+          if [ "$code" = 0 ]; then
+            echo "The run uses the default branch's classifier."
+            exit 0
+          fi
+          if [ "$code" != 1 ] || [ -z "$problem" ]; then
+            echo "::warning::Could not compare the run's classifier; the run continues."
+            exit 0
+          fi
+          report="[This run]($RUN_URL) was cancelled because its priority classifier does not match \`$DEFAULT_BRANCH\`: $problem.
+
+          Merge \`$DEFAULT_BRANCH\` into the branch, undo any edits to the classifier, and start a new run.
+
+          [此次运行]($RUN_URL)已取消，因为其优先级分类器与 \`$DEFAULT_BRANCH\` 不一致。请将 \`$DEFAULT_BRANCH\` 合并到该分支，撤销对分类器的改动，然后重新启动运行。"
+          printf '%s\n' "$report" >> "$GITHUB_STEP_SUMMARY"
+          printf 'report<<EOF\n%s\nEOF\n' "$report" >> "$GITHUB_OUTPUT"
+          exit 1
 
   cancel:
     name: cancel

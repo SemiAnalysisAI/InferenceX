@@ -126,7 +126,7 @@ ACTION_PATH = ".github/actions/security-scan/action.yml"
 
 def compare(repo: Path, event: str, *, attempt: int = 1) -> tuple[int, str]:
     """Run the branch-copy comparison on repo; return its exit code and step outputs."""
-    workflow = ACTION.parents[2] / "workflows/scan-branch-copies.yml"
+    workflow = ACTION.parents[2] / "workflows/check-branch-copies.yml"
     steps = yaml.safe_load(workflow.read_text())["jobs"]["scan"]["steps"]
     [script] = [step["run"] for step in steps if step.get("id") == "compare"]
     output = repo.parent / "output"
