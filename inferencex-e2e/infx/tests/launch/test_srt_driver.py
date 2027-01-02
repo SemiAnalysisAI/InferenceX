@@ -257,11 +257,62 @@ def video_env(harness, cluster_id: str, **overrides: str) -> dict[str, str]:
     return {**harness.env, **VIDEO_ENV, "RUNNER_NAME": runner, **overrides}
 
 
+def test_video_refuses_a_cluster_label_for_another_runner(harness):
+    env = video_env(harness, "b200-nscale", RUNNER_TYPE="cluster:vr200-nv")
+    result = launch(env, harness.config, harness.workspace)
+    assert result.returncode == 1
+    assert "cluster:vr200-nv does not match b200-nscale" in result.stderr
+    assert not srtctl_calls(harness.logs)
+
+
+@pytest.mark.parametrize("starts", [True, False])
+def test_rtx_video_submits_only_after_its_container_sees_a_gpu(harness, starts):
+    fakes = Path(harness.env["PATH"].split(os.pathsep)[0])
+    replace_fake(fakes, "nvidia-smi", f"#!/bin/bash\nexit {0 if starts else 1}\n")
+    env = video_env(harness, "rtx6000pro-cw", FAKE_RESULTS="none")
+    result = launch(env, harness.config, harness.workspace)
+    [probe] = [call for call in lines(harness.logs, "srun") if "nvidia-smi" in call.split()]
+    assert "--container-image=" in probe
+    assert len(srtctl_calls(harness.logs)) == starts
+    if not starts:
+        assert result.returncode == 1
+        assert "GPU container startup check failed" in result.stderr
+
+
+def test_video_refuses_more_than_two_nodes(harness):
+    env = video_env(harness, "gb300-nv", GPU_COUNT="12", NODE_COUNT="3")
+    result = launch(env, harness.config, harness.workspace)
+    assert result.returncode == 1
+    assert "NODE_COUNT" in result.stderr
+    assert not srtctl_calls(harness.logs)
+
+
+def test_two_node_video_point_asks_slurm_for_each_nodes_share(harness):
+    env = video_env(harness, "gb300-nv", GPU_COUNT="8", NODE_COUNT="2", CONC_LIST="1")
+    mirror = harness.workspace / VIDEO_ENV["SRT_RECIPE"]
+    recipe = yaml.safe_load(mirror.read_text().replace("{gpus_per_node}", "8"))
+    [service] = recipe["services"]
+    service["args"] += ["--nnodes", "2", "--node-rank", "{index}", "--dist-init-addr", "{pool_ip}:20000"]
+    mirror.write_text(yaml.safe_dump(recipe))
+    launch(env, harness.config, harness.workspace)
+
+    [call] = srtctl_calls(harness.logs)
+    argv = call["argv"]
+    bound = yaml.safe_load(Path(argv[argv.index("--file") + 1]).read_text())
+    assert (bound["services"][0]["nodes"], bound["resources"]["gpus_per_node"]) == (2, 4)
+    assert 'srun_options.gpus-per-node="4"' in argv
+
+
 def test_video_point_stages_every_concurrency_and_fails_without_valid_power(harness):
     workspace = harness.workspace
     allocation = "cpu=16,gres/gpu=8,mem=128G,node=1"
+    results_python = harness.tmp / "results-python"
+    results_python.write_text(
+        f"#!/bin/bash\nprintf '%s\\n' \"$*\" >> \"$FAKE_LOG_DIR/adapter.log\"\nexec {sys.executable} \"$@\"\n"
+    )
+    results_python.chmod(0o755)
     env = video_env(
-        harness, "b200-nscale", SALLOC_TIME_LIMIT="75",
+        harness, "b200-nscale", SALLOC_TIME_LIMIT="75", INFERENCEX_RESULTS_PYTHON=str(results_python),
         FAKE_STATE=f"COMPLETED|0:0|gpu03|1791547200|1791548100|1791551700|{allocation}",
     )
     assert launch(env, harness.config, workspace).returncode == 1
@@ -292,6 +343,9 @@ def test_video_point_stages_every_concurrency_and_fails_without_valid_power(harn
         assert "manifest_missing" in sidecar["reasons"]
     summary = json.loads((workspace / "point-identity.json").read_text())
     assert summary["scenario_type"] == "video-generation" and summary["status"] == "failed"
+    # The results Python has no PyYAML, which the bundle builder needs.
+    calls = lines(harness.logs, "adapter")
+    assert calls and not any("srt-finalize" in call for call in calls)
     bundle = workspace / "h3-results"
     matrix = json.loads((bundle / "serving-smoke.json").read_text())
     assert [cell["concurrency"] for cell in matrix["cells"]] == [1, 2]
@@ -1352,6 +1406,20 @@ def test_video_startup_failure_keeps_a_failed_bundle_without_client_results(harn
     assert matrix["status"] == "failed" and matrix["power_verified"] is False
     assert [cell["concurrency"] for cell in matrix["cells"]] == [1, 2]
     assert all(cell["status"] == "failed" for cell in matrix["cells"])
+    assert (bundle / "SHA256SUMS").is_file()
+
+
+def test_a_failed_video_model_download_keeps_a_failed_bundle(harness):
+    fakes = Path(harness.env["PATH"].split(os.pathsep)[0])
+    uv = (fakes / "uv").read_text()
+    replace_fake(fakes, "uv", uv + '[[ "$1 $2" != "tool run" ]]\n')
+    env = video_env(harness, "h100-dsxe")
+    result = launch(env, harness.config, harness.workspace)
+    assert result.returncode == 1
+    assert "could not download MiniMaxAI/MiniMax-H3" in job_event(harness.workspace)["error"]["message"]
+    assert not srtctl_calls(harness.logs)
+    bundle = harness.workspace / "h3-results"
+    assert json.loads((bundle / "serving-smoke.json").read_text())["status"] == "failed"
     assert (bundle / "SHA256SUMS").is_file()
 
 
