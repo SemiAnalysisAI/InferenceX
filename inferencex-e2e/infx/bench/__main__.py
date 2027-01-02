@@ -14,6 +14,7 @@ COMMANDS = {
     "agentic": "infx.bench.agentic.run",
     "eval": "infx.bench.eval",
     "al-gate": "infx.bench.al_gate",
+    "speedbench-dsv41": "infx.bench.dsv41_al",
     "video": "infx.bench.video",
     "tokenspeed-l2": "infx.bench.tokenspeed_l2",
 }
