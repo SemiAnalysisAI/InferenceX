@@ -15633,6 +15633,48 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6096
 
 - config-keys:
+    - h3-bf16-rtx6000pro-sglang-video
+    - h3-bf16-rtx6000pro-vllm-omni-video
+    - wan22-bf16-rtx6000pro-sglang-video
+    - wan22-bf16-rtx6000pro-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 and Wan2.2-T2V-A14B BF16 runs on RTX PRO 6000 with SGLang and vLLM-Omni."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6099
+
+- config-keys:
+    - h3-bf16-gb200-sglang-video
+    - h3-bf16-gb200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 on 1, 2, 4 and 8 GB200 GPUs with SGLang and vLLM-Omni in BF16."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6083
+
+- config-keys:
+    - wan22-bf16-gb200-sglang-video
+    - wan22-bf16-gb200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB200 GPUs with SGLang and vLLM-Omni in BF16."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6084
+
+- config-keys:
+    - h3-bf16-gb300-sglang-video
+    - h3-bf16-gb300-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add MiniMax-H3 on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6085
+
+- config-keys:
+    - wan22-bf16-gb300-sglang-video
+    - wan22-bf16-gb300-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
     - glm5.3-fp4-gb300-dynamo-sglang-agentic-agg-megakernel
     - glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg-megakernel
     - glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg
@@ -15643,4 +15685,4 @@
     - "glm5.3-fp4-gb300-dynamo-sglang-agentic-agg-megakernel: one TP8 megakernel worker over two nodes at concurrency 1 (MTP 3), with a 100 GB HiCache host tier per rank and output streamed every 30 tokens. Replaces TP4 and TP8 at MTP 5."
     - "glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg: Mooncake KV transfer. PP4 prefill with HiCache (direct_kernel I/O, 175-180 GB host tier per rank), copy-engine PP stage transport, parked KV sent as soon as decode's transfer info arrives, early request relay, and an L3 tier exclusive of the host tier on a Mooncake store that lends 350 GiB of each decode socket's host DRAM as EGM segments reached over NVLink. Every decode role runs sgl-nvidia-mega's DP-attention kernels (--enable-nvidia-megakernel). 3P x 1D DEP8 at concurrency 340 with late decode DP placement, and 3P x 1D DEP16 at 380 and 4P x 1D DEP16 at 500 with 12 running requests per DP rank (MTP 5); 2P x 1D and 4P x 1D DP8 x attention TP4 with EP32 MoE at 210 and 460 with per-group running caps of 8 and 18 (MTP 6), padded verify graphs, the wide sparse MLA decode, the multimem logits DP gather and the TP LM-head all-to-all. Replaces 3P x 1D DEP8 at 350, 4P x 1D DEP16 at 380, and the EP32 points 5P x 1D at 460 and 2P x 1D at 190."
     - "glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg-megakernel: NIXL transfer, PP4 prefill with a 170 GB HiCache host tier per rank and no L3, TP8 megakernel decode with chain top-p verify sampling (MTP 3): 2P x 6D at concurrency 35 and 2P x 7D at concurrency 80 (3 running requests and 6 extra KV transfer slots per decode worker). Replaces 1P x 5D TP4 at concurrency 30."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6100
