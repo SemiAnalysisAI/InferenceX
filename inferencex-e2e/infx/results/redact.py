@@ -19,6 +19,7 @@ what JavaScript's ``u`` and ``iu`` flags match, ASCII ``\\w``, ``\\d`` and ``\\b
 from __future__ import annotations
 
 import argparse
+import base64
 import collections
 import concurrent.futures
 import contextlib
@@ -33,7 +34,6 @@ import shutil
 import sys
 import tarfile
 import tempfile
-import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
@@ -121,9 +121,135 @@ _TOKENS = (
     _token("xox[abprs]-", 5, r"[A-Za-z0-9-]{10,}"),
     _token("sk-", 3, r"(?:ant-|proj-)?[A-Za-z0-9_-]{32,}"),
     _token("nvapi-", 6, r"[A-Za-z0-9_-]{20,}"),
-    # A JWT, which is a base64url `{"…` header and payload and a signature (HF Xet tokens use it).
-    _token("eyJ", 3, r"[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
 )
+# A JWT, which is a base64url `{"…` header and payload and a signature (HF Xet tokens use it).
+_JWT = _token("eyJ", 3, r"[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
+# Token prefixes and the tokens they start. `_prefix_may_start` checks the boundary before them.
+_PREFIXED_TOKENS = tuple(
+    (prefixes, re.compile(f"(?:{'|'.join(map(re.escape, prefixes))}){body}", re.ASCII))
+    for prefixes, body in (
+        (
+            (
+                "pypi-", "tskey-", "xapp-", "sk-or-v1-", "sk_live_", "rk_live_", "sk_test_",
+                "dckr_pat_", "dop_v1_", "tgp_v1_", "glsa_", "lin_api_", "shpat_", "hvs.",
+            ),
+            r"(?=[a-z_-]*[A-Z0-9])[A-Za-z0-9_-]{20,}",
+        ),
+        (
+            ("glpat-", "ya29."),
+            r"(?:(?<=\.)[a-z]\.)?(?=[a-z_-]*[A-Z0-9])[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]+)*",
+        ),
+        (
+            ("whsec_", "sntrys_", "ops_eyJ"),
+            r"(?=[a-z_+/=-]{0,255}[A-Z0-9])[A-Za-z0-9_+/=-]{20,}",
+        ),
+        # These prefixes also start identifiers and model names, so the body opens with 20 letters
+        # or digits.
+        (
+            (
+                "pplx-", "xai-", "csk-", "npm_", "e2b_", "dtn_", "r8_", "rpa_", "gsk_", "fw_",
+                "napi_", "sbp_", "phx_", "ntn_",
+            ),
+            r"(?=[A-Za-z]*[0-9])[A-Za-z0-9]{20,}[A-Za-z0-9_-]*",
+        ),
+        (("AIza",), r"[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])"),
+        (("SG.",), r"[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}"),
+    )
+)  # fmt: skip
+# A token with any other short prefix, from its separator, which is rarer than the letters before
+# it. Its prefix and the boundary before it are checked in Python.
+_PREFIXED_BODY = re.compile(
+    r"[-_](?=[A-Za-z0-9]{20,64}(?![A-Za-z0-9_-]))(?=[A-Z0-9]*[a-z])(?=[a-z0-9]*[A-Z])"
+    r"(?=[A-Za-z]*[0-9]|(?:[a-z0-9]*[A-Z]){4})[A-Za-z0-9]+",
+    re.ASCII,
+)
+_TOKEN_PREFIX = re.compile(r"(?!req|msg|run|job)[a-z]{2,3}\Z")
+_KEY_BEGIN = r"-----BEGIN (?:[A-Z0-9]{1,16} ){0,4}PRIVATE KEY-----"
+_KEY_HEADER = "(?:Proc-Type|DEK-Info): "
+_KEY_BREAK = r"(?:[ \t]|\\{1,4}[nrt])"
+_KEY_CHAR = r"(?:[A-Za-z0-9+/=]|\\/)"
+# A PEM private key on one line, with escaped line breaks, spaces or none.
+_INLINE_PRIVATE_KEY = re.compile(
+    rf"(?P<name>{_KEY_BEGIN}{_KEY_BREAK}{{0,8}}"
+    rf"(?:{_KEY_HEADER}[^\n\"'\\]{{1,128}}{_KEY_BREAK}{{1,8}}){{0,2}})"
+    rf"{_KEY_CHAR}{{16,}}(?:{_KEY_BREAK}{{1,8}}"
+    rf"(?:{_KEY_CHAR}{{16,}}|{_KEY_CHAR}{{1,15}}(?={_KEY_BREAK}{{0,8}}-----END )))*"
+)
+_PRIVATE_KEY_MARKER = re.compile(rf"{_KEY_BEGIN}[ \t]{{0,64}}\r?\n")
+# A base64, blank or header line after the marker. Any other line ends the key.
+_PRIVATE_KEY_LINE = re.compile(
+    r"(?:[ \t]{0,64}(?P<body>[A-Za-z0-9+/=]*)[ \t]{0,64}\r?"
+    rf"|{_KEY_HEADER}[^\n]*)(?:\n|\Z)"
+)
+# Starts the context of a block that follows a private key marker or line. A context without it
+# starts with a quote or a NUL.
+_KEY_OPEN = "\1"
+_SLASH = r"(?:/|\\/)"
+# Secrets whose surroundings identify them: the `name` group stays and the rest is replaced. Each
+# runs only on a text whose lowered form holds one of its words.
+_NAMED_SECRETS = (
+    # Webhook URLs whose path is the secret.
+    (
+        ("hooks.",),
+        re.compile(
+            rf"(?P<name>hooks\.{_start(6)}[A-Za-z0-9.-]{{1,100}}{_SLASH}services{_SLASH})"
+            rf"(?:[A-Za-z0-9_-]|{_SLASH}){{16,}}"
+        ),
+    ),
+    (
+        ("webhooks",),
+        re.compile(
+            rf"(?P<name>/api(?:{_SLASH}v[0-9]{{1,2}})?{_SLASH}webhooks{_SLASH}[0-9]{{5,25}}{_SLASH})"
+            r"[A-Za-z0-9_-]{20,}"
+        ),
+    ),
+    # Signed URL parameters.
+    (
+        ("x-amz-", "x-goog-", "sig=", "signature="),
+        re.compile(
+            r"(?P<name>(?:X-Amz-(?:Signature|Security-Token|Credential)"
+            r"|X-Goog-(?:Signature|Credential)"
+            r"|(?:[?&]|\\u0026|&amp;)(?:sig|Signature))=)[A-Za-z0-9%._~+/=-]{20,}"
+        ),
+    ),
+    # Storage connection strings.
+    (
+        ("accountkey=", "sharedaccesskey="),
+        re.compile(r"(?P<name>(?:AccountKey|SharedAccessKey)=)[A-Za-z0-9+/=%]{20,}"),
+    ),
+    # Package registry config.
+    (
+        ("_authtoken", "_password"),
+        re.compile(
+            rf"(?P<name>_{_start(1)}(?:authToken|password)[ \t]{{0,4}}=[ \t]{{0,4}}[\"']?)"
+            rf"(?![$<{{%*\[])[^{_SPACE}\"',;}}\\]{{8,}}"
+        ),
+    ),
+    # A netrc line.
+    (
+        ("machine",),
+        re.compile(
+            rf"(?P<name>machine{_start(7)}[ \t]{{1,8}}[!-~]{{1,253}}[ \t]{{1,8}}login[ \t]{{1,8}}"
+            r"[!-~]{1,253}[ \t]{1,8}password[ \t]{1,8})"
+            rf"(?![$<{{%*\[])[^{_SPACE}\"'\\]{{4,}}"
+        ),
+    ),
+    # `Cookie` and `Set-Cookie` headers, up to a quote, an escape or the end of the line.
+    (
+        ("cookie",),
+        re.compile(
+            rf"(?P<name>ookie(?<=[Cc]ookie){_start(6)}"
+            r"\\?[\"']?[ \t]{0,4}:[ \t]{0,4}\\?[\"']?)"
+            r"[A-Za-z0-9_.$%-]{1,128}=[\t !#-&(-\[\]-~]{4,4096}"
+        ),
+    ),
+)
+# `"auth": "<base64>"` of a container registry login. `_registry_auth` checks the value.
+_REGISTRY_AUTH = re.compile(
+    r"(?P<name>auth(?<=[\"']auth)\\?[\"'][ \t]{0,4}:[ \t]{0,4}\\?[\"'])"
+    r"(?P<value>[A-Za-z0-9+/]{6,}={0,2})(?=\\?[\"'])"
+)
+_REGISTRY_LOGIN = re.compile(rb"[ -9;-~]+:[ -~]+\Z")
 _AUTHORIZATION = re.compile(
     rf"(?P<prefix>{_ci('authorization')}{_start(13, ci=True)}"
     rf"\\?[\"']?[ \t]{{0,4}}[:=][ \t]{{0,4}}\\?[\"']?"
@@ -150,7 +276,21 @@ _UPPER_KEYS = (
     "PASSWD",
 )
 _LOWER_KEYS = ("token", "api_key", "apikey", "secret", "secret_key", "password", "passwd")
-_KEY_WORD = re.compile(r"TOKEN|API_?KEY|SECRET|ACCESS_KEY|PASSW|token|api_?key|secret|passw")
+# Where `_assignment_at` can match: a key word, then a character `_ASSIGNED` can start with. Each
+# pattern starts with a literal, which the regex engine finds far faster than an alternation.
+_KEY_WORDS = tuple(
+    re.compile(rf"{word}(?=[\\\"' \t=:])")
+    for word in (
+        "TOKEN", "API_?KEY", "SECRET(?:_KEY)?", "ACCESS_KEY", "PASSW(?:ORD|D)",
+        "token", "api_?key", "secret(?:_key)?", "passw(?:ord|d)",
+    )
+)  # fmt: skip
+# The key words of both cases in a lowered ASCII text, where a match starts where it does in the
+# text. Fewer patterns than above, so fewer passes over the text.
+_LOWERED_KEY_WORDS = tuple(
+    re.compile(rf"{word}(?=[\\\"' \t=:])")
+    for word in ("token", "api_?key", "secret(?:_key)?", "access_key", "passw(?:ord|d)")
+)
 # The app's key lookbehinds, run forward over a window that ends at the key word. 160 characters
 # hold the longest key (24 for an escape, 99 for three lower-case segments, 10 for the word).
 _KEY_WINDOW = 160
@@ -164,6 +304,29 @@ _ASSIGNED = r"\\?[\"']?[ \t]{0,4}[=:][ \t]{0,4}\\?[\"']?"
 _SECRET_VALUE = rf"[^{_SPACE}\"',;}}\\]"
 _ASSIGNMENT_HEAD = re.compile(rf"{_ASSIGNED}{_SECRET_VALUE}{{8}}", re.ASCII)
 _ASSIGNMENT = re.compile(rf"{_ASSIGNED}(?P<value>{_SECRET_VALUE}{{8,}})", re.ASCII)
+# `MY_TOKEN_ID=…`, `MY_AUTH_KEY: …` and the like: how the name ends, the name back from there, and
+# the assignment after it.
+_KEY_SUFFIX = r"_(?:ID|VALUE|B64|BASE64|JSON|[0-9]{1,4})"
+_CHECKED_ASSIGNMENTS = tuple(
+    (
+        re.compile(rf"{end}(?=[\\\"' \t=:])"),
+        re.compile(rf"(?:\A|[^A-Za-z0-9_]|{_ESCAPE_END})(?:[A-Z][A-Z0-9_]{{0,63}}_)?{key}\Z"),
+        re.compile(rf"{_ASSIGNED}(?P<value>{_SECRET_VALUE}{{{length},}})"),
+    )
+    for end, key, length in (
+        (
+            rf"(?:{_KEY_SUFFIX}|_KEY|CREDENTIALS?)",
+            (
+                r"(?:(?:TOKEN|SECRET(?:_KEY)?|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|PRIVATE_KEY"
+                rf"|API_?KEY|ACCESS_KEY|AUTH_KEY){_KEY_SUFFIX}|AUTH_KEY|PRIVATE_KEY|CREDENTIALS?)"
+            ),
+            16,
+        ),
+        ("PASSPHRASE", "PASSPHRASE", 8),
+    )
+)
+_PATH_OR_URL = re.compile(r"[~./]|.*://", re.DOTALL)
+_UUID = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\Z")
 _SECRET_FLAG = re.compile(
     "--"
     + _start(2)
@@ -180,8 +343,15 @@ _PLACEHOLDER = re.compile(
 _LETTER = re.compile("[A-Za-z]")
 _DIGIT = re.compile("[0-9]")
 _URL_SEPARATOR = re.compile(r":(?://|\\/\\/)")
+# A router's `private-ip:port@rank` worker address, which is not a login.
+_WORKER_RANK = (
+    r"(?:10|127|192\.168|172\.(?:1[6-9]|2[0-9]|3[01])|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))"
+    r"(?:\.[0-9]{1,3}){2,3}:[0-9]{1,5}@[0-9]{1,4}(?![A-Za-z0-9_.:-])"
+)
 _URL_PASSWORD = re.compile(
-    rf"(?P<userinfo>:(?://|\\/\\/)[^{_SPACE}:/@\"',;<>\\]*:)[^{_SPACE}@/\"',;<>]+@", re.ASCII
+    rf"(?P<userinfo>:(?://|\\/\\/)(?!{_WORKER_RANK})[^{_SPACE}:/@\"',;<>\\]*:)"
+    rf"[^{_SPACE}@/\"',;<>]+@",
+    re.ASCII,
 )
 _SCHEME_WINDOW = 64
 _SCHEME_BEFORE = re.compile(
@@ -220,8 +390,13 @@ _IPV4 = re.compile(
     rf"(?:{_OCTET}\.){{3}}{_OCTET}(?![A-Za-z0-9_]|\.[0-9])",
     re.ASCII,
 )
+# Every IPv6 match holds `:`, up to four hex digits and `:`, and every IPv4 match holds `.` and
+# two dotted octets. Both start with a literal, so they find the lines worth matching quickly.
+_IPV6_HINT = re.compile(r":[0-9A-Fa-f]{0,4}:")
+_IPV4_HINT = re.compile(r"\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]")
 _VERSION_OPERATORS = frozenset(("==", "!=", ">=", "<=", "~="))
 _ALNUM = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+_BEFORE_PREFIX = _ALNUM | {"_", "-"}
 _PIP_SATISFIED = "Requirement already satisfied:"
 _ENVIRONMENT_DUMP = re.compile(r"\[(?:conda|pip3?)\][ \t]+")
 # The characters of a package name. `_package_name` also requires a `-` or `_` after the first, so
@@ -280,19 +455,87 @@ def _assignment_at(text: str, start: int) -> re.Match[str] | None:
     return None
 
 
-def _secret_assignments(text: str) -> str:
+def _secret_assignments(text: str, lowered: str) -> str:
+    """The app's ``SECRET_ASSIGNMENT`` rule on ``text``, whose lowered form is ``lowered``."""
+    if text.isascii():
+        words = (word for pattern in _LOWERED_KEY_WORDS for word in pattern.finditer(lowered))
+    else:
+        words = (word for pattern in _KEY_WORDS for word in pattern.finditer(text))
     pieces: list[str] = []
-    last = position = 0
-    while (word := _KEY_WORD.search(text, position)) is not None:
-        start = word.start()
+    last = 0
+    for start in sorted(word.start() for word in words):
+        if start < last:
+            continue
         assignment = _assignment_at(text, start)
         if assignment is None:
-            position = start + 1
             continue
         end = assignment.end()
         pieces += (text[last:start], _secret_value(text[start:end], assignment["value"]))
-        last = position = end
+        last = end
     return "".join([*pieces, text[last:]]) if pieces else text
+
+
+def _is_checked_secret(value: str) -> bool:
+    """Whether ``value`` is no placeholder, path, URL or UUID and mixes letters and digits."""
+    return not (
+        _PLACEHOLDER.match(value)
+        or not (_LETTER.search(value) and _DIGIT.search(value))
+        or _PATH_OR_URL.match(value)
+        or ("/" in value and "." in value)
+        or _UUID.match(value)
+    )
+
+
+def _checked_assignments(
+    text: str, key_end: re.Pattern[str], key_before: re.Pattern[str], assigned: re.Pattern[str]
+) -> str:
+    """One of the app's ``CHECKED_SECRET_ASSIGNMENTS``, driven by the end of each name."""
+    pieces: list[str] = []
+    last = 0
+    for name in key_end.finditer(text):
+        end = name.end()
+        if name.start() < last or not key_before.search(text, max(0, end - _KEY_WINDOW), end):
+            continue
+        assignment = assigned.match(text, end)
+        if assignment is None:
+            continue
+        if _is_checked_secret(assignment["value"]):
+            pieces += (text[last : assignment.start("value")], REDACTED)
+        else:
+            pieces.append(text[last : assignment.end()])
+        last = assignment.end()
+    return "".join([*pieces, text[last:]]) if pieces else text
+
+
+def _registry_auth(match: re.Match[str]) -> str:
+    value = match["value"]
+    if len(value) % 4 or not _REGISTRY_LOGIN.match(base64.b64decode(value)):
+        return match[0]
+    return match["name"] + REDACTED
+
+
+def _private_key_lines(text: str, *, key_open: bool) -> tuple[str, bool]:
+    """``text`` with the lines of private keys redacted, and whether it ends inside one.
+
+    ``key_open`` says whether the text before ``text`` ends inside one.
+    """
+    pieces: list[str] = []
+    last = at = 0
+    while True:
+        if not key_open:
+            marker = _PRIVATE_KEY_MARKER.search(text, at)
+            if marker is None:
+                break
+            at = marker.end()
+        while at < len(text) and (line := _PRIVATE_KEY_LINE.match(text, at)) is not None:
+            if line["body"]:
+                pieces += (text[last : line.start("body")], REDACTED)
+                last = line.end("body")
+            at = line.end()
+        key_open = at == len(text)
+        if key_open:
+            break
+    return ("".join([*pieces, text[last:]]) if pieces else text), key_open
 
 
 def _url_passwords(text: str) -> str:
@@ -327,6 +570,52 @@ def _escape_before(text: str, end: int) -> bool:
     if end >= 2 and text[end - 2] == "\\" and text[end - 1] in "nrt":
         return True
     return _csi_open_before(text, end - 1)
+
+
+def _prefix_may_start(text: str, start: int) -> bool:
+    """The lookbehinds that open the app's prefixed token."""
+    if _escape_before(text, start) or not start:
+        return True
+    previous = text[start - 1]
+    return not (
+        previous in _BEFORE_PREFIX
+        or (previous == "\\" and text[start] in "nrt")
+        or _csi_open_before(text, start)
+    )
+
+
+def _known_prefix_tokens(text: str, prefixes: tuple[str, ...], pattern: re.Pattern[str]) -> str:
+    """``pattern`` redacted where one of its ``prefixes`` may start."""
+    starts: list[int] = []
+    for prefix in prefixes:
+        at = text.find(prefix)
+        while at >= 0:
+            starts.append(at)
+            at = text.find(prefix, at + 1)
+    pieces: list[str] = []
+    last = 0
+    for start in sorted(starts):
+        if start < last or not _prefix_may_start(text, start):
+            continue
+        token = pattern.match(text, start)
+        if token is not None:
+            pieces += (text[last:start], REDACTED)
+            last = token.end()
+    return "".join([*pieces, text[last:]]) if pieces else text
+
+
+def _short_prefix_tokens(text: str) -> str:
+    """The app's rule for other short prefixes, driven by each separator whose body matches."""
+    pieces: list[str] = []
+    last = 0
+    for body in _PREFIXED_BODY.finditer(text):
+        separator = body.start()
+        for start in range(max(0, separator - 3), separator - 1):
+            if _TOKEN_PREFIX.match(text, start, separator) and _prefix_may_start(text, start):
+                pieces += (text[last:start], REDACTED)
+                last = body.end()
+                break
+    return "".join([*pieces, text[last:]]) if pieces else text
 
 
 def _email_may_start(text: str, start: int) -> bool:
@@ -385,6 +674,28 @@ def _ipv6(match: re.Match[str]) -> str:
     except ValueError:
         return address
     return REDACTED if int(address.split(":", 1)[0] or "0", 16) >> 13 == 1 else address
+
+
+def _sub_lines(
+    pattern: re.Pattern[str],
+    hint: re.Pattern[str],
+    replace: Callable[[re.Match[str]], str],
+    text: str,
+) -> str:
+    """``pattern.sub(replace, text)`` run only on the lines that hold ``hint``.
+
+    No match spans a line break, and the search of a line ends after its ``\\n``, so the
+    lookarounds see the characters they see in the whole text.
+    """
+    pieces: list[str] = []
+    last = at = 0
+    while (hint_match := hint.search(text, at)) is not None:
+        start = text.rfind("\n", 0, hint_match.start()) + 1
+        at = text.find("\n", hint_match.end()) + 1 or len(text)
+        for match in pattern.finditer(text, start, at):
+            pieces += (text[last : match.start()], replace(match))
+            last = match.end()
+    return "".join([*pieces, text[last:]]) if pieces else text
 
 
 def _space_before(text: str, index: int) -> int:
@@ -538,11 +849,29 @@ class _Redactor:
 
     def redact(self, text: str) -> str:
         original = text
+        # Rules only replace spans with REDACTED, which holds none of the words below, so a word
+        # missing from the original text is missing when its rule runs.
+        lowered = text.lower()
+        text = _INLINE_PRIVATE_KEY.sub(lambda match: match["name"] + REDACTED, text)
+        text, key_open = _private_key_lines(text, key_open=self.context.startswith(_KEY_OPEN))
+        self.context = self.context.removeprefix(_KEY_OPEN)
+        for words, pattern in _NAMED_SECRETS:
+            if any(word in lowered for word in words):
+                text = pattern.sub(lambda match: match["name"] + REDACTED, text)
+        text = _REGISTRY_AUTH.sub(_registry_auth, text)
         for pattern in _TOKENS:
             text = pattern.sub(REDACTED, text)
-        text = _AUTHORIZATION.sub(lambda match: match["prefix"] + REDACTED, text)
-        text = _BEARER.sub(_bearer, text)
-        text = _secret_assignments(text)
+        for prefixes, pattern in _PREFIXED_TOKENS:
+            text = _known_prefix_tokens(text, prefixes, pattern)
+        text = _short_prefix_tokens(text)
+        text = _JWT.sub(REDACTED, text)
+        if "authorization" in lowered:
+            text = _AUTHORIZATION.sub(lambda match: match["prefix"] + REDACTED, text)
+        if "bearer" in lowered:
+            text = _BEARER.sub(_bearer, text)
+        text = _secret_assignments(text, lowered if text is original else text.lower())
+        for patterns in _CHECKED_ASSIGNMENTS:
+            text = _checked_assignments(text, *patterns)
         text = _SECRET_FLAG.sub(lambda match: _secret_value(match[0], match["value"]), text)
         text = _url_passwords(text)
         hinted = _EMAIL_HINT.search(text) is not None
@@ -551,10 +880,11 @@ class _Redactor:
             emailed = _emails(text)
             self.emailed |= emailed != text
             text = emailed
-        text = _oracle_vcn(text)
-        text = _IPV6.sub(_ipv6, text)
-        text = _IPV4.sub(self._ipv4, text)
-        self.context = _next_context(self.context, text)
+        if "oraclevcn.com" in lowered:
+            text = _oracle_vcn(text)
+        text = _sub_lines(_IPV6, _IPV6_HINT, _ipv6, text)
+        text = _sub_lines(_IPV4, _IPV4_HINT, self._ipv4, text)
+        self.context = (_KEY_OPEN if key_open else "") + _next_context(self.context, text)
         self.changed |= text != original
         return text
 
@@ -604,6 +934,14 @@ class _Redactor:
             sink.write(
                 block if redacted == decoded else redacted.encode("utf-8", "surrogateescape")
             )
+
+    def changes(self, source: IO[bytes]) -> bool:
+        """Whether redacting ``source`` changes it, read only up to the first block that does."""
+        for block in _blocks(source):
+            decoded = block.decode("utf-8", "surrogateescape")
+            if self.redact(decoded) != decoded:
+                return True
+        return False
 
 
 def redact_text(text: str) -> str:
@@ -732,6 +1070,19 @@ def _chunks(handle: IO[bytes], size: int) -> list[tuple[int, int]]:
     return bounds
 
 
+def _guessed_context(window: bytes, partial: bool, emails: bool) -> str:
+    """The context left by the whole lines of ``window``, the text right before a chunk.
+
+    ``partial`` says whether text precedes ``window``, whose first line is then cut.
+    """
+    if partial:
+        window = window[window.find(b"\n") + 1 :]
+    guess = _Redactor(emails=emails)
+    guess.context = "\0" if partial else ""
+    guess.redact(window.decode("utf-8", "surrogateescape"))
+    return guess.context
+
+
 def _redact_range(
     source: str, start: int, end: int, part: str, emails: bool, context: str | None
 ) -> tuple[str, str, bool, bool, bool]:
@@ -745,18 +1096,210 @@ def _redact_range(
         if context is None:
             begin = max(0, start - _LOOKBACK_BYTES)
             handle.seek(begin)
-            window = handle.read(start - begin)
-            if begin:
-                window = window[window.find(b"\n") + 1 :]
-            guess = _Redactor(emails=emails)
-            guess.context = "\0" if begin else ""
-            guess.redact(window.decode("utf-8", "surrogateescape"))
-            context = guess.context
+            context = _guessed_context(handle.read(start - begin), begin > 0, emails)
         redactor = _Redactor(emails=emails)
         redactor.context = context
         handle.seek(start)
         redactor.copy(io.BytesIO(handle.read(end - start)), sink)
     return context, redactor.context, redactor.hinted, redactor.emailed, redactor.changed
+
+
+def _scan_chunk(
+    window: bytes, partial: bool, data: bytes, context: str | None
+) -> tuple[str, str, bool]:
+    """Whether redacting the chunk ``data`` changes it, with its starting and ending contexts.
+
+    Starts from ``context``, or when it is None from the one ``_guessed_context`` gives for
+    ``window`` and ``partial``.
+    """
+    if context is None:
+        context = _guessed_context(window, partial, emails=True)
+    redactor = _Redactor(emails=True)
+    redactor.context = context
+    changed = redactor.changes(io.BytesIO(data))
+    return context, redactor.context, changed
+
+
+def _scan_range(source: str, start: int, end: int, context: str | None) -> tuple[str, str, bool]:
+    """``_scan_chunk`` of bytes ``[start, end)`` of the file ``source``."""
+    begin = start if context is not None else max(0, start - _LOOKBACK_BYTES)
+    with open(source, "rb") as handle:
+        handle.seek(begin)
+        window = handle.read(start - begin)
+        data = handle.read(end - start)
+    return _scan_chunk(window, begin > 0, data, context)
+
+
+def _stream_chunks(stream: IO[bytes]) -> Iterator[tuple[bytes, bool, bytes]]:
+    """``_scan_chunk`` arguments for ``stream`` in chunks of about ``_CHUNK_BYTES`` cut after a
+    ``\\n``, each with up to ``_LOOKBACK_BYTES`` before it as its window."""
+    window, offset, pending = b"", 0, b""
+    while True:
+        data = stream.read(_CHUNK_BYTES)
+        text = pending + data
+        cut = text.rfind(b"\n") + 1 if data else len(text)
+        if cut:
+            chunk, pending = text[:cut], text[cut:]
+            yield window, offset > len(window), chunk
+            offset += cut
+            window = (
+                chunk[-_LOOKBACK_BYTES:]
+                if len(chunk) >= _LOOKBACK_BYTES
+                else (window + chunk)[-_LOOKBACK_BYTES:]
+            )
+        else:
+            pending = text
+        if not data:
+            return
+
+
+class _Prefixed:
+    """``stream`` read after ``head``, the bytes already taken from it."""
+
+    def __init__(self, head: bytes, stream: IO[bytes]) -> None:
+        self.head, self.stream = head, stream
+
+    def read(self, size: int) -> bytes:
+        if not self.head:
+            return self.stream.read(size)
+        head, self.head = self.head[:size], self.head[size:]
+        return head + self.stream.read(size - len(head))
+
+
+# A scan task: a worker function, its arguments and the context its text starts from, empty at
+# the start of a text and None for a chunk whose context the worker guesses.
+_Task = tuple[Callable[..., tuple[str, str, bool]], tuple[object, ...], str | None]
+
+
+def _text_tasks(stream: IO[bytes]) -> Iterator[_Task]:
+    """The tasks of the text ``stream``, none if its first ``_SNIFF_BYTES`` show it is binary."""
+    head = stream.read(_SNIFF_BYTES)
+    if b"\0" in head:
+        return
+    for window, partial, chunk in _stream_chunks(_Prefixed(head, stream)):
+        yield _scan_chunk, (window, partial, chunk), None if window else ""
+
+
+def _file_tasks(path: Path) -> Iterator[_Task]:
+    """The tasks of every text of ``path``, in order.
+
+    An archive is read as one gzip stream and its members sent to the workers; the workers read
+    the chunks of a plain file themselves.
+    """
+    if path.name.endswith((".tar.gz", ".tgz")):
+        # Through gzip, which reads every gzip member as the rewrite does, unlike tarfile's "r|gz".
+        with (
+            gzip.open(path, "rb") as packed,
+            tarfile.open(fileobj=packed, mode="r|", bufsize=_BLOCK_BYTES) as archive,
+        ):
+            for member in archive:
+                data = archive.extractfile(member) if member.isfile() else None
+                if data is not None:
+                    yield from _text_tasks(data)
+        return
+    if path.name.endswith(".gz"):
+        with gzip.open(path, "rb") as source:
+            yield from _text_tasks(source)
+        return
+    with path.open("rb") as handle:
+        if b"\0" in handle.read(_SNIFF_BYTES):
+            return
+        bounds = _chunks(handle, path.stat().st_size)
+    for start, end in bounds:
+        yield _scan_range, (str(path), start, end), None if start else ""
+
+
+def _inline(
+    function: Callable[..., tuple[str, str, bool]], *args: object
+) -> concurrent.futures.Future:
+    future: concurrent.futures.Future = concurrent.futures.Future()
+    try:
+        future.set_result(function(*args))
+    except Exception as error:  # noqa: BLE001
+        future.set_exception(error)
+    return future
+
+
+def _scan_files(files: list[Path], pool: concurrent.futures.Executor | None) -> set[Path]:
+    """The files whose scan finds a text that redaction changes, or that cannot be read.
+
+    The tasks of all files run on ``pool``, or here one by one. They are joined in order as in
+    ``_redact_chunks``: a chunk whose guessed context differs from the one the chunk before it
+    ends with is scanned again here. The first change in a file ends its scan.
+    """
+    changed: set[Path] = set()
+    pending: collections.deque = collections.deque()
+    window = 2 * max(1, _WORKERS.jobs) if pool else 1
+    previous = ""
+
+    def join() -> None:
+        nonlocal previous
+        path, function, args, context, future = pending.popleft()
+        if path in changed:
+            future.cancel()
+            return
+        try:
+            assumed, ended, change = future.result()
+            if context is None and not _same_context(assumed, previous):
+                _, ended, change = function(*args, previous)
+        except concurrent.futures.BrokenExecutor:
+            raise
+        except Exception:  # noqa: BLE001
+            change = True
+        else:
+            previous = ended
+        if change:
+            changed.add(path)
+
+    try:
+        for path in files:
+            with contextlib.closing(_file_tasks(path)) as tasks:
+                while path not in changed:
+                    try:
+                        function, args, context = next(tasks)
+                    except StopIteration:
+                        break
+                    except Exception:  # noqa: BLE001
+                        changed.add(path)
+                        break
+                    if pool is None:
+                        future = _inline(function, *args, previous if context is None else context)
+                    else:
+                        future = pool.submit(function, *args, context)
+                    pending.append((path, function, args, context, future))
+                    while len(pending) >= window:
+                        join()
+        while pending:
+            join()
+    finally:
+        for *_, future in pending:
+            future.cancel()
+        concurrent.futures.wait([future for *_, future in pending])
+    return changed
+
+
+def _changed_files(files: list[Path]) -> set[Path]:
+    """The files that redaction may change, scanned before anything is written.
+
+    A scan runs the email-everywhere pass of ``_redact_stream``, and only a change it makes can
+    lead to the pass without emails, so a file whose scan changes nothing is left as it is. The
+    workers start only when the files hold at least ``_PARALLEL_BYTES``, counting a gzip file as
+    four times its size.
+    """
+    size = sum(path.stat().st_size * (4 if path.name.endswith(".gz") else 1) for path in files)
+    pool = _WORKERS.executor() if size >= _PARALLEL_BYTES else None
+    if pool is None:
+        return _scan_files(files, None)
+    try:
+        return _scan_files(files, pool)
+    except (OSError, NotImplementedError, concurrent.futures.BrokenExecutor) as error:
+        print(f"::warning::parallel scan failed ({error}); scanning serially")
+        _WORKERS.shutdown(off=not isinstance(error, OSError))
+    _WORKERS.paused = True
+    try:
+        return _scan_files(files, None)
+    finally:
+        _WORKERS.paused = False
 
 
 def _redact_chunks(
@@ -922,9 +1465,22 @@ def _redact_member(
 
 
 def _redact_tar(path: Path, sink: IO[bytes], digests: frozenset[str]) -> bool:
+    # Sniffing a member seeks back, and a gzip stream can only seek back by decompressing again
+    # from the start, so the archive is decompressed once to a plain tar first.
+    with contextlib.ExitStack() as stack:
+        try:
+            with gzip.open(path, "rb") as packed:
+                source = stack.enter_context(_scratch_copy(packed, path.parent))
+        except OSError as error:
+            print(f"::warning::redacting {path} from its gzip stream: {error}")
+            source = path
+        return _redact_tar_members(source, path, sink, digests)
+
+
+def _redact_tar_members(tar: Path, path: Path, sink: IO[bytes], digests: frozenset[str]) -> bool:
     changed = False
     with (
-        tarfile.open(path, "r:gz") as source,
+        tarfile.open(tar, "r:*") as source,
         tarfile.open(fileobj=sink, mode="w:gz", compresslevel=6) as archive,
     ):
         for member in source:
@@ -1014,7 +1570,7 @@ def _collect_digests(path: Path, digests: set[str]) -> None:
         elif path.suffix == ".json":
             with path.open("rb") as handle:
                 _scan_digests(handle, digests)
-    except (OSError, EOFError, tarfile.TarError, zlib.error) as error:
+    except Exception as error:  # noqa: BLE001
         print(f"::warning::could not read digests from {path}: {error}")
 
 
@@ -1027,21 +1583,30 @@ def _referenced_digests(files: Iterable[Path]) -> frozenset[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Redact every file under the paths in ``argv`` and return 0."""
+    """Redact every file under the paths in ``argv`` and return 0.
+
+    A file that cannot be redacted is deleted, and an error deleting it is raised.
+    """
     parser = argparse.ArgumentParser(prog="python -m infx.results.redact", description=__doc__)
     parser.add_argument(
         "paths", nargs="+", type=Path, help="files or directories; missing ones are ignored"
     )
     args = parser.parse_args(argv)
     files = _files(args.paths)
-    digests = _referenced_digests(files)
     outcomes: Counter[str] = Counter()
     try:
+        changed = _changed_files(files)
+        # Digests only guard files that change. A file the digest scan cannot read fails its
+        # change scan too, so its warning is still printed.
+        digests = _referenced_digests(files) if changed else frozenset()
         for path in files:
+            if path not in changed:
+                continue
             try:
                 outcome = _redact_file_or_serially(path, digests)
-            except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error) as error:
-                print(f"::warning::could not redact {path}: {error}")
+            except Exception as error:  # noqa: BLE001
+                path.unlink(missing_ok=True)
+                print(f"::warning::withheld {path} because it could not be redacted: {error!r}")
                 continue
             outcomes[outcome] += 1
             if outcome == "guarded":

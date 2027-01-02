@@ -9,9 +9,8 @@ import pytest
 import yaml
 
 from infx.config import repository_root
-from infx.klaud import api
 from infx.matrix.revision import Revision, snapshot
-from infx.results import published_curve as curve
+from infx.results import dashboard_api as api, published_curve as curve
 
 POINT_FIELDS = ("recipe-fingerprint", "conc", "srt-recipe", "framework", "runner", "exp-name",
                 "image", "model", "model-prefix", "precision", "scenario-type")
@@ -60,6 +59,7 @@ def agentic_matrix():
     ]
 
 
+@pytest.mark.repo_data
 def test_every_agentx_point_binds_to_one_variant_that_writes_and_loads(agentic_matrix, tmp_path):
     revision, matrix = agentic_matrix
     keys = sorted({(point["recipe-fingerprint"], point["conc"]) for point in matrix})
@@ -85,12 +85,14 @@ def test_every_agentx_point_binds_to_one_variant_that_writes_and_loads(agentic_m
         assert (tmp_path / entry["source_file"]).read_text() == (revision.root / path).read_text()
 
 
+@pytest.mark.repo_data
 def test_matrix_points_carry_the_fields_the_snapshot_reads(agentic_matrix):
     _, matrix = agentic_matrix
     for point in matrix:
         assert set(POINT_FIELDS) <= point.keys(), point.get("exp-name")
 
 
+@pytest.mark.repo_data
 def test_snapshot_of_head_generates_points_with_fingerprints(agentic_matrix):
     _, matrix = agentic_matrix
     model, precision = matrix[0]["model-prefix"], matrix[0]["precision"]

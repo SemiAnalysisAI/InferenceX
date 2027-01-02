@@ -70,3 +70,5 @@ zip_override_tp4_dram_spf_interval32:
     env:
       CONC: ['24', '32', '40', '8', '16']
       KV_OFFLOADING: dram
+      # hicache-size 290 GB per TP rank, four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1160GB'
