@@ -1,0 +1,7 @@
+image: kevinwanggfx9/kevinwang-gfx9:20270103-moe-attn@sha256:f2b03e1f755d765f0fbe41e8bd7ca381f658ede467d420ea7d13932785110ab6
+runners:
+  - mi300x-amd
+testlists:
+  attn_deepseek_v4:
+  moe_kimi_k3:
+  moe_minimax_m3:
