@@ -13,6 +13,7 @@ from power_model.models.advanced.systems.hgx import (
 from power_model.models.advanced.systems.rack_scale import (
     GB200NVL72RackScaleSystem,
     GB300NVL72RackScaleSystem,
+    VR200NVL72RackScaleSystem,
 )
 
 SYSTEMS: dict[str, type[GPUSystem]] = {
@@ -24,13 +25,20 @@ SYSTEMS: dict[str, type[GPUSystem]] = {
     "b300": B300HGXSystemChassis,
     "gb200-nvl72": GB200NVL72RackScaleSystem,
     "gb300-nvl72": GB300NVL72RackScaleSystem,
+    "vr200-nvl72": VR200NVL72RackScaleSystem,
 }
 
 
 def system_name(value: str) -> str:
     aliases = {system.__name__.lower(): name for name, system in SYSTEMS.items()}
     aliases.update(
-        {"h100": "hopper", "h200": "hopper", "gb200": "gb200-nvl72", "gb300": "gb300-nvl72"}
+        {
+            "h100": "hopper",
+            "h200": "hopper",
+            "gb200": "gb200-nvl72",
+            "gb300": "gb300-nvl72",
+            "vr200": "vr200-nvl72",
+        }
     )
     return aliases.get(value.lower(), value.lower())
 

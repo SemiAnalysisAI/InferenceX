@@ -301,6 +301,7 @@ def runtime_arguments(config: str, environment: Mapping[str, str]) -> list[str]:
     names = ["RESULT_FILENAME", "RUN_EVAL", "EVAL_ONLY", "FRAMEWORK"]
     if agentic:
         names += ["MODEL_PREFIX", "PRECISION", "DURATION", "TP", "PP_SIZE", "PCP_SIZE"]
+        names.append("AGENTX_HARNESS_VERSION")
     for name in names:
         value = environment[name]
         if not value:
