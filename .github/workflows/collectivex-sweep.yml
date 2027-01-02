@@ -60,17 +60,34 @@ jobs:
   setup:
     name: Plan CollectiveX shards
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Scan changes for security problems
+        if: github.event_name == 'workflow_dispatch'
+        uses: $/.github/actions/security-scan
+        with:
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }} # zizmor: ignore[secrets-outside-env]
+          github-token: ${{ github.token }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Classify priority criteria
+        id: priority-criteria
+        if: vars.PRIORITY_SCHEDULER_ENABLED == 'true' && github.event_name == 'workflow_dispatch'
+        uses: $/.github/actions/classify-priority
+        with:
+          head-ref: HEAD
+          scope: patchwork
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }} # zizmor: ignore[secrets-outside-env]
+          github-token: ${{ github.token }}
       - name: Plan shards
         id: plan
         env:
+          PRIORITY_CRITERIA: ${{ steps.priority-criteria.outputs.criteria }}
           PYTHONPATH: inferencex-e2e
         run: |
           set -eo pipefail
@@ -87,6 +104,7 @@ jobs:
             uv run --no-project --exclude-newer PT12H --python 3.12 --with pyyaml \
               python -m infx.workflows.scheduler_facts \
               --queue-namespace "${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}" \
+              --criteria-json "$PRIORITY_CRITERIA" \
               --facts-file "${RUNNER_TEMP}/scheduling-facts.json" > annotated.json
           [ "$(jq length annotated.json)" -gt 0 ] || { echo 'No runnable shards' >&2; exit 1; }
           echo "matrix=$(jq -c '{include: .}' annotated.json)" >> "$GITHUB_OUTPUT"
@@ -148,12 +166,13 @@ jobs:
           [ -z "$CX_PRECISIONS" ] || args+=(--precisions "$CX_PRECISIONS")
           collectivex/run.sh "$CX_SHARD_SKU" --shard "$CX_SHARD" "${args[@]}"
       - name: Redact stored artifacts
+        id: redact
         if: always()
         env:
           PYTHONPATH: inferencex-e2e
         run: python3 -m infx.results.redact "collectivex/results/$CX_SHARD_SKU"
       - name: Upload results
-        if: always()
+        if: ${{ always() && steps.redact.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: collectivex-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.id }}

@@ -83,7 +83,7 @@ env:
   EVAL_ONLY: 'false'
   RUN_EVAL: 'false'
   IS_AGENTIC: '0'
-  HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+  HF_TOKEN: ${{ secrets.HF_TOKEN }}
   HF_HUB_CACHE: '/mnt/hf_hub_cache/'
   MODEL: ${{ inputs.model }}
   MODEL_PREFIX: ${{ inputs.model-prefix }}
@@ -113,23 +113,40 @@ jobs:
       queue-token: ${{ steps.queue.outputs.queue-token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { clean: true, persist-credentials: false }
-      - name: Checkout the measured revision's launcher
-        if: ${{ inputs.ref && inputs.ref != '' }}
+        with: { clean: true, fetch-depth: 0, persist-credentials: false }
+      - name: Checkout the measured revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || github.sha }}
           path: .measured
-          sparse-checkout: inferencex-e2e/infx/launch
+          fetch-depth: 0
           persist-credentials: false
+      - name: Fetch the measured revision for classification
+        run: git fetch --no-tags ./.measured HEAD:refs/measured
+      - name: Scan changes for security problems
+        uses: $/.github/actions/security-scan
+        with:
+          path: .measured
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }} # zizmor: ignore[secrets-outside-env]
+          github-token: ${{ github.token }}
       - name: Require the Python launcher
         if: ${{ inputs.ref && inputs.ref != '' }}
         run: python3 -P -m infx.workflows.require_launcher .measured
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Classify priority criteria
+        id: priority-criteria
+        if: vars.PRIORITY_SCHEDULER_ENABLED == 'true'
+        uses: $/.github/actions/classify-priority
+        with:
+          head-ref: refs/measured
+          scope: patchwork
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }} # zizmor: ignore[secrets-outside-env]
+          github-token: ${{ github.token }}
       - id: queue
         env:
           RUNNER: ${{ inputs.runner }}
           MODEL_PREFIX: ${{ inputs.model-prefix }}
+          PRIORITY_CRITERIA: ${{ steps.priority-criteria.outputs.criteria }}
         run: |
           entry=$(jq -cn \
             --arg runner "$RUNNER" \
@@ -146,6 +163,7 @@ jobs:
             uv run --no-project --exclude-newer PT12H --python 3.12 --with pyyaml \
               python -m infx.workflows.scheduler_facts \
               --queue-namespace "${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}" \
+              --criteria-json "$PRIORITY_CRITERIA" \
               --facts-file "${RUNNER_TEMP}/scheduling-facts.json")
           echo "queue-token=$(jq -r '.[0]["queue-token"]' <<<"$annotated")" >> "$GITHUB_OUTPUT"
       - name: Upload scheduling facts
@@ -308,6 +326,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Redact stored artifacts
+        id: redact
         if: ${{ always() && env.INFERENCEX_LAUNCH_PYTHON != '' }}
         env:
           PYTHONPATH: ${{ github.workspace }}/.launch-tooling/inferencex-e2e
@@ -322,7 +341,7 @@ jobs:
           fi
 
       - name: Upload server logs
-        if: always()
+        if: ${{ always() && steps.redact.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: speedbench_server_logs-${{ inputs.model-prefix }}
@@ -330,7 +349,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload detailed benchmark results
-        if: always()
+        if: ${{ always() && steps.redact.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: speedbench_detailed_results-${{ inputs.model-prefix }}
