@@ -332,7 +332,11 @@ schema; unknown keys fail.
   former `power_profile`. The AMD exporter reads
   [`runners/srt-slurm/exporters/amd-power.json`](../runners/srt-slurm/exporters/amd-power.json);
   [`runners/srt-slurm/patches/README.md`](../runners/srt-slurm/patches/README.md) lists
-  the srt-slurm patches native power collection relies on.
+  the srt-slurm patches native power collection relies on. `gpu_labels.index` must number
+  GPUs the way `visible_devices_env` does. The AMD exporter's `gpu_id` is PCI order and
+  `ROCR_VISIBLE_DEVICES` is HIP order; they differ on MI355X nodes, so `mi355x-amds`
+  uses `hip_id`, which needs exporter nightly-20261226 or later
+  ([ROCm/device-metrics-exporter#787](https://github.com/ROCm/device-metrics-exporter/pull/787)).
 - `slurm.srt-slurm.workspace-mounts` maps files relative to `inferencex-e2e/` into
   job containers. The renderer resolves each source against the job checkout;
   host-absolute paths belong in `mounts`, and volume aliases in `volume-mounts`.
