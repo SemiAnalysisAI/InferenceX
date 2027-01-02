@@ -1,0 +1,190 @@
+base:
+  schema: 2
+  name: mi355x-glm52-sglang-agentx-disagg-mtp
+  slurm:
+    time_limit: "08:00:00"
+  sbatch_directives:
+    mem: "0"
+  srun_options:
+    mem: "0"
+    container-writable: ""
+    container-remap-root: ""
+  container_mounts:
+    /dev/infiniband: /dev/infiniband
+  extra_mount:
+    # The image has no Ionic verbs provider; libibverbs loads the host's only through its driver entry.
+    - /usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:/usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:ro
+    - /etc/libibverbs.d/ionic.driver:/etc/libibverbs.d/ionic.driver:ro
+    # The node-local hub cache the single-node GLM-5.2 points already fill.
+    - /var/lib/hf-hub-cache:/mnt/hf_home/hub
+  # The image's DSA DCP override rejects every non-NPU PD deployment, and its Mooncake
+  # sender gives each DCP decode rank only its own tokens' indexer K.
+  setup_script: sglang-dsa-dcp-pd-rocm.sh
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  frontend:
+    type: sglang-router
+    enable_multiple_frontends: false
+    placement:
+      node: head
+    args:
+      request-timeout-secs: 3600
+      # A loaded decode answers /health past the router's timeout; one decode marked unhealthy
+      # fails every request with 503.
+      disable-health-check: true
+      disable-circuit-breaker: true
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  health_check:
+    max_attempts: 720
+    interval_seconds: 10
+  engine: sglang
+  roles:
+    prefill:
+      nodes: 1
+      args:
+        <<: &server
+          served-model-name: amd/GLM-5.2-MXFP4
+          trust-remote-code: true
+          kv-cache-dtype: fp8_e4m3
+          dsa-prefill-backend: triton
+          dsa-decode-backend: triton
+          tool-call-parser: glm47
+          reasoning-parser: glm45
+          speculative-algorithm: EAGLE
+          speculative-eagle-topk: 1
+          mem-fraction-static: 0.85
+          disaggregation-transfer-backend: mooncake
+          # Both roles register every rail: Mooncake picks the peer NIC with the local NIC's name.
+          disaggregation-ib-device: "@fabric.rdma-devices"
+          watchdog-timeout: 1800
+          enable-metrics: true
+          enable-cache-report: true
+        tensor-parallel-size: 1
+        pipeline-parallel-size: 4
+        disable-overlap-schedule: true
+        chunked-prefill-size: 8192
+        # The prefix cache: each stage's layers in pinned host memory on the prefill GPUs' NUMA node.
+        # 4 x (280 GB KV + 23 GB DSA indexer) fits NUMA node 0 and the 1511 GiB GTT.
+        enable-hierarchical-cache: true
+        hicache-size: 280
+        hicache-write-policy: write_through
+      env:
+        <<: &environment
+          PYTHONNOUSERSITE: "1"
+          PYTHONUNBUFFERED: "1"
+          # srtctl's pre-download sees only HF_HOME, so the node-local cache is mounted at $HF_HOME/hub.
+          HF_HOME: /mnt/hf_home
+          HF_HUB_CACHE: /mnt/hf_home/hub
+          NCCL_SOCKET_IFNAME: "@fabric.socket-ifname"
+          GLOO_SOCKET_IFNAME: "@fabric.socket-ifname"
+          MC_GID_INDEX: "@fabric.rdma-gid-index"
+          MC_MAX_CONCURRENT_REG_MR: "8"
+          # Ionic rejects the notify QP's registration (-302) and peers with different QP counts cannot connect;
+          # SGLang signals over ZMQ, not Mooncake notifications.
+          MC_NUM_QP_PER_EP: "1"
+          MC_RDMA_NOTIFY_ENABLED: "0"
+          SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: "3600"
+          SGLANG_DISAGGREGATION_WAITING_TIMEOUT: "3600"
+          # Outlast AIPerf's pooled connections past Uvicorn's keep-alive.
+          SGLANG_TIMEOUT_KEEP_ALIVE: "900"
+          # The DSA indexer uses the top-k v2 kernel.
+          SGLANG_OPT_USE_TOPK_V2: "true"
+          # The MI355X nodes report MEC firmware 38, below the 177 that fixes the
+          # RCCL memory reclaim issue.
+          HSA_NO_SCRATCH_RECLAIM: "1"
+        SGLANG_PP_LAYER_PARTITION: "20,20,20,18"
+        # PP sends and receives run on their own stream, so a stage's next step does not wait for
+        # the previous step's send, which completes only once every later stage has posted its receive.
+        SGLANG_PP_COMM_OVERLAP: "1"
+        # This fabric is rail-isolated: each stage must write to the decode NIC of its own GPU's rail.
+        MC_ENABLE_DEST_DEVICE_AFFINITY: "1"
+    decode:
+      nodes: colocate
+      args:
+        <<: *server
+        tensor-parallel-size: 4
+        # MoE runs tensor-parallel, as ATOM's does: 257 experts at intermediate size 512 hit aiter's
+        # tuned GLM-5 FP4 MoE kernels; EP4's 65 experts at 2048 fall back to untuned defaults.
+        decode-context-parallel-size: 4
+        # 11% more KV than 0.85; 0.93 runs the HIP runtime out of memory.
+        mem-fraction-static: 0.90
+        # A turn receives only the KV past the session's cached prefix, not its whole context.
+        disaggregation-decode-enable-radix-cache: true
+        # Sessions the decode's GPU KV evicts stay in its host DRAM and count toward that
+        # prefix; without it, most turns past concurrency 56 receive their whole context.
+        enable-hierarchical-cache: true
+        hicache-size: 200
+        hicache-write-policy: write_through
+      env: *environment
+  benchmark:
+    placement:
+      node: head
+    env:
+      # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
+      AIPERF_HTTP_TCP_USER_TIMEOUT: "900000"
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "sglang:"
+      # hicache-size 280 GB on each of the four prefill stages and 200 GB on each of a
+      # decode's four ranks.
+      KV_OFFLOAD_DRAM_SIZE: "1920GB"
+
+override_1p1d:
+  roles:
+    prefill:
+      args:
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+    decode:
+      args:
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        max-running-requests: 128
+        cuda-graph-max-bs-decode: 128
+
+override_1p2d_c56:
+  resources: &spread
+    # A node per decode; srtctl otherwise packs two TP4 decodes onto one node.
+    spread_workers: true
+  frontend: &session_decode
+    args:
+      # Keeps a session on the decode that caches its prefix.
+      decode-policy: cache_aware
+  roles:
+    prefill:
+      args:
+        speculative-num-steps: 4
+        speculative-num-draft-tokens: 5
+    decode:
+      nodes: 2
+      args:
+        speculative-num-steps: 4
+        speculative-num-draft-tokens: 5
+        max-running-requests: 64
+        cuda-graph-max-bs-decode: 64
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "2720GB"
+
+override_1p3d_c24:
+  resources: *spread
+  frontend: *session_decode
+  roles:
+    prefill:
+      args:
+        speculative-num-steps: 5
+        speculative-num-draft-tokens: 6
+    decode:
+      nodes: 3
+      args:
+        # DCP4 unlike ATOM's 1P3D: a plain TP4 decode fails to capture the MTP 5 batch-48 graph
+        # (hipErrorInvalidConfiguration in the DSA indexer).
+        speculative-num-steps: 5
+        speculative-num-draft-tokens: 6
+        max-running-requests: 48
+        cuda-graph-max-bs-decode: 48
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "3520GB"
