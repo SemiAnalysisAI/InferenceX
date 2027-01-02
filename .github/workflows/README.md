@@ -181,10 +181,11 @@ and eval settings canonical; `evals-last` holds the eval jobs until every
 throughput job has finished with any result, where by default they start
 alongside throughput. `evals-last` applies to same-repository sweeps only and
 its runs stay reusable. `low-priority` runs a same-repository sweep as
-background work, like Klaud Cold runs. Its jobs carry the `klaud | ` name
+background work. Its jobs carry the `background | ` name
 prefix and queue behind all other work with no aging bonus. The priority
 scheduler may cancel and rerun them when other work has waited. The matrix and
-results are unchanged. `all-evals`/`evals-only` reject changelog additions
+results are unchanged. The `background` input of `e2e-tests.yml` does the same
+for a manual dispatch and also turns on fail-fast. `all-evals`/`evals-only` reject changelog additions
 with `append-only: true` or `no-evals: true`. Do not reuse an `evals-only` or
 `agentx-fast` run. For lowest-concurrency smoke, dispatch `e2e-tests.yml` with
 `trim-conc: true`; no PR label trims concurrency.
@@ -209,7 +210,7 @@ when the sweep starts, so later edits count from the next sweep. Trusted
 external sweeps classify the approved PR diff the same way. Manual
 `e2e-tests.yml` and `profile.yml` dispatches of a revision not yet on `main`
 classify its diff from the merge base only for patchwork, so engine-patching
-branches are still flagged. Klaud runs and revisions already on `main` stay
+branches are still flagged. Dispatches with `background: true` and revisions already on `main` stay
 unclassified and report every fact of each job.
 
 Patchwork classification requires concrete evidence of engine/runtime source
@@ -223,11 +224,29 @@ counts when configured through YAML or environment variables.
 The canary is the lowest-concurrency non-eval candidate among single-node
 fixed-sequence 1k/1k, 8k/1k, AgentX, or video entries (a video entry counts as
 concurrency 1), falling back to multi-node AgentX.
+Among multi-node points at the same concurrency, a prefill/decode point goes
+before an aggregated one.
 It is removed from the remaining matrix. If none qualify, fan-out proceeds
 without a canary; otherwise all matrices require canary success. Fail-fast
 cancels siblings within each matrix family, not every independent family.
 Find the first actual failure before treating a cancelled run as a flake.
 Manual `e2e-tests.yml` has no canary and defaults `fail-fast` to false.
+
+## Security scan
+
+`run-sweep.yml`, `e2e-tests.yml`, `profile.yml`, `speedbench-al.yml`,
+`collectivex-sweep.yml` and `operatorx-sweep.yml` scan the revision under test
+with the [`security-scan`](../actions/security-scan/action.yml) action, in their
+`setup` or `get-jobs` job. It looks for clear abuse in the changes against
+`main`, such as printing secrets or destroying shared files. It is skipped when
+there are no changes or `ANTHROPIC_API_KEY` is not set.
+
+Cluster jobs start only after that job succeeds. A finding fails it, and the job
+summary lists each file, line and problem. On PR sweeps, including trusted
+external ones, the bot also posts the list on the PR and cancels the run. Push a
+fix to start a new sweep; external PRs also need their primary label removed and
+re-added. The job fails as well when the scan returns no result. Re-run it in
+that case.
 
 ## Speculative acceptance gate
 
@@ -303,7 +322,8 @@ a primary sweep label on the PR:
 
 Keep the command and required run ID on one line. This pins an eligible completed
 `run-sweep.yml` PR run, including failed or cancelled runs with usable results. The
-run may come from any PR; its commit need not be part of this one.
+run may come from any PR; its commit need not be part of this one, though
+`merge_with_reuse` merges only some of these runs (see below).
 
 The legacy `/reuse-sweep-run <run_id>` remains equivalent. Bare `/reuse-sweep-run`
 selects the latest successful eligible run automatically; bare `/use` is rejected.
@@ -340,20 +360,78 @@ that stages the run again and lists any names the app could not map.
 
 `uv run --extra workflows python -m infx.workflows.merge_with_reuse <pr-number>` is the supported merge path for reuse.
 It merges `main`, preserves changelog bytes, fixes an appended `XXX` PR link,
-pushes a synchronization commit, waits for checks, then merges. It also reads staging:
+pushes a synchronization commit, waits for checks, then squash-merges. The sync commit
+records `Sweep-Request: <run_id>/<attempt>`. The reuse gate checks the selection against
+that commit and fails if it differs or is missing, even if someone later restores the
+original `/use`. The helper also checks staging:
 
 - A run whose staging listed unmapped names is refused until a later staging of it
   succeeds. Other staging failures do not stop the merge.
-- Unless the run already staged cleanly, the helper waits for the staging its `/use`
-  starts, up to `STAGING_TIMEOUT_SECONDS` (default 600), and merges if none answers.
+- The helper waits up to `STAGING_TIMEOUT_SECONDS` (default 600) for a success or rejection
+  matching its `/use` comment ID, run and attempt. It checks again just before merging.
+- If that result is unavailable, the latest success or rejection for the same attempt
+  decides. Older comments without attempt metadata remain eligible for this fallback
+  but cannot end the wait early.
 - `--skip-staging-check` skips both.
+
+The squash commit keeps GitHub's default message and ends with three trailers that pin
+the source:
+
+```
+Reuse-Run-Id: <run_id>
+Reuse-Run-Attempt: <run_attempt>
+Reuse-Head-Sha: <PR head SHA>
+```
+
+They name the run and attempt the PR's reuse request selected when its checks passed,
+and the head the PR merged at. Merge Ingest publishes only this pin:
+
+- Reuse comments and write-access changes after the merge have no effect.
+- The run must still be completed at the pinned attempt, and video results are checked
+  again after download. The app ingests LLM and AgentX uploads only through the pinned
+  attempt, which Merge Ingest sends with the run ID.
+- A squash commit without the trailers publishes nothing and fails at "Require sweep reuse".
+
+Recover from these failures with the
+[ingest recovery command](../../.claude/commands/recover-failed-ingest.md).
+
+`merge_with_reuse` refuses fork PRs, pins only a successful `run-sweep.yml` run of the
+PR's own branch, and posts its own `/use`, which replaces any other reuse request.
+Once the reuse request is accepted, squash-merge these PRs by hand with the three
+trailers as the commit body:
+
+- an external (fork) PR;
+- a PR that reuses another PR's run or a failed run with usable results;
+- an ingest-recovery PR, with the copy of this merge in the
+  [ingest recovery command](../../.claude/commands/recover-failed-ingest.md).
+
+Set `PR` and `RUN_ID`, then `RUN_ATTEMPT` and `HEAD_SHA` (full 40-character SHA) to the
+run attempt and PR head you reviewed. Never read the attempt or head from GitHub at
+merge time, or a later rerun or push is merged and pinned unreviewed.
+
+```bash
+: "${PR:?}" "${RUN_ID:?}" "${RUN_ATTEMPT:?}" "${HEAD_SHA:?}" &&
+test "$(gh api "repos/SemiAnalysisAI/InferenceX/actions/runs/$RUN_ID" \
+  --jq '"\(.status) \(.run_attempt)"')" = "completed $RUN_ATTEMPT" &&
+gh pr merge "$PR" --squash --match-head-commit "$HEAD_SHA" --body "Reuse-Run-Id: $RUN_ID
+Reuse-Run-Attempt: $RUN_ATTEMPT
+Reuse-Head-Sha: $HEAD_SHA"
+```
+
+It refuses to merge when a value is unset, the run is not completed at `RUN_ATTEMPT`,
+or the PR head differs from `HEAD_SHA`. Run it as one `&&` chain: an interactive shell
+runs the next line even after a line fails.
+
+`Reuse-Head-Sha` must be the head the PR merges at. No PR commit message can contain
+its own PR head's SHA, so trailers the default squash message copies from the PR's
+commits are refused.
 
 At merge, `merge-ingest.yml` ("Merge Ingest") publishes the reused sweep. It
 runs on pushes to `main` that change `inferencex-e2e/perf-changelog.yaml`. Its
 single `ingest` job first computes the changelog delta with `infx.matrix.plan`.
-For entries with results, it resolves the merge commit's PR, reuse command, and
-source run with `infx.workflows.reuse`, and fails before uploading or dispatching
-anything unless reuse is validly authorized. It then uploads merge-time `changelog-metadata`
+For entries with results, `infx.workflows.reuse` reads the pin from the merged PR's
+squash commit and fails before uploading or dispatching anything unless the pinned
+run validates. It then uploads merge-time `changelog-metadata`
 and sends one `repository_dispatch` to the app repository (`APP_REPO`, below): `ingest-agentic-results`
 (with `database-target: production`) when the delta has agentic entries,
 otherwise `ingest-results`. The payload's `source-run-id` is the reused PR
@@ -395,12 +473,15 @@ Benchmark, multi-node, SpeedBench AL, profile, CollectiveX and OperatorX jobs ru
 `Redact stored artifacts` (`python -m infx.results.redact`) on the files they upload, right
 before the first upload. Profile traces are redacted before they are uploaded or pushed to the
 trace storage repository. The rules are the app's `log-redaction.ts`, and both repositories test
-them against the same vectors. The `h3-results` video bundle is not redacted, because its
-`SHA256SUMS` and evidence digests seal every file.
+them against the same vectors. A file or archive that cannot be redacted is deleted with a warning
+and the rest still upload. If the step itself does not succeed, the uploads of the files it covers
+are skipped. A file whose digest a JSON `sha256` field records is uploaded unchanged. The
+`h3-results` video bundle is not redacted, because its `SHA256SUMS` and evidence digests seal every
+file.
 
 ## Repository Scope
 
-Scheduled and run-completion jobs (Klaud, `close-inactive`,
+Scheduled and run-completion jobs (`close-inactive`,
 scheduled AL gate prompt warming, video quality scoring) and
 the pull request bots (recipe reminder and infx diff comment) run only in `SemiAnalysisAI/InferenceX`.
 Sweeps, CI, staging, ingest, and manual dispatches run in any repository,
@@ -415,11 +496,11 @@ configured by these repository variables:
 ## Staged verification publisher
 
 `staged-verdict.yml` accepts a finished Markdown verdict from the Butter worker through
-`workflow_dispatch` on `main`. The sender is restricted to `functionstackx`.
+`workflow_dispatch` on `main`. The sender is restricted to `inferencex-butter-bot` (account ID `371364990`).
 Protect the `butter-perf` environment with a main-only deployment policy.
 The publish step checks both GitHub account ID `256449835` and login
 `butter-robot-infx` before posting with the `AGENT_PAT` repository
-secret, the same token the Klaud workflows use.
+secret.
 The worker never receives the publishing credential.
 
 Pass six workflow inputs: `mode`, `pr`, `run`, `stage`, `workflow`, and `body`.
