@@ -30,6 +30,7 @@ class Target:
     capability: tuple[int, int]
     pilot: str
     workers: int = 1
+    pilot_time: str = "00:30:00"
 
 
 TARGETS = {
@@ -37,7 +38,13 @@ TARGETS = {
         "vr200", "vr200-nv", "requirements-rubin.txt", (10, 7), "pottery-wheel"
     ),
     "wan22-v2-rtx6000pro": Target(
-        "rtx6000pro", "rtx6000pro-cw", "requirements-linux.txt", (12, 0), "rainy-crosswalk", 4
+        "rtx6000pro",
+        "rtx6000pro-cw",
+        "requirements-linux.txt",
+        (12, 0),
+        "rainy-crosswalk",
+        4,
+        pilot_time="01:00:00",
     ),
     "wan22-v2-gb200": Target(
         "gb200", "gb200-nv", "requirements-gb.txt", (10, 0), "rainy-crosswalk", 4
@@ -98,7 +105,7 @@ def command(target: Target, full: bool, python: Path, output: Path) -> list[str]
         "--nice=10000",
         f"--cpus-per-task={reference.CPUS_PER_WORKER * workers}",
         f"--mem={128 * workers}G",
-        "--time=04:00:00" if full else "--time=00:30:00",
+        "--time=04:00:00" if full else f"--time={target.pilot_time}",
         f"--partition={scheduler.partition}",
         f"--account={scheduler.account}",
         f"--gres={gres}" if gres else f"--gpus-per-task={workers}",
