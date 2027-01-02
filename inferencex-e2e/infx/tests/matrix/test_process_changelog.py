@@ -252,6 +252,44 @@ def test_append_only_delta_rejects_removed_existing_point():
         raise AssertionError("removing an existing point should reject append-only mode")
 
 
+def _agentic_matrix_row(conc, **overrides):
+    return {
+        **_fixed_matrix_row(conc),
+        "scenario-type": "agentic-coding",
+        **overrides,
+    }
+
+
+@pytest.mark.parametrize(("base_mode", "added_mode"), [("none", "dram"), ("dram", "none")])
+def test_append_only_delta_adds_the_other_offload_mode_to_an_agentic_curve(base_mode, added_mode):
+    base = [_agentic_matrix_row(32, **{"kv-offloading": base_mode})]
+    head = [
+        *base,
+        _agentic_matrix_row(32, **{"kv-offloading": added_mode}),
+        _agentic_matrix_row(48, **{"kv-offloading": added_mode}),
+    ]
+
+    delta = process_changelog.append_only_delta(base, head)
+
+    assert delta == head[1:]
+
+
+@pytest.mark.parametrize(
+    ("scenario", "added"),
+    [
+        ("agentic-coding", {"image": "vllm/vllm-openai:v0.16.1"}),
+        ("agentic-coding", {"precision": "other"}),
+        ("fixed-seq-len", {}),
+    ],
+)
+def test_append_only_delta_rejects_a_new_offload_mode_off_the_curve(scenario, added):
+    row = _agentic_matrix_row(32, **{"scenario-type": scenario, "kv-offloading": "none"})
+    head = [row, {**row, "conc": 48, "kv-offloading": "dram", **added}]
+
+    with pytest.raises(ValueError, match="unchanged non-null image"):
+        process_changelog.append_only_delta([row], head)
+
+
 def test_append_only_delta_adds_exactly_the_new_points_of_every_small_revision_pair():
     def subsets(values):
         return [set(c) for n in range(len(values) + 1) for c in itertools.combinations(values, n)]
