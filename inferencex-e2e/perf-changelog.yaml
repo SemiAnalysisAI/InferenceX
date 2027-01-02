@@ -15673,3 +15673,13 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - glm5.3flash-fp4-mi355x-tokenspeed-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Move the GLM-5.3-Flash Quark MXFP4 TokenSpeed AgentX curve on MI355X to the 20261227 nightly wheels built from lightseekorg/tokenspeed@0b68d9e5a27718310bc6f346e8b159ad6b94ffe0 with tokenspeed-scheduler 0.1.58 and the SMG 1.18.0.post20261224 gateway that revision pins, on the same digest-pinned ROCm 7.2.4 runner image. SMG 1.18 takes Symphony parser names, so the gateway runs the plain reasoning and tool-call parsers, which pass the engine's text through unparsed."
+    - "Run concurrency 1 to 16 with the decode monokernel (decode steps of one or two requests run each decoder layer's FFN half, dense or MoE, as one persistent launch per GPU). The draft runs as it ships, with the BF16 LM head."
+    - "Add TP4 at concurrency 56 and 64 with the concurrency-48 settings: three drafts, mixed prefill/decode batches, a running cap of twice the concurrency (112 and 128) with decode graphs captured up to it, and no Host L2: the 32.7M-token HBM KV pool holds 64 sessions. Concurrency 24 to 48 are unchanged apart from the wheels and gateway."
+    - "Drop TP4 at concurrency 2: it matches the throughput of concurrency 1 at lower interactivity, so it does not extend the curve."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6039
