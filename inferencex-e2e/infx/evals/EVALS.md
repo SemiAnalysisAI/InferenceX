@@ -658,9 +658,9 @@ whenever GPQA is, and shares its deadline. `max_tokens` is the request context l
 image, capped at 262144 like GPQA's.
 
 Every run asks the same questions, so a model's score repeats within about 1.3 points (one standard
-error). A model's threshold is therefore 5 points below its normal score; GLM-5.4 on screenshots
-blurred to a quarter of their resolution loses 8 and fails. Models without an entry use `0.65`
-until they have a score.
+error). A model's threshold is therefore 4 to 5 points below its normal score, averaged over its
+runs; GLM-5.4 on screenshots blurred to a quarter of their resolution loses 7 and fails. Models
+without an entry use `0.65` until they have a score.
 
 ### Workflow structure
 - `e2e-tests.yml`: `test-sweep-evals` (single-node fixed-seq-len), `test-sweep-multi-node-evals`
