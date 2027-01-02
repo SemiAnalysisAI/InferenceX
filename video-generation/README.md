@@ -70,8 +70,8 @@ H3 contract under the `release-v1` and `release-v2` selectors:
 ## Reference PSNR
 
 [Video Quality](../.github/workflows/video-quality.yml) compares measured clips from
-Run Sweep in this repository and [trusted external PR sweeps](SUBMITTING.md#reference-quality-psnr)
-with Diffusers references.
+Run Sweep in this repository and [End-to-End Tests on `main`](SUBMITTING.md#reference-quality-psnr)
+with Diffusers references. End-to-End Tests covers direct dispatches and trusted external PRs.
 
 References are generated offline, outside the latency measurement, with the
 [pinned environment and generation command](reference/README.md).

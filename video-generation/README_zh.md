@@ -63,8 +63,8 @@
 ## 参考 PSNR
 
 [Video Quality](../.github/workflows/video-quality.yml) 将本仓库 Run Sweep 和
-[经批准的外部 PR sweep](SUBMITTING.md#reference-quality-psnr) 的测量视频与
-Diffusers 参考视频比较。
+[`main` 上 End-to-End Tests](SUBMITTING.md#reference-quality-psnr) 的测量视频与
+Diffusers 参考视频比较。End-to-End Tests 包括手动触发的运行和经批准的外部 PR。
 
 参考视频按[固定依赖与生成命令](reference/README.md)离线生成，不计入服务延迟。该任务在
 GitHub 托管的 runner 上运行 main 分支的代码，sweep 的 `h3-results-*` 产物只作为

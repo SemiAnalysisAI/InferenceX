@@ -120,7 +120,7 @@ The code that checks a result runs at three trust levels:
 - **(b) InferenceX `main`'s code.** Merge Ingest runs after the merge, so its code
   already includes the PR's own edits to the checks. Video Quality runs when a PR's
   Run Sweep finishes, or when End-to-End Tests
-  [requests it for a trusted fork sweep](SUBMITTING.md#reference-quality-psnr), on
+  [requests it for a direct dispatch or trusted fork sweep](SUBMITTING.md#reference-quality-psnr), on
   `main` as it is then, so it does not include the PR's edits.
 - **(c) InferenceX-app `main`'s code.** `h3-media.yml` and the publish endpoint.
 
