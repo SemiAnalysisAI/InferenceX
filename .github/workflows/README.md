@@ -181,10 +181,11 @@ and eval settings canonical; `evals-last` holds the eval jobs until every
 throughput job has finished with any result, where by default they start
 alongside throughput. `evals-last` applies to same-repository sweeps only and
 its runs stay reusable. `low-priority` runs a same-repository sweep as
-background work, like Klaud Cold runs. Its jobs carry the `klaud | ` name
+background work. Its jobs carry the `background | ` name
 prefix and queue behind all other work with no aging bonus. The priority
 scheduler may cancel and rerun them when other work has waited. The matrix and
-results are unchanged. `all-evals`/`evals-only` reject changelog additions
+results are unchanged. The `background` input of `e2e-tests.yml` does the same
+for a manual dispatch and also turns on fail-fast. `all-evals`/`evals-only` reject changelog additions
 with `append-only: true` or `no-evals: true`. Do not reuse an `evals-only` or
 `agentx-fast` run. For lowest-concurrency smoke, dispatch `e2e-tests.yml` with
 `trim-conc: true`; no PR label trims concurrency.
@@ -207,10 +208,11 @@ every item under its `Checklist` heading is checked, except conditional items
 ("If ...", "Before merging ...") that do not apply yet. The checklist is read
 when the sweep starts, so later edits count from the next sweep. Trusted
 external sweeps classify the approved PR diff the same way. Manual
-`e2e-tests.yml` and `profile.yml` dispatches of a revision not yet on `main`
-classify its diff from the merge base only for patchwork, so engine-patching
-branches are still flagged. Klaud runs and revisions already on `main` stay
-unclassified and report every fact of each job.
+`e2e-tests.yml`, `profile.yml`, `speedbench-al.yml`, `collectivex-sweep.yml` and
+`operatorx-sweep.yml` dispatches of a revision not yet on `main` classify its
+diff from the merge base only for patchwork, so engine-patching branches are
+still flagged. Dispatches with `background: true` and revisions already on
+`main` stay unclassified and report every fact of each job.
 
 Patchwork classification requires concrete evidence of engine/runtime source
 changes, a local engine build, or a fork/image containing unmerged changes.
@@ -223,11 +225,50 @@ counts when configured through YAML or environment variables.
 The canary is the lowest-concurrency non-eval candidate among single-node
 fixed-sequence 1k/1k, 8k/1k, AgentX, or video entries (a video entry counts as
 concurrency 1), falling back to multi-node AgentX.
+Among multi-node points at the same concurrency, a prefill/decode point goes
+before an aggregated one.
 It is removed from the remaining matrix. If none qualify, fan-out proceeds
 without a canary; otherwise all matrices require canary success. Fail-fast
 cancels siblings within each matrix family, not every independent family.
 Find the first actual failure before treating a cancelled run as a flake.
 Manual `e2e-tests.yml` has no canary and defaults `fail-fast` to false.
+
+## Security scan
+
+`run-sweep.yml`, `e2e-tests.yml`, `profile.yml`, `speedbench-al.yml`,
+`collectivex-sweep.yml` and `operatorx-sweep.yml` scan the revision under test
+with the [`security-scan`](../actions/security-scan/action.yml) action, in their
+`setup` or `get-jobs` job. It looks for clear abuse in the changes against
+`main`, such as printing secrets or destroying shared files. It is skipped when
+there are no changes or `ANTHROPIC_API_KEY` is not set.
+
+Cluster jobs start only after that job succeeds. A finding fails it, and the job
+summary lists each file, line and problem. On PR sweeps, including trusted
+external ones, the bot also posts the list on the PR and cancels the run. Push a
+fix to start a new sweep; external PRs also need their primary label removed and
+re-added. The job fails as well when the scan returns no result. Re-run it in
+that case.
+
+The steps above come from the revision that started the run, so a manual run
+from an older branch, or a branch that edits the scan, may not run `main`'s
+version. [`check-branch-copies.yml`](check-branch-copies.yml) covers those. It
+always runs from `main` and checks every same-repository run of the six
+workflows:
+
+- **Scan:** it scans the revision when its workflow file or scan action differs
+  from `main`'s, or when a PR sweep is re-run. A difference alone does not stop
+  the run. A finding, or a scan that cannot finish, cancels it.
+- **Classifier:** it cancels the run when its classifier action, or the step that
+  calls it, is missing or differs from `main`'s at the time the run was created
+  (taken from commit times).
+  Merge `main` into the branch, undo any edits to the classifier, and start a new
+  run. PR sweeps run the merge with `main`, so only PRs that edit the classifier
+  are affected. Revisions already on `main` are exempt, a comparison that fails
+  only warns, and nothing is checked while the priority scheduler is disabled.
+
+If the check cannot check out the revision, it also cancels the run.
+It works alongside the run, so a cluster job can start before the cancel. It
+checks the commit the run was started from, not a different `ref` input.
 
 ## Speculative acceptance gate
 
@@ -454,12 +495,15 @@ Benchmark, multi-node, SpeedBench AL, profile, CollectiveX and OperatorX jobs ru
 `Redact stored artifacts` (`python -m infx.results.redact`) on the files they upload, right
 before the first upload. Profile traces are redacted before they are uploaded or pushed to the
 trace storage repository. The rules are the app's `log-redaction.ts`, and both repositories test
-them against the same vectors. The `h3-results` video bundle is not redacted, because its
-`SHA256SUMS` and evidence digests seal every file.
+them against the same vectors. A file or archive that cannot be redacted is deleted with a warning
+and the rest still upload. If the step itself does not succeed, the uploads of the files it covers
+are skipped. A file whose digest a JSON `sha256` field records is uploaded unchanged. The
+`h3-results` video bundle is not redacted, because its `SHA256SUMS` and evidence digests seal every
+file.
 
 ## Repository Scope
 
-Scheduled and run-completion jobs (Klaud, `close-inactive`,
+Scheduled and run-completion jobs (`close-inactive`,
 scheduled AL gate prompt warming, video quality scoring) and
 the pull request bots (recipe reminder and infx diff comment) run only in `SemiAnalysisAI/InferenceX`.
 Sweeps, CI, staging, ingest, and manual dispatches run in any repository,
@@ -478,7 +522,7 @@ configured by these repository variables:
 Protect the `butter-perf` environment with a main-only deployment policy.
 The publish step checks both GitHub account ID `256449835` and login
 `butter-robot-infx` before posting with the `AGENT_PAT` repository
-secret, the same token the Klaud workflows use.
+secret.
 The worker never receives the publishing credential.
 
 Pass six workflow inputs: `mode`, `pr`, `run`, `stage`, `workflow`, and `body`.
