@@ -682,8 +682,8 @@ def test_gpqa_is_gated_by_its_threshold_in_score_validation(
     assert verdict in captured.out + captured.err
 
 
-@pytest.mark.parametrize(("context", "max_tokens"), [("40000", 40000 - 32768), ("1048576", 1048576 - 32768)])
-def test_images_add_mmmu_pro_limited_only_by_the_context(agentic_env, openai, tmp_path, context, max_tokens):
+@pytest.mark.parametrize(("context", "max_tokens"), [("40000", 40000 - 32768), ("1048576", 262144)])
+def test_images_add_mmmu_pro_with_room_for_the_image(agentic_env, openai, tmp_path, context, max_tokens):
     environ = {**agentic_env, "EVAL_IMAGES": "1", "EVAL_MAX_MODEL_LEN": context}
 
     assert evaluate(openai.url, "16", tmp_path / "out", environ=environ) == 0

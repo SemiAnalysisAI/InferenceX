@@ -655,7 +655,7 @@ questions from each of the 30 subjects of MMMU-Pro's `vision` config (390 reques
 screenshot holding the question and up to 10 options; the text prompt only asks for an answer, so
 a server that drops or garbles images scores near chance. It uses GPQA's sampling, is skipped
 whenever GPQA is, and shares its deadline. `max_tokens` is the request context less 32768 for the
-image, with no other cap.
+image, capped at 262144 like GPQA's.
 
 ### Workflow structure
 - `e2e-tests.yml`: `test-sweep-evals` (single-node fixed-seq-len), `test-sweep-multi-node-evals`

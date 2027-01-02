@@ -318,10 +318,11 @@ def with_gpqa(ctx: EvalContext, max_tokens: int, report: dict[str, Any], timeout
     gpqa = {**generation_kwargs(GPQA_TASKS), **report["gen_kwargs"]}
     runs = [("gsm8k", DEFAULT_TASKS, gsm8k), (GPQA_TASK, GPQA_TASKS, gpqa)]
     if ctx.env.get("EVAL_IMAGES") == "1":
-        length = ctx.context_length
         mmmu_pro = {
             **generation_kwargs(MMMU_PRO_TASKS), **report["gen_kwargs"],
-            "max_tokens": max_output_tokens(length, length, IMAGE_PROMPT_RESERVE),
+            "max_tokens": max_output_tokens(
+                ctx.context_length, GPQA_MAX_OUTPUT_TOKENS, IMAGE_PROMPT_RESERVE
+            ),
         }  # fmt: skip
         runs.append((MMMU_PRO_TASK, MMMU_PRO_TASKS, mmmu_pro))
     with tempfile.TemporaryDirectory(prefix="gpqa-") as scratch:
