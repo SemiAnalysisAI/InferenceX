@@ -4,7 +4,7 @@
 
 本目录是 `video-generation` 基准场景的客户端与服务端。每个任务中：
 
-- 一个 diffusion 引擎在单节点上为模型（MiniMax-H3 或 Wan2.2）提供服务；
+- 一个 diffusion 引擎在单节点或双节点上为模型（MiniMax-H3 或 Wan2.2）提供服务。
 - 选定的冻结 YAML 工作负载按部署 `conc-list` 中的每个并发度发送（当前所有部署均为 C1）；
 - 每段生成的视频都会被解码并校验；
 - 每个单元的测量窗口会发布给 srt-slurm 的原生 GPU 功耗遥测。
