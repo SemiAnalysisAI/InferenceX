@@ -2,6 +2,7 @@ schema: 2
 
 base:
   name: glm5.4-fp8-gb300-vllm-agentx-mtp-agg
+  setup_script: glm5.4-mxfp8-1x32-draft.sh
   identity:
     model:
       revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
@@ -27,6 +28,11 @@ base:
     HF_HOME: /hf_hub_cache
     HF_HUB_CACHE: /hf_hub_cache/hub
     HF_HUB_DOWNLOAD_TIMEOUT: "120"
+
+  # The collector's compaction can fill the head node's memory. InferenceX does not read its output.
+  observability:
+    tachometer:
+      enabled: false
 
   slurm:
     time_limit: "04:00:00"
@@ -108,7 +114,12 @@ base:
         attention-config: '{"indexer_kv_dtype":"fp8"}'
         kernel-config: '{"sparse_indexer_topk_backend":"flashinfer_gvr2"}'
         # Native MTP head, three draft tokens; it inherits the target KV dtype.
-        speculative-config: '{"method":"mtp","num_speculative_tokens":3}'
+        # The checkpoint's own quantization config without weight_block_size: vLLM then runs every quantized
+        # linear on FlashInfer MXFP8 with one activation scale per 32 values, not DeepGEMM with one per 128.
+        # The MTP head does not get this override, so it loads the same files from a directory with the same
+        # config, which the setup script links.
+        hf-overrides: '{"quantization_config":{"quant_method":"mxfp8","activation_scheme":"dynamic","fmt":"e4m3","scale_fmt":"ue8m0","modules_to_not_convert":["visual","embed_tokens","loop_damp_gates","*.mlp.gate","*.indexer.weights_proj","eh_proj"]}}'
+        speculative-config: '{"method":"mtp","model":"/tmp/models--zai-org--GLM-5.4/mxfp8-1x32","num_speculative_tokens":3}'
         gpu-memory-utilization: 0.92
         # Fails at startup instead of falling back when the specialized decode is unsupported.
         additional-config: '{"decode_backend":"latency_specialized"}'
