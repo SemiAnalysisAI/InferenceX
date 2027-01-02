@@ -7,8 +7,8 @@ base:
       revision: aec724e8c7b8ee9db3b48c01c320f63f9cdaf8aa
     container: {}
     frameworks:
-      dynamo: 1.5.0.dev20260909
-      sglang: 0.0.0.dev1+g008403017
+      dynamo: 1.8.0.dev20261130
+      sglang: 1.0.0
   resources:
     gpu_type: b200
     gpus_per_node: 8
@@ -58,19 +58,20 @@ base:
         disaggregation-mode: prefill
         disaggregation-transfer-backend: nixl
         tensor-parallel-size: 8
-        data-parallel-size: 8
+        attn-dp-size: 8
         expert-parallel-size: 8
-        enable-dp-attention: true
         enable-dp-lm-head: true
         load-balance-method: total_tokens
         chunked-prefill-size: 65536
         max-running-requests: 16
         cuda-graph-max-bs-decode: 16
+        # Capturing prefill graph buckets up to 8192 tokens exhausts GPU memory at this mem fraction.
+        cuda-graph-max-bs-prefill: 2048
         dsa-prefill-backend: trtllm
         dsa-decode-backend: trtllm
         moe-runner-backend: flashinfer_cutlass
         fp4-gemm-backend: flashinfer_cutlass
-        enable-flashinfer-allreduce-fusion: true
+        flashinfer-allreduce-fusion-backend: auto
         weight-loader-prefetch-checkpoints: true
         model-loader-extra-config: '{"enable_multithread_load": true}'
         mem-fraction-static: 0.8
@@ -127,7 +128,7 @@ base:
         fp4-gemm-backend: flashinfer_cutlass
         skip-tokenizer-init: true
         stream-interval: 30
-        enable-flashinfer-allreduce-fusion: true
+        flashinfer-allreduce-fusion-backend: auto
         weight-loader-prefetch-checkpoints: true
         model-loader-extra-config: '{"enable_multithread_load": true}'
         disaggregation-decode-extra-slots: 0
@@ -143,6 +144,8 @@ base:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      # Allocated prefill host pools per rank: 110.00 GB KV + 7.02 GB DSA indexer; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '936GB'
   services:
     - name: etcd
       type: etcd
@@ -174,9 +177,8 @@ override_1p4d_tp4_c48:
         SGLANG_DISAGGREGATION_ENGINE_INIT_TIMEOUT: '3600'
       args:
         tensor-parallel-size: 4
-        data-parallel-size: 1
+        attn-dp-size: 1
         expert-parallel-size: 1
-        enable-dp-attention: false
         enable-dp-lm-head: false
         max-running-requests: 16
         cuda-graph-max-bs-decode: 16
@@ -197,9 +199,8 @@ override_1p1d_c64:
         SGLANG_DISAGGREGATION_ENGINE_INIT_TIMEOUT: '1800'
       args:
         tensor-parallel-size: 8
-        data-parallel-size: 8
+        attn-dp-size: 8
         expert-parallel-size: 8
-        enable-dp-attention: true
         enable-dp-lm-head: true
         max-running-requests: 128
         cuda-graph-max-bs-decode: 128

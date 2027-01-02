@@ -6,7 +6,7 @@ base:
       revision: aec724e8c7b8ee9db3b48c01c320f63f9cdaf8aa
     container: {}
     frameworks:
-      dynamo: b4540b8767aaa8d98582251bbe9e2ceaba1ed1b1
+      dynamo: 1.8.0.dev20261130
   resources:
     gpu_type: b200
     gpus_per_node: 8
@@ -15,7 +15,7 @@ base:
   dynamo:
     install: true
     source:
-      rev: b4540b8767aaa8d98582251bbe9e2ceaba1ed1b1
+      pypi: 1.8.0.dev20261130
   frontend:
     type: dynamo
     env:
@@ -84,6 +84,8 @@ base:
       # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AGENTIC_WARMUP_GRACE_PERIOD: '1800'
+      # Allocated host pools per rank: 170.00 GB KV + 10.85 GB DSA indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '723GB'
   services:
     - name: etcd
       type: etcd
@@ -116,6 +118,10 @@ override_tp8_c1:
         # Fan-out subagents queue instead of widening the decode batch past 2.
         max-running-requests: 2
         cuda-graph-max-bs-decode: 2
+  benchmark:
+    env:
+      # Allocated host pools per rank: 170.00 GB KV + 10.85 GB DSA indexer; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1447GB'
 
 override_c1:
   name: glm52-b200-agg-tp4-c1-mtp
@@ -156,8 +162,7 @@ override_tp8_dp8attn_c32:
     agg:
       args:
         tensor-parallel-size: 8
-        data-parallel-size: 8
-        enable-dp-attention: true
+        attn-dp-size: 8
         enable-dp-lm-head: true
         # Aligns the DP ranks' prefills to cut idle time in the shared MoE passes.
         enable-prefill-delayer: true
@@ -165,5 +170,11 @@ override_tp8_dp8attn_c32:
         chunked-prefill-size: 65536
         max-running-requests: 128
         cuda-graph-max-bs-decode: 16
+        # DP ranks replay one shared largest prefill graph bucket; keep it at 2048 tokens.
+        cuda-graph-max-bs-prefill: 2048
         # Unsplit attention weights per rank; leaves room for the DSA indexer's fp32 prefill logits.
         mem-fraction-static: 0.82
+  benchmark:
+    env:
+      # Allocated host pools per rank: 170.00 GB KV + 10.85 GB DSA indexer; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1447GB'

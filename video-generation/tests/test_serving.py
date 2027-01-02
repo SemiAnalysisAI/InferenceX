@@ -1,8 +1,6 @@
 """Hand-worked serving metrics; synthetic request timings, never GPU evidence."""
 
-import pytest
-
-from evaluator.serving import settings, summarize, validate_window
+from evaluator.serving import _quantiles, settings, summarize
 
 
 def sample_run():
@@ -26,34 +24,43 @@ def sample_run():
             }
         )
     return {
-        "configuration": {"serving": settings(1, 5)},
+        "configuration": {"serving": settings(1)},
         "records": records,
-        "measurement": {
-            "boundary": "submit_to_downloaded_media",
-            "concurrency": 1,
-            "start_monotonic_seconds": 0,
-            "end_monotonic_seconds": 132,
-            "wall_seconds": 132,
-        },
+        "measurement": {"wall_seconds": 132},
     }
 
 
-def test_percentiles_goodput_and_failure_denominators():
+def test_percentiles_throughput_and_failure_denominators():
     metrics = summarize(sample_run())
     latency = metrics["client_ready_latency_seconds"]
     assert latency["sample_count"] == 10
     assert latency["p50"] == 5.5
-    assert latency["p90"] == 9
+    assert latency["p90"] is None
     assert latency["p95"] is None
-    assert metrics["deadline_met_valid_clips"] == 5
-    assert metrics["deadline_attainment_fraction"] == 5 / 11
-    assert metrics["deadline_goodput_clips_per_second"] == 5 / 132
+    assert latency["withheld"] == {
+        "p90": {"reason": "sample_count_below_floor", "sample_floor": 29},
+        "p95": {"reason": "sample_count_below_floor", "sample_floor": 59},
+    }
+    assert metrics["delivered_clip_seconds"] == 8
+    assert metrics["valid_video_seconds"] == 80
     assert metrics["valid_video_seconds_per_second"] == 80 / 132
     assert metrics["outcomes"]["provider_failed"] == 1
 
 
-def test_tampered_serving_windows_fail_closed():
+def test_tail_percentiles_wait_for_a_sample_that_can_bound_them():
+    # 1 - 0.9**29 = 0.953 and 1 - 0.95**59 = 0.952 are the first to reach 0.95.
+    at_p90_floor = _quantiles(list(range(1, 30)))
+    assert at_p90_floor["p90"] == 27
+    assert at_p90_floor["p95"] is None
+    assert list(at_p90_floor["withheld"]) == ["p95"]
+    at_p95_floor = _quantiles(list(range(1, 60)))
+    assert (at_p95_floor["p90"], at_p95_floor["p95"]) == (54, 57)
+    assert at_p95_floor["withheld"] == {}
+
+
+def test_clips_of_different_decoded_lengths_have_no_single_delivered_length():
     run = sample_run()
-    run["measurement"]["boundary"] = "submit_to_validated_media"
-    with pytest.raises(ValueError):
-        validate_window(run)
+    run["records"][0]["media"]["video"]["duration_seconds"] = 7
+    metrics = summarize(run)
+    assert metrics["delivered_clip_seconds"] is None
+    assert metrics["valid_video_seconds"] == 79

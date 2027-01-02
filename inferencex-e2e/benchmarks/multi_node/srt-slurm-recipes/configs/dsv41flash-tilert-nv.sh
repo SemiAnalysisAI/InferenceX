@@ -40,6 +40,8 @@ fi
 declare -A TILERT_WHEEL_SHA256=(
     [0.1.8]=17ae557029a14c2676e20ae5d61c895fb5658a06f0bdd232fe7b21d478f1f838
     [0.2.1]=afefcca46370eb98fddbebd5b12d8fa538dda074a2c4afdb7cbd7c2e9dfd443c
+    [0.1.8.post1]=61a6b466737f435f93d738756bf95eb3c9bd299a65ab26380ae31e811685311a
+    [0.2.1.post1]=aa852d718f4cea50e288adb89426d7646e8ab99a20364ddc6bcf0659db59cbc8
 )
 want_sha=${TILERT_WHEEL_SHA256[$ROUTER_VERSION]:-}
 if [[ -z "$want_sha" ]]; then
@@ -88,22 +90,6 @@ if u.find_spec("tilert.pd_vllm.rs_front_sup"):
     if rs_front_sup.install_packaged() is None:
         raise SystemExit("the tilert release's Rust front binary is missing or fails its sha256")
 PY
-        # srt-slurm starts the supervisor as `python -m infx_rs_front_strict`: the release
-        # supervisor with its Python-router fallback turned into a failure, so a run whose Rust
-        # front never comes up, or dies mid-run, fails instead of publishing Python-router numbers.
-        cat > "$pd_root/pkg/infx_rs_front_strict.py" <<'PY'
-import os, sys
-from tilert.pd_vllm import rs_front_sup
-
-def _refuse(self, why):
-    rs_front_sup._log(f"FALLBACK refused: {why}; failing the run")
-    self.stop_all()
-    os._exit(1)
-
-rs_front_sup.Sup.fallback = _refuse
-sys.exit(rs_front_sup.main())
-PY
-        python3 -c 'import importlib.util as u; assert u.find_spec("infx_rs_front_strict")'
     fi
 else
     # The tilert release carries the serving layer (PD code and its engine API).

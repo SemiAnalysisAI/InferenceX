@@ -1,34 +1,36 @@
+task: gpqa_diamond
 dataset_path: Idavidrein/gpqa
 dataset_name: gpqa_diamond
-task: gpqa_diamond_cot_n_shot 
 output_type: generate_until
 training_split: train
 validation_split: train
 test_split: null
-
 process_docs: !function utils.process_docs
-
 doc_to_text: |
+  Answer the following multiple-choice question. Think step by step, then end your response with a final line of the form "Answer: X", where X is one of A, B, C, or D.
+
   {{Question}}
 
   (A) {{A}}
   (B) {{B}}
   (C) {{C}}
   (D) {{D}}
-
-  Express your final answer as the corresponding option 'A', 'B', 'C', or 'D'.
 doc_to_target: answer
-
+# Without an explicit "until", lm-eval stops at the first blank line. Keep it non-empty:
+# lm-eval's concurrent requests do not add eos_string, so [] goes out as "stop": [], which
+# Dynamo's frontend rejects (400). </s> is the eos_string the eval passes.
+generation_kwargs:
+  until: ["</s>"]
 filter_list:
-  - name: extract_abcd
+  - name: strict-match
     filter:
       - function: regex
-        regex_pattern: "(?i)\\b\\(?([A-D])\\)?\\b"
+        regex_pattern: "(?:Answer|ANSWER|answer)\\s*:\\s*\\**\\s*\\(?([A-D])\\b"
         group_select: -1
       - function: take_first
-
 metric_list:
   - metric: exact_match
     aggregation: mean
     higher_is_better: true
-    ignore_case: true
+metadata:
+  version: 1.0
