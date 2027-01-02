@@ -22,10 +22,12 @@ concurrency:
 jobs:
   scan:
     name: scan
+    # workflow_run.name holds the run's title when the workflow sets run-name, so match on path.
     if: >-
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.head_branch != github.event.repository.default_branch &&
-      (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.name == 'Run Sweep')
+      (github.event.workflow_run.event == 'workflow_dispatch' ||
+       startsWith(github.event.workflow_run.path, '.github/workflows/run-sweep.yml'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
