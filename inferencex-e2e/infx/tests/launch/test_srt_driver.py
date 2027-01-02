@@ -265,6 +265,20 @@ def test_video_refuses_a_cluster_label_for_another_runner(harness):
     assert not srtctl_calls(harness.logs)
 
 
+@pytest.mark.parametrize("starts", [True, False])
+def test_rtx_video_submits_only_after_its_container_sees_a_gpu(harness, starts):
+    fakes = Path(harness.env["PATH"].split(os.pathsep)[0])
+    replace_fake(fakes, "nvidia-smi", f"#!/bin/bash\nexit {0 if starts else 1}\n")
+    env = video_env(harness, "rtx6000pro-cw", FAKE_RESULTS="none")
+    result = launch(env, harness.config, harness.workspace)
+    [probe] = [call for call in lines(harness.logs, "srun") if "nvidia-smi" in call.split()]
+    assert "--container-image=" in probe
+    assert len(srtctl_calls(harness.logs)) == starts
+    if not starts:
+        assert result.returncode == 1
+        assert "GPU container startup check failed" in result.stderr
+
+
 def test_video_refuses_more_than_two_nodes(harness):
     env = video_env(harness, "gb300-nv", GPU_COUNT="12", NODE_COUNT="3")
     result = launch(env, harness.config, harness.workspace)
@@ -1411,6 +1425,20 @@ def test_video_startup_failure_keeps_a_failed_bundle_without_client_results(harn
     assert matrix["status"] == "failed" and matrix["power_verified"] is False
     assert [cell["concurrency"] for cell in matrix["cells"]] == [1, 2]
     assert all(cell["status"] == "failed" for cell in matrix["cells"])
+    assert (bundle / "SHA256SUMS").is_file()
+
+
+def test_a_failed_video_model_download_keeps_a_failed_bundle(harness):
+    fakes = Path(harness.env["PATH"].split(os.pathsep)[0])
+    uv = (fakes / "uv").read_text()
+    replace_fake(fakes, "uv", uv + '[[ "$1 $2" != "tool run" ]]\n')
+    env = video_env(harness, "h100-dsxe")
+    result = launch(env, harness.config, harness.workspace)
+    assert result.returncode == 1
+    assert "could not download MiniMaxAI/MiniMax-H3" in job_event(harness.workspace)["error"]["message"]
+    assert not srtctl_calls(harness.logs)
+    bundle = harness.workspace / "h3-results"
+    assert json.loads((bundle / "serving-smoke.json").read_text())["status"] == "failed"
     assert (bundle / "SHA256SUMS").is_file()
 
 

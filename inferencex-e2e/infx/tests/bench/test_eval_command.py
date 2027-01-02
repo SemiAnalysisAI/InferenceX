@@ -470,6 +470,13 @@ def test_lm_eval_install_drops_torchvision_on_atom_and_falls_back_to_the_archive
     assert [uv_step(argv) for argv in trace(tmp_path / "uv.jsonl")] == expected
 
 
+@pytest.mark.parametrize("images", [True, False])
+def test_lm_eval_install_adds_pillow_only_for_the_image_eval(base_env, tmp_path, images):
+    lm_eval.install({**base_env, **({"EVAL_IMAGES": "1"} if images else {})})
+
+    assert any("pillow" in argv for argv in trace(tmp_path / "uv.jsonl")) is images
+
+
 def test_lm_eval_install_only_warns_when_uv_is_unavailable(base_env, monkeypatch, capfd):
     def unavailable() -> str:
         raise BenchError("uv installation did not create /scratch/uv")
@@ -682,15 +689,14 @@ def test_gpqa_is_gated_by_its_threshold_in_score_validation(
     assert verdict in captured.out + captured.err
 
 
-@pytest.mark.parametrize(("context", "max_tokens"), [("40000", 40000 - 32768), ("1048576", 1048576 - 32768)])
-def test_images_add_mmmu_pro_limited_only_by_the_context(agentic_env, openai, tmp_path, context, max_tokens):
+@pytest.mark.parametrize(("context", "max_tokens"), [("40000", 40000 - 32768), ("1048576", 262144)])
+def test_images_add_mmmu_pro_with_room_for_the_image(agentic_env, openai, tmp_path, context, max_tokens):
     environ = {**agentic_env, "EVAL_IMAGES": "1", "EVAL_MAX_MODEL_LEN": context}
 
     assert evaluate(openai.url, "16", tmp_path / "out", environ=environ) == 0
 
     [run] = trace(tmp_path / "lm_eval.jsonl")
     assert run["tasks"] == ["gsm8k", "gpqa_diamond", "mmmu_pro_vision"]
-    assert "timeout=25200" in model_args(run)
     assert run["derived"]["mmmu_pro_vision"]["generation_kwargs"] == {
         **lm_eval.generation_kwargs("infx/evals/mmmu_pro_vision.yaml"),
         **lm_eval.gpqa_sampling("qwen3.5"),

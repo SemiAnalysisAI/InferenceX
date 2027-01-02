@@ -29,8 +29,6 @@ GPQA_REPORT = "gpqa_report.json"
 GPQA_MAX_OUTPUT_TOKENS = 262144
 GPQA_MIN_CONC = 16  # infx.matrix.generate.MIN_EVAL_CONC
 GPQA_TIMEOUT_S = "14400"
-# MMMU-Pro took 0.55 to 0.76 times as long as GPQA on GLM-5.4, unless one reply ran away.
-IMAGE_TIMEOUT_S = "25200"
 MMMU_PRO_TASKS = "infx/evals/mmmu_pro_vision.yaml"
 MMMU_PRO_TASK = "mmmu_pro_vision"
 # The largest screenshots are 3968 pixels wide, about 20000 tokens at 28 pixels per patch.
@@ -42,6 +40,7 @@ def install(environ: Mapping[str, str]) -> None:
     """Install lm-eval at ``REF`` into this interpreter. Failures only warn, as images may ship it.
 
     The ``huggingface-hub`` range keeps lm-eval from upgrading it past what transformers 5.x accepts.
+    ``EVAL_IMAGES=1`` adds Pillow, which decodes the screenshots and which some images lack.
     """
     try:
         uv.find()
@@ -50,7 +49,9 @@ def install(environ: Mapping[str, str]) -> None:
         return
     if "atom" in environ.get("IMAGE", ""):
         _pip(environ, "uninstall", "torchvision")
-    constraints = ("huggingface-hub>=1.5,<2",)
+    constraints = ["huggingface-hub>=1.5,<2"]
+    if environ.get("EVAL_IMAGES") == "1":
+        constraints.append("pillow")
     git = shutil.which("git", path=environ.get("PATH"))
     if git and _pip(
         environ, "install", f"lm-eval[api,hf] @ git+{REPOSITORY}.git@{REF}", *constraints
@@ -289,9 +290,8 @@ def gpqa_request(ctx: EvalContext) -> tuple[dict[str, Any], int]:
     if sampling is None:
         reason = reason or f"no thinking_on sampling for {prefix}"
         return {"task": GPQA_TASK, "status": "skipped", "reason": reason}, 0
-    default = IMAGE_TIMEOUT_S if ctx.env.get("EVAL_IMAGES") == "1" else GPQA_TIMEOUT_S
     timeout = env.parse_positive_int(
-        "EVAL_GPQA_TIMEOUT_S", ctx.env.get("EVAL_GPQA_TIMEOUT_S") or default
+        "EVAL_GPQA_TIMEOUT_S", ctx.env.get("EVAL_GPQA_TIMEOUT_S") or GPQA_TIMEOUT_S
     )
     gen_kwargs = {
         **sampling,
@@ -321,10 +321,11 @@ def with_gpqa(ctx: EvalContext, max_tokens: int, report: dict[str, Any], timeout
     gpqa = {**generation_kwargs(GPQA_TASKS), **report["gen_kwargs"]}
     runs = [("gsm8k", DEFAULT_TASKS, gsm8k), (GPQA_TASK, GPQA_TASKS, gpqa)]
     if ctx.env.get("EVAL_IMAGES") == "1":
-        length = ctx.context_length
         mmmu_pro = {
             **generation_kwargs(MMMU_PRO_TASKS), **report["gen_kwargs"],
-            "max_tokens": max_output_tokens(length, length, IMAGE_PROMPT_RESERVE),
+            "max_tokens": max_output_tokens(
+                ctx.context_length, GPQA_MAX_OUTPUT_TOKENS, IMAGE_PROMPT_RESERVE
+            ),
         }  # fmt: skip
         runs.append((MMMU_PRO_TASK, MMMU_PRO_TASKS, mmmu_pro))
     with tempfile.TemporaryDirectory(prefix="gpqa-") as scratch:
