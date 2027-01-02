@@ -1,5 +1,6 @@
 """Execute the self-hosted workflows' shell Slurm cleanup against fake scancel/squeue."""
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -18,6 +19,11 @@ FAKES = {
     ),
     "squeue": (
         'printf \'%s\\n\' "$*" >> "$FAKE_DIR/squeue.log"\n'
+        'if [[ "$*" == *"--format=%j"* ]]; then\n'
+        '  printf "%s\\n" "$RUNNER_NAME" "inferencex-$RUNNER_NAME" "inferencex-$RUNNER_NAME-9001-3" '
+        '"inferencex-$RUNNER_NAME-9002-1" "inferencex-${RUNNER_NAME}1-9001-3" "inferencex-$RUNNER_NAME-other"\n'
+        '  exit 0\n'
+        'fi\n'
         '[ -e "$FAKE_DIR/cancelled" ] && [ -e "$FAKE_DIR/polled" ] && exit 0\n'
         '[ -e "$FAKE_DIR/cancelled" ] && touch "$FAKE_DIR/polled"\n'
         "echo 123\n"
@@ -50,6 +56,8 @@ def run_steps(tmp_path: Path, steps: list[dict]) -> dict[str, list[str]]:
         "PATH": f"{fakes}:/usr/bin:/bin",
         "HOME": str(tmp_path),
         "USER": "runner",
+        "GITHUB_RUN_ID": "9002",
+        "GITHUB_RUN_ATTEMPT": "1",
         "RUNNER_NAME": RUNNER,
         "GITHUB_WORKSPACE": str(tmp_path / "workspace"),
         "FAKE_DIR": str(tmp_path),
@@ -58,7 +66,8 @@ def run_steps(tmp_path: Path, steps: list[dict]) -> dict[str, list[str]]:
         assert "${{" not in step["run"], step["name"]
         completed = subprocess.run(
             ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]],
-            cwd=tmp_path / "workspace", env=env, capture_output=True, text=True, timeout=30,
+            cwd=tmp_path / "workspace", env={**env, **step.get("env", {})},
+            capture_output=True, text=True, timeout=30,
         )  # fmt: skip
         assert completed.returncode == 0, completed.stdout + completed.stderr
     return {
@@ -67,9 +76,17 @@ def run_steps(tmp_path: Path, steps: list[dict]) -> dict[str, list[str]]:
     }
 
 
-def assert_cancelled_and_waited(calls: dict[str, list[str]]) -> None:
-    for name in (RUNNER, f"inferencex-{RUNNER}"):
-        assert any(f"--name={name}" in line.split("|")[0].split() for line in calls["scancel"]), calls
+def assert_cancelled_and_waited(calls: dict[str, list[str]], *, stale: bool) -> None:
+    owner = f"--user={os.getuid()}"
+    for line in calls["scancel"] + calls["squeue"]:
+        assert owner in line.split("|")[0].split(), line
+    cancelled = {
+        arg for line in calls["scancel"] for arg in line.split("|")[0].split() if arg.startswith("--name=")
+    }
+    expected = {f"--name={RUNNER}", f"--name=inferencex-{RUNNER}", f"--name=inferencex-{RUNNER}-9002-1"}
+    if stale:
+        expected.add(f"--name=inferencex-{RUNNER}-9001-3")
+    assert cancelled == expected
     polls = [line for line in calls["squeue"] if f"--name={RUNNER}" in line.split()]
     assert len(polls) >= 2, calls
 
@@ -88,7 +105,7 @@ def test_stale_runner_jobs_are_cancelled_before_checkout(tmp_path, workflow):
 
     calls = run_steps(tmp_path, pre_checkout)
 
-    assert_cancelled_and_waited(calls)
+    assert_cancelled_and_waited(calls, stale=True)
     if workflow == "speedbench-al.yml":
         assert all("speedbench_results" in line.split("|")[1] for line in calls["scancel"])
         assert not (workspace / "speedbench_results").exists()
@@ -101,4 +118,4 @@ def test_post_run_cancellation_does_not_need_the_launcher_python(tmp_path, workf
     launch = next(index for index, step in enumerate(steps) if LAUNCH in step.get("run", ""))
     post_run = [step for step in steps[launch + 1:] if step.get("if") == "always()" and "run" in step]
 
-    assert_cancelled_and_waited(run_steps(tmp_path, post_run))
+    assert_cancelled_and_waited(run_steps(tmp_path, post_run), stale=False)
