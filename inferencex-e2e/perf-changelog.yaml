@@ -15673,3 +15673,10 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - glm5.4-fp8-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Run GLM-5.4 on eight B200 GPUs with SGLang TP8 at concurrency 1 to 6. Use native MXFP8 weights, FP8 E4M3 KV in GPU memory and native MTP (K=3)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6013
