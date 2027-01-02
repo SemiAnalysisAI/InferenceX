@@ -23,7 +23,7 @@ on:
         type: boolean
         default: false
     secrets:
-      INFERENCEX_OFFICIAL_RO_HF_TOKEN:
+      HF_TOKEN:
         required: false
 
 permissions:
@@ -80,7 +80,7 @@ jobs:
         if: ${{ steps.cached.outputs.cache-hit != 'true' }}
         env:
           # Read-only Hugging Face credential; it only lifts anonymous Hub rate limits.
-          HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }} # zizmor: ignore[secrets-outside-env]
+          HF_TOKEN: ${{ secrets.HF_TOKEN }} # zizmor: ignore[secrets-outside-env]
           HF_HOME: /mnt/al-gate-hf-home # The ~35 GB of SPEED-Bench sources exceed the root disk's free space.
         run: |
           cd "$GITHUB_WORKSPACE/inferencex-e2e"

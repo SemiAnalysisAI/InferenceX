@@ -33,6 +33,8 @@ ENV = {
     "RESULT_FILENAME": "h3-native-release",
     "REQUIRE_POWER": "0",
 }
+RAY_IMAGE = "vllm/vllm-omni:n@sha256:e89629e547eede4331ce2b274d671da9b6a80cd26540e0cc4aabe7b5149ae595"
+RAY_ARGS = ["--distributed-executor-backend", "ray"]
 
 
 @pytest.mark.repo_data
@@ -463,3 +465,58 @@ def test_load_spec_follows_edits_to_the_spec_and_its_helper(tmp_path):
         {"plan": {"set": "a", "frames": 16}, "plan_sha256": "v2-16"},
         {"plan": {"set": "a", "frames": 8}, "plan_sha256": "v2-8"},
     )
+
+
+@pytest.mark.repo_data
+@pytest.mark.parametrize("runtime", ["sglang", "vllm-omni"])
+def test_a_two_node_server_splits_its_gpus_and_joins_one_group(native_fragment, runtime):
+    raw, write = native_fragment
+    [server] = raw["services"]
+    point = {**ENV, "FRAMEWORK": runtime, "GPU_COUNT": "8", "NODE_COUNT": "2",
+             "RUNNER_TYPE": "cluster:gb300-nv", "IMAGE": RAY_IMAGE}  # fmt: skip
+    if runtime == "sglang":
+        server["args"] += ["--disable-conditioning-cache", "--ring-degree", "2"]
+        joining = ["--nnodes", "2", "--node-rank", "{index}", "--dist-init-addr", "{pool_ip}:20000"]
+    else:
+        _as_vllm(raw)
+        server["env"]["OMNI_DIFFUSION_PROMPT_EMBED_CACHE"] = "0"
+        server["args"] += ["--ring", "2"]
+        joining = RAY_ARGS
+    server["args"][server["args"].index("--num-gpus") + 1] = "8"
+    with pytest.raises(ValueError, match=joining[0]):
+        video.prepare(write(raw), point, root=ROOT)
+
+    server["args"] += joining
+    bound = video.prepare(write(raw), point, root=ROOT)
+    [service] = bound["services"]
+    assert (service["nodes"], bound["resources"]["gpus_per_node"]) == (2, 4)
+    assert service["args"][-len(joining):] == joining
+    assert "log" in service["readiness"] and "http" not in service["readiness"]
+    assert bound["benchmark"]["env"]["NODE_COUNT"] == service["env"]["NODE_COUNT"] == "2"
+    assert ("ray-omni.sh" in service.get("preamble", "")) is (runtime == "vllm-omni")
+    assert 'srun_options.gpus-per-node="4"' in video.runtime_arguments(point)
+
+    with pytest.raises(ValueError, match=joining[0]):
+        video.prepare(write(raw), {**point, "NODE_COUNT": "1"}, root=ROOT)
+
+
+@pytest.mark.repo_data
+@pytest.mark.parametrize(("change", "name"), [
+    ({"RUNNER_TYPE": "cluster:h100-dsxe"}, "RUNNER_TYPE"),
+    ({"PRECISION": "fp8"}, "PRECISION"),
+    ({"GPU_COUNT": "4"}, "GPU_COUNT"),
+    ({"NODE_COUNT": "4"}, "NODE_COUNT"),
+    ({"IMAGE": ENV["IMAGE"]}, "IMAGE digest"),
+])  # fmt: skip
+def test_ray_is_refused_outside_its_waiver(native_fragment, change, name):
+    raw, write = native_fragment
+    _as_vllm(raw)
+    point = {**ENV, "FRAMEWORK": "vllm-omni", "GPU_COUNT": "8", "NODE_COUNT": "2",
+             "RUNNER_TYPE": "cluster:gb200-nv", "IMAGE": RAY_IMAGE, **change}  # fmt: skip
+    [server] = raw["services"]
+    server["env"]["OMNI_DIFFUSION_PROMPT_EMBED_CACHE"] = "0"
+    server["args"] += [*RAY_ARGS, "--ring", point["NODE_COUNT"]]
+    server["args"] += ["--quantization", "fp8"] if "PRECISION" in change else []
+    server["args"][server["args"].index("--num-gpus") + 1] = point["GPU_COUNT"]
+    with pytest.raises(ValueError, match=f"docs/waiver/6090.md covers {name} "):
+        video.prepare(write(raw), point, root=ROOT)

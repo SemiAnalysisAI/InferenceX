@@ -217,7 +217,7 @@ def single_node_hf_cache(cluster: Cluster, request: LaunchRequest) -> Path:
     return volume_path(cluster, "shared-hf-hub-cache" if shared else "hf-hub-cache")
 
 
-HUB_DOWNLOAD_CLUSTERS = frozenset({"a100-cw", "h100-dsxe", "rtx4090-exo8"})
+HUB_DOWNLOAD_CLUSTERS = frozenset({"a100-cw", "gb200-nv", "gb300-nv", "h100-dsxe", "rtx4090-exo8", "rtx6000pro-cw"})
 """Clusters whose launcher downloads a video model into the hub cache before it submits.
 
 Their login node writes the same shared cache that the job then reads offline.
