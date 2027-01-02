@@ -14,7 +14,7 @@ Lead with a short explanation of the problem, the resulting behavior, and why th
 
 Put AI disclosure, change-type lists, author checklists, and other administrative boilerplate after the summary in clearly named `<details><summary>…</summary>` blocks. Omit the `open` attribute so they are collapsed by default, and leave blank lines around the Markdown inside each block. Keep required checklist items intact; collapsing them changes presentation, not review or merge requirements.
 
-Report validation only from actual integration or end-to-end runs: keep the outcome concise and link the run when available. Put supporting validation evidence, verbose check output, and logs in a collapsed `Validation details` block, while keeping material failures and regressions visible. Substantive benchmark comparisons that explain the change, including the specialized Klaud reports, remain visible; they are not administrative boilerplate. Omit routine local-check inventories (unit-test counts, mocked checks, lint/format, schema checks, matrix generation, and changelog-byte checks), empty sections, and pending-validation boilerplate. Continue running the appropriate checks; this rule governs what belongs in the PR description and comments. If no integration or end-to-end run was performed, omit the validation section.
+Report validation only from actual integration or end-to-end runs: keep the outcome concise and link the run when available. Put supporting validation evidence, verbose check output, and logs in a collapsed `Validation details` block, while keeping material failures and regressions visible. Substantive benchmark comparisons that explain the change remain visible; they are not administrative boilerplate. Omit routine local-check inventories (unit-test counts, mocked checks, lint/format, schema checks, matrix generation, and changelog-byte checks), empty sections, and pending-validation boilerplate. Continue running the appropriate checks; this rule governs what belongs in the PR description and comments. If no integration or end-to-end run was performed, omit the validation section.
 
 Every PR description must include an **AI model disclosure** section inside a collapsed-by-default `<details><summary>AI model disclosure</summary>` block. Name the exact model/version used to prepare the PR and each model's role, including delegated agents. Tool names such as Claude Code, Cursor, or Perplexity Computer alone are insufficient. Use the identifier exposed by the runtime; never guess an unavailable identifier. If the runtime does not expose the exact model, explicitly state that it could not be verified. Human-only PRs must state `No AI used`. Update the disclosure when later edits use another model.
 
@@ -212,18 +212,19 @@ scenario must already exist, and every point generated at the base revision must
 remain present with the same recipe. The head may contain any additional generated
 recipes or points inside that scope, including new topology or other recipe dimensions;
 the sweep schedules the generated set difference. Additions must use the same non-null
-image and belong to an existing dashboard visual series. Each generated recipe carries
-a deterministic fingerprint so two distinct recipes at the same concurrency remain
-distinct database points without splitting the visual curve. Removing or modifying an
-existing point, or changing shared logic that can affect one, is rejected. Append-only
-entries cannot set the `all-evals`, `evals-only`, or `eval-min-prefill-ep` entry fields,
-share a sweep with regular entries, or run with the `all-evals`/`evals-only` modifiers.
-The matrix validator enforces the additive generated-matrix invariant; the human
-and AI reviewers must inspect the complete diff and verify behavioral isolation. The
-mechanical comparison renders each config revision with its own generator, validation
-code, and runner metadata. Launcher and benchmark-script changes still rely on
-complete-diff review because matrix equality alone cannot prove their runtime
-control-flow isolation.
+image and belong to an existing dashboard visual series. An AgentX curve covers its
+points with and without KV offload, so either kind can be appended to the other. Each
+generated recipe carries a deterministic fingerprint so two distinct recipes at the same
+concurrency remain distinct database points without splitting the visual curve. Removing
+or modifying an existing point, or changing shared logic that can affect one, is
+rejected. Append-only entries cannot set the `all-evals`, `evals-only`, or
+`eval-min-prefill-ep` entry fields, share a sweep with regular entries, or run with the
+`all-evals`/`evals-only` modifiers. The matrix validator enforces the additive
+generated-matrix invariant; the human and AI reviewers must inspect the complete diff
+and verify behavioral isolation. The mechanical comparison renders each config revision
+with its own generator, validation code, and runner metadata. Launcher and
+benchmark-script changes still rely on complete-diff review because matrix equality
+alone cannot prove their runtime control-flow isolation.
 
 ```yaml
 - config-keys:

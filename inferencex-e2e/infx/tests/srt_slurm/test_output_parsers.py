@@ -68,6 +68,30 @@ def test_each_engine_gets_the_spelling_that_turns_its_parsers_off(
     assert off(recipe)["roles"]["agg"]["args"] == {**args, "tp": 8}
 
 
+@pytest.mark.parametrize(
+    ("model", "frontend", "inputs", "sent"),
+    [
+        ("meta-models/Muse-Spark-Open-816B-A42B-NVFP4", "sglang", None, '{"separate_reasoning":false}'),
+        ("amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4", "sglang", '{"temperature":1}', '{"temperature":1,"separate_reasoning":false}'),
+        # SGLang resolves no parser for other models once the flags are gone.
+        ("zai-org/GLM-5.3-Flash", "sglang", '{"temperature":1}', '{"temperature":1}'),
+        # Dynamo's frontend parses in front of a Dynamo-served SGLang worker.
+        ("meta-models/Muse-Spark-Open-816B-A42B-NVFP4", "dynamo", None, None),
+    ],
+)  # fmt: skip
+def test_sglang_requests_to_muse_spark_skip_the_parsers_it_defaults(
+    model: str, frontend: str, inputs: str | None, sent: str | None
+) -> None:
+    recipe = {
+        "engine": "sglang",
+        "frontend": {"type": frontend},
+        "model": {"path": f"hf:{model}"},
+        "benchmark": {"env": {"AIPERF_EXTRA_INPUTS": inputs} if inputs else {}},
+    }
+
+    assert off(recipe)["benchmark"]["env"].get("AIPERF_EXTRA_INPUTS") == sent
+
+
 def test_a_parser_already_off_is_left_as_written() -> None:
     recipe = vllm(sidecar=True)
     recipe["roles"]["agg"]["args"] = {"reasoning-parser": "None"}
@@ -92,11 +116,11 @@ def test_dynamo_and_trtllm_parser_flags_leave_argument_lists() -> None:
 
 
 def test_smg_and_tilert_routers_pass_text_through() -> None:
-    smg = {"frontend": {"type": "smg", "args": {"reasoning-parser": "muse", "parser": "symphony"}}}
+    smg = {"frontend": {"type": "smg", "args": {"parser": "legacy", "policy": "random"}}}
     bare = {"frontend": {"type": "smg"}}
     tilert = {"frontend": {"type": "tilert-router", "args": {"parser": "deepseek_v41", "port": 1}}}
 
-    plain = {"reasoning-parser": "plain", "tool-call-parser": "plain"}
-    assert off(smg)["frontend"]["args"] == {**plain, "parser": "symphony"}
+    plain = {"parser": "symphony", "reasoning-parser": "plain", "tool-call-parser": "plain"}
+    assert off(smg)["frontend"]["args"] == {**plain, "policy": "random"}
     assert off(bare)["frontend"]["args"] == plain
     assert off(tilert)["frontend"]["args"] == {"parser": "none", "port": 1}
