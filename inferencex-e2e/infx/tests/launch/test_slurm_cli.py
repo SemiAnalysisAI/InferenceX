@@ -217,6 +217,16 @@ def slurm_backend() -> slurm.SlurmBackend:
     return slurm.SlurmBackend(cluster, LaunchRequest.from_env({"RUNNER_NAME": "c_0"}), Lifecycle())
 
 
+def test_failed_container_check_blocks_submission(fake_bin, tmp_path):
+    log = tmp_path / "srun.log"
+    fake_bin("srun", f"{recorder(log)}\nexit 1")
+    with pytest.raises(SlurmError, match="container startup"):
+        slurm_backend().check_container_start("/cache/video.sqsh")
+    [argv] = calls(log)
+    assert {"--time=2", "--container-image=/cache/video.sqsh", "nvidia-smi"} <= set(argv)
+    assert not [flag for flag in argv if flag.startswith("--immediate")]
+
+
 def test_backend_cancel_waits_until_a_listed_job_leaves_the_queue(fake_bin, tmp_path, monkeypatch):
     cancelled = tmp_path / "cancelled"
     fake_bin("squeue", f'[ -e {cancelled} ] || echo "4242|RUNNING"')

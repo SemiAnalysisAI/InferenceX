@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 import yaml
 
+from infx.launch import artifacts
 from infx.launch.drivers.srt import collect
 from infx.launch.drivers.srt.config import EXPORTER_PROVENANCE
 from infx.launch.lifecycle import Lifecycle
@@ -80,6 +81,22 @@ def test_power_package_is_staged_beside_the_result(tmp_path: Path) -> None:
     assert (workspace / "LOGS" / "power" / "samples.csv").read_text() == "retained native samples\n"
     assert (workspace / "LOGS" / "power" / "power-producer-sha.txt").is_file()
     assert (workspace / "point.json").is_file()
+
+
+def test_video_exit_keeps_staged_power_with_h3_model_links(tmp_path: Path) -> None:
+    run, submitted, workspace = _point(tmp_path, require_power=True)
+    logs = run.backend.output / "logs"
+    view = logs / "video/server/model-view"
+    view.mkdir(parents=True)
+    (view / "FL2VA").symlink_to("/mnt/hf_hub_cache/FL2VA")
+    assert collect._stage_power_package(run, logs) == 0
+    bundle = workspace / collect.VIDEO_BUNDLE
+    bundle.mkdir()
+    (bundle / "manifest.json").write_text("{}")
+
+    assert collect.finish_video(run, submitted, tmp_path / "fetched") == 0
+    assert (workspace / "LOGS/power/samples.csv").read_text() == "retained native samples\n"
+    assert (workspace / collect.VIDEO_LOGS).is_file()
 
 
 @pytest.mark.parametrize("multinode", [False, True])
@@ -162,3 +179,12 @@ def test_video_identity_refuses_a_spec_without_a_size_or_edited_after_binding(
 
     with pytest.raises(ValueError, match=message):
         collect.stage_video_identity(run, bound)
+
+
+def test_a_two_node_video_bundle_reads_the_log_of_the_node_that_serves(tmp_path):
+    assert artifacts._video_server_log(tmp_path) == tmp_path / "service_video-server.out"
+    server = tmp_path / "video/server"
+    server.mkdir(parents=True)
+    nodes = [{"hostname": "node-b"}, {"hostname": "node-a"}]
+    (server / "launch.json").write_text(json.dumps({"nodes": nodes}))
+    assert artifacts._video_server_log(tmp_path) == tmp_path / "service_video-server_node-b.out"
