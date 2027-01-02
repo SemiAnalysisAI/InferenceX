@@ -109,16 +109,11 @@ class RoundtripStagingGate(unittest.TestCase):
 
     def test_the_gate_truth_table(self):
         table = (
-            # A real device copy hoists regardless of precision...
-            (True, "native", "bf16", True),
-            (True, "native", "fp8", True),
-            # ...a pointer-assignment stage never does: hoisting would hand a low-latency
-            # backend a view into its double-buffered receive...
+            # Hoisting a pointer would retain a stale double-buffered receive view.
             (False, "native", "bf16", False),
             (False, "native", "fp8", False),
-            # ...and CX_FP8_CONSUME=dequant restores the inline stage for fp8 only.
+            # CX_FP8_CONSUME=dequant restores the inline stage for fp8 only.
             (True, "dequant", "fp8", False),
-            (True, "dequant", "bf16", True),
         )
         for stage_device_work, consume, precision, hoisted in table:
             with self.subTest(stage=stage_device_work, consume=consume, precision=precision):

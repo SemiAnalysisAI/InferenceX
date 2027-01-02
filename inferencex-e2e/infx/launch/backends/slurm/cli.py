@@ -14,7 +14,6 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from infx.bench.proc import echo
 from infx.launch import proc
 from infx.launch.backends.base import BackendError, Job, JobState, JobStatus
 
@@ -178,13 +177,20 @@ def cancel(job: Job) -> None:
         proc.run(["scancel", job.id])
 
 
+def runner_jobs(runner: str) -> list[str]:
+    """Find previous attempts left by this account on this runner after a hard stop."""
+    output = _query(["squeue", f"--user={os.getuid()}", "--noheader", "--format=%j"])
+    pattern = re.compile(rf"inferencex-{re.escape(runner)}-[0-9]+-[0-9]+")
+    return sorted({name for name in output.splitlines() if pattern.fullmatch(name)})
+
+
 def cancel_named(names: Sequence[str], *, wait: bool = True) -> None:
     """``scancel`` this user's jobs named any of ``names``; with ``wait``, until squeue drops them.
 
     A job stuck in the queue (e.g. ``COMPLETING`` on a hung node) is given up on after
     ``CANCEL_NAMED_WAIT_S`` with a warning.
     """
-    user = os.environ.get("USER") or getpass.getuser()
+    user = os.getuid()
     for name in names:
         proc.run(["scancel", f"--user={user}", f"--name={name}"])
     if not wait:
@@ -359,8 +365,11 @@ def follow_log(job: Job, path: Path) -> None:
     """Print ``path`` as it grows until ``job`` leaves the queue."""
     sentinel = subprocess.Popen(["sleep", "2147483647"])
     print(f"Tailing {path}", file=sys.stderr, flush=True)
-    tail_argv = ["tail", "-F", "-s", "2", "-n+1", str(path), f"--pid={sentinel.pid}"]
-    echo(tail_argv)
+    # The job writes the log from a compute node, and inotify never reports another host's writes
+    # to a shared file. GNU tail polls filesystems it knows are remote; uutils tail does not, so
+    # ask both to poll (the option has three hyphens).
+    polling = "---disable-inotify"
+    tail_argv = ["tail", "-F", "-s", "2", "-n+1", polling, str(path), f"--pid={sentinel.pid}"]
     tail = subprocess.Popen(tail_argv, stderr=subprocess.DEVNULL)
     try:
         while not _left_queue(job):

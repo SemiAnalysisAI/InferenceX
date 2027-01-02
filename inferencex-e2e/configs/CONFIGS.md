@@ -304,6 +304,9 @@ schema; unknown keys fail.
 - `slurm.srt-slurm.multi-node-exclude` lists nodes that multi-node srt-slurm jobs leave
   out on top of `slurm.exclude`; single-node jobs still run there. It keeps a node whose
   inter-node fabric is not fit for cross-node traffic in single-node rotation.
+- `slurm.srt-slurm.video-container-check` runs `nvidia-smi` in the staged image on one GPU before a
+  video job is submitted, so a container that cannot start fails in minutes. It waits in the queue
+  like the job itself.
 - `slurm.srt-slurm.fabric` holds the hosts' network facts that recipes take as
   `'@fabric.<name>'` values: the lists `rdma-devices` (the RDMA HCAs, as NCCL, Mooncake,
   SGLang `disaggregation-ib-device` and `IBDEVICES` read them), `rdma-device-ports` (the
@@ -324,7 +327,7 @@ schema; unknown keys fail.
   measurement fails the job under `REQUIRE_POWER=1` and otherwise records an invalid
   verdict without energy metrics. NVIDIA clusters run `dcgm-exporter`; AMD clusters use
   srt-slurm's
-  [`kind: custom` schema](https://github.com/NVIDIA/srt-slurm/blob/ecadb98b869fd2820708ce2f1a3c42ec18a1fa3f/docs/power-telemetry.md#gpu-exporter-labels-and-metrics),
+  [`kind: custom` schema](https://github.com/NVIDIA/srt-slurm/blob/3c7032156d3c8650a3e02d80afeca11ed1dd23f2/docs/power-telemetry.md#gpu-exporter-labels-and-metrics),
   which requires `gpu_labels` and `gpu_metrics` and rejects unknown keys such as the
   former `power_profile`. The AMD exporter reads
   [`runners/srt-slurm/exporters/amd-power.json`](../runners/srt-slurm/exporters/amd-power.json);

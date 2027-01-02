@@ -82,6 +82,7 @@ def project(tmp_path):
     for name, block in SHARED.items():
         (project / "configs/srt-recipes" / name).write_text(yaml.safe_dump(block))
     (project / "configs/master.yaml").write_text(yaml.safe_dump(MASTER))
+    (project / "configs/agentx-harness-versions.yaml").write_text('default: "~=1.1.1"\nlegacy: {}\n')
     (project / "configs/runners.yaml").write_text(yaml.safe_dump({
         "labels": {"fixture": ["fixture_0"], "cluster:fixture": ["fixture_0"]},
         "clusters": {"fixture": {"available-cpu-dram-mib": 8000, "gpus-per-node": 8, "arch": "x86_64", "scheduler": "slurm", "slurm": {

@@ -8,6 +8,7 @@ import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from infx import yamlio
+from infx.agentx_harness import HARNESS_VERSIONS, harness_version
 from infx.clusters import RunnerInventory
 from infx.core.cluster import CLUSTER_LABEL_PREFIX
 from infx.srt_slurm.labels import label_mismatches
@@ -398,6 +399,16 @@ VideoConcList = Annotated[list[int], AfterValidator(_video_conc_list)]
 # Only a released set never changes (STANDARD.md rule 1).
 VideoSet = Annotated[str, Field(pattern=r"^release-v[1-9][0-9]*$")]
 
+# How many nodes one server spans, omitted for one; two is the only reviewed split.
+VideoNodeCount = Literal[2] | None
+
+
+def _video_nodes_fill(self: Any) -> Any:
+    """Raise ValueError unless the row's GPUs split evenly over its nodes."""
+    if self.gpus % (self.node_count or 1):
+        raise ValueError(f"'gpus' {self.gpus} does not split over {self.node_count} nodes")
+    return self
+
 
 class VideoMatrixEntry(BaseModel):
     """One video-generation job: one server measured at concurrency 1."""
@@ -415,6 +426,7 @@ class VideoMatrixEntry(BaseModel):
     spec: VideoSpec
     video_set: VideoSet = Field(alias="set")
     gpus: Positive
+    node_count: VideoNodeCount = None
     conc_list: VideoConcList
     exp_name: str
     scenario_type: Literal["video-generation"]
@@ -423,6 +435,8 @@ class VideoMatrixEntry(BaseModel):
     dp_attn: Literal[False]
     run_eval: Literal[False]
     recipe_fingerprint: Fingerprint | None = None
+
+    validate_nodes_fill = after(_video_nodes_fill)
 
 
 # The schema and error label of a generated row, by scenario type and whether it is multinode.
@@ -658,8 +672,44 @@ class VideoGenerationSearchSpaceEntry(BaseModel):
     model_config = KEBAB
 
     gpus: Positive
+    node_count: VideoNodeCount = None
     srt_recipe: VideoRecipeReference
     conc_list: VideoConcList
+
+    validate_nodes_fill = after(_video_nodes_fill)
+
+
+class VideoNotRun(BaseModel):
+    """One GPU count a video config deliberately does not run, and why."""
+
+    model_config = KEBAB
+
+    gpus: Positive
+    reason: Literal["exceeds-gpu-memory", "exceeds-request-time-limit", "unsupported-by-engine"]
+    note: Name
+
+
+def _not_run_unscheduled(self: Any) -> Any:
+    """Raise ValueError when a GPU count is declared not run twice, or is also scheduled."""
+    declared = [entry.gpus for entry in self.not_run]
+    scheduled = sorted({entry.gpus for entry in self.search_space}.intersection(declared))
+    if scheduled:
+        raise ValueError(f"'not-run' lists GPU counts 'search-space' schedules: {scheduled}")
+    if len(set(declared)) != len(declared):
+        raise ValueError(f"'not-run' lists a GPU count twice: {declared}")
+    return self
+
+
+class VideoNotRunEntry(VideoNotRun):
+    """A plan's copy of one declaration, naming its deployment as a video result names its cell."""
+
+    model: str
+    precision: str
+    framework: str
+    # A plan object holding both runner and framework is a job to scheduler_facts.
+    cluster: str
+    spec: VideoSpec
+    video_set: VideoSet = Field(alias="set")
 
 
 class VideoGenerationConfig(BaseModel):
@@ -670,6 +720,9 @@ class VideoGenerationConfig(BaseModel):
     spec: VideoSpec
     video_set: VideoSet = Field(alias="set")
     search_space: list[VideoGenerationSearchSpaceEntry]
+    not_run: list[VideoNotRun] = Field(default_factory=list)
+
+    validate_not_run = after(_not_run_unscheduled)
 
 
 def _at_least_one_scenario(self: Any) -> Any:
@@ -923,14 +976,6 @@ def _references(config: BaseModel) -> list[str]:
     ]
 
 
-def srt_recipe_references(master_configs: dict) -> dict[str, list[str]]:
-    """Return the srt recipe paths each master config key references.
-
-    Raise ValueError when a master config entry fails validation.
-    """
-    return {key: _references(config) for key, config in _master_entries(master_configs).items()}
-
-
 def _worker_labels(worker: BaseModel) -> dict[str, Any]:
     """Return the TP, EP and DP-attention labels of a parsed worker."""
     return {"tp": worker.tp, "ep": worker.ep, "dp-attn": worker.dp_attn}
@@ -969,13 +1014,18 @@ def _check_recipe_labels(config: BaseModel, recipes: dict[str, Any]) -> None:
 
 
 def validate_master_config(master_configs: dict, root: Path) -> dict:
-    """Return the master configs, raising ValueError if an entry or its recipes are invalid."""
+    """Return the master configs, raising ValueError if an entry or its recipes are invalid, or
+    an AgentX entry's model prefix has no agentx-harness version under ``root``."""
     recipes: dict[str, Any] = {}
+    # A checkout from before the versions file existed has none to check.
+    versioned = (root / HARNESS_VERSIONS).is_file()
     for key, config in _master_entries(master_configs).items():
         try:
             for reference in _references(config):
                 _check_srt_recipe(root, reference, recipes)
             _check_recipe_labels(config, recipes)
+            if versioned and config.scenarios.agentic_coding:
+                harness_version(config.model_prefix, root)
         except ValueError as e:
             raise ValueError(f"Master config entry '{key}' failed validation:\n{e}") from e
     return master_configs
@@ -1079,6 +1129,7 @@ class ChangelogMatrixEntry(BaseModel):
     agentic_evals: list[SingleNodeAgenticMatrixEntry] = Field(default_factory=list)
     multinode_evals: list[MultiNodeMatrixEntry] = Field(default_factory=list)
     multinode_agentic_evals: list[MultiNodeAgenticMatrixEntry] = Field(default_factory=list)
+    video_not_run: list[VideoNotRunEntry] = Field(default_factory=list)
     changelog_metadata: ChangelogMetadata
 
 

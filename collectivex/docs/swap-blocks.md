@@ -59,11 +59,10 @@ swap-blocks is a CollectiveX suite. From the pool's login node:
 collectivex/run.sh h200-dgxc --suite swap-blocks --swap-profile smoke
 ```
 
-`run.sh` runs both suites by default; `--suite swap-blocks` runs only this one. Each pool gets one
-shard with two cases, one per layout. The shard runs on the pool's own launcher, so it inherits that
-pool's allocation, node validation, container import, and cleanup. It asks for one node and one GPU
-for 45 minutes. `config.py` encodes each case as `run_swap_blocks.py` argv, and the rank wrapper
-execs it in place of `run_ep.py`.
+`run.sh` defaults to both suites. `--suite swap-blocks` requests one shard per pool (two layouts,
+one node, one GPU, 45 minutes) through the [pool launcher](../README.md#running-by-hand), inheriting its allocation, node
+validation, container import and cleanup.
+The rank wrapper executes `config.py`'s `run_swap_blocks.py` argv in place of `run_ep.py`.
 
 The grid and the images are data in `configs/swap_sweep.json`. CUDA and AMD pools use the
 official vLLM images it names; GB pools get the ARM64 variant through the registry's
@@ -77,11 +76,9 @@ payload cap. `large-blocks` sweeps 257 B to 1 GiB blocks under a **1 GiB copied-
 larger products are excluded and recorded (294 measured points, 126 excluded); each buffer also
 holds two guard blocks, so a 1 GiB block case allocates 3 GiB per buffer plus CPU references.
 
-The two results land in `collectivex/results/<sku>/<case_id>.json` on the cluster, where each
-case_id is `<sku>-swap-blocks-<profile>-<layout>`. Each records its case_id, profile and pool, the actual
-GPU, framework versions, image, source SHA, correctness status, and measurements. The EP
-summary tables skip these documents. CPU CI is separate and does not establish GPU
-correctness.
+Pool results use `collectivex/results/<sku>/<sku>-swap-blocks-<profile>-<layout>.json` and record
+case ID, profile, pool, actual GPU, framework versions, image, source SHA and correctness status.
+CPU CI cannot establish GPU correctness.
 
 A pool can name an operator-staged image cache in `sku_images` (`staged_image_dir`).
 h100-dgxc's entry names `/mnt/nfs/lustre/containers`: the launcher reuses a valid squash
