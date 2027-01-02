@@ -69,6 +69,8 @@ override_tp2_c44_spf_interval32:
     env:
       CONC: '44'
       KV_OFFLOADING: dram
+      # hicache-size 370 GB per TP rank, two ranks.
+      KV_OFFLOAD_DRAM_SIZE: '740GB'
 
 # A larger HBM KV pool keeps more of the reused prefixes on device, so fewer are
 # reloaded from host DRAM.
@@ -92,6 +94,8 @@ override_tp2_c50_spf_interval20_mem093:
     env:
       CONC: '50'
       KV_OFFLOADING: dram
+      # hicache-size 370 GB per TP rank, two ranks.
+      KV_OFFLOAD_DRAM_SIZE: '740GB'
 
 override_tp2_c52_spf_interval20_mem093:
   roles:
@@ -113,3 +117,5 @@ override_tp2_c52_spf_interval20_mem093:
     env:
       CONC: '52'
       KV_OFFLOADING: dram
+      # hicache-size 370 GB per TP rank, two ranks.
+      KV_OFFLOAD_DRAM_SIZE: '740GB'
