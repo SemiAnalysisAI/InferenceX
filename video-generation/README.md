@@ -144,6 +144,9 @@ per-clip PSNR for each GPU.
 
 ## Local checks
 
+To check what an automated judge can see or hear, run the offline
+[VideoGenX event benchmark](JUDGE_BENCHMARK.md).
+
 ```bash
 cd video-generation
 PYTHONPATH=../inferencex-e2e uv run --no-project --python 3.12 \
