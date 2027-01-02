@@ -226,3 +226,28 @@ def test_sglang_replay_uses_the_worker_urls_selected_by_srt_slurm():
         "http://10.0.0.2:9405/metrics",
         "http://10.0.0.3:9405/metrics",
     ]
+
+
+def test_hybrid_dp_keeps_packed_prefill_and_includes_each_follower_once():
+    # Engine URLs for each leader and one follower, then srt-slurm's per-node CPU power
+    # exporters; 10.0.0.4 and 10.0.0.5 are the decode worker's other nodes.
+    engines = [f"http://10.0.0.{n}:6100/metrics" for n in (1, 2, 3, 4)]
+    exporters = [f"http://10.0.0.{n}:9405/metrics" for n in (1, 2, 3, 4, 5)]
+    urls = [*engines, "http://10.0.0.1:6132/metrics", *exporters]
+    env = {
+        "FRAMEWORK": "dynamo-vllm",
+        "AIPERF_VLLM_HYBRID_DP": "1",
+        "SRT_PREFILL_ENDPOINTS": "10.0.0.1:6100,10.0.0.1:6132,10.0.0.2:6100",
+        "SRT_DECODE_ENDPOINTS": "10.0.0.3:6100",
+        "AIPERF_SERVER_METRICS_URLS": ",".join(urls),
+    }
+
+    argv = _argv(**env)
+
+    assert argv[argv.index("--server-metrics") + 1 : argv.index("--output-artifact-dir")] == [
+        *urls,
+        "http://10.0.0.5:6100/metrics",
+    ]
+    urls.remove("http://10.0.0.3:9405/metrics")
+    with pytest.raises(InputError, match="per-node exporters"):
+        _argv(**{**env, "AIPERF_SERVER_METRICS_URLS": ",".join(urls)})
