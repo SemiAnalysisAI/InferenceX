@@ -6,7 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from evaluator import media, quality
+from evaluator import media, quality, runner
 from evaluator.wan_reference import TARGETS, read_render
 from reference.coverage import check, inventory
 
@@ -34,7 +34,7 @@ def main() -> None:
             if "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest() != meta["digest"]:
                 raise ValueError(f"result digest mismatch for {artifact}")
         sources[artifact] = path
-    plan = inventory(sources)
+    plan = inventory(sources, model_id=runner.WAN22_MODEL_ID)
     if not plan or None in plan.values():
         raise ValueError("preview requires current measured bundles")
     (sku,) = {entry["sku"] for entry in plan.values()}
@@ -65,7 +65,7 @@ def main() -> None:
 
     output = root / "preview" / "scores"
     quality.score_quality(
-        bundles=sources,
+        bundles={int(key): sources[int(key)] for key in plan},
         references=refs,
         descriptor=descriptor,
         output=output,

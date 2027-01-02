@@ -1,6 +1,7 @@
 import hashlib
 import json
 import shutil
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -171,6 +172,21 @@ def test_scores_each_measured_clip_against_its_own_reference(scored):
         )
         assert changed["comparison"]["compatible"] is True
         assert 0 < changed["comparison"]["metrics"]["video_psnr_db"] < 15
+
+
+def test_wan_preview_keeps_h3_in_the_normal_sweep_inventory(tmp_path: Path):
+    from reference.coverage import inventory
+
+    wan = _plan("specs/wan22-v2.yaml", "release-v1")
+    sources = {}
+    for key, plan in enumerate((PLAN, wan, wan), 1):
+        sources[key] = tmp_path / f"{key}.zip"
+        with zipfile.ZipFile(sources[key], "w") as bundle:
+            bundle.writestr("manifest.json", json.dumps({"workload_plan": plan}))
+            bundle.writestr("serving-smoke.json", json.dumps({"cells": [{"concurrency": 1}]}))
+
+    assert set(inventory(sources)) == {"1", "2", "3"}
+    assert set(inventory(sources, model_id=wan["model_id"])) == {"2", "3"}
 
 
 def test_coverage_rejects_a_skipped_runner_and_an_equal_size_duplicate(scored):

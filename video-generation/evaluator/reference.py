@@ -22,6 +22,11 @@ if TYPE_CHECKING:
 from specs import video_spec
 
 CPUS_PER_WORKER = 16
+WAN_GPU_NAMES = {
+    "gb200": "NVIDIA GB200",
+    "gb300": "NVIDIA GB300",
+    "rtx6000pro": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+}
 REFERENCE = Path(__file__).resolve().parents[1] / "reference"
 COMPONENTS = (
     "text_encoder",
@@ -104,8 +109,10 @@ def runtime_identity(plan: dict, wan_gpu: str | None = None) -> dict:
             raise ValueError(f"set {name}=1 before importing the reference runtime")
     arm_wan = is_wan22(plan) and platform.machine() == "aarch64"
     if wan_gpu:
-        if not arm_wan:
-            raise ValueError("GB references require Wan2.2 on aarch64")
+        arch = "x86_64" if wan_gpu == "rtx6000pro" else "aarch64"
+        if not is_wan22(plan) or platform.machine() != arch:
+            raise ValueError(f"{wan_gpu} references require Wan2.2 on {arch}")
+    if arm_wan and wan_gpu:
         lock = "requirements-gb.txt"
         cuda = {"torch": "2.10.0+cu128", "torchvision": "0.25.0+cu128"}
     elif arm_wan:
@@ -462,7 +469,7 @@ def generate(args: argparse.Namespace, plan: dict, cases: list[dict], identity: 
         print("Checking the selected CUDA device", file=sys.stderr, flush=True)
         if args.wan_gpu and (
             torch.cuda.device_count() != 1
-            or torch.cuda.get_device_name(args.device) != f"NVIDIA {args.wan_gpu.upper()}"
+            or torch.cuda.get_device_name(args.device) != WAN_GPU_NAMES[args.wan_gpu]
         ):
             raise ValueError("Slurm must bind one GPU of the requested type")
         execution = {
@@ -599,7 +606,7 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path)
     parser.add_argument("--device")
-    parser.add_argument("--wan-gpu", choices=["gb200", "gb300"])
+    parser.add_argument("--wan-gpu", choices=tuple(WAN_GPU_NAMES))
     parser.add_argument("--wan-workers", type=int, default=1)
     parser.add_argument("--wan-rank", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--dtype", choices=["bfloat16"], default="bfloat16")

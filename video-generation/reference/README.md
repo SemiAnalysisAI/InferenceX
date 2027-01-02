@@ -156,10 +156,12 @@ For normal **Video Quality** scoring, leave `render` empty and keep the
 original run and attempt. For generation, leave both source fields empty
 and start with `selection=pilot` on the PR branch.
 
-#### GB200 and GB300
+#### GB200, GB300 and RTX PRO 6000
 
-Use `render=wan22-v2-gb200` or `render=wan22-v2-gb300`. Both use the
-[Arm CUDA 12.8 lock](requirements-gb.txt) with PyTorch 2.10.0 and torchvision 0.25.0.
+Use `render=wan22-v2-gb200` or `render=wan22-v2-gb300` with the
+[Arm CUDA 12.8 lock](requirements-gb.txt). For RTX PRO 6000 Server Edition,
+`render=wan22-v2-rtx6000pro` selects the [x86 CUDA 12.8 lock](requirements-linux.txt)
+and the dedicated CoreWeave runner. Slurm must grant an idle compute node.
 
 1. Check the `rainy-crosswalk` pilot at seed 47. The receipt hashes every
    measured case's float32 noise from `WanPipeline.prepare_latents` with SHA-256.
@@ -175,7 +177,8 @@ by UUID and 16 dedicated CPUs. Each worker verifies its assignment before
 loading the model and its noise before denoising. The packager rechecks
 isolation and restores case order.
 
-To preview an unpublished set, use one GPU model and workload per request.
+Use one GPU model per preview. For a sweep with both Wan and H3, the preview
+selects Wan bundles. Normal scoring still checks both models.
 
 - Leave `render` empty. Supply the sweep's `run_id` and `run_attempt`, the
   full `reference_run` and the target GPU's `pilot_run`.

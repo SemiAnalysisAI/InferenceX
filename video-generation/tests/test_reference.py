@@ -191,10 +191,24 @@ def test_wan_reference_package_binds_the_score_to_measured_cases(tmp_path: Path)
         wan_reference.package(target, True, tmp_path)
 
 
-def test_gb_probe_requires_the_requested_gpu_and_all_measured_noise(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "sku, gpu, capability, lock",
+    [
+        ("gb300", "NVIDIA GB300", [10, 3], "requirements-gb.txt"),
+        (
+            "rtx6000pro",
+            "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+            [12, 0],
+            "requirements-linux.txt",
+        ),
+    ],
+)
+def test_wan_probe_requires_the_requested_gpu_and_all_measured_noise(
+    tmp_path: Path, sku: str, gpu: str, capability: list[int], lock: str
+) -> None:
     from evaluator import wan_reference
 
-    target = wan_reference.TARGETS["wan22-v2-gb300"]
+    target = wan_reference.TARGETS[f"wan22-v2-{sku}"]
     plan = wan_reference.workload()
     rain = next(c for c in plan["cases"] if c["case_id"] == "rainy-crosswalk")
     path = tmp_path / rain["case_id"] / "reference.mp4"
@@ -205,10 +219,10 @@ def test_gb_probe_requires_the_requested_gpu_and_all_measured_noise(tmp_path: Pa
         "status": "selection_complete",
         "plan": plan,
         "plan_sha256": video_spec.plan_sha256(plan),
-        "runtime": {"linux_lock_sha256": digest(reference.REFERENCE / "requirements-gb.txt")},
+        "runtime": {"linux_lock_sha256": digest(reference.REFERENCE / lock)},
         "reference_contract": reference.reference_contract(plan),
         "selection": [rain["case_id"]],
-        "execution": {"cuda_capability": [10, 3], "gpu": "NVIDIA GB200"},
+        "execution": {"cuda_capability": capability, "gpu": "NVIDIA GB200"},
         "model_snapshot": {"path": "/local/model"},
         "cases": [{**rain, "sha256": {"reference.mp4": digest(path)}}],
         "initial_noise_sha256": {c["case_id"]: digest(path) for c in plan["cases"]},
@@ -216,7 +230,7 @@ def test_gb_probe_requires_the_requested_gpu_and_all_measured_noise(tmp_path: Pa
     output.write_text(json.dumps(record))
     with pytest.raises(ValueError, match="GPU"):
         wan_reference.package(target, False, tmp_path)
-    record["execution"]["gpu"] = "NVIDIA GB300"
+    record["execution"]["gpu"] = gpu
     record["initial_noise_sha256"].pop(rain["case_id"])
     output.write_text(json.dumps(record))
     with pytest.raises(ValueError, match="noise"):
