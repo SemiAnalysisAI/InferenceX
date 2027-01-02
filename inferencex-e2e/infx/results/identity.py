@@ -8,7 +8,6 @@ FRAMEWORK_ALIASES = {
     "trtllm": "trt",
     "dynamo-trtllm": "dynamo-trt",
 }
-_LONGEST_FIRST = sorted(FRAMEWORK_ALIASES.items(), key=lambda alias: -len(alias[0]))
 
 
 def public_framework(framework: str) -> str:
@@ -18,10 +17,3 @@ def public_framework(framework: str) -> str:
     """
     framework = framework.lower()
     return FRAMEWORK_ALIASES.get(framework, framework)
-
-
-def public_config_key(key: str) -> str:
-    """A changelog config key as ingestion stores it: every alias replaced, longest first."""
-    for alias, canonical in _LONGEST_FIRST:
-        key = key.replace(alias, canonical)
-    return key
