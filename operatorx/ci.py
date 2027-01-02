@@ -208,7 +208,7 @@ def plan(
     if not backends or set(backends) - images.keys():
         raise ValueError("select at least one registered backend for this GPU platform")
     if is_amd(runner) and (
-        set(backends) - {"torch", "vllm"}
+        set(backends) - {"torch", "vllm", "kevinwang_gfx9"}
         or any(
             shape["type"] not in {"gemm", "moe", "mla", "mla_dsa", "dsv4_attn", "gqa", "qsa", "gdn", "kda"}
             for shapes in testlists.values()

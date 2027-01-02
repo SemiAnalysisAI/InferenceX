@@ -21,7 +21,7 @@ _L2_BUF: dict[int, torch.Tensor] = {}
 
 
 def run(op: Op) -> Result:
-    if op.backend not in ("torch", "vllm"):
+    if op.backend not in ("torch", "vllm", "kevinwang_gfx9"):
         raise UnsupportedOpError(f"unknown AMD backend: {op.backend}")
     backend = import_module(f"operatorx.runners.amd.backends.{op.backend}")
     impl = next((item for item in backend.IMPLS if item.op_type == op.type), None)

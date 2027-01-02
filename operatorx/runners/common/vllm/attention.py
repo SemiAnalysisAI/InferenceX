@@ -474,6 +474,12 @@ def _backends(runner) -> dict[str, str]:
             for gs in runner.attn_groups for g in gs}
 
 
+def _group_spec(group):
+    """A KV cache group's spec (newer vLLM keeps one per layer of the group)."""
+    spec = getattr(group, "kv_cache_spec", None)
+    return spec if spec is not None else next(iter(group.kv_cache_specs.values()))
+
+
 def _shapes(args: tuple, kwargs: dict) -> dict:
     out = {f"arg{i}": list(v.shape) for i, v in enumerate(args) if isinstance(v, torch.Tensor)}
     out.update({k: list(v.shape) for k, v in kwargs.items() if isinstance(v, torch.Tensor)})
@@ -515,9 +521,9 @@ def _prepare(op: Op) -> dict:
                     "module_calls": [{"call": n, **_shapes(a, k)} for n, a, k, _ in seen["calls"]],
                     "scheduled_tokens": sum(r.num_tokens - r.num_computed_tokens for r in eng.reqs),
                     "kv_cache_groups": [
-                        {"spec": type(g.kv_cache_spec).__name__, "block_size": g.kv_cache_spec.block_size,
-                         "dtype": str(getattr(g.kv_cache_spec, "dtype", "")).removeprefix("torch.")}
-                        for g in eng.runner.kv_cache_config.kv_cache_groups]}}
+                        {"spec": type(spec).__name__, "block_size": spec.block_size,
+                         "dtype": str(getattr(spec, "dtype", "")).removeprefix("torch.")}
+                        for spec in map(_group_spec, eng.runner.kv_cache_config.kv_cache_groups)]}}
     _kernel(ctx)
     torch.cuda.synchronize()
     return ctx
@@ -570,7 +576,7 @@ def _full_graph(eng: _Engine) -> bool:
     need = AttentionCGSupport.UNIFORM_SINGLE_TOKEN_DECODE if q == 1 else AttentionCGSupport.UNIFORM_BATCH
     for gs in eng.runner.attn_groups:
         for g in gs:
-            support = g.backend.get_builder_cls().get_cudagraph_support(eng.runner.vllm_config, g.kv_cache_spec)
+            support = g.backend.get_builder_cls().get_cudagraph_support(eng.runner.vllm_config, _group_spec(g))
             if support.value < need.value:
                 return False
     return True
