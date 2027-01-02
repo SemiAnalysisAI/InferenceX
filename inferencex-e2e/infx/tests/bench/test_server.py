@@ -42,6 +42,12 @@ def test_wait_streams_new_server_log_until_health_answers(http_server, tmp_path,
     assert capsys.readouterr().out == "loading\nGET /health\n"
 
 
+def test_wait_gives_up_on_a_server_that_stays_unready(http_server):
+    url = http_server(lambda _method, _path: (503, {}))
+    with pytest.raises(server.NotReadyError, match="not ready within 0s"):
+        server.wait_ready(f"{url}/health", poll_s=0.01, timeout_s=0.05)
+
+
 @pytest.mark.parametrize(
     ("before", "mode", "written", "out"),
     [(b"loading\n", "wb", b"ok\n", "loading\nok\n"), (b"caf\xc3", "ab", b"\xa9\n", "caf\u00e9\n")],
