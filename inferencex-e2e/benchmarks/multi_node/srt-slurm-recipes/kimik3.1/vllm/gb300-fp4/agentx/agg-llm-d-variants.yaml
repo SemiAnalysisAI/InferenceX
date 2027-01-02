@@ -154,7 +154,7 @@ base:
         kv-cache-dtype: fp8
         attention-config: '{"indexer_kv_dtype":"mxfp4"}'
         mamba-ssm-cache-dtype: float32
-        mamba-cache-dtype: float32
+        mamba-cache-dtype: bfloat16
         gpu-memory-utilization: 0.9
         tensor-parallel-size: 16
         decode-context-parallel-size: 16
@@ -174,7 +174,7 @@ base:
         max-num-seqs: 1
         max-cudagraph-capture-size: 4096
         compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[7,8,14,16,28,32,56,64,128,256,512,1024,2048,3072,4096]}'
-        prefix-match-unit: 768
+        prefix-match-unit: 704
   sbatch_directives:
     mem: "0"
     cpus-per-task: "144"

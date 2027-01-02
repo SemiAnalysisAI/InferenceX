@@ -61,17 +61,17 @@ def chart_links(
     return result
 
 
-def records_rejection(repo: str, comment_id: str, run_id: str, token: str) -> bool:
-    """Return whether comment *comment_id* already records a rejected staging of *run_id*.
+REQUEST_MARKER = re.compile(
+    r"<!-- stage-request run=([0-9]+) attempt=([0-9]+) comment=([0-9]+) -->"
+)
 
-    The app sends events for the same comment again when a staging is re-run, and a rejection
-    stands until a staging of the run succeeds.
-    """
-    if not comment_id:
-        return False
-    previous = github.api(repo, f"/issues/comments/{comment_id}", token).get("body")
-    marker = STATUS_MARKER.match(previous or "")
-    return bool(marker) and (marker[1], marker[2]) == (run_id, "rejected")
+
+def stage_request(body: str, run_id: str) -> re.Match[str] | None:
+    """Read the acknowledgement identity before or immediately after a status marker."""
+    status = STATUS_MARKER.match(body)
+    first = body[status.end() :].removeprefix("\n") if status else body
+    request = REQUEST_MARKER.match(first)
+    return request if request and request[1] == run_id else None
 
 
 def report(repo: str, event: dict[str, Any], token: str, server_url: str, staging_site: str) -> str:
@@ -104,6 +104,15 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str, stagin
     if callback_type == "stage-results-completed" and succeeded not in {"true", "false"}:
         raise RuntimeError("Callback stage-succeeded value must be true or false")
 
+    # The app returns the acknowledgement comment ID on every callback. Carry its
+    # request identity through both started and completed updates, including retries.
+    previous = ""
+    if comment_id:
+        previous = github.api(repo, f"/issues/comments/{comment_id}", token).get("body") or ""
+    request = stage_request(previous, run_id)
+    marker = STATUS_MARKER.match(previous)
+    rejected = marker and (marker[1], marker[2]) == (run_id, "rejected")
+
     app_url = f"{server_url}/{APP_REPOSITORY}/actions/runs/{app_run_id}"
     source_url = f"{server_url}/{repo}/actions/runs/{run_id}"
     status, invalid = None, None
@@ -113,7 +122,7 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str, stagin
             f"[InferenceX-app staging workflow]({app_url}) is now running. "
             "Existing staged runs will be preserved; this comment will be updated when staging completes."
         )
-        if records_rejection(repo, comment_id, run_id, token):
+        if rejected:
             status = "rejected"
     elif succeeded == "true":
         status = "succeeded"
@@ -148,7 +157,7 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str, stagin
         except RuntimeError as error:
             names = ["", "The app's report failed validation and its names are not shown."]
             invalid = error
-        if not named and records_rejection(repo, comment_id, run_id, token):
+        if not named and rejected:
             named = True
             names = [*names, "", "An earlier attempt of this staging listed unmapped names."]
         status = "rejected" if named else "failed"
@@ -169,6 +178,8 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str, stagin
                 ),
             ]
         )
+    if request:
+        body = f"{request[0]}\n{body}"
     if status:
         # merge_with_reuse reads this marker, and only at the very start of the comment.
         body = f"<!-- stage-results run={run_id} status={status} -->\n{body}"

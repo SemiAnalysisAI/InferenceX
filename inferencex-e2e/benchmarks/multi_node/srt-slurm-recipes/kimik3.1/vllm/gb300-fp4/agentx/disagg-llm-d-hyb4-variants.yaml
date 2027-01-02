@@ -181,7 +181,6 @@ base:
         VLLM_MOONCAKE_STORE_DROP_CONSUMED_TAILS: "1"
         VLLM_SPARSE_INDEXER_MAX_LOGITS_MB: "2048"
         VLLM_KIMI_K3_FRONT_SITU_GEMM: "1"
-        VLLM_MLA_FUSED_Q_QUANT_PAD: "1"
         VLLM_MLA_FUSED_OUTPUT_GATE: "1"
         VLLM_KIMI_K3_FLASHINFER_FP32_KDA_PREFILL: "1"
         VLLM_MLA_FUSED_Q_ABSORB: "1"
@@ -191,21 +190,22 @@ base:
         VLLM_SHORT_PREFILL_FIRST: "8192:0.25"
       args:
         kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"enforce_handshake_compat":false,"enable_cross_layers_blocks":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"lookup_prefetch_limit":16,"lookup_prefetch_ttl_s":30,"enable_cross_layers_blocks":false,"enable_offload":false,"store_tp_size":1,"store_chunk_size":5632,"short_tail_ttl_s":60.0,"aligned_state_ttl_s":600.0,"start_loads_early":true}}]}}'
-        served-model-name: "nvidia/Kimi-K3.1-Pro-NVFP4"
+        served-model-name: "moonshotai/Kimi-K3.1-Pro"
         prefix-match-unit: 512
         load-format: fastsafetensors
         kv-cache-dtype: fp8
         attention-config: '{"indexer_kv_dtype":"mxfp4","indexer_logits_dtype":"bfloat16"}'
         mamba-ssm-cache-dtype: float32
-        mamba-cache-dtype: float32
+        mamba-cache-dtype: bfloat16
         gpu-memory-utilization: 0.95
         tensor-parallel-size: 1
         data-parallel-size: 16
         data-parallel-rpc-port: 13355
         data-parallel-external-lb: true
-        block-size: 11264
+        # Equals the decode block span: 1280 tokens x DCP8 with BF16 conv state.
+        block-size: 10240
         enable-expert-parallel: true
-        moe-backend: flashinfer_moe_ep_cutedsl
+        moe-backend: deep_gemm_mega_moe
         enable-cumem-allocator: true
         trust-remote-code: true
         max-num-seqs: 32
@@ -218,7 +218,6 @@ base:
         language-model-only: true
         enable-prefix-caching: true
         speculative-config: '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","revision":"e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f","method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        kv-cache-memory-bytes: 61926160384
         enable-eplb: true
         eplb-config: '{"num_redundant_experts":0,"window_size":1000,"step_interval":3000,"communicator":"symm_mem","log_balancedness":true,"log_balancedness_interval":500}'
         kernel-config: '{"sparse_indexer_topk_backend":"deep_select","flashinfer_sparse_mla_kernel":"prims_ts","enable_flashinfer_autotune":true}'
@@ -262,13 +261,13 @@ base:
         VLLM_MOONCAKE_TAIL_GC_DELAY_S: "20"
       args:
         kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"enforce_handshake_compat":false,"enable_cross_layers_blocks":false,"kv_reread_on_disconnect":true}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"lookup_timeout_s":60,"lookup_prefetch_limit":16,"lookup_prefetch_ttl_s":30,"enable_cross_layers_blocks":false,"enable_offload":false,"short_tail_ttl_s":60.0,"aligned_state_ttl_s":600.0,"start_loads_early":true}}]}}'
-        served-model-name: "nvidia/Kimi-K3.1-Pro-NVFP4"
-        prefix-match-unit: 1408
+        served-model-name: "moonshotai/Kimi-K3.1-Pro"
+        prefix-match-unit: 1280
         load-format: fastsafetensors
         kv-cache-dtype: fp8
         attention-config: '{"indexer_kv_dtype":"mxfp4","indexer_logits_dtype":"bfloat16"}'
         mamba-ssm-cache-dtype: float32
-        mamba-cache-dtype: float32
+        mamba-cache-dtype: bfloat16
         gpu-memory-utilization: 0.91
         tensor-parallel-size: 8
         decode-context-parallel-size: 8
@@ -326,32 +325,6 @@ override_hyb4_1p1d_eval:
     prefill:
       nodes: 4
       args:
-        reasoning-parser: kimi_k3
-        tool-call-parser: kimi_k3
-        enable-auto-tool-choice: true
-    decode:
-      nodes: 8
-      args:
-        reasoning-parser: kimi_k3
-        tool-call-parser: kimi_k3
-        enable-auto-tool-choice: true
-
-override_hyb4_1p1d_pkv85:
-  roles:
-    prefill:
-      nodes: 4
-      args:
-        # Keeps 85 GiB of prefill KV cache at c448 so Mooncake store loads find free blocks.
-        kv-cache-memory-bytes: 91268055040
-    decode:
-      nodes: 8
-
-override_hyb4_1p1d_pkv85_eval:
-  roles:
-    prefill:
-      nodes: 4
-      args:
-        kv-cache-memory-bytes: 91268055040
         reasoning-parser: kimi_k3
         tool-call-parser: kimi_k3
         enable-auto-tool-choice: true
