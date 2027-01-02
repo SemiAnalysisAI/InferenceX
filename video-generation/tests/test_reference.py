@@ -100,6 +100,8 @@ def test_reference_retains_startup_failures_without_attesting_weights(
     (snapshot / "modular_model_index.json").write_text("{}")
     for name in reference.COMPONENTS:
         (snapshot / name).mkdir()
+    weight = snapshot / "vae" / "model.safetensors"
+    weight.write_bytes(b"frozen model")
 
     def fail_load(*_args: object, **_kwargs: object) -> Never:
         raise RuntimeError("load failed")
@@ -120,6 +122,7 @@ def test_reference_retains_startup_failures_without_attesting_weights(
         dtype="bfloat16",
         device="cuda:0",
         offload_reserve="12GB",
+        record_weight_hashes=True,
         attention_backend="native",
         encoder_threads=1,
         audio_bitrate=128000,
@@ -131,9 +134,57 @@ def test_reference_retains_startup_failures_without_attesting_weights(
     assert record["cases"] == []
     assert record["quality_status"] == "unjudged"
     assert record["model_snapshot"]["weights_verified_by_helper"] is False
+    assert record["model_snapshot"]["weight_sha256"] == {"vae/model.safetensors": digest(weight)}
     assert record["model_snapshot"]["metadata_sha256"]["modular_model_index.json"] == digest(
         snapshot / "modular_model_index.json"
     )
     assert (
         args.output / "SHA256SUMS"
     ).read_text() == f"{digest(args.output / 'reference.json')}  reference.json\n"
+
+
+def test_wan_startup_deadline_covers_a_step_that_never_opens_python(tmp_path: Path) -> None:
+    from evaluator import wan_reference
+
+    with pytest.raises(TimeoutError, match="startup"):
+        wan_reference.run_step([sys.executable, "-c", "import time; time.sleep(3)"], tmp_path, 0)
+
+
+def test_wan_reference_package_binds_the_score_to_measured_cases(tmp_path: Path) -> None:
+    from evaluator import quality, wan_reference
+
+    plan = wan_reference.workload()
+    cases = plan["cases"]
+    record = {
+        "status": "selection_complete",
+        "plan": plan,
+        "plan_sha256": video_spec.plan_sha256(plan),
+        "runtime": {"linux_lock_sha256": digest(reference.REFERENCE / wan_reference.LOCK)},
+        "reference_contract": reference.reference_contract(plan),
+        "selection": [case["case_id"] for case in cases],
+        "execution": {"cuda_capability": [10, 7]},
+        "model_snapshot": {"path": "/local/model"},
+        "schedule": {"video": {"sigmas": list(range(41)), "updates": 40}},
+        "cases": [],
+    }
+    for case in cases:
+        path = tmp_path / case["case_id"] / "reference.mp4"
+        path.parent.mkdir()
+        path.write_bytes(case["case_id"].encode())
+        record["cases"].append({**case, "sha256": {"reference.mp4": digest(path)}})
+    receipt = tmp_path / "reference.json"
+    receipt.write_text(json.dumps(record))
+    wan_reference.package(True, tmp_path)
+    bundle = tmp_path / "bundle"
+    descriptor = json.loads((bundle / "wan22-v2-rubin.json").read_bytes())
+    assert descriptor["hardware"] == ["vr200"]
+    assert quality._workload(descriptor) == record["plan_sha256"]
+    assert set(quality._references(descriptor, bundle)) == set(record["selection"])
+    assert descriptor["reference"]["schedule"]["denoising_updates"] == 40
+    assert descriptor["cases"][0]["receipt_sha256"] == digest(bundle / "reference.json")
+    assert "/local/model" not in (bundle / "reference.json").read_text()
+
+    record["cases"].pop()
+    receipt.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="reference receipt"):
+        wan_reference.package(True, tmp_path)

@@ -1,0 +1,108 @@
+name: Render Wan references
+
+on:
+  workflow_call:
+    inputs:
+      family:
+        required: true
+        type: string
+      selection:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Prepare the Wan reference lease
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.plan.outputs.runner }}
+      token: ${{ steps.plan.outputs.token }}
+      lock: ${{ steps.plan.outputs.lock }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - id: plan
+        working-directory: video-generation
+        env:
+          FAMILY: ${{ inputs.family }}
+          SELECTION: ${{ inputs.selection }}
+          PRIORITY_ENABLED: ${{ vars.PRIORITY_SCHEDULER_ENABLED }}
+          PYTHONPATH: ${{ github.workspace }}/inferencex-e2e
+        run: |
+          set -eo pipefail
+          source ../inferencex-e2e/benchmarks/check_env.sh
+          check_env_vars FAMILY SELECTION PRIORITY_ENABLED
+          [[ "$PRIORITY_ENABLED" == true && "$SELECTION" =~ ^(pilot|full)$ ]]
+          uv run --no-project --python 3.12 --with pyyaml==6.0.3 python - <<'PY'
+          import json, os
+          from pathlib import Path
+          from evaluator.wan_reference import CLUSTER, LOCK, NAME
+          from infx.workflows.scheduler_facts import SchedulingContext, annotate_jobs, run_facts
+
+          if os.environ["FAMILY"] != NAME:
+              raise ValueError("only wan22-v2-rubin can be rendered")
+          context = SchedulingContext("workflow_dispatch", os.environ["GITHUB_RUN_ID"], frozenset())
+          job, jobs = annotate_jobs({"runner": "cluster:" + CLUSTER, "framework": "diffusers"}, context)
+          Path(os.environ["RUNNER_TEMP"], "scheduling-facts.json").write_text(json.dumps(run_facts(context, jobs)))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("runner=" + job["runner"], "token=" + job["queue-token"], "lock=" + LOCK, sep="\n", file=out)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/scheduling-facts.json
+          archive: false
+          if-no-files-found: error
+
+  render:
+    needs: plan
+    name: background | ${{ inputs.family }} Diffusers ${{ inputs.selection }}
+    runs-on: # zizmor: ignore[self-hosted-runner] manual repository dispatch and priority lease only
+      ${{ fromJSON(format('["self-hosted","{0}","nodes:1","ci-job-{1}","ci-attempt-{2}"]',
+           needs.plan.outputs.runner, needs.plan.outputs.token, github.run_attempt)) }}
+    timeout-minutes: 285
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Render the selected cases on one idle node
+        working-directory: video-generation
+        env:
+          FAMILY: ${{ inputs.family }}
+          SELECTION: ${{ inputs.selection }}
+          LOCK: ${{ needs.plan.outputs.lock }}
+          UV_CACHE_DIR: ${{ github.workspace }}/../.infx-uv-cache
+          UV_PYTHON_INSTALL_DIR: ${{ github.workspace }}/../.infx-uv-python
+          PYTHONPATH: ${{ github.workspace }}/inferencex-e2e
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+          HF_HOME: ${{ runner.temp }}/wan-hf
+          CUDA_CACHE_PATH: ${{ runner.temp }}/wan-cuda
+          TRITON_CACHE_DIR: ${{ runner.temp }}/wan-triton
+          OMP_NUM_THREADS: '16'
+        run: |
+          set -eo pipefail
+          source ../inferencex-e2e/benchmarks/check_env.sh
+          check_env_vars FAMILY SELECTION LOCK RUNNER_TEMP RUNNER_NAME GITHUB_RUN_ID GITHUB_RUN_ATTEMPT
+          venv="$RUNNER_TEMP/wan-venv"
+          uv venv --python 3.12.14 "$venv"
+          uv pip install --python "$venv/bin/python" setuptools==80.9.0 wheel==0.45.1
+          # Resolve the entire pinned graph. NVIDIA's aarch64 cuSPARSELt wheel has an
+          # internal "sbsa" tag, so check the native import instead of rechecking tags.
+          uv pip install --python "$venv/bin/python" --require-hashes --no-build-isolation -r "reference/$LOCK"
+          "$venv/bin/python" -c 'import torch, torchvision'
+          UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/wan-launcher" uv run --project ../inferencex-e2e --locked \
+            python -m evaluator.wan_reference "$SELECTION" "$venv/bin/python" "$RUNNER_TEMP/wan-output"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.family }}-${{ inputs.selection }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/wan-output/bundle
+          if-no-files-found: error
