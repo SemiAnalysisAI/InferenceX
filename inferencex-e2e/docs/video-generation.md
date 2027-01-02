@@ -5,6 +5,30 @@ The `video-generation` scenario schedules one server job per deployment.
 The VR200 recipes select 1, 2 or 4 GPUs at concurrency 1 for MiniMax-H3
 and Wan2.2-T2V-A14B in BF16 on SGLang and vLLM-Omni.
 
+The RTX PRO 6000 recipes select 2, 4 or 8 GPUs at concurrency 1 for the same models,
+precision and engines. H3 uses two-way tensor parallelism and Wan2.2 uses CFG parallel 2.
+Four and eight GPUs add Ulysses 2 and 4.
+
+The GB200 recipes select 1, 2, 4 or 8 GPUs for MiniMax-H3 in BF16 on both engines, with the
+arm64 images. With 1, 2 and 4 GPUs they pass the B200 server flags. The 8 GPU point runs one server
+over two nodes. vLLM-Omni uses Ray, and SGLang passes its node flags,
+`--encoder-parallel replicate` instead of `auto`, and `SGLANG_DIFFUSION_ULYSSES_PIPELINE_GROUPS=0`.
+
+The GB200 recipes select 1, 2, 4 or 8 GPUs for Wan2.2-T2V-A14B in BF16 on both engines, with the
+arm64 images. With 1, 2 and 4 GPUs they pass the B200 server flags. The 8 GPU point runs one server
+over two nodes. vLLM-Omni uses Ray, and SGLang passes its node flags and
+`--encoder-parallel replicate` instead of `auto`.
+
+The GB300 recipes select 1, 2, 4 or 8 GPUs for MiniMax-H3 in BF16 on both engines, with the
+arm64 images. With 1, 2 and 4 GPUs they pass the B200 server flags. The 8 GPU point runs one server
+over two nodes. vLLM-Omni uses Ray, and SGLang passes its node flags,
+`--encoder-parallel replicate` instead of `auto`, and `SGLANG_DIFFUSION_ULYSSES_PIPELINE_GROUPS=0`.
+
+The GB300 recipes select 1, 2, 4 or 8 GPUs for Wan2.2-T2V-A14B in BF16 on both engines, with the
+arm64 images. With 1, 2 and 4 GPUs they pass the B200 server flags. The 8 GPU point runs one server
+over two nodes. vLLM-Omni uses Ray, and SGLang passes its node flags and
+`--encoder-parallel replicate` instead of `auto`.
+
 The VR200 vLLM-Omni recipes install a hash-pinned Arm64 Triton 3.9 wheel
 in a temporary server directory before launch. Its LLVM and CUDA 13.4
 assembler support Rubin's `sm_107a` target.

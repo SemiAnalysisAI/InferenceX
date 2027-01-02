@@ -2,7 +2,7 @@ name: Template - Benchmark
 on:
   workflow_call:
     secrets:
-      INFERENCEX_OFFICIAL_RO_HF_TOKEN:
+      HF_TOKEN:
         required: true
     inputs:
       config:
@@ -96,12 +96,12 @@ env:
   PORT: '8888'
   INFMAX_CONTAINER_WORKSPACE: '/workspace'
   ENROOT_IMPORT_TIME_LIMIT: '120'
-  SALLOC_TIME_LIMIT: ${{ inputs.scenario-type == 'video-generation' && '300' || '480' }}
+  SALLOC_TIME_LIMIT: ${{ inputs.scenario-type == 'video-generation' && (inputs.runner == 'cluster:rtx6000pro-cw' && '420' || '300') || '480' }}
   IS_MULTINODE: 'false'
   REQUIRE_POWER: ${{ inputs.require-power && '1' || '0' }}
   CPU_POWER: ${{ fromJSON(inputs.config)['cpu-power'] && '1' || '0' }}
   RANDOM_RANGE_RATIO: 0.8
-  HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+  HF_TOKEN: ${{ secrets.HF_TOKEN }}
   HF_HUB_CACHE: '/mnt/hf_hub_cache/'
   EXP_NAME: ${{ fromJSON(inputs.config).exp-name }}
   RECIPE_FINGERPRINT: ${{ fromJSON(inputs.config).recipe-fingerprint || '' }}
@@ -180,7 +180,7 @@ jobs:
         ) ||
         format('[{0}]', toJSON(inputs.runner))
       ) }}
-    timeout-minutes: ${{ inputs.scenario-type == 'video-generation' && 315 || inputs.runner == 'cluster:h200-dgxc' && fromJSON(inputs.config).model-prefix == 'dsv41flash' && fromJSON(inputs.config).framework == 'sglang' && inputs.scenario-type == 'agentic-coding' && !inputs.eval-only && fromJSON(inputs.config).conc >= 64 && 1470 || 500 }}
+    timeout-minutes: ${{ inputs.scenario-type == 'video-generation' && (inputs.runner == 'cluster:rtx6000pro-cw' && 435 || 315) || inputs.runner == 'cluster:h200-dgxc' && fromJSON(inputs.config).model-prefix == 'dsv41flash' && fromJSON(inputs.config).framework == 'sglang' && inputs.scenario-type == 'agentic-coding' && !inputs.eval-only && fromJSON(inputs.config).conc >= 64 && 1470 || 500 }}
     name: >-
       ${{ inputs.background && 'background | ' || '' }}${{ fromJSON(inputs.config).model-prefix }} ${{ fromJSON(inputs.config).precision }} ${{ inputs.runner }} ${{ fromJSON(inputs.config).framework == 'sglang' && 'sgl' || fromJSON(inputs.config).framework == 'dynamo-sglang' && 'dyn-sgl' || fromJSON(inputs.config).framework == 'sglang-disagg' && 'sgl-disagg' || fromJSON(inputs.config).framework }}
       ${{ inputs.scenario-type == 'video-generation' && format('{0} GPU', fromJSON(inputs.config).gpus) || format('TP{0}', fromJSON(inputs.config).tp) }}${{ format('{0}', fromJSON(inputs.config).pp) != '' && format('{0}', fromJSON(inputs.config).pp) != '1' && format('/PP{0}', fromJSON(inputs.config).pp) || '' }}${{ format('{0}', fromJSON(inputs.config).dcp-size) != '' && format('{0}', fromJSON(inputs.config).dcp-size) != '1' && format('/DCP{0}', fromJSON(inputs.config).dcp-size) || '' }}${{ format('{0}', fromJSON(inputs.config).pcp-size) != '' && format('{0}', fromJSON(inputs.config).pcp-size) != '1' && format('/PCP{0}', fromJSON(inputs.config).pcp-size) || '' }}${{ format('{0}', fromJSON(inputs.config).ep) != '' && format('{0}', fromJSON(inputs.config).ep) != '1' && format('/EP{0}', fromJSON(inputs.config).ep) || '' }}${{ inputs.dp-attn && '/DPA' || '' }}
@@ -368,6 +368,7 @@ jobs:
           "$INFERENCEX_RESULTS_PYTHON" -P -m infx.results.fixed_sequence
 
       - name: Redact stored artifacts
+        id: redact
         if: ${{ always() && env.INFERENCEX_RESULTS_PYTHON != '' }}
         env:
           RUNNER_LABEL: ${{ inputs.runner }}
@@ -429,14 +430,14 @@ jobs:
           path: ${{ env.INFERENCEX_E2E_ROOT }}/agg_${{ env.RESULT_FILENAME }}.json
 
       - name: Upload agentic aggregated result
-        if: ${{ always() && inputs.scenario-type == 'agentic-coding' }}
+        if: ${{ always() && steps.redact.outcome == 'success' && inputs.scenario-type == 'agentic-coding' }}
         uses: ./.result-tooling/.github/actions/upload-artifact-retry # zizmor: ignore[self-repository] loaded from the trusted .result-tooling checkout so Set up job skips the repo download
         with:
           name: bmk_agentic_${{ env.RESULT_FILENAME }}
           path: ${{ env.INFERENCEX_E2E_ROOT }}/${{ env.RESULT_FILENAME }}.json
 
       - name: Upload agentic raw results
-        if: ${{ always() && inputs.scenario-type == 'agentic-coding' }}
+        if: ${{ always() && steps.redact.outcome == 'success' && inputs.scenario-type == 'agentic-coding' }}
         uses: ./.result-tooling/.github/actions/upload-artifact-retry # zizmor: ignore[self-repository] loaded from the trusted .result-tooling checkout so Set up job skips the repo download
         with:
           name: agentic_${{ env.RESULT_FILENAME }}
@@ -447,7 +448,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload server logs
-        if: always()
+        if: ${{ always() && steps.redact.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.eval-only && 'eval_server_logs_' || 'server_logs_' }}${{ env.RESULT_FILENAME }}${{ inputs.eval-only && format('_{0}_{1}', env.EVAL_FRAMEWORK, env.EVAL_SUITE) || '' }}
@@ -464,7 +465,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload power audit bundle
-        if: ${{ always() && !inputs.eval-only }}
+        if: ${{ always() && steps.redact.outcome == 'success' && !inputs.eval-only }}
         uses: ./.result-tooling/.github/actions/upload-artifact-retry # zizmor: ignore[self-repository] loaded from the trusted .result-tooling checkout so Set up job skips the repo download
         with:
           name: power_audit_${{ env.RESULT_FILENAME }}
@@ -485,7 +486,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload job event
-        if: always()
+        if: ${{ always() && steps.redact.outcome == 'success' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -494,7 +495,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload eval results (if any)
-        if: ${{ always() && (env.RUN_EVAL == 'true' || inputs.eval-only) }}
+        if: ${{ always() && steps.redact.outcome == 'success' && (env.RUN_EVAL == 'true' || inputs.eval-only) }}
         uses: ./.result-tooling/.github/actions/upload-artifact-retry # zizmor: ignore[self-repository] loaded from the trusted .result-tooling checkout so Set up job skips the repo download
         with:
           name: eval_${{ env.RESULT_FILENAME }}_${{ env.EVAL_FRAMEWORK }}_${{ env.EVAL_SUITE }}_${{ github.run_attempt }}
