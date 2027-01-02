@@ -1163,6 +1163,7 @@ clusters:
         network-interface: ""
         compile-cache: compile-cache
         gpus-per-node-directive: false
+        video-container-check: true
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
   rtx6000pro-exo:

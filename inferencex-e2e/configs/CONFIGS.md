@@ -309,6 +309,9 @@ schema; unknown keys fail.
 - `slurm.srt-slurm.video-request-seconds` replaces the video client's limit for one request,
   900 seconds in [`video.yaml`](srt-recipes/video.yaml). It is part of the recipe fingerprint of the
   cluster's video points.
+- `slurm.srt-slurm.video-container-check` runs `nvidia-smi` in the staged image on one GPU before a
+  video job is submitted, so a container that cannot start fails in minutes. It waits in the queue
+  like the job itself.
 - `slurm.srt-slurm.fabric` holds the hosts' network facts that recipes take as
   `'@fabric.<name>'` values: the lists `rdma-devices` (the RDMA HCAs, as NCCL, Mooncake,
   SGLang `disaggregation-ib-device` and `IBDEVICES` read them), `rdma-device-ports` (the
