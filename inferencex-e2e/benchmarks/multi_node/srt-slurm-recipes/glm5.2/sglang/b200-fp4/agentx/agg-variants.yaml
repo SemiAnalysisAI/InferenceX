@@ -6,7 +6,7 @@ base:
       revision: aec724e8c7b8ee9db3b48c01c320f63f9cdaf8aa
     container: {}
     frameworks:
-      dynamo: 1.8.0.dev20261130
+      dynamo: 1.9.0.dev20261218
   resources:
     gpu_type: b200
     gpus_per_node: 8
@@ -15,7 +15,7 @@ base:
   dynamo:
     install: true
     source:
-      pypi: 1.8.0.dev20261130
+      pypi: 1.9.0.dev20261218
   frontend:
     type: dynamo
     env:
