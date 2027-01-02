@@ -9,7 +9,6 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
-import re
 import shutil
 import sys
 import tarfile
@@ -17,9 +16,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from infx.core.names import point_filename, srt_result_fields
 from infx.launch import proc
 from infx.results.power.common import _write_json_atomic
-from infx.results.result_filename import point_filename
 
 if TYPE_CHECKING:
     from infx.launch.backends.base import JobStatus
@@ -56,19 +55,6 @@ def copy_to_workspace(source: Path, destination: Path) -> None:
     _say(f"Copied {source.name} to {destination}")
 
 
-_POINT_FIELDS = (
-    re.compile(r"results_concurrency_([0-9]*)_gpus_"),
-    re.compile(r"_gpus_([0-9]+)"),
-    re.compile(r"_ctx_([0-9]*)_gen_"),
-    re.compile(r"_gen_([0-9]*)\.json"),
-)
-
-
-def _point_fields(filename: str) -> list[str]:
-    """Return the concurrency, GPU, ctx and gen fields of a result filename, blank if absent."""
-    return [match.group(1) if (match := p.search(filename)) else "" for p in _POINT_FIELDS]
-
-
 def _result_subdirs(logs_dir: Path) -> list[Path]:
     """``logs_dir`` and its subdirectories named ``*isl*osl*``, sorted; no symlinks."""
     if not logs_dir.exists():
@@ -95,7 +81,7 @@ def copy_fixed_sequence_results(logs_dir: Path, workspace: Path, result_filename
         for result_file in sorted(subdir.rglob("results_concurrency_*.json")):
             if not result_file.is_file() or result_file.name.endswith(".pytorch.json"):
                 continue
-            concurrency, gpus, ctx, gen = _point_fields(result_file.name)
+            concurrency, gpus, ctx, gen = srt_result_fields(result_file.name)
             _say(
                 f"Processing concurrency {concurrency} with {gpus} GPUs "
                 f"(ctx: {ctx}, gen: {gen}): {result_file}"
@@ -242,6 +228,7 @@ def validate_video_results(
     result_filename: str,
     concurrencies: Sequence[int],
     gpu_count: int,
+    node_count: int,
     identity: Mapping[str, str],
 ) -> int:
     """Join every concurrency's video result to the native power package under ``logs_dir``."""
@@ -249,6 +236,7 @@ def validate_video_results(
         results_python, "-P", "-m", "infx.results.video",
         "--logs-root", str(logs_dir), "--workspace", str(workspace),
         "--result-filename", result_filename, "--gpu-count", str(gpu_count),
+        "--node-count", str(node_count),
         "--expected-producer-sha", producer_sha,
         "--concurrencies", *map(str, concurrencies),
         *(f"--{name}={value}" for name, value in identity.items()),
@@ -256,8 +244,18 @@ def validate_video_results(
     return proc.run(argv, env=_results_env(), cwd=workspace).returncode
 
 
+def _video_server_log(logs_dir: Path) -> Path:
+    """The log of the node that serves HTTP; srt-slurm names one log per node when there are more."""
+    try:
+        launch = json.loads((logs_dir / "video/server/launch.json").read_text())
+    except (OSError, ValueError):
+        launch = {}
+    node = f"_{launch['nodes'][0]['hostname']}" if launch.get("nodes") else ""
+    return logs_dir / f"service_video-server{node}.out"
+
+
 def build_video_bundle(
-    results_python: str,
+    python: str,
     workspace: Path,
     logs_dir: Path,
     *,
@@ -269,9 +267,9 @@ def build_video_bundle(
 ) -> int:
     """Assemble the app-facing video bundle from the job's results and validation sidecars."""
     argv = [
-        results_python, "-P", "-m", "evaluator.cli", "srt-finalize",
+        python, "-P", "-m", "evaluator.cli", "srt-finalize",
         "--video-dir", str(logs_dir / "video"), "--power-dir", str(logs_dir / "power"),
-        "--server-log", str(logs_dir / "service_video-server.out"), "--precision", precision,
+        "--server-log", str(_video_server_log(logs_dir)), "--precision", precision,
         "--workspace", str(workspace), "--result-filename", result_filename,
         "--output", str(output), "--concurrencies", *map(str, concurrencies),
     ]  # fmt: skip

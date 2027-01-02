@@ -16,6 +16,7 @@ COMMANDS = {
     "al-gate": "infx.bench.al_gate",
     "al-passes": "infx.bench.al_passes",
     "video": "infx.bench.video",
+    "tokenspeed-l2": "infx.bench.tokenspeed_l2",
 }
 
 

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Run and project the pinned full MiniMax M3 provider verifier."""
+"""Run and project the pinned full MiniMax M3 provider verifier.
+
+Also holds what the smoke suite (``minimax_provider_eval``) shares: the pinned upstream source,
+the verifier command and run, the native output names, and the run and failure subcommands.
+"""
 
 from __future__ import annotations
 
@@ -9,19 +13,20 @@ import json
 import math
 import os
 import subprocess
+import sys
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-UTC = timezone.utc  # noqa: UP017
+if __package__:
+    from .eval_result import error_dict, exact_match_result, fresh_result_path, write_json
+else:
+    from eval_result import error_dict, exact_match_result, fresh_result_path, write_json
 
 TASK_NAME = "minimax_m3_full"
-RESULT_FORMAT = "inferencex-eval-v1"
 ADAPTER_NAME = "minimax-provider-verifier"
 NATIVE_REPORT_FILENAME = "minimax_vendor_report.json"
 NATIVE_RESULTS_FILENAME = "minimax_vendor_results.jsonl"
@@ -31,6 +36,7 @@ UPSTREAM_REF = "c899f95e17bfc4a338ddd4cb1638279125885e55"
 UPSTREAM_BASE_URL = (
     f"https://raw.githubusercontent.com/MiniMax-AI/MiniMax-Provider-Verifier/{UPSTREAM_REF}"
 )
+UPSTREAM_REPOSITORY = "MiniMax-AI/MiniMax-Provider-Verifier"
 EXPECTED_SAMPLE_SHA256 = "3ead102af0f888acc95867b3a9916942524b02f4f64931f020a1bfb4fee9aae2"
 REQUIRED_SOURCE_SHA256 = {
     "verify.py": "6bc00948d9be06189f31c5a53bb7929b15555402f0b3495609d26b468090ee4a",
@@ -47,6 +53,7 @@ DOWNLOAD_TIMEOUT_SECONDS = 60
 DOWNLOAD_ATTEMPTS = 3
 DOWNLOAD_RETRY_DELAY_SECONDS = 3
 UPSTREAM_TIMEOUT_SECONDS = 7 * 60 * 60
+EXTRA_BODY = json.dumps({"temperature": 0, "top_p": 1, "max_tokens": 40960}, separators=(",", ":"))
 
 Runner = Callable[..., subprocess.CompletedProcess[Any]]
 Fetcher = Callable[[str], bytes]
@@ -91,44 +98,40 @@ def verify_source_content(relative_path: str, content: bytes) -> None:
         )
 
 
+def _download_source(relative_path: str, request: urllib.request.Request) -> bytes:
+    """Download one pinned source file without redirects and return its verified bytes."""
+    url = request.full_url
+    with _NO_REDIRECT_OPENER.open(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
+        status = getattr(response, "status", None)
+        if status != 200 or response.geturl() != url:
+            raise FullSuiteError(
+                f"unexpected response for pinned source {relative_path}: "
+                f"status={status!r}, url={response.geturl()!r}"
+            )
+        declared_size = response.headers.get("Content-Length")
+        if declared_size is not None and int(declared_size) > MAX_SOURCE_BYTES:
+            raise FullSuiteError(f"pinned source {relative_path} exceeds the size limit")
+        content = response.read(MAX_SOURCE_BYTES + 1)
+    verify_source_content(relative_path, content)
+    return content
+
+
 def _fetch_source(relative_path: str) -> bytes:
     """Download the pinned source file at relative_path, verify its hash and return its bytes.
 
     Retries transient failures and raises FullSuiteError once every attempt fails.
     """
-    url = source_url(relative_path)
     request = urllib.request.Request(  # noqa: S310
-        url,
-        headers={"Accept": "application/octet-stream"},
-        method="GET",
+        source_url(relative_path), headers={"Accept": "application/octet-stream"}, method="GET"
     )
     last_error: BaseException | None = None
     for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+        if attempt > 1:
+            time.sleep(DOWNLOAD_RETRY_DELAY_SECONDS)
         try:
-            with _NO_REDIRECT_OPENER.open(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
-                status = getattr(response, "status", None)
-                if status != 200 or response.geturl() != url:
-                    raise FullSuiteError(
-                        f"unexpected response for pinned source {relative_path}: "
-                        f"status={status!r}, url={response.geturl()!r}"
-                    )
-                declared_size = response.headers.get("Content-Length")
-                if declared_size is not None and int(declared_size) > MAX_SOURCE_BYTES:
-                    raise FullSuiteError(f"pinned source {relative_path} exceeds the size limit")
-                content = response.read(MAX_SOURCE_BYTES + 1)
-            verify_source_content(relative_path, content)
-        except (
-            FullSuiteError,
-            OSError,
-            ValueError,
-            urllib.error.URLError,
-        ) as exc:
+            return _download_source(relative_path, request)
+        except (FullSuiteError, OSError, ValueError) as exc:
             last_error = exc
-            if attempt < DOWNLOAD_ATTEMPTS:
-                time.sleep(DOWNLOAD_RETRY_DELAY_SECONDS)
-                continue
-            break
-        return content
     raise FullSuiteError(
         f"failed to download pinned source {relative_path} after "
         f"{DOWNLOAD_ATTEMPTS} attempts: {last_error}"
@@ -185,117 +188,129 @@ def prepare_source_tree(source_dir: Path, fetcher: Fetcher = _fetch_source) -> N
     verify_source_tree(source_dir)
 
 
-def build_verifier_command(
+def verifier_command(
     *,
     python: Path,
     source_dir: Path,
+    sample_path: Path,
+    concurrency: int,
     base_url: str,
     model: str,
     output_dir: Path,
 ) -> list[str]:
-    """Build the single pinned-upstream invocation for all 102 rows."""
+    """Build one stock verify.py invocation over sample_path with the fixed M3 settings."""
     if not isinstance(model, str) or not model.strip():
         raise ValueError("model must be a non-empty string")
     normalized_base_url = base_url.strip().rstrip("/")
-    parsed_base_url = urllib.parse.urlsplit(normalized_base_url)
+    parsed = urllib.parse.urlsplit(normalized_base_url)
     if (
-        parsed_base_url.scheme not in {"http", "https"}
-        or not parsed_base_url.netloc
-        or parsed_base_url.query
-        or parsed_base_url.fragment
+        parsed.scheme not in {"http", "https"}
+        or not parsed.netloc
+        or parsed.query
+        or parsed.fragment
     ):
         raise ValueError("base_url must be an absolute HTTP(S) URL without query or fragment")
-    extra_body = json.dumps(
-        {"temperature": 0, "top_p": 1, "max_tokens": 40960},
-        separators=(",", ":"),
-    )
     return [
-        str(python),
-        str(source_dir / "verify.py"),
-        str(source_dir / "sample.jsonl"),
-        "--model",
-        model,
-        "--base-url",
-        normalized_base_url,
-        "--api-key",
-        "EMPTY",
-        "--concurrency",
-        "5",
-        "--output",
-        str(output_dir / NATIVE_RESULTS_FILENAME),
-        "--summary",
-        str(output_dir / NATIVE_REPORT_FILENAME),
-        "--timeout",
-        "600",
-        "--retries",
-        "3",
-        "--extra-body",
-        extra_body,
-    ]
+        str(python), str(source_dir / "verify.py"), str(sample_path),
+        "--model", model,
+        "--base-url", normalized_base_url,
+        "--api-key", "EMPTY",
+        "--concurrency", str(concurrency),
+        "--output", str(output_dir / NATIVE_RESULTS_FILENAME),
+        "--summary", str(output_dir / NATIVE_REPORT_FILENAME),
+        "--timeout", "600",
+        "--retries", "3",
+        "--extra-body", EXTRA_BODY,
+    ]  # fmt: skip
 
 
-def _error_dict(error: BaseException) -> dict[str, str]:
-    """Return the type name and message of error as a dict."""
-    return {"type": type(error).__name__, "message": str(error)}
+def build_verifier_command(
+    *, python: Path, source_dir: Path, base_url: str, model: str, output_dir: Path
+) -> list[str]:
+    """Build the single pinned-upstream invocation for all 102 rows."""
+    return verifier_command(
+        python=python,
+        source_dir=source_dir,
+        sample_path=source_dir / "sample.jsonl",
+        concurrency=5,
+        base_url=base_url,
+        model=model,
+        output_dir=output_dir,
+    )
+
+
+def clear_native_outputs(output_dir: Path) -> None:
+    """Create output_dir and delete the native and compatibility outputs of an earlier run."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for filename in (NATIVE_REPORT_FILENAME, NATIVE_RESULTS_FILENAME):
+        (output_dir / filename).unlink(missing_ok=True)
+    for stale_path in output_dir.glob(COMPATIBILITY_GLOB):
+        stale_path.unlink()
+
+
+def run_verifier(
+    command: list[str],
+    *,
+    source_dir: Path,
+    dependency_dir: Path,
+    timeout: int,
+    error: type[Exception],
+    runner: Runner,
+) -> None:
+    """Run verify.py with only its source and dependencies importable; raise error on failure."""
+    environment = os.environ.copy()
+    environment["PYTHONPATH"] = os.pathsep.join((str(source_dir), str(dependency_dir)))
+    environment["PYTHONNOUSERSITE"] = "1"
+    completed = runner(command, env=environment, timeout=timeout, check=False)
+    if completed.returncode != 0:
+        raise error(f"pinned upstream verifier exited with code {completed.returncode}")
+
+
+def summary_count(report: Mapping[str, Any], name: str, error: type[Exception]) -> int:
+    """Return report[name] if it is a non-negative int, else raise error naming it."""
+    value = report.get(name)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise error(f"native summary {name} must be a non-negative integer")
+    return value
+
+
+def summary_rate(report: Mapping[str, Any], name: str, error: type[Exception]) -> float:
+    """Return report[name] as a float if it is a finite rate in [0, 1], else raise error."""
+    value = report.get(name)
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or not 0.0 <= value <= 1.0
+    ):
+        raise error(f"native summary {name} must be a finite rate")
+    return float(value)
 
 
 def _compatibility_result(
-    *,
-    model: str,
-    score: float,
-    effective: int,
-    integration_error: BaseException | None = None,
+    *, model: str, score: float, effective: int, integration_error: BaseException | None = None
 ) -> dict[str, Any]:
-    """Build the lm-eval style result for model with score over effective samples.
-
-    Records integration_error in the result when given.
-    """
-    result: dict[str, Any] = {
-        "result_format": RESULT_FORMAT,
-        "eval_adapter": ADAPTER_NAME,
-        "model_name": model,
-        "results": {
-            TASK_NAME: {
-                "exact_match,strict-match": score,
-                "exact_match_stderr,strict-match": 0.0,
-            }
-        },
-        "configs": {
-            TASK_NAME: {
-                "metric_list": [{"metric": "exact_match"}],
-                "filter_list": [{"name": "strict-match"}],
-                "native_metric": "tool_calls_match_rate",
-                "diagnostic_threshold": 0.0,
-            }
-        },
-        "n-samples": {
-            TASK_NAME: {
-                "original": EXPECTED_RESULT_COUNT,
-                "effective": effective,
-            }
-        },
-        "source": {
-            "repository": "MiniMax-AI/MiniMax-Provider-Verifier",
+    """Build the lm-eval style result for model with score over effective samples."""
+    return exact_match_result(
+        adapter=ADAPTER_NAME,
+        model=model,
+        task=TASK_NAME,
+        score=score,
+        original=EXPECTED_RESULT_COUNT,
+        effective=effective,
+        config={"native_metric": "tool_calls_match_rate", "diagnostic_threshold": 0.0},
+        source={
+            "repository": UPSTREAM_REPOSITORY,
             "ref": UPSTREAM_REF,
             "sample_sha256": EXPECTED_SAMPLE_SHA256,
         },
-    }
-    if integration_error is not None:
-        result["integration_error"] = _error_dict(integration_error)
-    return result
+        error=integration_error,
+    )
 
 
 def _compatibility_path(output_dir: Path) -> Path:
     """Delete stale compatibility results in output_dir and return a new timestamped result path."""
-    for stale_path in output_dir.glob(COMPATIBILITY_GLOB):
-        stale_path.unlink()
-    timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H-%M-%S.%f")
-    return output_dir / f"results_minimax_vendor_full_{timestamp}.json"
-
-
-def _write_json(path: Path, value: Mapping[str, Any]) -> None:
-    """Write value to path as indented UTF-8 JSON."""
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return fresh_result_path(output_dir, COMPATIBILITY_GLOB, "results_minimax_vendor_full_")
 
 
 def _read_native_report(path: Path) -> dict[str, Any]:
@@ -337,28 +352,6 @@ def _read_native_results(path: Path) -> list[dict[str, Any]]:
     return results
 
 
-def _count(value: Any, name: str) -> int:
-    """Return value if it is a non-negative int, else raise FullSuiteError naming field name."""
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise FullSuiteError(f"native summary {name} must be a non-negative integer")
-    return value
-
-
-def _rate(value: Any, name: str) -> float:
-    """Return value as a float if it is a finite rate in [0, 1].
-
-    Raises FullSuiteError naming field name otherwise.
-    """
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(value)
-        or not 0.0 <= value <= 1.0
-    ):
-        raise FullSuiteError(f"native summary {name} must be a finite rate")
-    return float(value)
-
-
 def project_native_artifacts(*, output_dir: Path, model: str) -> Path:
     """Validate a complete native run and emit its compatibility projection."""
     report = _read_native_report(output_dir / NATIVE_REPORT_FILENAME)
@@ -372,8 +365,8 @@ def project_native_artifacts(*, output_dir: Path, model: str) -> Path:
             "native verifier has transport failures at data_index "
             + ", ".join(str(index) for index in failed_indices)
         )
-    success_count = _count(report.get("success_count"), "success_count")
-    failure_count = _count(report.get("failure_count"), "failure_count")
+    success_count = summary_count(report, "success_count", FullSuiteError)
+    failure_count = summary_count(report, "failure_count", FullSuiteError)
     if success_count != EXPECTED_RESULT_COUNT or failure_count != 0:
         raise FullSuiteError(
             "native summary is incomplete: "
@@ -381,15 +374,11 @@ def project_native_artifacts(*, output_dir: Path, model: str) -> Path:
         )
     if report.get("model") != model:
         raise FullSuiteError("native summary model does not match the requested model")
-    score = _rate(report.get("tool_calls_match_rate"), "tool_calls_match_rate")
+    score = summary_rate(report, "tool_calls_match_rate", FullSuiteError)
     compatibility_path = _compatibility_path(output_dir)
-    _write_json(
+    write_json(
         compatibility_path,
-        _compatibility_result(
-            model=model,
-            score=score,
-            effective=EXPECTED_RESULT_COUNT,
-        ),
+        _compatibility_result(model=model, score=score, effective=EXPECTED_RESULT_COUNT),
     )
     return compatibility_path
 
@@ -397,48 +386,29 @@ def project_native_artifacts(*, output_dir: Path, model: str) -> Path:
 def publish_failure(*, output_dir: Path, model: str, error: BaseException) -> Path:
     """Publish canonical failure metadata while retaining partial result rows."""
     output_dir.mkdir(parents=True, exist_ok=True)
-    native_report_path = output_dir / NATIVE_REPORT_FILENAME
-    native_results_path = output_dir / NATIVE_RESULTS_FILENAME
-    _write_json(
-        native_report_path,
+    write_json(
+        output_dir / NATIVE_REPORT_FILENAME,
         {
             "verifier": ADAPTER_NAME,
             "task": TASK_NAME,
             "model": model,
             "completed": False,
             "threshold": 0.0,
-            "source": {
-                "ref": UPSTREAM_REF,
-                "sample_sha256": EXPECTED_SAMPLE_SHA256,
-            },
+            "source": {"ref": UPSTREAM_REF, "sample_sha256": EXPECTED_SAMPLE_SHA256},
             "success_count": 0,
             "failure_count": EXPECTED_RESULT_COUNT,
             "tool_calls_match_rate": 0.0,
-            "integration_error": _error_dict(error),
+            "integration_error": error_dict(error),
         },
     )
+    native_results_path = output_dir / NATIVE_RESULTS_FILENAME
     if not native_results_path.exists():
-        native_results_path.write_text(
-            json.dumps(
-                {
-                    "status": "integration_error",
-                    "model": model,
-                    "error": _error_dict(error),
-                },
-                ensure_ascii=False,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
+        row = {"status": "integration_error", "model": model, "error": error_dict(error)}
+        native_results_path.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
     compatibility_path = _compatibility_path(output_dir)
-    _write_json(
+    write_json(
         compatibility_path,
-        _compatibility_result(
-            model=model,
-            score=0.0,
-            effective=0,
-            integration_error=error,
-        ),
+        _compatibility_result(model=model, score=0.0, effective=0, integration_error=error),
     )
     return compatibility_path
 
@@ -454,11 +424,7 @@ def run_full_suite(
     runner: Runner = subprocess.run,
 ) -> bool:
     """Run upstream once, then classify transport versus diagnostic failures."""
-    output_dir.mkdir(parents=True, exist_ok=True)
-    for filename in (NATIVE_REPORT_FILENAME, NATIVE_RESULTS_FILENAME):
-        (output_dir / filename).unlink(missing_ok=True)
-    for stale_path in output_dir.glob(COMPATIBILITY_GLOB):
-        stale_path.unlink()
+    clear_native_outputs(output_dir)
     try:
         verify_source_tree(source_dir)
         command = build_verifier_command(
@@ -468,19 +434,14 @@ def run_full_suite(
             model=model,
             output_dir=output_dir,
         )
-        environment = os.environ.copy()
-        environment["PYTHONPATH"] = os.pathsep.join((str(source_dir), str(dependency_dir)))
-        environment["PYTHONNOUSERSITE"] = "1"
-        completed = runner(
+        run_verifier(
             command,
-            env=environment,
+            source_dir=source_dir,
+            dependency_dir=dependency_dir,
             timeout=UPSTREAM_TIMEOUT_SECONDS,
-            check=False,
+            error=FullSuiteError,
+            runner=runner,
         )
-        if completed.returncode != 0:
-            raise FullSuiteError(
-                f"pinned upstream verifier exited with code {completed.returncode}"
-            )
         project_native_artifacts(output_dir=output_dir, model=model)
     except (OSError, ValueError, FullSuiteError, subprocess.TimeoutExpired) as exc:
         publish_failure(output_dir=output_dir, model=model, error=exc)
@@ -488,32 +449,37 @@ def run_full_suite(
     return True
 
 
+def add_model_output(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """Add the --model and --output-dir options of a subcommand that writes results."""
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--output-dir", required=True, type=Path)
+    return parser
+
+
+def add_run_arguments(run: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """Add the options of the run subcommand both suites share."""
+    run.add_argument("--python", required=True, type=Path)
+    run.add_argument("--source-dir", required=True, type=Path)
+    run.add_argument("--dependency-dir", required=True, type=Path)
+    run.add_argument("--base-url", required=True)
+    return add_model_output(run)
+
+
+def add_failure_arguments(failure: argparse.ArgumentParser) -> None:
+    """Add the options of the failure subcommand both suites share."""
+    add_model_output(failure).add_argument("--message", required=True)
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """Parse argv into the prepare-source, run, project or failure subcommand and its options."""
     parser = argparse.ArgumentParser(
         description="Run or project the pinned full MiniMax M3 verifier."
     )
-    subparsers = parser.add_subparsers(dest="command", required=True)
-
-    prepare = subparsers.add_parser("prepare-source")
-    prepare.add_argument("--source-dir", required=True, type=Path)
-
-    run = subparsers.add_parser("run")
-    run.add_argument("--python", required=True, type=Path)
-    run.add_argument("--source-dir", required=True, type=Path)
-    run.add_argument("--dependency-dir", required=True, type=Path)
-    run.add_argument("--base-url", required=True)
-    run.add_argument("--model", required=True)
-    run.add_argument("--output-dir", required=True, type=Path)
-
-    project = subparsers.add_parser("project")
-    project.add_argument("--model", required=True)
-    project.add_argument("--output-dir", required=True, type=Path)
-
-    failure = subparsers.add_parser("failure")
-    failure.add_argument("--model", required=True)
-    failure.add_argument("--output-dir", required=True, type=Path)
-    failure.add_argument("--message", required=True)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("prepare-source").add_argument("--source-dir", required=True, type=Path)
+    add_run_arguments(commands.add_parser("run"))
+    add_model_output(commands.add_parser("project"))
+    add_failure_arguments(commands.add_parser("failure"))
     return parser.parse_args(argv)
 
 
@@ -524,15 +490,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             prepare_source_tree(args.source_dir)
         except (OSError, ValueError, FullSuiteError) as exc:
-            print(f"ERROR: {exc}", file=os.sys.stderr)
+            print(f"ERROR: {exc}", file=sys.stderr)
             return 1
         return 0
     if args.command == "failure":
         (args.output_dir / NATIVE_RESULTS_FILENAME).unlink(missing_ok=True)
         publish_failure(
-            output_dir=args.output_dir,
-            model=args.model,
-            error=FullSuiteError(args.message),
+            output_dir=args.output_dir, model=args.model, error=FullSuiteError(args.message)
         )
         return 0
     if args.command == "project":
@@ -540,7 +504,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             project_native_artifacts(output_dir=args.output_dir, model=args.model)
         except (OSError, ValueError, FullSuiteError) as exc:
             publish_failure(output_dir=args.output_dir, model=args.model, error=exc)
-            print(f"ERROR: {exc}", file=os.sys.stderr)
+            print(f"ERROR: {exc}", file=sys.stderr)
             return 1
         return 0
     completed = run_full_suite(

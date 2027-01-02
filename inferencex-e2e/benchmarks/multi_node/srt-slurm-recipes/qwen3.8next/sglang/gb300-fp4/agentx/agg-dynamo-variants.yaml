@@ -1,0 +1,159 @@
+schema: 2
+
+base:
+  name: qwen3.8next-fp4-gb300-dynamo-sglang-agentx-agg
+  identity:
+    model:
+      revision: fc694b54fb0174e0913e6adf86691ef85a4ead47
+    container: {}
+    frameworks:
+      dynamo: 1.9.0.dev20261212
+  resources:
+    gpu_type: gb300
+    gpus_per_node: 4
+  dynamo:
+    install: true
+    source:
+      wheel: 1.9.0.dev20261212
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    args:
+      router-mode: kv
+      router-session-affinity-ttl-secs: '3600'
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine: sglang
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 5
+  sbatch_directives:
+    mem: '0'
+    exclusive: ''
+  srun_options:
+    mem: '0'
+    container-remap-root: ''
+  environment:
+    HF_HOME: /hf_hub_cache
+    HF_HUB_CACHE: /hf_hub_cache
+  roles:
+    agg:
+      nodes: 1
+      env:
+        SGLANG_TIMEOUT_KEEP_ALIVE: '1800'
+        SGLANG_NUMA_BIND_V2: '0'
+        HF_HOME: /hf_hub_cache
+        HF_HUB_CACHE: /hf_hub_cache
+      args:
+        served-model-name: nvidia/Qwen3.8-Flash-Next-NVFP4
+        trust-remote-code: true
+        quantization: modelopt_mixed
+        context-length: 262144
+        attention-backend: trtllm_mha
+        linear-attn-prefill-backend: flashinfer
+        linear-attn-decode-backend: flashinfer
+        linear-attn-verify-backend: triton
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 262144
+        qsa-indexer-dtype: fp8_e4m3
+        page-size: 64
+        schedule-policy: shortest-prefill-first
+        moe-runner-backend: flashinfer_trtllm
+        disable-shared-experts-fusion: true
+        speculative-algorithm: NEXTN
+        speculative-num-steps: 3
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 4
+        speculative-moe-runner-backend: flashinfer_trtllm
+        cuda-graph-backend-prefill: breakable
+        cuda-graph-backend-decode: full
+        kv-cache-dtype: fp8_e4m3
+        ple-offload-embedding: true
+        enable-metrics: true
+        enable-cache-report: true
+        reasoning-parser: auto
+        stream-interval: 20
+        decode-log-interval: 10
+        watchdog-timeout: 1800
+        revision: fc694b54fb0174e0913e6adf86691ef85a4ead47
+        speculative-draft-model-revision: fc694b54fb0174e0913e6adf86691ef85a4ead47
+        preferred-sampling-params: '{"temperature": 1.0, "top_k": 20, "top_p": 0.95}'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+
+override_tp1_c272:
+  roles:
+    agg:
+      gpu_indices: [0]
+      env:
+        SGLANG_SPEC_ROW_ARGMAX: '0'
+      args:
+        tensor-parallel-size: 1
+        mamba-ssm-dtype: float16
+        mamba-max-states-per-path: 1
+        mem-fraction-static: 0.89
+        max-running-requests: 170
+        chunked-prefill-size: 24576
+        max-prefill-tokens: 24576
+        prefill-max-requests: 16
+        enable-gdn-replayssm-ucache: true
+        cuda-graph-max-bs-decode: 170
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20, 24, 28, 32, 36, 40,
+              44, 48, 52, 56, 60, 64, 68, 72, 80, 88, 96, 104, 112, 120, 128, 144, 160, 170]
+        enable-hierarchical-cache: true
+        hicache-size: 170
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+        ple-offload-backend: shared
+        strip-thinking-cache: true
+        max-mamba-cache-size: 255
+        prefill-decode-interval: 16
+        prefill-decode-interval-min-bs: 44
+        weight-loader-drop-cache-after-load: true
+        hicache-mamba-size-gb: 47.0
+        ple-offload-shared-role: creator
+        ple-offload-shared-name: q38fn-ple
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '170GB'
+  services:
+    - name: etcd
+      type: etcd
+      args: [--listen-peer-urls, 'http://localhost:2400', --initial-advertise-peer-urls, 'http://localhost:2400',
+        --initial-cluster, 'default=http://localhost:2400']
+
+override_tp4_ep4_c1:
+  roles:
+    agg:
+      args:
+        enable-decode-warmup: true
+        decode-warmup-prompt-len: 12288
+        freeze-gc-after-startup: true
+        weight-loader-drop-cache-after-load: false
+        model-loader-extra-config: '{"enable_multithread_load":true}'
+        tensor-parallel-size: 4
+        mamba-ssm-dtype: bfloat16
+        max-mamba-cache-size: 480
+        mem-fraction-static: 0.88
+        chunked-prefill-size: 16384
+        max-prefill-tokens: 16384
+        enable-linear-replayssm-spec: true
+        prefill-decode-interval-min-bs: 2
+        ple-offload-backend: pinned
+        tokenizer-worker-num: 1
+        scheduler-recv-interval: 1
+        random-seed: 35
+        max-running-requests: 16
+        cuda-graph-max-bs-decode: 16
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        prefill-decode-interval: 160
+        decode-warmup-batch-sizes: [16, 4, 1]
+        ep-size: 4
+        attn-dp-size: 1
+        warmups: long_prefill_sampled_decode

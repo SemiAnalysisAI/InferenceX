@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import functools
+import hashlib
 import importlib.util
 import json
 import os
@@ -13,14 +15,17 @@ from typing import Any
 
 import yaml
 
+from infx import yamlio
 from infx.bench.env import BenchError
-from infx.bench.video import CREDENTIAL_ENV, parse_args
+from infx.bench.video import CREDENTIAL_ENV, deployment, parse_args
 from infx.config import repository_root
+from infx.core.cluster import resolve_fabric
+from infx.core.values import POWER_FLAGS, format_concs
+from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.single_node import srun_overrides
 from infx.srt_slurm.workload import (
     BOUND_RECIPE,
     NATIVE_TELEMETRY_BLOCK,
-    POWER_FLAGS,
     VIDEO_BLOCK,
     _block,
     _lookup,
@@ -29,7 +34,6 @@ from infx.srt_slurm.workload import (
     add_fabric_argument,
     merge_blocks,
     parse_concurrencies,
-    resolve_fabric,
 )
 
 VIDEO_PACKAGE = "video-generation"
@@ -52,6 +56,22 @@ VIDEO_ENV = (
     "VIDEO_RUNTIME_REVISION",
 )
 _SERVER = "video-server"
+_VR200_COMPILER = "benchmarks/single_node/vr200-omni.sh"
+_VR200_PREAMBLE = f"source /infmax-workspace/{_VR200_COMPILER}"
+_RAY = "benchmarks/single_node/ray-omni.sh"
+# docs/waiver/6090.md files the Ray wheel for these clusters and images only.
+_RAY_CLUSTERS = ("cluster:gb200-nv", "cluster:gb300-nv")
+_RAY_IMAGES = {
+    "MiniMaxAI/MiniMax-H3": "sha256:e89629e547eede4331ce2b274d671da9b6a80cd26540e0cc4aabe7b5149ae595",
+    "Wan-AI/Wan2.2-T2V-A14B-Diffusers": (
+        "sha256:6da195b87ca635601559ea11a6dd175758b0fa68cbada3a4529e01f36bc92df1"
+    ),
+}
+# srt-slurm reads each node's own log; the client waits for /health, which only node 0 serves.
+_NODE_READY = {
+    "sglang": r"Application startup complete|no local HTTP surface",
+    "vllm-omni": r"Application startup complete|will now block forever until terminated",
+}
 # Every key a recipe may set. The config row, VIDEO_BLOCK and the binder supply the rest: the
 # image, the node pool, the client and every srun option.
 _RECIPE_KEYS = frozenset(
@@ -86,6 +106,9 @@ _RESERVED_ENV = (
         "CUDA_VISIBLE_DEVICES",
         "VGBENCH_GPU_UUIDS",
         "SRT_MEASUREMENT_WINDOW_DIR",
+        "NODE_COUNT",
+        "VIDEO_NODE_INDEX",
+        "VIDEO_HEAD_IP",
     }
 ) - {"VIDEO_RUNTIME_REVISION"}
 
@@ -156,7 +179,7 @@ def check_video_fragment(raw: Mapping[str, Any], source: Path) -> None:
 def compose_video_recipe(path: Path, *, root: Path) -> dict[str, Any]:
     """The fragment at ``path`` over the shared video and native telemetry blocks, its server
     over the shared service of that name."""
-    raw = yaml.safe_load(path.read_text())
+    raw = yamlio.safe_load(path.read_text())
     if not isinstance(raw, dict):
         raise ValueError(f"{path}: recipe must be a mapping")
     check_video_fragment(raw, path)
@@ -199,15 +222,26 @@ def load_spec(name: str, *, root: Path, set_id: str) -> dict[str, Any]:
     if not re.fullmatch(r"[A-Za-z0-9_-]+", set_id):
         raise ValueError(f"VIDEO_SET must name a workload set of {name}: {set_id!r}")
     helper = path.with_name("video_spec.py")
+    return deepcopy(_spec_plan(helper, path, helper.read_bytes(), path.read_bytes(), set_id))
+
+
+@functools.lru_cache(maxsize=64)
+def _spec_plan(
+    helper: Path, path: Path, helper_source: bytes, source: bytes, set_id: str
+) -> dict[str, Any]:
+    """``load_spec``'s plan from the helper and spec with these contents, computed once per
+    process. Callers copy it."""
     module_spec = importlib.util.spec_from_file_location("video_workload_spec", helper)
     if module_spec is None or module_spec.loader is None:
         raise ValueError(f"cannot load workload helper: {helper}")
     module = importlib.util.module_from_spec(module_spec)
     module_spec.loader.exec_module(module)
-    source = module.load_spec(path)
-    if set_id not in source["sets"]:
-        raise ValueError(f"VIDEO_SET {set_id!r} is not defined in {name}")
-    plan = module.plan_for(source, set_id)
+    spec = module.load_spec(path)
+    if set_id not in spec["sets"]:
+        raise ValueError(f"VIDEO_SET {set_id!r} is not defined in {path.name}")
+    plan = module.plan_for(spec, set_id)
+    if (helper.read_bytes(), path.read_bytes()) != (helper_source, source):
+        raise RuntimeError(f"{path} or {helper} changed while it was loaded")
     return {"plan": plan, "plan_sha256": module.plan_sha256(plan)}
 
 
@@ -232,6 +266,7 @@ def _bind_command(
     revision: str,
     port: str,
     gpus: int,
+    nodes: int,
 ) -> list[str]:
     """Render the engine command, check the values the binder owns and return the engine's own
     arguments."""
@@ -239,7 +274,7 @@ def _bind_command(
         "model_path": model_path,
         "model_id": model,
         "model_revision": revision,
-        "gpus_per_node": str(gpus),
+        "gpus_per_node": str(gpus // nodes),
     }
 
     def render(value: str) -> str:
@@ -316,6 +351,7 @@ _REVIEWED = {
             "--port": None,
             "--tp-size": None,
             "--ulysses-degree": None,
+            "--ring-degree": frozenset({"2"}),
             "--cfg-parallel-size": None,
             "--encoder-parallel": None,
             "--warmup-resolutions": None,
@@ -337,15 +373,17 @@ _REVIEWED = {
             "PYTHONPATH": None,
             "PYTHONUNBUFFERED": None,
             "ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),
+            "SGLANG_DIFFUSION_ULYSSES_PIPELINE_GROUPS": frozenset({"0"}),
             "SGLANG_USE_AITER": None,
+            "VIDEO_PREFETCH_MODEL": None,
             "VIDEO_RUNTIME_REVISION": None,
             "VIDEO_SERVER_PORT": None,
         },
         preambles=frozenset(),
         required=frozenset({"--performance-mode"}),
     ),
-    # vLLM-Omni has no log attestation, so this is its only check. --cache-config is judged by
-    # its JSON.
+    # vLLM-Omni's log attestation sees quantization and each request's sampling only, so this
+    # is the only check of every other setting. --cache-config is judged by its JSON.
     "vllm-omni": _Reviewed(
         engine="vLLM-Omni",
         switches=frozenset({"--omni", "--trust-remote-code", "--vae-use-tiling"}),
@@ -388,6 +426,7 @@ _REVIEWED = {
             "VIDEO_SERVER_PORT": None,
             "VLLM_OMNI_SERVER_STORAGE__PATH": None,
             "VLLM_OMNI_VIDEO_SYNC_TIMEOUT": None,
+            "VLLM_OMNI_DLO_DP_WAVE_TIMEOUT": None,
             "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),
             "VLLM_WORKER_MULTIPROC_METHOD": None,
         },
@@ -428,6 +467,44 @@ _PRECISION_FLAGS: dict[str, dict[str, dict[str, str]]] = {
     "sglang": {"bf16": {}},
     "vllm-omni": {"bf16": {}, "fp8": {"--quantization": "fp8"}},
 }
+
+
+def _node_flags(runtime: str, nodes: int) -> dict[str, str]:
+    """The exact flags a row on several nodes must pass; srt-slurm fills them in on each node."""
+    if nodes == 1:
+        return {}
+    if runtime == "sglang":
+        return {
+            "--nnodes": str(nodes),
+            "--node-rank": "{index}",
+            "--dist-init-addr": "{pool_ip}:20000",
+        }
+    return {"--distributed-executor-backend": "ray"}
+
+
+def _pinned_preamble(root: Path, script: str) -> str:
+    """Source ``script`` after checking it on the compute node; its digest is in the fingerprint."""
+    digest = hashlib.sha256((root / script).read_bytes()).hexdigest()
+    return (
+        f"echo '{digest}  /infmax-workspace/{script}' | sha256sum -c - || exit 1\n"
+        f"source /infmax-workspace/{script}"
+    )
+
+
+def _refuse_unwaived_ray(environment: Mapping[str, str], gpus: int, nodes: int) -> None:
+    """Refuse a point that ``docs/waiver/6090.md`` does not cover."""
+    model, image = environment["MODEL"], environment["IMAGE"]
+    checks = {
+        "RUNNER_TYPE": (environment.get("RUNNER_TYPE"), _RAY_CLUSTERS),
+        "PRECISION": (environment["PRECISION"], ("bf16",)),
+        "GPU_COUNT": (gpus, (8,)),
+        "NODE_COUNT": (nodes, (2,)),
+        "MODEL": (model, tuple(_RAY_IMAGES)),
+        "IMAGE digest": (image.rpartition("@")[2], (_RAY_IMAGES.get(model),)),
+    }
+    for name, (value, covered) in checks.items():
+        if value not in covered:
+            raise ValueError(f"docs/waiver/6090.md covers {name} {covered}, not {value!r}")
 
 
 def _refuse_value(
@@ -496,12 +573,69 @@ def _refuse_cached_vllm_omni(
             )
 
 
+def _check_engine_settings(
+    runtime: str,
+    model: str,
+    bound: Mapping[str, Any],
+    service: Mapping[str, Any],
+    arguments: list[str],
+    nodes: int,
+) -> str:
+    """Refuse an unfair workload or an engine setting outside the reviewed registries; return
+    the runtime revision the server pins."""
+    env = {**(bound.get("environment") or {}), **service["env"]}
+    if runtime == "sglang":
+        if service["args"].count("--disable-conditioning-cache") != 1:
+            raise ValueError("fairness workload requires --disable-conditioning-cache")
+    elif env.get("OMNI_DIFFUSION_PROMPT_EMBED_CACHE") != "0":
+        raise ValueError("fairness workload requires OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0")
+    revision = str((service.get("env") or {}).get("VIDEO_RUNTIME_REVISION", ""))
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("video service requires a pinned VIDEO_RUNTIME_REVISION")
+    reviewed = _REVIEWED[runtime]
+    if runtime == "vllm-omni" and bound["resources"].get("gpu_type") == "vr200":
+        reviewed = replace(reviewed, preambles=frozenset({_VR200_PREAMBLE}))
+    additions = _REVIEWED_MODELS.get(model, _NO_ADDITIONS)
+    precision = bound["model"]["precision"]
+    precision_flags = _PRECISION_FLAGS[runtime].get(precision)
+    if precision_flags is None:
+        raise ValueError(f"{reviewed.engine} video rows have no reviewed {precision} precision")
+    exact_flags = {**precision_flags, **_node_flags(runtime, nodes)}
+    # Only the row's precision grants a precision flag, even if a registry above lists it.
+    owned = {flag for spec in _PRECISION_FLAGS[runtime].values() for flag in spec}
+    allowed = {**reviewed.flags, **additions.flags[runtime]}
+    flags = _refuse_unreviewed(
+        replace(
+            reviewed,
+            flags={
+                **{flag: values for flag, values in allowed.items() if flag not in owned},
+                **{flag: frozenset({value}) for flag, value in exact_flags.items()},
+            },
+            required=reviewed.required | frozenset(exact_flags),
+        ),
+        arguments,
+        env,
+        service.get("preamble"),
+    )
+    if runtime == "vllm-omni":
+        _refuse_cached_vllm_omni(model, additions.vllm_omni_default_on, flags.get("--cache-config"))
+    return revision
+
+
+def _gpus_and_nodes(environment: Mapping[str, str]) -> tuple[int, int]:
+    gpus = _positive(_required(environment, "GPU_COUNT"), "GPU_COUNT")
+    nodes = _positive(environment.get("NODE_COUNT") or "1", "NODE_COUNT")
+    if gpus % nodes:
+        raise ValueError(f"GPU_COUNT {gpus} does not divide over {nodes} nodes")
+    return gpus, nodes
+
+
 def bind_video(
     recipe: Mapping[str, Any], environment: Mapping[str, str], *, root: Path
 ) -> dict[str, Any]:
     """Write the point's model, image, GPU count, concurrencies and video paths into ``recipe``."""
     image, model = _required(environment, "IMAGE"), _required(environment, "MODEL")
-    gpus = _positive(_required(environment, "GPU_COUNT"), "GPU_COUNT")
+    gpus, nodes = _gpus_and_nodes(environment)
     concurrencies = parse_concurrencies(_required(environment, "CONC_LIST"))
     spec_name, set_id = _required(environment, "VIDEO_SPEC"), _required(environment, "VIDEO_SET")
     spec = load_spec(spec_name, root=root, set_id=set_id)
@@ -517,7 +651,7 @@ def bind_video(
         "precision": _required(environment, "PRECISION"),
     }
     bound.update((key, deepcopy(value)) for key, value in recipe.items() if key not in bound)
-    bound["resources"] = {**bound.get("resources", {}), "gpus_per_node": gpus}
+    bound["resources"] = {**bound.get("resources", {}), "gpus_per_node": gpus // nodes}
     [service] = bound["services"]
     recipe_env_keys = _declared_server_env_keys(bound, service)
     benchmark = bound.setdefault("benchmark", {})
@@ -531,44 +665,18 @@ def bind_video(
         revision=spec["plan"]["model_revision"],
         port=workload["VIDEO_SERVER_PORT"],
         gpus=gpus,
+        nodes=nodes,
     )
-    if runtime == "sglang":
-        if service["args"].count("--disable-conditioning-cache") != 1:
-            raise ValueError("fairness workload requires --disable-conditioning-cache")
-    elif {**(bound.get("environment") or {}), **service["env"]}.get(
-        "OMNI_DIFFUSION_PROMPT_EMBED_CACHE"
-    ) != "0":
-        raise ValueError("fairness workload requires OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0")
-    revision = str((service.get("env") or {}).get("VIDEO_RUNTIME_REVISION", ""))
-    if not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise ValueError("video service requires a pinned VIDEO_RUNTIME_REVISION")
-    reviewed = _REVIEWED[runtime]
-    additions = _REVIEWED_MODELS.get(model, _NO_ADDITIONS)
-    precision = bound["model"]["precision"]
-    precision_flags = _PRECISION_FLAGS[runtime].get(precision)
-    if precision_flags is None:
-        raise ValueError(f"{reviewed.engine} video rows have no reviewed {precision} precision")
-    # Only the row's precision grants a precision flag, even if a registry above lists it.
-    owned = {flag for spec in _PRECISION_FLAGS[runtime].values() for flag in spec}
-    allowed = {**reviewed.flags, **additions.flags[runtime]}
-    flags = _refuse_unreviewed(
-        replace(
-            reviewed,
-            flags={
-                **{flag: values for flag, values in allowed.items() if flag not in owned},
-                **{flag: frozenset({value}) for flag, value in precision_flags.items()},
-            },
-            required=reviewed.required | frozenset(precision_flags),
-        ),
-        arguments,
-        {**(bound.get("environment") or {}), **service["env"]},
-        service.get("preamble"),
-    )
-    if runtime == "vllm-omni":
-        _refuse_cached_vllm_omni(model, additions.vllm_omni_default_on, flags.get("--cache-config"))
+    revision = _check_engine_settings(runtime, model, bound, service, arguments, nodes)
+    if service.get("preamble") == _VR200_PREAMBLE:
+        if environment.get("RUNNER_TYPE") != "cluster:vr200-nv":
+            raise ValueError("The VR200 compiler requires cluster:vr200-nv")
+        service["preamble"] = _pinned_preamble(root, _VR200_COMPILER)
+    # The server records this layout in spec.json; refuse one it could not before a GPU runs it.
+    deployment(runtime, arguments, gpus)
     values = {
         "MODEL": model,
-        "CONC_LIST": " ".join(map(str, concurrencies)),
+        "CONC_LIST": format_concs(concurrencies),
         "RESULT_FILENAME": _required(environment, "RESULT_FILENAME"),
         "RESULT_DIR": "/logs",
         "VIDEO_SPEC_PATH": f"{PACKAGE_MOUNT}/{SPEC_DIR}/{spec_name}",
@@ -587,9 +695,23 @@ def bind_video(
         **{k: values[k] for k in _SERVICE_ENV},
         _RECIPE_ENV_KEYS: json.dumps(recipe_env_keys),
     }
+    if nodes > 1:
+        workload["NODE_COUNT"] = str(nodes)
+        service["nodes"] = nodes
+        service["env"] |= {
+            "NODE_COUNT": str(nodes),
+            "VIDEO_NODE_INDEX": "{index}",
+        }
+        del service["readiness"]["http"]
+        service["readiness"]["log"] = {"pattern": _NODE_READY[runtime]}
+        if runtime == "vllm-omni":
+            _refuse_unwaived_ray(environment, gpus, nodes)
+            service["env"]["VIDEO_HEAD_IP"] = "{pool_ip}"
+            preambles = (service.get("preamble"), _pinned_preamble(root, _RAY))
+            service["preamble"] = "\n".join(filter(None, preambles))
     if (bound.get("telemetry") or {}).get("enabled") is True:
         benchmark["concurrencies"] = list(concurrencies)
-        required = environment.get("REQUIRE_POWER", "0") in POWER_FLAGS
+        required = _required(environment, "REQUIRE_POWER") in POWER_FLAGS
         bound["telemetry"]["required"] = required
         workload["REQUIRE_POWER"] = "1" if required else "0"
     return bound
@@ -597,10 +719,10 @@ def bind_video(
 
 def runtime_arguments(environment: Mapping[str, str]) -> list[str]:
     """Bind only runtime-owned srun values after the recipe is bound."""
-    gpus = _positive(_required(environment, "GPU_COUNT"), "GPU_COUNT")
+    gpus, nodes = _gpus_and_nodes(environment)
     return [
         "--set",
-        f"srun_options.gpus-per-node={json.dumps(str(gpus))}",
+        f"srun_options.gpus-per-node={json.dumps(str(gpus // nodes))}",
         *srun_overrides(environment),
     ]
 
@@ -627,7 +749,7 @@ def main() -> None:
         parsed.output.write_bytes(
             "\0".join([str(parsed.recipe), str(config), *arguments, ""]).encode()
         )
-    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+    except BIND_ERRORS as exc:
         parser.error(str(exc))
 
 

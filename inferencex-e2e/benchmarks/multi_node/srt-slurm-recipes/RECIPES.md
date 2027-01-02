@@ -2,7 +2,7 @@
 
 InferenceX owns the recipes in this directory. For every NVIDIA srt-slurm launch, the srt driver ([`infx/launch/drivers/srt/checkout.py`](../../../infx/launch/drivers/srt/checkout.py)) makes a job-local Git clone of the pinned submodule and copies this entire tree into `recipes/`. It records the actual revision in `srt-slurm-sha.txt`; power lanes copy that revision into `power-producer-sha.txt` for result validation.
 
-The shared version is the Git submodule pointer at [`utils/srt-slurm`](../../../utils/srt-slurm), currently [`ecadb98b869fd2820708ce2f1a3c42ec18a1fa3f`](https://github.com/NVIDIA/srt-slurm/commit/ecadb98b869fd2820708ce2f1a3c42ec18a1fa3f) (the `main` head 15 commits after [v3.2.0](https://github.com/NVIDIA/srt-slurm/releases/tag/v3.2.0), includes [NVIDIA/srt-slurm#695](https://github.com/NVIDIA/srt-slurm/pull/695), [NVIDIA/srt-slurm#714](https://github.com/NVIDIA/srt-slurm/pull/714), and [NVIDIA/srt-slurm#643](https://github.com/NVIDIA/srt-slurm/pull/643)). Update that submodule pointer when upgrading, then run the recipe and integration checks. Do not add model-specific checkout branches to launchers.
+The shared version is the Git submodule pointer at [`utils/srt-slurm`](../../../utils/srt-slurm), currently [`3c7032156d3c8650a3e02d80afeca11ed1dd23f2`](https://github.com/NVIDIA/srt-slurm/commit/3c7032156d3c8650a3e02d80afeca11ed1dd23f2) (the `main` head 27 commits after [v3.2.0](https://github.com/NVIDIA/srt-slurm/releases/tag/v3.2.0), includes [NVIDIA/srt-slurm#695](https://github.com/NVIDIA/srt-slurm/pull/695), [NVIDIA/srt-slurm#714](https://github.com/NVIDIA/srt-slurm/pull/714), [NVIDIA/srt-slurm#643](https://github.com/NVIDIA/srt-slurm/pull/643), and [NVIDIA/srt-slurm#738](https://github.com/NVIDIA/srt-slurm/pull/738)). Update that submodule pointer when upgrading, then run the recipe and integration checks. Do not add model-specific checkout branches to launchers.
 
 InferenceX requires srt-slurm 2.0 or newer and `schema: 2` recipes. Legacy recipe layouts are unsupported; migrate them before adding them to this tree.
 
@@ -82,6 +82,26 @@ verifies the enable flag, not an exact numerical expert group size. `dp-attn`
 is a boolean, not a count, so these checks do not encode every possible engine
 topology. They prevent running and labeling a benchmark with inconsistent
 recipe and master settings; the recipe still owns the native configuration.
+
+## Multi-node label validation
+
+Results are filed under the master row's labels, so a label the recipe contradicts
+mislabels every point it measures. Loading the master configs compares each multi-node
+search-space entry with every recipe variant its `srt-recipe` selects
+([`labels.py`](../../../infx/srt_slurm/labels.py)). A value is compared only where the
+recipe states it. An argument left to the engine default is never compared.
+
+| Master field | SGLang | TensorRT-LLM | vLLM |
+|---|---|---|---|
+| worker `tp` | `tensor-parallel-size` or `tp-size` | `tensor_parallel_size` | `tensor-parallel-size * data-parallel-size` |
+| worker `ep` | `expert-parallel-size` or `ep-size` | `moe_expert_parallel_size` | not compared |
+| worker `dp-attn` | `enable-dp-attention` | `enable_attention_dp` | `data-parallel-size > 1` |
+| `kv-p2p-transfer`, prefill and decode roles | `disaggregation-transfer-backend` | not compared | the transport of a `NixlConnector`, `NixlPushConnector`, `MooncakeConnector`, `MoRIIOConnector` or `P2pNcclConnector` in `kv-transfer-config` |
+| AgentX `kv-offloading: none` | refused with `enable-hierarchical-cache: true` | refused with a positive `kv_cache_config.host_cache_size` | refused with an `OffloadingConnector`, `SimpleCPUOffloadConnector`, `MooncakeStoreConnector` or `UMBPStoreConnector` in `kv-transfer-config` |
+
+vLLM's EP flag is a switch, not a size, and SGLang's `attn-dp-size` does not say whether
+the row uses DP attention, so neither is compared. Other engines and KV connectors are
+not compared.
 
 ## Recipe fragments
 

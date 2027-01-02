@@ -26,6 +26,13 @@ def test_redact_text_leaves_its_own_output_unchanged(case):
     assert redact.redact_text(case["output"]) == case["output"]
 
 
+def test_redact_text_finds_keys_after_characters_that_lowercase_longer():
+    # "İ" lowercases to two characters, so a lowered text no longer lines up with the original.
+    text = "\u0130\u0130 MY_TOKEN=abcd1234efgh and token: Zx12345678\n"
+    expected = "\u0130\u0130 MY_TOKEN=***REDACTED*** and token: ***REDACTED***\n"
+    assert redact.redact_text(text) == expected
+
+
 def test_redact_text_stays_linear_on_long_runs_and_huge_lines():
     # An unbounded URL scheme and per-match line scans grew with the square of these.
     dotted = "a." * 20_000
@@ -34,6 +41,14 @@ def test_redact_text_stays_linear_on_long_runs_and_huge_lines():
     assert redact.redact_text(dotted) == dotted
     assert redact.redact_text(pip_line) == "x (***REDACTED***) " * 20_000
     assert time.perf_counter() - started < 1
+
+
+def test_redact_text_stays_linear_on_repeated_token_starts():
+    runs = ["whsec_+", "a-pypi-", "xy_", "SG.", "-----BEGIN PRIVATE KEY-----\n", "hooks.", "MY_CREDENTIAL "]
+    started = time.perf_counter()
+    for run in runs:
+        redact.redact_text(run * 20_000)
+    assert time.perf_counter() - started < 5
 
 
 REQUIREMENT = "Requirement already satisfied: x ("
@@ -54,6 +69,10 @@ STREAMED = {
     "json key with a folded letter": (
         '{"ho\u017ft":\n"8.8.8.8"}\n',
         '{"ho\u017ft":\n"***REDACTED***"}\n',
+    ),
+    "private key lines up to another line": (
+        "k: -----BEGIN PRIVATE KEY-----\r\nDEK-Info: 1.2.3.4\n\n  FAKEfake\r\nFAKE==\n-----END PRIVATE KEY-----\nFAKEfake\n",
+        "k: -----BEGIN PRIVATE KEY-----\r\nDEK-Info: ***REDACTED***\n\n  ***REDACTED***\r\n***REDACTED***\n-----END PRIVATE KEY-----\nFAKEfake\n",
     ),
     "email without the app's email hint kept": ("first a@b.1c.com\n", "first a@b.1c.com\n"),
     "email hint on a later line": (
@@ -124,6 +143,41 @@ def test_cli_sanitizes_logs_gz_and_archive_members(tmp_path, capsys):
     )
 
 
+def test_cli_finds_secrets_past_the_sniffed_head_and_in_later_members(tmp_path, capsys):
+    # The address crosses the end of the head read to tell text from binary.
+    late = b"x" * (redact._SNIFF_BYTES - 6) + b" 203.0.113.9 up\n"
+    expected = late.replace(b"203.0.113.9", b"***REDACTED***")
+    clean = [("core.bin", b"\x00 198.51.100.4", 0), ("ok.log", b"listen 10.0.0.1\n", 0)]
+    (tmp_path / "late.gz").write_bytes(gzip.compress(late, mtime=0))
+    _tar_gz(tmp_path / "late.tar.gz", [*clean, ("late.log", late, 0)])
+    _tar_gz(tmp_path / "clean.tar.gz", clean)
+    untouched = (tmp_path / "clean.tar.gz").read_bytes()
+
+    assert redact.main([str(tmp_path)]) == 0
+
+    assert gzip.decompress((tmp_path / "late.gz").read_bytes()) == expected
+    with tarfile.open(tmp_path / "late.tar.gz") as archive:
+        assert archive.extractfile("late.log").read() == expected
+        assert archive.extractfile("core.bin").read() == clean[0][1]
+    assert (tmp_path / "clean.tar.gz").read_bytes() == untouched
+    assert capsys.readouterr().out == (
+        "Redaction scanned 3 files, changed 2, skipped 0 referenced by a sha256 digest\n"
+    )
+
+
+def test_cli_redacts_members_after_a_gzip_member_boundary(tmp_path):
+    # An archive whose gzip stream is two concatenated gzip members, split between tar members.
+    _tar_gz(tmp_path / "plain.tar.gz", [("ok.log", b"listen 10.0.0.1\n", 0), ("late.log", b"peer 203.0.113.9\n", 0)])
+    tar = gzip.decompress((tmp_path / "plain.tar.gz").read_bytes())
+    (tmp_path / "plain.tar.gz").unlink()
+    (tmp_path / "logs.tar.gz").write_bytes(gzip.compress(tar[:1024]) + gzip.compress(tar[1024:]))
+
+    assert redact.main([str(tmp_path)]) == 0
+
+    with tarfile.open(tmp_path / "logs.tar.gz") as archive:
+        assert archive.extractfile("late.log").read() == b"peer ***REDACTED***\n"
+
+
 def test_archive_is_decompressed_once(monkeypatch, tmp_path):
     rewinds = []
     seek = gzip.GzipFile.seek
@@ -156,6 +210,64 @@ def test_archive_is_redacted_from_its_stream_without_scratch_space(monkeypatch, 
     with tarfile.open(tmp_path / "logs.tar.gz") as archive:
         assert archive.extractfile("logs/w.out").read() == b"peer ***REDACTED*** up\n"
     assert "from its gzip stream" in capsys.readouterr().out
+
+
+def test_cli_withholds_an_unreadable_archive(tmp_path, capsys):
+    (tmp_path / "bad.tar.gz").write_bytes(b"not gzip at all")
+    (tmp_path / "ok.log").write_text("fine\n")
+
+    assert redact.main([str(tmp_path)]) == 0
+
+    bad = tmp_path.resolve() / "bad.tar.gz"
+    out = capsys.readouterr().out
+    assert [line.split(f" {bad}")[0] for line in out.splitlines() if line.startswith("::")] == [
+        "::warning::could not read digests from",
+        "::warning::redacting",
+        "::warning::withheld",
+    ]
+    assert out.endswith("Redaction scanned 2 files, changed 0, skipped 0 referenced by a sha256 digest\n")
+    assert [path.name for path in tmp_path.iterdir()] == ["ok.log"]
+
+
+@pytest.fixture
+def poison(monkeypatch):
+    """Redaction that runs out of memory on any text holding POISON."""
+    original = redact._Redactor.redact
+
+    def failing(self, text):
+        if "POISON" in text:
+            raise MemoryError
+        return original(self, text)
+
+    monkeypatch.setattr(redact._Redactor, "redact", failing)
+
+
+def test_cli_withholds_only_the_files_whose_redaction_fails(tmp_path, capsys, poison):
+    bad = b"POISON peer 203.0.113.9\n"
+    (tmp_path / "bad.log").write_bytes(bad)
+    (tmp_path / "bad.gz").write_bytes(gzip.compress(bad))
+    _tar_gz(tmp_path / "bad.tar.gz", [("ok.log", b"peer 203.0.113.9\n", 0), ("bad.log", bad, 0)])
+    (tmp_path / "server.log").write_text("peer 203.0.113.9\n")
+    (tmp_path / "result.json").write_text('{"tput": 1.5}\n')
+
+    assert redact.main([str(tmp_path)]) == 0
+
+    assert {path.name: path.read_text() for path in tmp_path.iterdir()} == {
+        "server.log": "peer ***REDACTED***\n",
+        "result.json": '{"tput": 1.5}\n',
+    }
+    assert capsys.readouterr().out.count("::warning::withheld") == 3
+
+
+def test_cli_fails_when_it_cannot_withhold_a_file(monkeypatch, tmp_path, poison):
+    (tmp_path / "bad.log").write_text("POISON peer 203.0.113.9\n")
+
+    def denied(self, missing_ok=False):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "unlink", denied)
+    with pytest.raises(PermissionError):
+        redact.main([str(tmp_path)])
 
 
 def test_digest_guard_keeps_referenced_files_and_members_unchanged(tmp_path, capsys):
@@ -235,6 +347,27 @@ def test_parallel_chunks_match_the_whole_text(monkeypatch, tmp_path, workers, na
     assert sink.getvalue().decode("utf-8", "surrogateescape") == expected
     assert changed == (expected != text)
     assert [path.name for path in tmp_path.iterdir()] == ["source.txt"]
+
+
+@pytest.mark.parametrize("parallel", [True, False])
+@pytest.mark.parametrize(("chunk", "lookback", "block"), [(1, 1, 1), (37, 8, 7), (4096, 1024, 64)])
+@pytest.mark.parametrize("name", PARALLEL_TEXTS)
+def test_scan_before_rewriting_matches_the_whole_text(monkeypatch, tmp_path, workers, name, chunk, lookback, block, parallel):
+    """The scan that picks the files to rewrite agrees with the email-everywhere pass of each whole text."""
+    for setting, value in (("_CHUNK_BYTES", chunk), ("_LOOKBACK_BYTES", lookback), ("_BLOCK_BYTES", block)):
+        monkeypatch.setattr(redact, setting, value)
+    if not parallel:
+        monkeypatch.setattr(redact, "_PARALLEL_BYTES", 1 << 62)
+    expected = set()
+    for index, text in enumerate((PARALLEL_TEXTS[name], redact.redact_text(PARALLEL_TEXTS[name]))):
+        data = text.encode("utf-8", "surrogateescape")
+        files = [tmp_path / f"{index}.txt", tmp_path / f"{index}.gz", tmp_path / f"{index}.tar.gz"]
+        files[0].write_bytes(data)
+        files[1].write_bytes(gzip.compress(data))
+        _tar_gz(files[2], [("text.log", data, 0)])
+        if redact._Redactor(emails=True).redact(text) != text:
+            expected.update(files)
+    assert redact._changed_files(sorted(tmp_path.iterdir())) == expected
 
 
 def test_parallel_cli_on_text_gz_and_archive_members(tmp_path, workers):

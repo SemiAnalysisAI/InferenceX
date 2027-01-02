@@ -2,7 +2,11 @@
 """Matrix, subset, and shard-extraction tests."""
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,26 +22,125 @@ def matrix(**options):
 
 
 class MatrixTests(unittest.TestCase):
+    def test_kimi_shards_and_archived_deepseek_coverage(self) -> None:
+        workload = {
+            "name": "kimi-fixture", "hidden": 3584, "topk": 16, "routed_experts": 896,
+            "seed": 67, "token_ladders": {"decode": [32]},
+        }
+        sweep = {
+            "version": 1, "suite": "ep-core", "workload": workload, "routing": "fixture-trace",
+            "ep_degrees": [8], "precisions": ["bf16", "fp8"], "modes": {"normal": ["decode"]},
+            "timing": {"iters_per_trial": 2, "trials_per_point": 1, "warmup_iters_per_trial": 1,
+                       "chain_iters_per_trial": 4, "chain_trials_per_point": 1, "chain_drop": 1},
+        }
+        platform = {
+            "product": "test-gpu", "arch": "sm100", "gpus_per_node": 8, "scale_up_domain": 8,
+            "scale_up_transport": "nvlink", "launcher": "test", "backends": {"deepep-v2": [8]},
+        }
+        swap = {
+            "suite": "swap-blocks", "layouts": ["random"], "directions": ["d2d"], "device": 0,
+            "seed": 1, "images": {"nvidia": "test"}, "sku_images": {}, "allocation_minutes": 1,
+            "profiles": {"smoke": {"block_bytes": [8], "num_blocks": [1], "max_payload_bytes": 8,
+                                   "warmup": 1, "iterations": 2}},
+        }
+        archived = {
+            "sku": "test-sku", "disposition": "runnable", "reason": None, "detail": None,
+            "case": {"case_id": "archived-decode", "workload": "deepseek-fixture",
+                     "backend": "deepep-v2", "routing": "uniform", "hidden": 7168, "topk": 6,
+                     "experts": 384},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copy(ROOT / "sweep_matrix.py", root)
+            (root / "bench").symlink_to(ROOT / "bench", target_is_directory=True)
+            configs = root / "configs"
+            configs.mkdir()
+            (configs / "sweep.json").write_text(json.dumps(sweep))
+            (configs / "swap_sweep.json").write_text(json.dumps(swap))
+            (configs / "platform_config.json").write_text(json.dumps({
+                "platforms": {"test-sku": platform},
+            }))
+            (root / "results").mkdir()
+            (root / "results" / "archived-cases.json").write_text(json.dumps({
+                "version": sweep["version"], "requested_cases": [archived],
+            }))
+            path = root / "cases.json"
+            result = subprocess.run(
+                [sys.executable, root / "sweep_matrix.py", "--suites", "ep,swap-blocks",
+                 "--cases-json", path], check=True, capture_output=True, text=True,
+            )
+            coverage = json.loads(path.read_text())["requested_cases"]
+        live = [case for shard in json.loads(result.stdout)["include"]
+                for case in shard["cases"] if case["backend"] != "swap-blocks"]
+        self.assertEqual(
+            {(c["workload"], c["hidden"], c["topk"], c["experts"], c["routing"]) for c in live},
+            {(workload["name"], workload["hidden"], workload["topk"], workload["routed_experts"],
+              sweep["routing"])},
+        )
+        runnable = {i["case"]["case_id"]: i for i in coverage if i["disposition"] == "runnable"}
+        for case in live:
+            self.assertEqual(runnable[case["case_id"]]["case"], case)
+        self.assertEqual(runnable["archived-decode"], archived)
+
     def test_nccl_fp8_low_latency_prefill_and_decode(self):
         document = matrix(backend="nccl-ep", precisions="fp8")
         cases = [case for shard in document["include"] for case in shard["cases"]]
-        self.assertTrue(cases)
         self.assertEqual({case["phase"] for case in cases}, {"prefill", "decode"})
         self.assertEqual({case["precision"] for case in cases}, {"fp8"})
         self.assertEqual({case["mode"] for case in cases}, {"low-latency"})
 
+    def test_decode_takes_more_chain_trials_than_prefill(self):
+        # A chain settles on one level per trial, so decode takes enough trials for a median;
+        # prefill pairs are long and keep the smaller count. Every other knob is shared.
+        document = matrix(backend="all")
+        cases = [item["case"] for item in document["requested_cases"] if "timing" in item["case"]]
+        trials = {(case["phase"], case["timing"]["chain_trials_per_point"]) for case in cases}
+        self.assertEqual(trials, {("decode", 16), ("prefill", 4)})
+        self.assertIn(("nccl-ep", "low-latency", "prefill"),
+                      {(case["backend"], case["mode"], case["phase"]) for case in cases})
+        for case in cases:
+            self.assertTrue(all(type(value) is int for value in case["timing"].values()))
+            self.assertEqual(case["timing"]["chain_iters_per_trial"], 128)
+            self.assertEqual(case["timing"]["chain_drop"], 16)
+
     def test_every_shard_has_an_exact_positive_node_request(self):
         document = matrix(backend="all")
+        # A cell's bf16 and fp8 attempts are distinct identities only while precision is in the id.
+        ids = [item["case"]["case_id"] for item in document["requested_cases"]]
+        self.assertEqual(len(ids), len(set(ids)))
         self.assertTrue(document["include"])
         for shard in document["include"]:
             with self.subTest(shard=shard["id"]):
                 self.assertIs(type(shard["nodes"]), int)
                 self.assertGreater(shard["nodes"], 0)
-                self.assertTrue(shard["cases"])
                 self.assertEqual(
                     {case["nodes"] for case in shard["cases"]},
                     {shard["nodes"]},
                 )
+
+    def test_phase_limit_preserves_ids_and_excludes_prefill_from_shards(self):
+        platform = {
+            "product": "test-gpu", "gpus_per_node": 8, "scale_up_domain": 8,
+            "scale_up_transport": "xgmi", "launcher": "test-launcher",
+            "backends": {"mori": [8, 16]}, "ll_backends": {"mori": [16]},
+        }
+        with mock.patch.object(sweep_matrix, "PLATFORMS", {"test-sku": platform}):
+            baseline = matrix(backend="mori")
+            platform["phase_limits"] = {"mori": {"16": {"phases": ["decode"], "detail": "ENOMEM"}}}
+            limited = matrix(backend="mori")
+        self.assertEqual([i["case"] for i in baseline["requested_cases"]],
+                         [i["case"] for i in limited["requested_cases"]])
+        scheduled = [c for shard in limited["include"] for c in shard["cases"]]
+        self.assertEqual({c["mode"] for c in scheduled if c["ep"] == 16},
+                         {"normal", "low-latency"})
+        for item in limited["requested_cases"]:
+            case = item["case"]
+            if case["ep"] == 16 and case["phase"] == "prefill":
+                self.assertNotIn(case, scheduled)
+                self.assertEqual((item["disposition"], item["reason"], item["detail"]),
+                                 ("unsupported", "phase-unsupported", "ENOMEM"))
+            else:
+                self.assertIn(case, scheduled)
 
     def test_only_real_platform_cells_are_unsupported(self):
         platform = {
@@ -107,12 +210,6 @@ class MatrixTests(unittest.TestCase):
                     mock.patch.dict(sweep_matrix.SWEEP, {"backend_mode_phases": overrides}), \
                     self.assertRaisesRegex(SystemExit, message):
                 matrix()
-
-    def test_case_ids_are_unique_across_the_matrix(self):
-        # A cell's bf16 and fp8 attempts are distinct identities only while precision is in the id.
-        document = matrix(backend="all")
-        ids = [item["case"]["case_id"] for item in document["requested_cases"]]
-        self.assertEqual(len(ids), len(set(ids)))
 
     def test_invalid_filters_fail_closed(self):
         for options in (
