@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from infx.clusters.slurm import SlurmSettings
 from infx.config import repository_root
+from infx.core.cluster import CLUSTER_LABEL_PREFIX
 from infx.launch import policy
 from infx.launch.backends.base import BackendError, JobStatus
 from infx.launch.context import Launch, LaunchError
@@ -50,6 +51,7 @@ from infx.srt_slurm.workload import (
     BOUND_RECIPE,
     selects_dedicated_discovery,
     selects_frontend_image,
+    selects_role_images,
 )
 
 if TYPE_CHECKING:
@@ -133,6 +135,13 @@ def run_video(launch: Launch) -> int:
     with event.stage("prepare"):
         request = VideoRequest.from_env(launch.request.env)
         run = SrtRun.create(launch, request)
+        label = run.env.get("RUNNER_TYPE")
+        if (
+            label
+            and label.startswith(CLUSTER_LABEL_PREFIX)
+            and label != f"{CLUSTER_LABEL_PREFIX}{run.cluster.id}"
+        ):
+            raise LaunchError(f"{label} does not match {run.cluster.id}")
         package = video_package(run.workspace)
         if not package.is_dir():
             raise LaunchError(f"video-generation harness not found at {package}")
@@ -145,12 +154,12 @@ def run_video(launch: Launch) -> int:
         selected, bound, runtime_args = submit.bound_arguments(root / "arguments")
         event.set(recipe=selected.removeprefix(f"{run.workspace}/"))
         plan = collect.stage_video_identity(run, Path(bound))
-        models.download_video_model(
-            run.cluster, run.env, hf_cache, request.model, plan["model_revision"]
-        )
         fetched = root / "fetched-outputs"
         submitted = submit.Submitted(manifest=run.workspace / submit.VIDEO_SUBMISSION)
         run.life.callback(collect.finish_video, run, submitted, fetched)
+        models.download_video_model(
+            run.cluster, run.env, hf_cache, request.model, plan["model_revision"]
+        )
         image, reference = config.stage_gpu_exporter(run, single_node=True)
         write_single_node_job(
             run,
@@ -189,12 +198,17 @@ def write_single_node_job(
     time_limit: str,
     **fields: Any,
 ) -> None:
-    """Write the single-node srtslurm.yaml; ``fields`` are the job's own SrtJob inputs."""
+    """Write the job's srtslurm.yaml; ``fields`` are the job's own SrtJob inputs."""
+    nodes = request.node_count if isinstance(request, VideoRequest) else 1
+    single_node = nodes == 1
+    exclusive = run.srt.single_node_exclusive if single_node else run.backend.settings.exclusive
     job_mib = (
         0
-        if run.srt.single_node_exclusive
+        if exclusive
         else gpu_share_mib(
-            run.cluster.available_cpu_dram_mib, request.gpu_count, run.cluster.gpus_per_node
+            run.cluster.available_cpu_dram_mib,
+            request.gpu_count // nodes,
+            run.cluster.gpus_per_node,
         )
     )
     job_config = config.SrtJob(
@@ -202,12 +216,15 @@ def write_single_node_job(
         workspace=run.workspace,
         time_limit=time_limit,
         image=request.image,
-        container=run.backend.stage_image(request.image, single_node=True).reference,
-        single_node=True,
+        model=request.model,
+        container=run.backend.stage_image(request.image, single_node=single_node).reference,
+        single_node=single_node,
         account=run.account,
         mem_mib=job_mib,
         **fields,
     )
+    if isinstance(request, VideoRequest) and run.srt.video_container_check:
+        run.backend.check_container_start(job_config.container)
     config.create_volume_mounts(run)
     config.write(checkout.root / "srtslurm.yaml", config.render(run.cluster, job_config))
 
@@ -310,7 +327,7 @@ def run_multinode(launch: Launch) -> int:
         if not request.eval_only and decision.agentx:
             require(request, "INFERENCEX_RESULTS_PYTHON")
         preflight = run.srt.preflight and not (model_paths and model and model.node_local)
-        if request.framework == "tilert":
+        if request.framework in ("tilert", "dynamo-tilert"):
             require(request, "PREFILL_IMAGE")
         shared = any(match(request) for match in lane.shared_run_root)
 
@@ -323,7 +340,12 @@ def run_multinode(launch: Launch) -> int:
         frontend_image = selects_frontend_image(
             mirrored, agentic=request.is_agentic, root=repository_root()
         )
-        config.write_lane_config(run, lane, checkout, decision, model_paths, frontend_image)
+        role_images = selects_role_images(
+            mirrored, agentic=request.is_agentic, root=repository_root()
+        )
+        config.write_lane_config(
+            run, lane, checkout, decision, model_paths, frontend_image, role_images
+        )
         if rc := run_setup(run, checkout, cpu_power_exporter=decision.cpu):
             return rc
         infmax = compute_workspace(run, checkout, shared=shared)

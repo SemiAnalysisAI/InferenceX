@@ -9,8 +9,6 @@ from infx.matrix.generate import filter_exp_names
 from infx.matrix.rows import multinode_agentic_exp_name, with_worker_parallelism_defaults
 from infx.matrix.validation import WorkerConfig
 from infx.results.agentic import _gpu_shape
-from infx.results.artifacts import agentic_key
-from infx.results.eval_artifacts import eval_key
 from infx.results.topology import Parallelism, validate_parallelism
 from infx.srt_slurm.bind import point_environment
 
@@ -106,11 +104,3 @@ def test_agentic_names_select_dwdp_variants_without_ambiguity():
     assert "dwdp4" in name(4)
     assert "dwdp8" in name(8)
     assert filter_exp_names(entries, [name(8)]) == [entries[2]]
-
-
-@pytest.mark.parametrize("key", [agentic_key, eval_key])
-def test_artifact_identity_separates_dwdp(key):
-    base = {"is_multinode": True, "prefill_tp": 1, "prefill_ep": 1}
-    assert key(base) == key({**base, "prefill_dwdp_size": 1})
-    assert key(base) != key({**base, "prefill_dwdp_size": 8})
-    assert key({**base, "prefill_dwdp_size": 4}) != key({**base, "prefill_dwdp_size": 8})

@@ -48,7 +48,7 @@ def test_jobs_without_a_record_get_one_and_recorded_jobs_gain_their_conclusion(t
         job(2, "single-node 1k1k / (img...) / dsr1 fp8 cluster:h200-dgxc sgl TP8    c4",
             "failure", [("Set up job", "success"), ("Launch job script", "failure"),
                         ("Process result", "failure")], runner_name="h200-dgxc_01"),
-        job(3, "multi-node 8k1k / (img...) / klaud | dsr1 fp4 gb200 dynamo-trt 1P (TP8/PP2) "
+        job(3, "multi-node 8k1k / (img...) / background | dsr1 fp4 gb200 dynamo-trt 1P (TP8/PP2) "
             "x 3D (TP8) mtp   c6x12", "failure",
             [("Set up job", "success"), ("Run actions/checkout@3d3c", "failure"),
              ("Retry checkout", "failure")], runner_name="gb200-nv_02"),

@@ -1,7 +1,9 @@
-# Submit an H3 video deployment
+# Submit a VideoGenX deployment
 
-Follow these steps to add or change an H3 (VideoGenX) deployment, from choosing a
-config to a published result. Each step links the section that holds its detail.
+Follow these steps to add or change a VideoGenX deployment, from choosing a
+config to a published result. Every deployment must meet
+[VideoGenX Standard v0.1](STANDARD.md); this guide covers the
+mechanics. Each step links the section that holds its detail.
 [Native video delivery](../inferencex-e2e/docs/video-generation.md) explains how the
 sweep runs, what a result bundle contains, and how reuse is validated.
 
@@ -26,7 +28,7 @@ The configured deployments are the `*-video` keys in
 [`nvidia-master.yaml`](../inferencex-e2e/configs/nvidia-master.yaml) and
 [`amd-master.yaml`](../inferencex-e2e/configs/amd-master.yaml). Each key names its
 recipe directory under
-[`srt-slurm-recipes/h3/`](../inferencex-e2e/benchmarks/single_node/srt-slurm-recipes/h3/).
+[`srt-slurm-recipes/`](../inferencex-e2e/benchmarks/single_node/srt-slurm-recipes/).
 
 Start from an existing combination. Keep its frozen workload, model revision,
 concurrency population, and measurement boundary. To change a deployment, edit its
@@ -55,10 +57,7 @@ binding.
   service; the binder rejects any other key, so a recipe cannot change the image, the node
   pool or the srun options.
 - Pin the image by SHA256 digest, and use its real interpreter and architecture.
-  The A100, H100, H200, and B200 SGLang rows, the B200, H200, H100 and A100 vLLM-Omni H3 rows, and
-  the H100, H200, B200 and B300 vLLM-Omni Wan2.2 rows use the public CUDA amd64 image. The MI355X SGLang
-  row uses its ROCm MI35x build, and the MI355X vLLM-Omni row the public
-  `vllm/vllm-omni-rocm` amd64 image.
+  Each row's current image is in its master config entry.
 
 Name the recipe `<model-prefix>/<engine>/<gpu>-<precision>/video/agg-<layout>.yaml`, which
 extends the [recipe naming convention](../inferencex-e2e/benchmarks/multi_node/srt-slurm-recipes/RECIPES.md#directory-and-filename-convention).
@@ -124,22 +123,32 @@ every label and modifier.
 
 ## 6. Confirm the run qualifies
 
-The qualifying run is a full sweep of the final changelog matrix on a commit in the
-PR. Its `validate-video-results` job must pass. That job checks the
+The qualifying run is the full regular sweep, from any PR, that rule 13 of the
+[standard](STANDARD.md#rules-for-a-result) defines. Its `validate-video-results`
+job must pass. That job checks the
 [reuse conditions](../inferencex-e2e/docs/video-generation.md) against the retained
-evidence of every selected deployment. A valid deployment of a schema version 2
-set needs 20 valid measured C1 clips plus its separate warmup. Keep failed attempts. An ad hoc
-diagnostic run cannot replace the qualifying sweep.
+evidence of every selected deployment, and a deployment qualifies as rule 11
+defines. Keep failed attempts. An ad hoc diagnostic run cannot replace the
+qualifying sweep.
 
 Inspect the run's artifacts:
 
 - `video-sweep-manifest` identifies the selected attempt and deployments.
 - Each `h3-results-*` bundle holds `manifest.json`, `ci.json`, `SHA256SUMS`, and the
   request, media, and power evidence under `gpu/c*/`.
-- Each cell's `gpu/c*/attestation.json` checks, from the engine's own startup
-  arguments and log, that every request ran the declared shape, seed, and denoising
-  steps without step caching, quantization, LoRA, or sparse attention. A failed
-  attestation leaves the cell unverified.
+- Each cell's `gpu/c*/attestation.json` checks the engine's own startup arguments
+  and log; rules 6 and 7 in [Enforcement on main](STANDARD.md#enforcement-on-main)
+  list what the SGLang attestation checks and what it misses. A vLLM-Omni log shows
+  less: its attestation checks quantization and each request, and lists the rest
+  under `server.declared_only`. A failed attestation leaves the cell unverified.
+- Each cell's `metrics.time_breakdown` in `serving-smoke.json` splits a clip's time
+  by source and gates nothing:
+  - `client_measured`: segment medians the client measured;
+  - `engine_reported`: the engine's own stage timers, which do not sum to the client
+    latency, or null with a reason when its log carries none;
+  - `cold_start`: when the server started, the launcher saw it ready and the first
+    request started, and the warmup clip's time to set against the cell's
+    `metrics.client_ready_p50_seconds`.
 
 Never hand-edit a bundle to make its result eligible. If a deployment fails, see
 [Troubleshoot a run](#troubleshoot-a-run).
@@ -160,7 +169,10 @@ describes the rules.
 - **Same-repository PR.** The maintainer merges with
   `infx.workflows.merge_with_reuse`.
 - **Fork PR.** The maintainer pins the trusted `e2e-tests.yml` run by its ID, then
-  merges. Automatic selection and `merge_with_reuse` find only `run-sweep.yml` runs.
+  squash-merges by hand with the
+  [pin trailers](../.github/workflows/README.md#reusing-an-approved-pr-full-sweep) as
+  the commit body. Automatic selection finds only `run-sweep.yml` runs, and
+  `merge_with_reuse` refuses fork PRs.
 
 ## 9. Verify publication
 
@@ -200,11 +212,7 @@ gh workflow run video-quality.yml --repo SemiAnalysisAI/InferenceX --ref main \
 Scoring runs separately from publication. Verify that each approved deployment
 has its reference scores after both workflows finish.
 
-PSNR measures how closely each clip matches the reference implementation's output
-for the same prompt and seed. Other hardware and engines legitimately diverge from
-that output, so the score is not a quality grade. `quality.json` keeps
-`quality_status: unjudged` and `release_qualified: false`, and no workflow gates
-reuse or merge on the score.
+The score is advisory: the [standard](STANDARD.md#recorded-not-gating) records it and never gates on it.
 [Reference PSNR](README.md#reference-psnr) describes the method and the reasons a
 clip stays unscored.
 
@@ -215,6 +223,10 @@ the submitted configuration. Inspect `logs/video/server/launch.json` for the act
 argv, environment, and assigned GPU UUIDs. `spec.json` retains the selected model
 and workload. Service startup failures are in `logs/service_video-server.out` and
 `logs/sweep_<job>.log`. Client failures remain in each cell's `baseline/run.json`.
+
+`spec.json` also records the layout that argv deploys (`deployment`; its `gpu_factors`
+multiply to the GPU count) and each GPU's model, memory and driver (`gpu_hardware`).
+
 Native power failures retain `power-validation.json`. When you report a problem,
 keep the run ID, attempt, source head, executed checkout, recipe fingerprint, and
 plan hash distinct.
