@@ -30,13 +30,17 @@ TokenSpeed MTP、DFLASH 和 DSPARK 配置同样根据 `speculative-num-steps` �
 `speculative-num-draft-tokens` 等于步数加一，且 `speculative-eagle-topk: 1`。
 DSPARK 配置设置 `enable-speculative-sampling: true` 时为 `probabilistic` 草稿采样，
 未设置时为 `greedy`；设置了 `speculative-rejection-sample-method` 时以其为验证器。
-连接器为 AgentX 吞吐测试设置 `synthetic-acceptance-length` 和所需的
-`sampling-backend: greedy`，并移除 `enable-speculative-sampling` 和
-`speculative-rejection-sample-method`：greedy 采样器不接受采样验证，合成接受长度也与块验证冲突。
-仅评测和固定序列长度运行会移除该接受长度并进行真实验证：MTP 使用
-`sampling-backend: flashinfer`，DFLASH 使用 `sampling-backend: triton` 和
-`enable-speculative-sampling: true`，DSPARK 保留配置自身与平台相关的验证设置。
+显式设置 `sampling-backend: flashinfer` 和 `enable-speculative-sampling: true` 时，
+连接器会保留采样草稿，并在生成角色上使用合成拒绝采样和黄金 AL；P/D prefill 角色保留自身采样设置，
+不注入强制 AL。仅评测运行会移除该长度并恢复块验证。其他采样后端保留 greedy 合成吞吐路径。
+真实验证时，MTP 默认使用 FlashInfer，或保留配置选择的真实采样器；DFLASH 使用 Triton 和采样验证，
+DSPARK 保留配置自身与平台相关的验证设置。
 TokenSpeed 连接器接受显式 MTP、DFLASH 和 DSPARK 参数，拒绝其他投机算法和 JSON `speculative-config` 简写。
+以上参数规则适用于早于 `0.1.1.post20261218` 的 TokenSpeed wheel（版本取自配置的
+`identity.frameworks.tokenspeed`）。从该版本起，TokenSpeed 不再有 `enable-speculative-sampling`：
+配置必须设置 `sampling-backend`，greedy 后端为 `greedy` 草稿，其他后端为 `probabilistic` 草稿，
+连接器既不读取也不添加该参数。此时采样的 FlashInfer 吞吐路径只用于 `sampling-backend: flashinfer`
+上的 DSPARK 和 DFLASH 链。
 
 vLLM 通过合成拒绝采样支持这一策略。例如，EAGLE3 运行可以通过 `synthetic_acceptance_length` 注入所选 YAML 值：
 
@@ -109,7 +113,7 @@ python -m atom.entrypoints.openai_server \
 
 ## 收集设置
 
-每个曲线 YAML 在模型键旁的保留顶层键 `collection` 中记录该次收集使用的 SPEED-Bench 客户端设置，`load_curve(name).collection` 会返回这些设置（没有该块的曲线返回 `None`）。每个 agentic 投机解码评测都会先运行仅作报告的接受长度门禁：它在评测自身的服务上以真实验证重放这些设置，并将测得的 AL 与黄金 AL 比较，详见[投机解码接受门禁](../evals/EVALS.md#speculative-acceptance-gate)。
+每个曲线 YAML 在模型键旁的保留顶层键 `collection` 中记录该次收集使用的 SPEED-Bench 客户端设置，`load_curve(name).collection` 会返回这些设置（没有该块的曲线返回 `None`）。每个 agentic 投机解码评测都会先运行阻断式接受长度门禁：它在评测自身的服务上以真实验证重放这些设置，并将测得的 AL 与黄金 AL 比较，详见[投机解码接受门禁](../evals/EVALS.md#speculative-acceptance-gate)。
 
 ```yaml
 collection:
@@ -160,7 +164,10 @@ gh workflow run speedbench-al.yml \
 | DeepSeek V4 Pro | MTP | [`deepseek-v4-pro__mtp__native__default-default.yaml`](deepseek-v4-pro__mtp__native__default-default.yaml) |
 | DeepSeek V4 Pro 0813 | DSpark（概率采样草稿） | [`deepseek-v4-pro-0813__dspark__native__probabilistic-default.yaml`](deepseek-v4-pro-0813__dspark__native__probabilistic-default.yaml) |
 | DeepSeek V4.1 Flash | DSpark（概率采样草稿 + 块验证） | [`deepseek-v4.1-flash__dspark__native__probabilistic-block.yaml`](deepseek-v4.1-flash__dspark__native__probabilistic-block.yaml) |
+| DeepSeek V4.1 Flash | DSpark（概率采样草稿 + 标准验证） | [`deepseek-v4.1-flash__dspark__native__probabilistic-default.yaml`](deepseek-v4.1-flash__dspark__native__probabilistic-default.yaml) |
+| DeepSeek V4.1 Flash | DSpark（贪心草稿 + 标准验证） | [`deepseek-v4.1-flash__dspark__native__greedy-default.yaml`](deepseek-v4.1-flash__dspark__native__greedy-default.yaml) |
 | Amazon Ergo (MXFP8) | DSpark（概率采样草稿 + 块验证） | [`ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml`](ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml) |
+| Amazon Ergo (MXFP8) | DSpark（概率采样草稿 + 标准验证） | [`ergo-mxfp8__dspark__ergo-dspark__probabilistic-default.yaml`](ergo-mxfp8__dspark__ergo-dspark__probabilistic-default.yaml) |
 | Qwen3.5 397B-A17B | MTP | [`qwen3.5-397b-a17b-nvfp4__mtp__native__default-default.yaml`](qwen3.5-397b-a17b-nvfp4__mtp__native__default-default.yaml) |
 | Kimi K3 | DSpark | [`kimi-k3__dspark__kimi-k3-dspark__default-default.yaml`](kimi-k3__dspark__kimi-k3-dspark__default-default.yaml) |
 | Kimi K3 | DSpark（概率采样草稿 + 块验证） | [`kimi-k3__dspark__kimi-k3-dspark__probabilistic-block.yaml`](kimi-k3__dspark__kimi-k3-dspark__probabilistic-block.yaml) |
@@ -169,13 +176,19 @@ gh workflow run speedbench-al.yml \
 | Kimi K3.1 Pro | DSpark（概率采样草稿 + 块验证，fp8 草稿 KV） | [`kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block__draft-kv-fp8.yaml`](kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block__draft-kv-fp8.yaml) |
 | Kimi K3.1 Pro | DFLASH（RadixArk 草稿 + 块验证） | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block.yaml) |
 | Kimi K3.1 Pro | DFLASH（RadixArk v2 草稿 + 块验证） | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block.yaml) |
+| Kimi K3.1 Pro | DFLASH（RadixArk v2 草稿 + 标准验证） | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-default.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-default.yaml) |
+| Kimi K3.1 Pro | DFLASH（Celeris CSplash 草稿，vLLM，概率采样草稿 + 块验证；仅 7 个草稿 token） | [`kimi-k3.1-pro__dflash__kimi-k3.1-pro-csplash__probabilistic-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-pro-csplash__probabilistic-block.yaml) |
+| MiniMax-M3.1-Flash | DSpark（概率采样草稿 + 块验证） | [`minimax-m3.1-flash__dspark__native__probabilistic-block.yaml`](minimax-m3.1-flash__dspark__native__probabilistic-block.yaml) |
+| MiniMax-M3.1-Flash | DSpark（贪心草稿 + 标准验证） | [`minimax-m3.1-flash__dspark__native__greedy-default.yaml`](minimax-m3.1-flash__dspark__native__greedy-default.yaml) |
 | MiniMax-M3 | EAGLE3 | [`minimax-m3__eagle3__minimax-m3-eagle3__default-default.yaml`](minimax-m3__eagle3__minimax-m3-eagle3__default-default.yaml) |
 | MiniMax-M3 | EAGLE3（GQA） | [`minimax-m3__eagle3__minimax-m3-eagle3-gqa__default-default.yaml`](minimax-m3__eagle3__minimax-m3-eagle3-gqa__default-default.yaml) |
 | MiniMax-M3 | EAGLE3（GQA + 块验证） | [`minimax-m3__eagle3__minimax-m3-eagle3-gqa__default-block.yaml`](minimax-m3__eagle3__minimax-m3-eagle3-gqa__default-block.yaml) |
 | GLM-5.2 | MTP | [`glm-5.2-fp8__mtp__native__default-default.yaml`](glm-5.2-fp8__mtp__native__default-default.yaml) |
 | GLM-5.3 | MTP（SGLang） | [`glm-5.3-nvfp4__mtp__native__default-default.yaml`](glm-5.3-nvfp4__mtp__native__default-default.yaml) |
+| GLM-5.4（MXFP8） | MTP | [`glm-5.4-mxfp8__mtp__native__default-default.yaml`](glm-5.4-mxfp8__mtp__native__default-default.yaml) |
 | Qwen3.8-Flash-Next | MTP (native) | [`qwen3.8-flash-next-fp8__mtp__native__default-default.yaml`](qwen3.8-flash-next-fp8__mtp__native__default-default.yaml) |
 | Muse Spark Open | DFlash2 | [`muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-default.yaml`](muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-default.yaml) |
+| Muse Spark Open | DFlash2（块验证） | [`muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-block.yaml`](muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-block.yaml) |
 
 ## 在 srt-slurm 运行中使用黄金曲线
 
@@ -250,3 +263,5 @@ python -m infx.golden_al_distribution lookup kimik3 dspark 7 --draft-sample-meth
 - [InferenceX 多节点合成接受验证](https://github.com/SemiAnalysisAI/InferenceX/pull/1789)
 
 DeepSeek V4.1 Flash 包含草稿长度 1–5 在 thinking 开关两种模式下的实测值。同一镜像在[运行 34494319147](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/34494319147) 中于服务启动前拒绝长度 6–8，因此未为这些长度填写 AL 数值。
+
+Kimi K3.1 Pro 搭配 Celeris CSplash 草稿时只有草稿长度 7 的实测值。同一镜像在[运行 50418124683](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/50418124683) 中以长度 1–6 启动服务均失败，因此这些长度未分配 AL 值。

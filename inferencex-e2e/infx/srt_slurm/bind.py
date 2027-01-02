@@ -76,9 +76,11 @@ def point_environment(point: Mapping[str, Any]) -> dict[str, str]:
             "RUN_EVAL": "false",
             "EVAL_ONLY": "false",
             "REQUIRE_POWER": "0",
+            "RUNNER_TYPE": point["runner"],
             "VIDEO_SPEC": point["spec"],
             "VIDEO_SET": point["set"],
             "GPU_COUNT": str(point["gpus"]),
+            "NODE_COUNT": str(point.get("node-count", 1)),
             "CONC_LIST": format_concs(point["conc-list"]),
             "HF_HUB_CACHE": HF_HUB_CACHE,
             "RESULT_FILENAME": point["exp-name"],
@@ -107,6 +109,7 @@ def point_environment(point: Mapping[str, Any]) -> dict[str, str]:
         fields["DP_ATTENTION"] = fields["DP_ATTENTION"].lower()
         return {**environment, **fields}
     environment["DISAGG"] = str(point["disagg"]).lower()
+    environment["PREFILL_DWDP_SIZE"] = str(point["prefill"].get("dwdp-size", 1))
     for role in ("prefill", "decode"):
         fields = _text_fields(point[role], WORKER_FIELDS)
         environment.update((f"{role.upper()}_{name}", value) for name, value in fields.items())

@@ -38,16 +38,22 @@ TokenSpeed MTP, DFLASH and DSPARK recipes use the same automatic selection from
 count plus one and `speculative-eagle-topk: 1`. A DSPARK recipe drafts
 `probabilistic` with `enable-speculative-sampling: true` and `greedy` without
 it, and its verifier is `speculative-rejection-sample-method` when set. The
-connector sets `synthetic-acceptance-length` and the required
-`sampling-backend: greedy` for AgentX throughput and removes
-`enable-speculative-sampling` and `speculative-rejection-sample-method`: the
-greedy sampler rejects sampled verification, and the synthetic length conflicts
-with block verification. Eval-only and fixed-sequence runs remove that length
-and verify for real: MTP with `sampling-backend: flashinfer`, DFLASH with
-`sampling-backend: triton` and `enable-speculative-sampling: true`, DSPARK with
-the recipe's own, platform-specific verification settings. TokenSpeed's
+connector preserves `sampling-backend: flashinfer` with explicit
+`enable-speculative-sampling: true`: AgentX throughput selects synthetic rejection
+and the golden AL on the generation role, while a P/D prefill role keeps its own
+sampling and receives no forced AL. Eval-only runs remove the forced length and
+restore block verification. Other sampling backends retain greedy synthetic
+throughput. Real MTP runs use FlashInfer unless the recipe selects a real sampler;
+DFLASH uses Triton with sampled verification, and DSPARK keeps the recipe's
+platform-specific verification settings. TokenSpeed's
 connector accepts explicit MTP, DFLASH and DSPARK flags; other speculative
-algorithms and the JSON `speculative-config` shorthand are rejected.
+algorithms and the JSON `speculative-config` shorthand are rejected. The flag rules
+above hold for TokenSpeed wheels older than `0.1.1.post20261218`, read from the
+recipe's `identity.frameworks.tokenspeed`. From that version on, TokenSpeed has
+no `enable-speculative-sampling`: a recipe must set `sampling-backend`, drafts
+are `greedy` on the greedy backend and `probabilistic` on any other, and the
+connector neither reads nor adds the flag. Sampled FlashInfer throughput then
+applies to DSPARK and DFLASH chains on `sampling-backend: flashinfer`.
 
 vLLM supports this through synthetic rejection sampling. For example, an EAGLE3 run can inject the selected YAML value through `synthetic_acceptance_length`:
 
@@ -120,7 +126,7 @@ The collection measures real head quality only to establish the golden curve. Ag
 
 ## Collection settings
 
-Each curve YAML records the SPEED-Bench client settings of its collection in a reserved top-level `collection` key beside the model key, and `load_curve(name).collection` returns them (`None` for a curve without the block). Every agentic speculative eval runs the report-only acceptance-length gate first: it replays these settings with real verification on the eval's own server and compares the measured AL with the golden AL; see [the speculative acceptance gate](../evals/EVALS.md#speculative-acceptance-gate).
+Each curve YAML records the SPEED-Bench client settings of its collection in a reserved top-level `collection` key beside the model key, and `load_curve(name).collection` returns them (`None` for a curve without the block). Every agentic speculative eval runs the blocking acceptance-length gate first: it replays these settings with real verification on the eval's own server and compares the measured AL with the golden AL; see [the speculative acceptance gate](../evals/EVALS.md#speculative-acceptance-gate).
 
 ```yaml
 collection:
@@ -171,7 +177,10 @@ Before accepting an updated curve, reviewers should verify:
 | DeepSeek V4 Pro | MTP | [`deepseek-v4-pro__mtp__native__default-default.yaml`](deepseek-v4-pro__mtp__native__default-default.yaml) |
 | DeepSeek V4 Pro 0813 | DSpark (probabilistic draft) | [`deepseek-v4-pro-0813__dspark__native__probabilistic-default.yaml`](deepseek-v4-pro-0813__dspark__native__probabilistic-default.yaml) |
 | DeepSeek V4.1 Flash | DSpark (probabilistic draft, block verify) | [`deepseek-v4.1-flash__dspark__native__probabilistic-block.yaml`](deepseek-v4.1-flash__dspark__native__probabilistic-block.yaml) |
+| DeepSeek V4.1 Flash | DSpark (probabilistic draft, standard verify) | [`deepseek-v4.1-flash__dspark__native__probabilistic-default.yaml`](deepseek-v4.1-flash__dspark__native__probabilistic-default.yaml) |
+| DeepSeek V4.1 Flash | DSpark (greedy draft, standard verify) | [`deepseek-v4.1-flash__dspark__native__greedy-default.yaml`](deepseek-v4.1-flash__dspark__native__greedy-default.yaml) |
 | Amazon Ergo (MXFP8) | DSpark (probabilistic draft, block verify) | [`ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml`](ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml) |
+| Amazon Ergo (MXFP8) | DSpark (probabilistic draft, standard verify) | [`ergo-mxfp8__dspark__ergo-dspark__probabilistic-default.yaml`](ergo-mxfp8__dspark__ergo-dspark__probabilistic-default.yaml) |
 | Qwen3.5 397B-A17B | MTP | [`qwen3.5-397b-a17b-nvfp4__mtp__native__default-default.yaml`](qwen3.5-397b-a17b-nvfp4__mtp__native__default-default.yaml) |
 | Kimi K3 | DSpark | [`kimi-k3__dspark__kimi-k3-dspark__default-default.yaml`](kimi-k3__dspark__kimi-k3-dspark__default-default.yaml) |
 | Kimi K3 | DSpark (probabilistic draft, block verify) | [`kimi-k3__dspark__kimi-k3-dspark__probabilistic-block.yaml`](kimi-k3__dspark__kimi-k3-dspark__probabilistic-block.yaml) |
@@ -180,14 +189,20 @@ Before accepting an updated curve, reviewers should verify:
 | Kimi K3.1 Pro | DSpark (probabilistic draft, block verify, fp8 draft KV) | [`kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block__draft-kv-fp8.yaml`](kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block__draft-kv-fp8.yaml) |
 | Kimi K3.1 Pro | DFLASH (RadixArk draft, block verify) | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block.yaml) |
 | Kimi K3.1 Pro | DFLASH (RadixArk v2 draft, block verify) | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block.yaml) |
+| Kimi K3.1 Pro | DFLASH (RadixArk v2 draft, standard verify) | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-default.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-default.yaml) |
+| Kimi K3.1 Pro | DFLASH (Celeris CSplash draft on vLLM, probabilistic draft, block verify; 7 draft tokens only) | [`kimi-k3.1-pro__dflash__kimi-k3.1-pro-csplash__probabilistic-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-pro-csplash__probabilistic-block.yaml) |
+| MiniMax-M3.1-Flash | DSpark (probabilistic draft, block verify) | [`minimax-m3.1-flash__dspark__native__probabilistic-block.yaml`](minimax-m3.1-flash__dspark__native__probabilistic-block.yaml) |
+| MiniMax-M3.1-Flash | DSpark (greedy draft, standard verify) | [`minimax-m3.1-flash__dspark__native__greedy-default.yaml`](minimax-m3.1-flash__dspark__native__greedy-default.yaml) |
 | MiniMax-M3 | EAGLE3 | [`minimax-m3__eagle3__minimax-m3-eagle3__default-default.yaml`](minimax-m3__eagle3__minimax-m3-eagle3__default-default.yaml) |
 | MiniMax-M3 | EAGLE3 (GQA) | [`minimax-m3__eagle3__minimax-m3-eagle3-gqa__default-default.yaml`](minimax-m3__eagle3__minimax-m3-eagle3-gqa__default-default.yaml) |
 | MiniMax-M3 | EAGLE3 (GQA, block verify) | [`minimax-m3__eagle3__minimax-m3-eagle3-gqa__default-block.yaml`](minimax-m3__eagle3__minimax-m3-eagle3-gqa__default-block.yaml) |
 | GLM-5.2 | MTP | [`glm-5.2-fp8__mtp__native__default-default.yaml`](glm-5.2-fp8__mtp__native__default-default.yaml) |
 | GLM-5.3 | MTP (SGLang) | [`glm-5.3-nvfp4__mtp__native__default-default.yaml`](glm-5.3-nvfp4__mtp__native__default-default.yaml) |
 | GLM-5.3-Flash | MTP | [`glm-5.3-flash__mtp__native__default-default.yaml`](glm-5.3-flash__mtp__native__default-default.yaml) |
+| GLM-5.4 (MXFP8) | MTP | [`glm-5.4-mxfp8__mtp__native__default-default.yaml`](glm-5.4-mxfp8__mtp__native__default-default.yaml) |
 | Qwen3.8-Flash-Next | MTP (native) | [`qwen3.8-flash-next-fp8__mtp__native__default-default.yaml`](qwen3.8-flash-next-fp8__mtp__native__default-default.yaml) |
 | Muse Spark Open | DFlash2 | [`muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-default.yaml`](muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-default.yaml) |
+| Muse Spark Open | DFlash2 (block verify) | [`muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-block.yaml`](muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-block.yaml) |
 
 ## Using golden curves in srt-slurm runs
 
@@ -262,3 +277,5 @@ python -m infx.golden_al_distribution lookup kimik3 dspark 7 --draft-sample-meth
 - [InferenceX multi-node synthetic-acceptance bring-up](https://github.com/SemiAnalysisAI/InferenceX/pull/1789)
 
 DeepSeek V4.1 Flash includes measured draft lengths 1–5 for thinking off/on. The same image rejected lengths 6–8 before serving in [run 34494319147](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/34494319147); no AL values are assigned to those lengths.
+
+Kimi K3.1 Pro with the Celeris CSplash draft has one measured draft length, 7. The same image failed to start the server at lengths 1–6 in [run 50418124683](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/50418124683); no AL values are assigned to those lengths.
