@@ -7,6 +7,7 @@ requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 dependencies = [
+    "packaging==26.4",
     "pydantic==2.14.4",
     "pyyaml==6.0.3",
 ]
@@ -25,7 +26,6 @@ test = [
     "hypothesis==6.170.40",
     "matplotlib==3.11.2",
     "numpy==2.5.5",
-    "packaging==26.4",
     "pandas==3.1.2",
     "pyarrow==26.0.1",
     "pytest==9.2.0",
