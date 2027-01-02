@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
+import json
 import os
 import shutil
 import sys
@@ -119,14 +120,32 @@ def _stage_power_package(run: SrtRun, logs: Path) -> int:
     return 0
 
 
+def _check_al_gate(directory: Path, result_filename: str, event: Any) -> int:
+    """Return 1 and record ``AlGateFailed`` when a staged AL gate verdict did not pass."""
+    path = directory / f"al_gate_{result_filename}.json"
+    if not path.is_file():
+        return 0
+    try:
+        document = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        event.fail("AlGateFailed", f"unreadable AL gate result {path}: {error}")
+        return 1
+    status = document.get("status") if isinstance(document, dict) else None
+    if status in ("pass", "skipped"):
+        return 0
+    detail = document.get("error") if isinstance(document, dict) else None
+    event.fail("AlGateFailed", f"AL gate failed ({status}): {detail or 'mismatch'}")
+    return 1
+
+
 def finalize_single_node_results(run: SrtRun, logs: Path, producer_sha: str) -> int:
     """Write native AgentX power metrics, then validate evals and the benchmark result.
 
     A single-node point publishes the fixed-sequence bundle shape: the validation
     sidecar sits beside the result, named after it, and the audit names that file.
 
-    srt-slurm treats a failed post-benchmark eval as non-fatal; InferenceX does not. An eval's
-    report-only acceptance gate never fails it.
+    srt-slurm treats a failed post-benchmark eval as non-fatal; InferenceX does not. A failing
+    acceptance gate fails the job.
     """
     request, event = run.request, run.life.event
     power_rc = 0
@@ -142,6 +161,8 @@ def finalize_single_node_results(run: SrtRun, logs: Path, producer_sha: str) -> 
         if power_rc:
             event.fail("PowerValidationFailed", "AgentX power validation failed", report=False)
     if request.run_eval or request.eval_only:
+        if _check_al_gate(logs, request.result_filename, event):
+            return 1
         exit_file = logs / "infx-eval-exit-code"
         if not exit_file.is_file() or exit_file.read_text().rstrip("\n") != "0":
             event.fail("EvalFailed", f"eval did not succeed (see {exit_file})")
@@ -215,6 +236,7 @@ def finish_video(run: SrtRun, submitted: Submitted, fetched: Path) -> int:
     with run.life.event.stage("collect"):
         logs = output / "logs"
         rc = 0
+        # Finalization stages power before writing the bundle. Recopying H3's model links fails.
         if not (run.workspace / VIDEO_BUNDLE / "manifest.json").is_file():
             if job is not None:
                 write_video_job_status(logs, job.id, run.backend.state(job))
@@ -222,8 +244,6 @@ def finish_video(run: SrtRun, submitted: Submitted, fetched: Path) -> int:
             rc = finalize_video_results(
                 run, logs, producer.read_text().strip() if producer.is_file() else ""
             )
-        elif logs.is_dir():
-            rc = _stage_power_package(run, logs)
         if output.is_dir():
             bundle_server_logs(output, run.workspace / VIDEO_LOGS)
     return rc
@@ -242,7 +262,7 @@ def finalize_video_results(run: SrtRun, logs: Path, producer_sha: str) -> int:
     rc = validate_video_results(
         request.inferencex_results_python, run.workspace, logs, producer_sha,
         result_filename=request.result_filename, concurrencies=request.conc_list,
-        gpu_count=int(request.env["GPU_COUNT"]),
+        gpu_count=int(request.env["GPU_COUNT"]), node_count=run.request.node_count,
         identity={
             "cluster": run.cluster.id, "model": request.env["MODEL"], "image": request.image,
             "framework": request.framework, "precision": request.precision,
@@ -251,8 +271,9 @@ def finalize_video_results(run: SrtRun, logs: Path, producer_sha: str) -> int:
     )  # fmt: skip
     if rc:
         event.fail("VideoValidationFailed", "Video result validation failed", report=False)
+    # The evaluator reads the workload YAML; the bare results Python has no PyYAML.
     bundle_rc = build_video_bundle(
-        request.inferencex_results_python, run.workspace, logs,
+        sys.executable, run.workspace, logs,
         package=video_package(run.workspace),
         output=run.workspace / VIDEO_BUNDLE, result_filename=request.result_filename,
         concurrencies=request.conc_list, precision=request.precision,
@@ -368,6 +389,7 @@ def collect(
                 rc = rc or 1
         if request.run_eval or request.eval_only:
             copy_al_gate_result(logs, run.workspace, request.result_filename)
+            rc = rc or _check_al_gate(run.workspace, request.result_filename, event)
             try:
                 copy_eval_artifacts(logs / "eval_results", run.workspace)
             except ArtifactError as error:

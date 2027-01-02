@@ -1,13 +1,8 @@
 """Find an approved pull-request sweep run that can be reused after merge.
 
-This script is used by ``merge-ingest.yml`` on push-to-main runs and by the
-``run-sweep.yml`` PR reuse gate.  On push it only enables reuse when the merge
-commit maps unambiguously to one pull request and a maintainer has left a
-``/use <run_id>`` or legacy ``/reuse-sweep-run`` comment.
-The legacy command may omit the source run ID; without one, the latest successful
-``pull_request`` ``run-sweep.yml`` run for the PR head is used. A pinned run ID may
-come from any PR, or be a trusted external-PR ``e2e-tests.yml`` dispatch; its commit
-need not be part of the PR being merged.
+The ``run-sweep.yml`` PR reuse gate reads the PR's ``/use <run_id>`` comment.
+``merge-ingest.yml`` on push to main reads only the squash commit's pin trailers, so a
+comment posted after the merge cannot change which run is published.
 """
 
 from __future__ import annotations
@@ -17,7 +12,7 @@ import json
 import os
 import re
 import sys
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import quote
 
 from infx import github
@@ -36,6 +31,70 @@ from .sweep_runs import (
 
 REUSE_PERMISSIONS = frozenset({"admin", "maintain", "write"})
 REUSE_INCOMPATIBLE_LABELS = {"evals-only", "agentx-fast"}
+PIN_TRAILERS = {
+    "Reuse-Run-Id": r"[1-9][0-9]*",
+    "Reuse-Run-Attempt": r"[1-9][0-9]*",
+    "Reuse-Head-Sha": r"[0-9a-f]{40}",
+}
+
+
+class ReusePin(NamedTuple):
+    """A sweep run and the attempt of it whose results a merge publishes."""
+
+    run_id: int
+    run_attempt: int
+
+    @classmethod
+    def of(cls, run: dict[str, Any]) -> ReusePin:
+        """Return the pin for a workflow run payload at its current attempt."""
+        return cls(int(run["id"]), int(run["run_attempt"]))
+
+
+def pin_message(body: str, pin: ReusePin, head_sha: str) -> str:
+    """Return the squash commit body ``body`` ending in the trailers that pin ``pin`` for ``head_sha``.
+
+    Drops every ``body`` line that reads as a pin trailer once GitHub normalizes its line endings
+    and whitespace. The trailers join a closing trailer block such as ``Co-authored-by`` lines,
+    so that block stays the message's trailers.
+    """
+    planted = re.compile(rf"(?i)(?:{'|'.join(PIN_TRAILERS)}):")
+    lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    kept = "\n".join(line for line in lines if not planted.match(line.lstrip())).strip()
+    trailers = "\n".join(
+        f"{key}: {value}" for key, value in zip(PIN_TRAILERS, (*pin, head_sha), strict=True)
+    )
+    if not kept:
+        return trailers
+    closing = kept.rsplit("\n\n", 1)[-1].split("\n")
+    joiner = "\n" if all(re.match(r"[A-Za-z0-9-]+: ", line) for line in closing) else "\n\n"
+    return f"{kept}{joiner}{trailers}"
+
+
+def read_pin(message: str, head_sha: str) -> ReusePin | None:
+    """Return the pin a squash commit message's body records for ``head_sha``, or None without trailers.
+
+    Raises RuntimeError unless each trailer appears once and well formed, and names ``head_sha``.
+    """
+    # The subject line is the PR title, which the PR author can set to a trailer key.
+    body = message.partition("\n")[2]
+    found = {key: re.findall(rf"(?im)^{key}:[^\S\n]*(\S+)[^\S\n]*$", body) for key in PIN_TRAILERS}
+    if not any(found.values()):
+        return None
+    if any(
+        len(values) != 1 or not re.fullmatch(PIN_TRAILERS[key], values[0])
+        for key, values in found.items()
+    ):
+        raise RuntimeError(
+            f"The merge commit needs exactly one well-formed {', '.join(PIN_TRAILERS)} trailer each."
+        )
+    run_id, run_attempt, pinned_head = (values[0] for values in found.values())
+    # No commit message of a PR can contain its own head SHA, so trailers the squash message
+    # copied from the PR's commits never pass this.
+    if pinned_head != head_sha:
+        raise RuntimeError(
+            f"The merge commit pins a run for head {pinned_head}, but the PR merged at {head_sha}."
+        )
+    return ReusePin(int(run_id), int(run_attempt))
 
 
 def label_names(pr: dict[str, Any]) -> set[str]:
@@ -233,21 +292,38 @@ def resolve_reusable_run(
     return run
 
 
-def _source_run(
-    args: argparse.Namespace, token: str, pr_number: int, pr: dict[str, Any], pinned: int | None
-) -> dict[str, Any]:
-    """Select and validate the reuse source run of pr_number under the CLI arguments."""
-    labels = {value.strip() for value in args.reuse_incompatible_label.split(",") if value.strip()}
+def requested_run(
+    repo: str,
+    pr_number: int,
+    token: str,
+    *,
+    workflow_id: str = "run-sweep.yml",
+    incompatible_labels: set[str] = REUSE_INCOMPATIBLE_LABELS,
+    command: str = "/reuse-sweep-run",
+) -> dict[str, Any] | None:
+    """Return the validated run the PR's reuse request selects now, or None without a request.
+
+    Raises RuntimeError when the selected run fails reuse validation.
+    """
+    authorized, pinned_run_id = find_reuse_authorization(repo, pr_number, token, command)
+    if not authorized:
+        return None
+    pr = github.api(repo, f"/pulls/{pr_number}", token)
     return resolve_reusable_run(
-        args.repo,
-        args.workflow_id,
+        repo,
+        workflow_id,
         pr_number,
         pr,
         token,
-        pinned,
-        incompatible_labels=labels,
-        command=args.pinned_run_command,
+        pinned_run_id,
+        incompatible_labels=incompatible_labels,
+        command=command,
     )
+
+
+def _incompatible_labels(args: argparse.Namespace) -> set[str]:
+    """Return the reuse-incompatible labels the CLI arguments name."""
+    return {value.strip() for value in args.reuse_incompatible_label.split(",") if value.strip()}
 
 
 def _pull_request_outputs(args: argparse.Namespace, token: str) -> dict[str, str]:
@@ -260,12 +336,26 @@ def _pull_request_outputs(args: argparse.Namespace, token: str) -> dict[str, str
         )
     if args.pr_number is None:
         raise RuntimeError("--pr-number is required for pull_request synchronize")
-    authorized, pinned_run_id = find_reuse_authorization(args.repo, args.pr_number, token, command)
+    run = requested_run(
+        args.repo,
+        args.pr_number,
+        token,
+        workflow_id=args.workflow_id,
+        incompatible_labels=_incompatible_labels(args),
+        command=command,
+    )
+    # The helper writes its selection on the exact head being checked. A later /use
+    # cannot turn a green gate for a different run into approval for this one.
+    commit = github.api(args.repo, f"/commits/{args.commit_sha}", token)
+    requests = re.findall(r"(?m)^Sweep-Request: (.*)$", commit["commit"]["message"])
+    if requests and (run is None or requests != [f"{run['id']}/{run['run_attempt']}"]):
+        raise RuntimeError(
+            "The reuse gate selection does not match the sync commit's Sweep-Request."
+        )
+    authorized = run is not None
     # The selected run lets video-reuse-check validate it against this head's plan.
     source: dict[str, str] = {}
-    if authorized:
-        pr = github.api(args.repo, f"/pulls/{args.pr_number}", token)
-        run = _source_run(args, token, args.pr_number, pr, pinned_run_id)
+    if run is not None:
         source = {
             "source_run_id": str(run["id"]),
             "source_run_attempt": str(run.get("run_attempt") or "1"),
@@ -281,40 +371,36 @@ def _pull_request_outputs(args: argparse.Namespace, token: str) -> dict[str, str
 
 
 def _push_outputs(args: argparse.Namespace, token: str) -> dict[str, str]:
-    """Return the merge ingest outputs for a push of a merge commit to main."""
-    command = args.pinned_run_command
-    pulls = github.api(args.repo, f"/commits/{args.commit_sha}/pulls", token)
-    if not isinstance(pulls, list) or len(pulls) == 0:
+    """Return the merge ingest outputs for the merge commit of PR ``args.pr_number`` on main."""
+    if args.pr_number is None:
         return result(enabled=False, reason="no associated pull request")
-    if len(pulls) > 1:
-        authorized_prs: list[int] = []
-        for pr in pulls:
-            if not pr.get("number"):
-                continue
-            number = int(pr["number"])
-            if find_reuse_authorization(args.repo, number, token, command)[0]:
-                authorized_prs.append(number)
-        if authorized_prs:
-            raise RuntimeError(
-                f"Commit {args.commit_sha} maps to multiple PRs "
-                f"({', '.join(str(pr.get('number')) for pr in pulls)}); "
-                f"found reuse authorization on {', '.join(f'#{n}' for n in authorized_prs)}; "
-                "refusing to reuse artifacts."
-            )
-        return result(enabled=False, reason="multiple associated pull requests")
-
-    pr_number = int(pulls[0]["number"])
-    authorized, pinned_run_id = find_reuse_authorization(args.repo, pr_number, token, command)
-    if not authorized:
+    pr_number = args.pr_number
+    pr = github.api(args.repo, f"/pulls/{pr_number}", token)
+    if not pr.get("merged_at") or pr.get("merge_commit_sha") != args.commit_sha:
+        raise RuntimeError(f"Commit {args.commit_sha} is not the merge commit of PR #{pr_number}.")
+    commit = github.api(args.repo, f"/commits/{args.commit_sha}", token)
+    pin = read_pin(str(commit["commit"]["message"]), str(pr["head"]["sha"]))
+    if pin is None:
         return result(
             enabled=False,
-            reason=f"PR #{pr_number} has no {command} authorization",
+            reason=f"merge commit {args.commit_sha} of PR #{pr_number} carries no reuse pin",
             source_pr_number=str(pr_number),
         )
-    pr = github.api(args.repo, f"/pulls/{pr_number}", token)
-    if not pr.get("merged_at"):
-        raise RuntimeError(f"PR #{pr_number} is not marked as merged.")
-    run = _source_run(args, token, pr_number, pr, pinned_run_id)
+    run = resolve_reusable_run(
+        args.repo,
+        args.workflow_id,
+        pr_number,
+        pr,
+        token,
+        pin.run_id,
+        incompatible_labels=_incompatible_labels(args),
+        command=args.pinned_run_command,
+    )
+    if ReusePin.of(run) != pin:
+        raise RuntimeError(
+            f"Run {pin.run_id} is at attempt {run['run_attempt']}, but the merge commit pinned "
+            f"attempt {pin.run_attempt}; results of a later attempt are not published."
+        )
     run_id = int(run["id"])
     head_sha = source_head_sha(args.repo, run, token)
     if head_sha in pr_commit_shas(args.repo, pr_number, token):
@@ -325,7 +411,7 @@ def _push_outputs(args: argparse.Namespace, token: str) -> dict[str, str]:
         enabled=True,
         reason=f"PR #{pr_number} approved sweep reuse from run {run_id}",
         source_run_id=str(run_id),
-        source_run_attempt=str(run.get("run_attempt") or "1"),
+        source_run_attempt=str(pin.run_attempt),
         source_run_url=str(run.get("html_url") or ""),
         source_pr_number=str(source_pr or ""),
         source_head_sha=head_sha,

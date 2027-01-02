@@ -1,0 +1,112 @@
+base:
+  schema: 2
+  name: kimik3.1-fp4-b300-vllm-agentic-csplash-mixed-graphs
+  resources:
+    gpu_type: b300
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine:
+    type: vllm
+    connector: null
+  setup_script: vllm-kimik31-csplash-runtime.sh
+  # Loading ~1.56 TB of MXFP4 shards plus the latency_specialized decode autotune can take
+  # most of VLLM_ENGINE_READY_TIMEOUT_S.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: moonshotai/Kimi-K3.1-Pro
+        tensor-parallel-size: 8
+        trust-remote-code: true
+        language-model-only: true
+        load-format: fastsafetensors
+        enable-auto-tool-choice: true
+        tool-call-parser: kimi_k3
+        reasoning-parser: kimi_k3
+        kv-cache-dtype: fp8
+        attention-config: '{"indexer_kv_dtype":"mxfp4"}'
+        # The K3.1 week-1 precision policy requires an FP32 KDA recurrent state.
+        mamba-ssm-cache-dtype: float32
+        enable-prefix-caching: true
+        additional-config: '{"decode_backend":"latency_specialized"}'
+        max-num-batched-tokens: 16384
+        # Prefill and mixed steps up to 4096 tokens replay graphs instead of running eager
+        # (~150 ms of launch overhead per step); larger steps are GPU-bound.
+        max-cudagraph-capture-size: 4096
+        # Prefix-cache hits are KV-bound on B300.
+        gpu-memory-utilization: 0.95
+        stream-interval: 10
+        disable-uvicorn-access-log: true
+        # 2249 GB split across the 8 TP ranks.
+        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use_per_rank":281125000000,"lazy_offload":false}}'
+      env:
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        CSPLASH_DRAFT_REPO: Celeris-AI/Kimi-K3.1-Pro-CSplash
+        # The draft's runtime files replace whole vLLM modules, which are identical in this image and the one they were built for.
+        CSPLASH_DRAFT_REVISION: ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9
+        CSPLASH_CACHE_DIR: /tmp/csplash
+        K3_DFLASH_KV_GROUP_SIZE: '4'
+        K3_DFLASH_SWA_AS_FULL: '1'
+        PYTHONUNBUFFERED: '1'
+        # Identical prefixes must hash to identical block keys run-to-run.
+        PYTHONHASHSEED: '42'
+        # Outlast AIPerf's pooled-connection idle gaps.
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '900'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '2249GB'
+
+# CUDA graphs cover prefill and mixed steps up to 4096 tokens as well as decode. c12 and c24 run TP8 x DCP8
+# with the draft's 7 tokens, so decode steps are multiples of 8 rows up to 768.
+# Throughput runs replace block rejection with the golden acceptance length.
+
+override_dcp8_c12:
+  roles:
+    agg:
+      args:
+        # Admit prefill once every 8 engine steps; the fused decode serves pure decode steps only.
+        prefill-schedule-interval: 8
+        decode-context-parallel-size: 8
+        dcp-comm-backend: a2a
+        use-replayssm: true
+        max-num-seqs: 96
+        cudagraph-capture-sizes: [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 256, 264, 272, 280, 288, 296, 304, 312, 320, 328, 336, 344, 352, 360, 368, 376, 384, 392, 400, 408, 416, 424, 432, 440, 448, 456, 464, 472, 480, 488, 496, 504, 512, 520, 528, 536, 544, 552, 560, 568, 576, 584, 592, 600, 608, 616, 624, 632, 640, 648, 656, 664, 672, 680, 688, 696, 704, 712, 720, 728, 736, 744, 752, 760, 768, 1024, 1280, 1536, 1792, 2048, 2560, 3072, 3584, 4096]
+        speculative-config: '{"method":"dflash","model":"/tmp/csplash/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","attention_backend":"FLASH_ATTN","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+      env:
+        VLLM_USE_DIRECT_DCP_A2A: '1'
+        VLLM_USE_DIRECT_DCP_Q_GATHER: '1'
+        VLLM_USE_DIRECT_DCP_KV_GATHER: '1'
+  benchmark:
+    env:
+      CONC: '12'
+
+override_dcp8_c24:
+  roles:
+    agg:
+      args:
+        # Admit prefill once every 8 engine steps; the fused decode serves pure decode steps only.
+        prefill-schedule-interval: 8
+        decode-context-parallel-size: 8
+        dcp-comm-backend: a2a
+        use-replayssm: true
+        max-num-seqs: 96
+        cudagraph-capture-sizes: [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 256, 264, 272, 280, 288, 296, 304, 312, 320, 328, 336, 344, 352, 360, 368, 376, 384, 392, 400, 408, 416, 424, 432, 440, 448, 456, 464, 472, 480, 488, 496, 504, 512, 520, 528, 536, 544, 552, 560, 568, 576, 584, 592, 600, 608, 616, 624, 632, 640, 648, 656, 664, 672, 680, 688, 696, 704, 712, 720, 728, 736, 744, 752, 760, 768, 1024, 1280, 1536, 1792, 2048, 2560, 3072, 3584, 4096]
+        speculative-config: '{"method":"dflash","model":"/tmp/csplash/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","attention_backend":"FLASH_ATTN","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+      env:
+        VLLM_USE_DIRECT_DCP_A2A: '1'
+        VLLM_USE_DIRECT_DCP_Q_GATHER: '1'
+        VLLM_USE_DIRECT_DCP_KV_GATHER: '1'
+  benchmark:
+    env:
+      CONC: '24'
