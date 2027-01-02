@@ -73,7 +73,7 @@ class Runtime:
 def bootstrap(runtime: Runtime) -> int:
     """Create ``runtime``'s venv from scratch; return ``uv venv``'s status, else 0."""
     constraint = require("AGENTX_HARNESS_VERSION")["AGENTX_HARNESS_VERSION"]
-    if not re.fullmatch(r"(?:==1\.0\.[0-9]+|~=1\.1\.[1-9][0-9]*)", constraint):
+    if not re.fullmatch(r"~=1\.(?:0\.[0-9]+|1\.[1-9][0-9]*)", constraint):
         raise BenchError(f"Invalid AGENTX_HARNESS_VERSION: {constraint!r}")
     uv_exe = uv.find(runtime.root / "uv" / "bin")
     shutil.rmtree(runtime.venv, ignore_errors=True)

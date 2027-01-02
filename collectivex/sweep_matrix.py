@@ -260,13 +260,20 @@ def resolve_matrix(
                     runnable_eps = platform["backends"].get(target)
                     if runnable_eps is None:
                         continue
-                    runnable = ep in runnable_eps
+                    limit = platform.get("phase_limits", {}).get(target, {}).get(str(ep))
+                    reason = detail = None
+                    if ep not in runnable_eps:
+                        reason = "backend-platform-unsupported"
+                    elif limit and phase not in limit["phases"]:
+                        reason = "phase-unsupported"
+                        detail = limit["detail"]
                     backend_precisions = BACKEND_PRECISIONS[target]
                     supported = [
                         precision for precision in SWEEP["precisions"]
                         if precision in backend_precisions
                     ]
-                    if runnable:
+                    # Phase exclusions retain each scheduled mode and precision's case ID.
+                    if ep in runnable_eps:
                         cell_modes = [
                             mode for mode in SWEEP["modes"]
                             if phase in mode_phases[target][mode]
@@ -307,11 +314,11 @@ def resolve_matrix(
                             requested_cases.append({
                                 "sku": sku,
                                 "case": case,
-                                "disposition": "runnable" if runnable else "unsupported",
-                                "reason": None if runnable else "backend-platform-unsupported",
-                                "detail": None,
+                                "disposition": "runnable" if reason is None else "unsupported",
+                                "reason": reason,
+                                "detail": detail,
                             })
-                            if runnable:
+                            if reason is None:
                                 shards.setdefault(
                                     (sku, target, mode, topology["nodes"], precision), []
                                 ).append(case)

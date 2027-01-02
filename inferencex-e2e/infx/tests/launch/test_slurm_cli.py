@@ -1,6 +1,7 @@
 """Slurm CLI wrappers of the Slurm backend against fake salloc/srun/squeue/sacct/scontrol binaries."""
 
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -216,6 +217,16 @@ def slurm_backend() -> slurm.SlurmBackend:
     return slurm.SlurmBackend(cluster, LaunchRequest.from_env({"RUNNER_NAME": "c_0"}), Lifecycle())
 
 
+def test_failed_container_check_blocks_submission(fake_bin, tmp_path):
+    log = tmp_path / "srun.log"
+    fake_bin("srun", f"{recorder(log)}\nexit 1")
+    with pytest.raises(SlurmError, match="container startup"):
+        slurm_backend().check_container_start("/cache/video.sqsh")
+    [argv] = calls(log)
+    assert {"--time=2", "--container-image=/cache/video.sqsh", "nvidia-smi"} <= set(argv)
+    assert not [flag for flag in argv if flag.startswith("--immediate")]
+
+
 def test_backend_cancel_waits_until_a_listed_job_leaves_the_queue(fake_bin, tmp_path, monkeypatch):
     cancelled = tmp_path / "cancelled"
     fake_bin("squeue", f'[ -e {cancelled} ] || echo "4242|RUNNING"')
@@ -255,19 +266,32 @@ def test_backend_cancel_skips_a_job_squeue_reports_as_purged(fake_bin, tmp_path,
     assert calls(scancel) == []
 
 
-def test_workflow_cleanup_cancels_the_runners_jobs_and_those_srtctl_submitted(fake_bin, tmp_path, monkeypatch):
+@pytest.mark.parametrize(("phase", "suffix"), [("pre", "9001-2"), ("post", "9002-1")])
+def test_workflow_cleanup_cancels_the_runners_jobs_and_those_srtctl_submitted(
+    fake_bin, tmp_path, monkeypatch, phase, suffix
+):
     scancel, squeue = tmp_path / "scancel.log", tmp_path / "squeue.log"
     fake_bin("scancel", recorder(scancel))
-    fake_bin("squeue", recorder(squeue))
+    fake_bin("squeue", f'{recorder(squeue)}\n'
+             'if [[ "$*" == *"--format=%j"* ]]; then\n'
+             '  echo inferencex-b300-dsxe_03-9001-2\n'
+             '  echo inferencex-b300-dsxe_031-9001-2\n'
+             '  echo inferencex-b300-dsxe_03-other\n'
+             'fi')
     monkeypatch.setenv("USER", "runner")
+    monkeypatch.setenv("INFX_CLEANUP_PHASE", phase)
+    monkeypatch.setenv("GITHUB_RUN_ID", "9002")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
 
     slurm.SlurmBackend.cleanup(None, "b300-dsxe_03")
 
+    owner = f"--user={os.getuid()}"
     assert calls(scancel) == [
-        ["--user=runner", "--name=b300-dsxe_03"], ["--user=runner", "--name=inferencex-b300-dsxe_03"],
+        [owner, "--name=b300-dsxe_03"], [owner, "--name=inferencex-b300-dsxe_03"],
+        [owner, f"--name=inferencex-b300-dsxe_03-{suffix}"],
     ]
-    [query] = calls(squeue)
-    assert "--name=b300-dsxe_03,inferencex-b300-dsxe_03" in query
+    assert all(owner in query for query in calls(squeue))
+    assert f"--name=b300-dsxe_03,inferencex-b300-dsxe_03,inferencex-b300-dsxe_03-{suffix}" in calls(squeue)[-1]
 
 
 def test_workflow_cleanup_stops_waiting_for_a_job_that_never_leaves_the_queue(fake_bin, monkeypatch, capsys):
