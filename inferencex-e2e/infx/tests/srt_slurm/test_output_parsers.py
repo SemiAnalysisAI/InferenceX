@@ -116,11 +116,11 @@ def test_dynamo_and_trtllm_parser_flags_leave_argument_lists() -> None:
 
 
 def test_smg_and_tilert_routers_pass_text_through() -> None:
-    smg = {"frontend": {"type": "smg", "args": {"reasoning-parser": "muse", "parser": "symphony"}}}
+    smg = {"frontend": {"type": "smg", "args": {"parser": "legacy", "policy": "random"}}}
     bare = {"frontend": {"type": "smg"}}
     tilert = {"frontend": {"type": "tilert-router", "args": {"parser": "deepseek_v41", "port": 1}}}
 
-    plain = {"reasoning-parser": "plain", "tool-call-parser": "plain"}
-    assert off(smg)["frontend"]["args"] == {**plain, "parser": "symphony"}
+    plain = {"parser": "symphony", "reasoning-parser": "plain", "tool-call-parser": "plain"}
+    assert off(smg)["frontend"]["args"] == {**plain, "policy": "random"}
     assert off(bare)["frontend"]["args"] == plain
     assert off(tilert)["frontend"]["args"] == {"parser": "none", "port": 1}
