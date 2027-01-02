@@ -121,10 +121,6 @@ def _invalid_banner(documents: list[dict]) -> list[str]:
 
 
 def render(documents: list[dict]) -> str:
-    return render_ep(documents)
-
-
-def render_ep(documents: list[dict]) -> str:
     documents = sorted(documents, key=_identity)
     lines = ["## CollectiveX EP results", "", *_invalid_banner(documents)]
     lines += [
@@ -154,6 +150,17 @@ def render_ep(documents: list[dict]) -> str:
             f"\n> **{len(slow)} case(s) ran a slow or throttled GPU** (`runtime.gpu_clocks.slow_gpu`; "
             "slowest/fastest rank clock in brackets): "
             + ", ".join(f"`{case}` ({'n/a' if ratio is None else f'{ratio:.2f}'})" for case, ratio in slow)
+        )
+    multimodal = [
+        document["identity"]["case_id"] for document in documents
+        if any(((row.get("chain_health") or {}).get("trials") or {}).get("multimodal")
+               for row in (document.get("measurement") or {}).get("rows") or [])
+    ]
+    if multimodal:
+        lines.append(
+            f"\n> **{len(multimodal)} case(s) have a pair period whose chain trials settled on "
+            "different levels** (`chain_health.trials.multimodal`; the p50 is the median of those "
+            "levels and may sit between them): " + ", ".join(f"`{case}`" for case in multimodal)
         )
     if not documents:
         lines.append("\n> No valid native outcome documents found.")
