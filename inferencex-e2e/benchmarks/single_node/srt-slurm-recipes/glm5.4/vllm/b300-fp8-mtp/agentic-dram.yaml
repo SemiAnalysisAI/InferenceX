@@ -1,0 +1,77 @@
+base:
+  schema: 2
+  name: glm5.4-fp8-b300-vllm-agentic-mtp-dram
+  identity:
+    model:
+      revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+  resources: { gpu_type: b300, gpus_per_node: 8 }
+  frontend: { type: vllm, enable_multiple_frontends: false }
+  engine: { type: vllm, connector: null }
+  observability: { enabled: false, tachometer: { enabled: false } }
+  health_check: { interval_seconds: 10, max_attempts: 720 }
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: zai-org/GLM-5.4
+        revision: cd20088dd857fdd2f08cf7a040e7d82a1133e32c
+        language-model-only: true
+        attention-backend: FLASHINFER_MLA_SPARSE
+        kv-cache-dtype: fp8
+        attention-config: '{"indexer_kv_dtype":"fp8"}'
+        kernel-config: '{"sparse_indexer_topk_backend":"flashinfer_gvr2"}'
+        speculative-config: '{"method":"mtp","num_speculative_tokens":3}'
+        max-model-len: 1048576
+        # Eight ranks reserve 300 GB each. Eager copies can overlap ongoing decode.
+        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use_per_rank":300000000000,"lazy_offload":false}}'
+        gpu-memory-utilization: 0.92
+        enable-prefix-caching: true
+        max-num-batched-tokens: 16384
+        long-prefill-token-threshold: 8192
+      env:
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        VLLM_USE_RUST_FRONTEND: '1'
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '900'
+        PYTHONUNBUFFERED: '1'
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '2400GB'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+
+zip_override_tp8:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 8
+        additional-config: '{"decode_backend":"latency_specialized"}'
+        # Four verification rows per sequence fit the 64-row fused boundary.
+        max-num-seqs: 16
+        compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY","max_cudagraph_capture_size":64}'
+  benchmark:
+    env:
+      CONC: ['8', '12', '16', '24', '32']
+
+zip_override_dep8:
+  setup_script: vllm-router.sh
+  frontend:
+    type: vllm-router
+    args:
+      policy: consistent_hash
+      prometheus-host: 127.0.0.1
+      prometheus-port: 18000
+      request-timeout-secs: 14400
+      disable-retries: true
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        data-parallel-size: 8
+        enable-expert-parallel: true
+        # Match prefill graph sizes: padding 12 to 16 breaks DP MTP sampler warmup.
+        # 12 is not a captured prefill graph size and fails the MTP warmup, so c48 uses 16.
+        max-num-seqs: [8, 16, 16, 24, 32, 48, 64]
+      env:
+        VLLM_RPC_TIMEOUT: '600000'
+  benchmark:
+    env:
+      CONC: ['32', '48', '64', '96', '128', '192', '256']
