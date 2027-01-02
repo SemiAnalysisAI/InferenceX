@@ -1,0 +1,605 @@
+schema: 2
+
+base:
+  name: glm5.3-fp4-vr200-dynamo-sglang-agentx-disagg-dep16
+  identity:
+    model: {}
+    container: {}
+  slurm:
+    time_limit: '03:15:00'
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 10
+  resources:
+    gpu_type: vr200
+    gpus_per_node: 4
+  dynamo:
+    install: false
+  observability:
+    tachometer:
+      enabled: false
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    numa_bind: true
+    placement:
+      node: dedicated
+    env:
+      DYN_ROUTER_TEMPERATURE: '0'
+    args:
+      router-mode: kv
+      router-session-affinity-ttl-secs: '14400'
+  engine: sglang
+  sbatch_directives:
+    mem: '0'
+    exclusive: ''
+  srun_options:
+    container-remap-root: ''
+    mem: '0'
+  benchmark:
+    placement:
+      node: head
+    env:
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      AIPERF_SERVER_METRICS_COLLECTION_INTERVAL: '1.0'
+      AIPERF_DATASET_MMAP_CACHE_ENABLED: 'true'
+      AGENTIC_WARMUP_GRACE_PERIOD: '1800'
+  services:
+    - name: etcd
+      type: etcd
+      placement:
+        node: infra
+    - name: nats
+      type: nats
+      placement:
+        node: infra
+      options:
+        max_payload_mb: 64
+    - name: otel-collector
+      type: otel-collector
+      enabled: false
+    - name: l3b-numa0
+      type: generic
+      placement:
+        node: decode
+      start: before_workers
+      critical: true
+      inherit_discovery_env: false
+      srun_options:
+        mem: '0'
+        mem-bind: map_mem:0
+        cpu-bind: map_ldom:0
+      env:
+        PYTHONUNBUFFERED: '1'
+      command:
+        - bash
+        - -c
+        - >-
+          mkdir -p /logs/l3b-registry &&
+          exec python3 -m sglang.srt.mem_cache.storage.nixl_dram.nixl_dram_l3
+          --numa 0 --segment-gib 480 --headroom-pct 8
+          --port 18800 --advertise-host {node_ip}
+          --registry-dir /logs/l3b-registry
+          --transport nvlink --nvl-chunk-gib 32
+          --nvl-route-context none --nvl-wait-memory-s 120
+          --stats-interval-s 60
+      readiness:
+        log:
+          pattern: ^L3B_READY
+        timeout_seconds: 1800
+    - name: l3b-numa1
+      type: generic
+      placement:
+        node: decode
+      start: before_workers
+      critical: true
+      inherit_discovery_env: false
+      srun_options:
+        mem: '0'
+        mem-bind: map_mem:1
+        cpu-bind: map_ldom:1
+      env:
+        PYTHONUNBUFFERED: '1'
+      command:
+        - bash
+        - -c
+        - >-
+          mkdir -p /logs/l3b-registry &&
+          exec python3 -m sglang.srt.mem_cache.storage.nixl_dram.nixl_dram_l3
+          --numa 1 --segment-gib 480 --headroom-pct 8
+          --port 18801 --advertise-host {node_ip}
+          --registry-dir /logs/l3b-registry
+          --transport nvlink --nvl-chunk-gib 32
+          --nvl-route-context none --nvl-wait-memory-s 120
+          --stats-interval-s 60
+      readiness:
+        log:
+          pattern: ^L3B_READY
+        timeout_seconds: 1800
+  roles:
+    prefill:
+      nodes: 1
+      env:
+        CUDA_CACHE_MAXSIZE: '4294967296'
+        DYN_SKIP_SGLANG_LOG_FORMATTING: '1'
+        MC_FORCE_MNNVL: '1'
+        NCCL_CUMEM_ENABLE: '1'
+        NCCL_MAX_CTAS: '8'
+        NCCL_MNNVL_ENABLE: '1'
+        PYTHONDONTWRITEBYTECODE: '1'
+        PYTHONNOUSERSITE: '1'
+        PYTHONUNBUFFERED: '1'
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '100000'
+        SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE: '100000'
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '100000'
+        SGLANG_DISAGG_LATE_BINDING_P_LOG: '1'
+        SGLANG_DSA_FUSE_TOPK: '1'
+        SGLANG_DSA_LEGACY_TOPK_ROWMAP: '0'
+        SGLANG_DSA_MQA_LOGITS_BALANCED: '1'
+        SGLANG_DSA_MQA_LOGITS_FREE_MEM_FRACTION: '0.15'
+        SGLANG_DSA_SKIP_DEAD_CU: '1'
+        SGLANG_ENABLE_HICACHE_NVFP4_HOST_INDEXER: '0'
+        SGLANG_ENABLE_HICACHE_WB_EVICT_RELAXED_FENCE: '1'
+        SGLANG_ENABLE_METRICS_DEVICE_TIMER: '1'
+        SGLANG_FLASHINFER_AUTOTUNE_EXTEND: '1'
+        SGLANG_HICACHE_ASYNC_WB_ACK: '1'
+        SGLANG_HICACHE_BATCH_EVENTS: '1'
+        SGLANG_HICACHE_EXISTENCE_BELIEF_TTL_STEPS: '570'
+        SGLANG_HICACHE_HOST_EVICT_WALK_HEAP: '1'
+        SGLANG_HICACHE_HOST_REGISTER_CHUNK_GB: '512'
+        SGLANG_HICACHE_L3_WRITE_ON_HOST_EVICT: '1'
+        SGLANG_HICACHE_PAGEWISE_LOAD: '1'
+        SGLANG_HICACHE_PAGEWISE_LOAD_GROUPS: '1'
+        SGLANG_HICACHE_PAGEWISE_MERGE_RUNS: '1'
+        SGLANG_HICACHE_PP_LAGGED_DRAIN: backup
+        SGLANG_KV_EVENTS_LAZY: '1'
+        SGLANG_KV_EVENTS_RAW_TOKENS: '1'
+        SGLANG_KV_EVENTS_RAW_TOKENS_VERIFY: '21'
+        SGLANG_KV_EVENTS_SUPPRESS_TIER_MOVES: '1'
+        SGLANG_MLA_LATENT_SCALE: 'off'
+        SGLANG_MOE_FOLD_SHARED: '1'
+        SGLANG_MOONCAKE_CUSTOM_MEM_POOL: NVLINK
+        SGLANG_MOONCAKE_NVLINK_LAYER_BATCHES: '3'
+        SGLANG_OPT_DISAGG_PP_PREFILL_EARLY_FINISH: '1'
+        SGLANG_PD_DSA_STATE_ASYNC_INDICES: '1'
+        SGLANG_PD_DSA_STATE_ASYNC_VALIDATE_SENDS: '0'
+        SGLANG_PP_COMM_OVERLAP: '1'
+        SGLANG_PP_COMM_STREAM_AVOID_SIDE_STREAMS: '1'
+        SGLANG_PP_LAYER_PARTITION: 19,20,21,18
+        SGLANG_PP_PD_LOCAL_RESULT: '1'
+        SGLANG_PP_PREFILL_HOST_OUTPUT_COPY: '1'
+        SGLANG_PP_PREFILL_RELAY_BEFORE_D2H: '1'
+        SGLANG_PP_STREAM_IDENTITY_LOG: '1'
+        SGLANG_PREFETCH_PP0_MISS_SHORTCUT: '1'
+        SGLANG_PREFETCH_VERDICT_RELAY: '1'
+        SGLANG_PREFILL_SHORT_RESERVE_TOKENS: '4096'
+        SGLANG_ROPEQUANT_IMPL: triton
+        SGLANG_RUST_BUILD_MODE: never
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+        TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+        TORCH_NCCL_HIGH_PRIORITY: '1'
+      args:
+        served-model-name: nvidia/GLM-5.3-NVFP4
+        trust-remote-code: true
+        quantization: modelopt_fp4
+        kv-cache-dtype: fp8_e4m3
+        tool-call-parser: glm47
+        reasoning-parser: glm45
+        disaggregation-mode: prefill
+        disaggregation-transfer-backend: mooncake
+        disaggregation-decode-allocation-policy: prefill_complete
+        tensor-parallel-size: 1
+        pipeline-parallel-size: 4
+        data-parallel-size: 1
+        expert-parallel-size: 1
+        chunked-prefill-size: 16384
+        max-prefill-tokens: 16384
+        moe-runner-backend: flashinfer_cutedsl
+        mem-fraction-static: 0.82
+        cuda-graph-backend-decode: disabled
+        cuda-graph-backend-prefill: disabled
+        speculative-algorithm: EAGLE
+        speculative-eagle-topk: 1
+        enable-hierarchical-cache: true
+        hicache-write-policy: write_back
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+        hicache-host-kv-dtype: auto
+        hicache-storage-backend: nixl_dram
+        schedule-policy: fcfs
+        stream-interval: 50
+        router-mode: kv
+        router-session-affinity-ttl-secs: '14400'
+        watchdog-timeout: 1800
+        enable-metrics: true
+        enable-cache-report: true
+    decode:
+      nodes: 4
+      env:
+        CUDA_CACHE_MAXSIZE: '4294967296'
+        DYN_SGL_GATEWAY_WORKERS: '4'
+        DYN_SKIP_SGLANG_LOG_FORMATTING: '1'
+        MC_FORCE_MNNVL: '1'
+        NCCL_ALGO: '^nvls,nvlstree;allgather:nvls'
+        NCCL_CUMEM_ENABLE: '1'
+        NCCL_MNNVL_ENABLE: '1'
+        NCCL_NVLS_ENABLE: '1'
+        NVSHMEM_DISABLE_LOCAL_ONLY_PROXY: '1'
+        NVSHMEM_DISABLE_NCCL: '1'
+        NVSHMEM_IB_ENABLE_IBGDA: '0'
+        NVSHMEM_MAX_TEAMS: '512'
+        NVSHMEM_REMOTE_TRANSPORT: none
+        PYTHONDONTWRITEBYTECODE: '1'
+        PYTHONNOUSERSITE: '1'
+        PYTHONUNBUFFERED: '1'
+        SGLANG_AIR_TOP_P_REQUIRED_TARGET: 10.0f
+        SGLANG_BF16_SPLITK_GEMM_WIDE_M: '1'
+        SGLANG_DECODE_SCHED_GC_POLICY: p7b
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '100000'
+        SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE: '100000'
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '100000'
+        SGLANG_DISAGG_DECODE_PREALLOC_MAX_OVERTAKES: '8'
+        SGLANG_DP_DOMINANT_RESOURCE: '1'
+        SGLANG_DSA_BOUNDED_REPLAY_METADATA: '1'
+        SGLANG_DSA_DECODE_CAP8_LOGITS: '1'
+        SGLANG_DSA_VERIFY_QPREP_SIDE_STREAM: '1'
+        SGLANG_D_LATEBIND_DOMINANT: '1'
+        SGLANG_ENABLE_BF16_SPLITK_GEMM_HEURISTIC: '1'
+        SGLANG_ENABLE_DISAGG_DECODE_DEFERRED_PUBLISH: '1'
+        SGLANG_ENABLE_METRICS_DEVICE_TIMER: '1'
+        SGLANG_ENABLE_REDUCE_SCATTERV_EQUAL_FAST: '1'
+        SGLANG_EP32_K3_PDDEC_OVERLAP: '1'
+        SGLANG_FLASHINFER_MEGAMOE_COMBINE_DTYPE: bf16
+        SGLANG_FLASHINFER_MEGAMOE_MAX_TOKENS_PER_RANK: '256'
+        SGLANG_FLASHINFER_MEGAMOE_SM107_KNOBS: '{{"mma_tiler_mnk":[256,128,256],"cluster_shape_mn":[4,1],"fallback_cluster_shape_mn":[2,1],"schedule_policy":["phase_interleave",null],"work_id_mode":"atomic_counter","fc2_use_bulk":true,"fc2_tma_stages":2,"epi_flag_batches":[2,4],"token_in_flag_batch":1,"token_back_mode":"epi_warps","reduce_topk_in_kernel":false}}'
+        SGLANG_FLASHINFER_MEGAMOE_SM107_VARIANT: inference
+        SGLANG_MLA_LATENT_SCALE: 'off'
+        SGLANG_MOONCAKE_CUSTOM_MEM_POOL: NVLINK
+        SGLANG_OPT_AIR_TOP_P_PARALLEL: '1'
+        SGLANG_OPT_DSA_DRAFT_EXTEND_NATIVE_MQA_LOGITS: '1'
+        SGLANG_OPT_FLASHINFER_MEGAMOE_EPILOGUE_EARLY_PDL: '1'
+        SGLANG_OPT_FLASHINFER_MEGAMOE_FUSED_EPILOGUE: '1'
+        SGLANG_OPT_FLASHINFER_MEGAMOE_FUSED_ROUTE_QUANT: '1'
+        SGLANG_OPT_FLASHINFER_MEGAMOE_SM107_FC1_KBLOCK_WAIT: '1'
+        SGLANG_OPT_FLASHINFER_MEGAMOE_SM107_FC1_KBLOCK_WAIT_ACQUIRE_V8: '1'
+        SGLANG_OPT_FLASHINFER_MEGAMOE_SM107_PER_CTA_PUSH_LAYOUT: '1'
+        SGLANG_OPT_FLASHINFER_MEGAMOE_SM107_SINGLE_TAIL_BARRIER: '1'
+        SGLANG_OPT_FLASHINFER_MEGAMOE_SM107_TAGGED_DISPATCH: '1'
+        SGLANG_OPT_FUSED_MLA_QKV_A_NORM: '1'
+        SGLANG_OPT_SPEC_DRAFT_TP_LM_HEAD: '1'
+        SGLANG_OPT_SPEC_DRAFT_TP_LM_HEAD_PUSH_GATHER: '1'
+        SGLANG_OPT_SPLITK_SUM_ADD_RMSNORM: '1'
+        SGLANG_RUST_BUILD_MODE: never
+        SGLANG_SPEC_DRAFT_PROBS_REUSE: '1'
+        SGLANG_SPEC_META_SIDE_STREAM: '1'
+        SGLANG_SPEC_SKIP_UNREAD_TREE_MASK: '1'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+      args:
+        served-model-name: nvidia/GLM-5.3-NVFP4
+        trust-remote-code: true
+        quantization: modelopt_fp4
+        kv-cache-dtype: fp8_e4m3
+        tool-call-parser: glm47
+        reasoning-parser: glm45
+        disaggregation-mode: decode
+        disaggregation-transfer-backend: mooncake
+        disaggregation-decode-allocation-policy: prefill_complete
+        disaggregation-decode-late-binding: true
+        disaggregation-decode-late-binding-threshold: 3
+        disaggregation-decode-late-binding-ack-timeout: 10.0
+        tensor-parallel-size: 16
+        data-parallel-size: 16
+        expert-parallel-size: 16
+        enable-dp-attention: true
+        enable-dp-lm-head: true
+        moe-dense-tp-size: 1
+        moe-runner-backend: flashinfer_megamoe
+        moe-a2a-backend: flashinfer_megamoe
+        flashinfer-autotune-skip-ops: flashinfer_megamoe
+        dsa-paged-mqa-logits-backend: deepgemm
+        disable-radix-cache: true
+        load-balance-method: total_requests
+        speculative-algorithm: EAGLE
+        speculative-eagle-topk: 1
+        speculative-moe-a2a-backend: flashinfer
+        stream-interval: 50
+        router-mode: round-robin
+        watchdog-timeout: 1800
+        enable-metrics: true
+        enable-cache-report: true
+
+override_7p1d_pp4_dep16_c1248:
+  name: glm5.3-fp4-vr200-dynamo-sglang-agentx-disagg-7p1d-pp4-dep16-c1248
+  services:
+    - name: etcd
+      type: etcd
+      placement:
+        node: infra
+    - name: nats
+      type: nats
+      placement:
+        node: infra
+      options:
+        max_payload_mb: 64
+    - name: otel-collector
+      type: otel-collector
+      enabled: false
+    - name: l3b-numa0
+      type: generic
+      placement:
+        node: decode
+      start: before_workers
+      critical: true
+      inherit_discovery_env: false
+      srun_options:
+        mem: '0'
+        mem-bind: map_mem:0
+        cpu-bind: map_ldom:0
+      env:
+        PYTHONUNBUFFERED: '1'
+      command:
+        - bash
+        - -c
+        - >-
+          mkdir -p /logs/l3b-registry &&
+          SEG=512; if [ "{node}" = "{pool_node}" ]; then SEG=384; fi;
+          exec python3 -m sglang.srt.mem_cache.storage.nixl_dram.nixl_dram_l3
+          --numa 0 --segment-gib "$SEG" --headroom-pct 8
+          --port 18800 --advertise-host {node_ip}
+          --registry-dir /logs/l3b-registry
+          --transport nvlink --nvl-chunk-gib 32
+          --nvl-route-context none --nvl-wait-memory-s 120
+          --stats-interval-s 60 --gc-untrack-entries --gc-freeze-containers
+          --evict-policy lru --idle-ttl-s 330 --oneshot-ttl-s 45
+      readiness:
+        log:
+          pattern: ^L3B_READY
+        timeout_seconds: 1800
+    - name: l3b-numa1
+      type: generic
+      placement:
+        node: decode
+      start: before_workers
+      critical: true
+      inherit_discovery_env: false
+      srun_options:
+        mem: '0'
+        mem-bind: map_mem:1
+        cpu-bind: map_ldom:1
+      env:
+        PYTHONUNBUFFERED: '1'
+      command:
+        - bash
+        - -c
+        - >-
+          mkdir -p /logs/l3b-registry &&
+          SEG=512; if [ "{node}" = "{pool_node}" ]; then SEG=384; fi;
+          exec python3 -m sglang.srt.mem_cache.storage.nixl_dram.nixl_dram_l3
+          --numa 1 --segment-gib "$SEG" --headroom-pct 8
+          --port 18801 --advertise-host {node_ip}
+          --registry-dir /logs/l3b-registry
+          --transport nvlink --nvl-chunk-gib 32
+          --nvl-route-context none --nvl-wait-memory-s 120
+          --stats-interval-s 60 --gc-untrack-entries --gc-freeze-containers
+          --evict-policy lru --idle-ttl-s 330 --oneshot-ttl-s 45
+      readiness:
+        log:
+          pattern: ^L3B_READY
+        timeout_seconds: 1800
+  roles:
+    prefill:
+      nodes: 7
+      env:
+        SGLANG_HICACHE_L3_EVICT_WRITE_RESERVE_FRACTION: '0.02'
+      args:
+        hicache-size: 305
+        hicache-storage-backend-extra-config: '{"nixl_dram_registry_dir": "/logs/l3b-registry", "nixl_dram_expected_services": 8, "nixl_dram_transport": "nvlink", "nixl_dram_verify": false, "prefetch_threshold": 2048}'
+        speculative-num-steps: 5
+        speculative-num-draft-tokens: 6
+    decode:
+      env:
+        SGLANG_DEP16_K2_KVSTORE_FUSE: '1'
+        SGLANG_EP32_DROP_WIDE_PT_EAGLE: '1'
+      args:
+        mem-fraction-static: 0.92
+        max-running-requests: 288
+        cuda-graph-max-bs-decode: 18
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+        disaggregation-decode-polling-interval: 2
+        speculative-num-steps: 5
+        speculative-num-draft-tokens: 6
+  benchmark:
+    env:
+      # 7 * 4 * 305 GiB L2 + (2 * 384 + 6 * 512) GiB NVLink L3 = 12380 GiB
+      KV_OFFLOAD_DRAM_SIZE: 12380GiB
+
+override_5p1d_pp4_dep16_c896:
+  name: glm5.3-fp4-vr200-dynamo-sglang-agentx-disagg-5p1d-pp4-dep16-c896
+  roles:
+    prefill:
+      nodes: 5
+      args:
+        hicache-size: 300
+        hicache-storage-backend-extra-config: '{"nixl_dram_registry_dir": "/logs/l3b-registry", "nixl_dram_expected_services": 8, "nixl_dram_transport": "nvlink", "nixl_dram_verify": false, "prefetch_threshold": 8192}'
+        speculative-num-steps: 5
+        speculative-num-draft-tokens: 6
+    decode:
+      env:
+        SGLANG_DEP16_K2_KVSTORE_FUSE: '1'
+        SGLANG_EP32_DROP_WIDE_PT_EAGLE: '1'
+      args:
+        mem-fraction-static: 0.85
+        max-total-tokens: 3699712
+        max-running-requests: 240
+        cuda-graph-max-bs-decode: 15
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        disaggregation-decode-polling-interval: 2
+        speculative-num-steps: 5
+        speculative-num-draft-tokens: 6
+  benchmark:
+    env:
+      # 5 * 4 * 300 GiB L2 + 8 * 480 GiB NVLink L3 = 9840 GiB
+      KV_OFFLOAD_DRAM_SIZE: 9840GiB
+
+override_2p1d_pp4_dep16_c384:
+  name: glm5.3-fp4-vr200-dynamo-sglang-agentx-disagg-2p1d-pp4-dep16-c384
+  roles:
+    prefill:
+      nodes: 2
+      args:
+        hicache-size: 300
+        hicache-storage-backend-extra-config: '{"nixl_dram_registry_dir": "/logs/l3b-registry", "nixl_dram_expected_services": 8, "nixl_dram_transport": "nvlink", "nixl_dram_verify": false, "prefetch_threshold": 8192}'
+        speculative-num-steps: 7
+        speculative-num-draft-tokens: 8
+    decode:
+      env:
+        SGLANG_DEP16_K2_KVSTORE_FUSE: '1'
+        SGLANG_EP32_DROP_WIDE_PT_EAGLE: '1'
+      args:
+        mem-fraction-static: 0.85
+        max-total-tokens: 3699712
+        max-running-requests: 80
+        cuda-graph-max-bs-decode: 5
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5]
+        disaggregation-decode-polling-interval: 2
+        speculative-num-steps: 7
+        speculative-num-draft-tokens: 8
+  benchmark:
+    env:
+      # 2 * 4 * 300 GiB L2 + 8 * 480 GiB NVLink L3 = 6240 GiB
+      KV_OFFLOAD_DRAM_SIZE: 6240GiB
+
+override_2p1d_pp4_dep16_c320:
+  name: glm5.3-fp4-vr200-dynamo-sglang-agentx-disagg-2p1d-pp4-dep16-c320
+  roles:
+    prefill:
+      nodes: 2
+      args:
+        hicache-size: 300
+        hicache-storage-backend-extra-config: '{"nixl_dram_registry_dir": "/logs/l3b-registry", "nixl_dram_expected_services": 8, "nixl_dram_transport": "nvlink", "nixl_dram_verify": false, "prefetch_threshold": 8192}'
+        speculative-num-steps: 7
+        speculative-num-draft-tokens: 8
+    decode:
+      env:
+        SGLANG_DEP16_K2_KVSTORE_FUSE: '1'
+        SGLANG_EP32_DROP_WIDE_PT_EAGLE: '1'
+      args:
+        mem-fraction-static: 0.85
+        max-total-tokens: 3699712
+        max-running-requests: 64
+        cuda-graph-max-bs-decode: 4
+        cuda-graph-bs-decode: [1, 2, 3, 4]
+        disaggregation-decode-polling-interval: 2
+        speculative-num-steps: 7
+        speculative-num-draft-tokens: 8
+  benchmark:
+    env:
+      # 2 * 4 * 300 GiB L2 + 8 * 480 GiB NVLink L3 = 6240 GiB
+      KV_OFFLOAD_DRAM_SIZE: 6240GiB
+
+override_1p1d_pp4_dep16_c192:
+  name: glm5.3-fp4-vr200-dynamo-sglang-agentx-disagg-1p1d-pp4-dep16-c192
+  frontend:
+    args:
+      router-session-affinity-ttl-secs: '3600'
+  services:
+    - name: etcd
+      type: etcd
+      placement:
+        node: infra
+    - name: nats
+      type: nats
+      placement:
+        node: infra
+      options:
+        max_payload_mb: 64
+    - name: otel-collector
+      type: otel-collector
+      enabled: false
+    - name: l3b-numa0
+      type: generic
+      placement:
+        node: decode
+      start: before_workers
+      critical: true
+      inherit_discovery_env: false
+      srun_options:
+        mem: '0'
+        mem-bind: map_mem:0
+        cpu-bind: map_ldom:0
+      env:
+        PYTHONUNBUFFERED: '1'
+      command:
+        - bash
+        - -c
+        - >-
+          if [ "{node}" = "{pool_node}" ]; then
+            echo "L3B_READY skipped on {node} (7 of 8 L3 pools)";
+            trap 'exit 0' TERM INT; while :; do sleep 60 & wait $!; done;
+          fi;
+          mkdir -p /logs/l3b-registry &&
+          exec python3 -m sglang.srt.mem_cache.storage.nixl_dram.nixl_dram_l3
+          --numa 0 --segment-gib 512 --headroom-pct 12
+          --port 18800 --advertise-host {node_ip}
+          --registry-dir /logs/l3b-registry
+          --transport nvlink --nvl-chunk-gib 32
+          --nvl-route-context none --nvl-wait-memory-s 120
+          --stats-interval-s 60
+      readiness:
+        log:
+          pattern: ^L3B_READY
+        timeout_seconds: 1800
+    - name: l3b-numa1
+      type: generic
+      placement:
+        node: decode
+      start: before_workers
+      critical: true
+      inherit_discovery_env: false
+      srun_options:
+        mem: '0'
+        mem-bind: map_mem:1
+        cpu-bind: map_ldom:1
+      env:
+        PYTHONUNBUFFERED: '1'
+      command:
+        - bash
+        - -c
+        - >-
+          mkdir -p /logs/l3b-registry &&
+          exec python3 -m sglang.srt.mem_cache.storage.nixl_dram.nixl_dram_l3
+          --numa 1 --segment-gib 512 --headroom-pct 12
+          --port 18801 --advertise-host {node_ip}
+          --registry-dir /logs/l3b-registry
+          --transport nvlink --nvl-chunk-gib 32
+          --nvl-route-context none --nvl-wait-memory-s 120
+          --stats-interval-s 60
+      readiness:
+        log:
+          pattern: ^L3B_READY
+        timeout_seconds: 1800
+  roles:
+    prefill:
+      nodes: 1
+      args:
+        hicache-size: 270
+        hicache-storage-backend-extra-config: '{"nixl_dram_registry_dir": "/logs/l3b-registry", "nixl_dram_expected_services": 7, "nixl_dram_transport": "nvlink", "nixl_dram_verify": false, "prefetch_threshold": 8192}'
+        router-session-affinity-ttl-secs: '3600'
+        speculative-num-steps: 7
+        speculative-num-draft-tokens: 8
+    decode:
+      args:
+        mem-fraction-static: 0.85
+        max-total-tokens: 3699712
+        max-running-requests: 32
+        cuda-graph-max-bs-decode: 2
+        cuda-graph-bs-decode: [1, 2]
+        speculative-num-steps: 7
+        speculative-num-draft-tokens: 8
+  benchmark:
+    env:
+      # 1 * 4 * 270 GiB L2 + 7 * 512 GiB NVLink L3 = 4664 GiB
+      KV_OFFLOAD_DRAM_SIZE: 4664GiB

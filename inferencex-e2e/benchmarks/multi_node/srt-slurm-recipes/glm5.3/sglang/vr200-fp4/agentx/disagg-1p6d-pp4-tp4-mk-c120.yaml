@@ -1,0 +1,295 @@
+schema: 2
+
+name: glm5.3-fp4-vr200-dynamo-sglang-agentx-disagg-1p6d-pp4-tp4-mk-c120
+identity:
+  model: {}
+  container: {}
+slurm:
+  time_limit: '03:15:00'
+health_check:
+  max_attempts: 1440
+  interval_seconds: 10
+resources:
+  gpu_type: vr200
+  gpus_per_node: 4
+dynamo:
+  install: false
+observability:
+  tachometer:
+    enabled: false
+frontend:
+  type: dynamo
+  enable_multiple_frontends: false
+  numa_bind: true
+  placement:
+    node: dedicated
+  router_policy_config:
+    worker_selection:
+      decode: decode-least-active
+      instances:
+        - name: decode-least-active
+          type: dynamo-default-cost-fn
+          parameters:
+            decode_active_request_weight: 10000000.0
+  args:
+    router-mode: kv
+    router-session-affinity-ttl-secs: '3600'
+engine: sglang
+sbatch_directives:
+  mem: '0'
+  exclusive: ''
+srun_options:
+  container-remap-root: ''
+  mem: '0'
+benchmark:
+  placement:
+    node: head
+  env:
+    AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+    AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+    AIPERF_SERVER_METRICS_COLLECTION_INTERVAL: '1.0'
+    AIPERF_DATASET_MMAP_CACHE_ENABLED: 'true'
+    AGENTIC_WARMUP_GRACE_PERIOD: '1800'
+    # 1 * 4 * 269 GiB L2 + 11 * 480 GiB NVLink L3 = 6356 GiB
+    KV_OFFLOAD_DRAM_SIZE: 6356GiB
+services:
+  - name: etcd
+    type: etcd
+    placement:
+      node: infra
+  - name: nats
+    type: nats
+    placement:
+      node: infra
+    options:
+      max_payload_mb: 64
+  - name: otel-collector
+    type: otel-collector
+    enabled: false
+  - name: l3b-numa0
+    type: generic
+    placement:
+      node: decode
+    start: before_workers
+    critical: true
+    inherit_discovery_env: false
+    srun_options:
+      mem: '0'
+      mem-bind: map_mem:0
+      cpu-bind: map_ldom:0
+    env:
+      PYTHONUNBUFFERED: '1'
+    command:
+      - bash
+      - -c
+      - >-
+        if [ "{node}" = "{pool_node}" ]; then
+          echo "L3B_READY skipped on {node} (11 of 12 L3 pools)";
+          trap 'exit 0' TERM INT; while :; do sleep 60 & wait $!; done;
+        fi;
+        mkdir -p /logs/l3b-registry &&
+        exec python3 -m sglang.srt.mem_cache.storage.nixl_dram.nixl_dram_l3
+        --numa 0 --segment-gib 480 --headroom-pct 15
+        --port 18800 --advertise-host {node_ip}
+        --registry-dir /logs/l3b-registry
+        --transport nvlink --nvl-chunk-gib 32
+        --nvl-route-context none --nvl-wait-memory-s 120
+        --stats-interval-s 60
+    readiness:
+      log:
+        pattern: ^L3B_READY
+      timeout_seconds: 1800
+  - name: l3b-numa1
+    type: generic
+    placement:
+      node: decode
+    start: before_workers
+    critical: true
+    inherit_discovery_env: false
+    srun_options:
+      mem: '0'
+      mem-bind: map_mem:1
+      cpu-bind: map_ldom:1
+    env:
+      PYTHONUNBUFFERED: '1'
+    command:
+      - bash
+      - -c
+      - >-
+        mkdir -p /logs/l3b-registry &&
+        exec python3 -m sglang.srt.mem_cache.storage.nixl_dram.nixl_dram_l3
+        --numa 1 --segment-gib 480 --headroom-pct 15
+        --port 18801 --advertise-host {node_ip}
+        --registry-dir /logs/l3b-registry
+        --transport nvlink --nvl-chunk-gib 32
+        --nvl-route-context none --nvl-wait-memory-s 120
+        --stats-interval-s 60
+    readiness:
+      log:
+        pattern: ^L3B_READY
+      timeout_seconds: 1800
+roles:
+  prefill:
+    nodes: 1
+    env:
+      CUDA_CACHE_MAXSIZE: '4294967296'
+      DYN_SKIP_SGLANG_LOG_FORMATTING: '1'
+      MC_FORCE_MNNVL: '1'
+      NCCL_CUMEM_ENABLE: '1'
+      NCCL_MNNVL_ENABLE: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONNOUSERSITE: '1'
+      PYTHONUNBUFFERED: '1'
+      SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '100000'
+      SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE: '100000'
+      SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '100000'
+      SGLANG_DSA_LEGACY_TOPK_ROWMAP: '0'
+      SGLANG_DSA_MQA_LOGITS_FREE_MEM_FRACTION: '0.15'
+      SGLANG_ENABLE_HICACHE_NVFP4_HOST_INDEXER: '0'
+      SGLANG_ENABLE_HICACHE_WB_EVICT_RELAXED_FENCE: '1'
+      SGLANG_ENABLE_METRICS_DEVICE_TIMER: '1'
+      SGLANG_FLASHINFER_AUTOTUNE_EXTEND: '1'
+      SGLANG_HICACHE_BATCH_EVENTS: '1'
+      SGLANG_HICACHE_HOST_REGISTER_CHUNK_GB: '512'
+      SGLANG_HICACHE_L3_WRITE_ON_HOST_EVICT: '1'
+      SGLANG_HICACHE_PAGEWISE_LOAD: '1'
+      SGLANG_HICACHE_PAGEWISE_LOAD_GROUPS: '4'
+      SGLANG_HICACHE_PAGEWISE_STRIDED_DECODE: '1'
+      SGLANG_KV_EVENTS_RAW_TOKENS: '1'
+      SGLANG_KV_EVENTS_RAW_TOKENS_VERIFY: '21'
+      SGLANG_MOONCAKE_CUSTOM_MEM_POOL: NVLINK
+      SGLANG_MOONCAKE_NVLINK_LAYER_BATCHES: '3'
+      SGLANG_OPT_DISAGG_PP_PREFILL_EARLY_FINISH: '1'
+      SGLANG_PD_DSA_STATE_ASYNC_INDICES: '1'
+      SGLANG_PD_DSA_STATE_ASYNC_VALIDATE_SENDS: '0'
+      SGLANG_PP_COMM_OVERLAP: '1'
+      SGLANG_PP_COMM_STREAM_AVOID_SIDE_STREAMS: '1'
+      SGLANG_PP_LAYER_PARTITION: 18,21,21,18
+      SGLANG_PP_PD_LOCAL_RESULT: '1'
+      SGLANG_PP_PREFILL_HOST_OUTPUT_COPY: '1'
+      SGLANG_PP_PREFILL_RELAY_BEFORE_D2H: '1'
+      SGLANG_PP_STREAM_IDENTITY_LOG: '1'
+      SGLANG_PREFETCH_PP0_MISS_SHORTCUT: '1'
+      SGLANG_PREFETCH_VERDICT_RELAY: '1'
+      SGLANG_PREFILL_SHORT_RESERVE_TOKENS: '4096'
+      SGLANG_RUST_BUILD_MODE: never
+      SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+      SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+      TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+      TORCH_NCCL_HIGH_PRIORITY: '1'
+    args:
+      served-model-name: nvidia/GLM-5.3-NVFP4
+      trust-remote-code: true
+      quantization: modelopt_fp4
+      kv-cache-dtype: fp8_e4m3
+      tool-call-parser: glm47
+      reasoning-parser: glm45
+      disaggregation-mode: prefill
+      disaggregation-transfer-backend: mooncake
+      tensor-parallel-size: 1
+      pipeline-parallel-size: 4
+      data-parallel-size: 1
+      expert-parallel-size: 1
+      chunked-prefill-size: 16384
+      max-prefill-tokens: 16384
+      moe-runner-backend: flashinfer_cutedsl
+      mem-fraction-static: 0.8
+      cuda-graph-backend-decode: disabled
+      cuda-graph-backend-prefill: disabled
+      speculative-algorithm: EAGLE
+      speculative-num-steps: 5
+      speculative-eagle-topk: 1
+      speculative-num-draft-tokens: 6
+      enable-hierarchical-cache: true
+      hicache-size: 269
+      hicache-write-policy: write_back
+      hicache-io-backend: direct
+      hicache-mem-layout: page_first_direct
+      hicache-host-kv-dtype: auto
+      hicache-storage-backend: nixl_dram
+      hicache-storage-backend-extra-config: '{"nixl_dram_registry_dir": "/logs/l3b-registry", "nixl_dram_expected_services": 11, "nixl_dram_transport": "nvlink", "nixl_dram_verify": false, "prefetch_threshold": 8192}'
+      schedule-policy: fcfs
+      stream-interval: 50
+      router-mode: kv
+      router-session-affinity-ttl-secs: '3600'
+      watchdog-timeout: 1800
+      enable-metrics: true
+      enable-cache-report: true
+  decode:
+    nodes: 6
+    env:
+      CUDA_CACHE_MAXSIZE: '4294967296'
+      DYN_SGL_GATEWAY_WORKERS: '4'
+      DYN_SKIP_SGLANG_LOG_FORMATTING: '1'
+      MC_FORCE_MNNVL: '1'
+      NCCL_ALGO: '^nvls,nvlstree;allgather:nvls'
+      NCCL_CUMEM_ENABLE: '1'
+      NCCL_MNNVL_ENABLE: '1'
+      NCCL_NVLS_ENABLE: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONNOUSERSITE: '1'
+      PYTHONUNBUFFERED: '1'
+      SGLANG_AIR_TOP_P_REQUIRED_TARGET: 10.0f
+      SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '100000'
+      SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE: '100000'
+      SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '100000'
+      SGLANG_DISAGG_DECODE_PREALLOC_MAX_OVERTAKES: '8'
+      SGLANG_DSA_BOUNDED_REPLAY_METADATA: '1'
+      SGLANG_ENABLE_BF16_SPLITK_GEMM_HEURISTIC: '1'
+      SGLANG_ENABLE_DISAGG_DECODE_DEFERRED_PUBLISH: '1'
+      SGLANG_ENABLE_EMBED_REPLICATION: '1'
+      SGLANG_ENABLE_METRICS_DEVICE_TIMER: '1'
+      SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+      SGLANG_ENABLE_REDUCE_SCATTERV_EQUAL_FAST: '1'
+      SGLANG_MOONCAKE_CUSTOM_MEM_POOL: NVLINK
+      SGLANG_NVIDIA_MEGAKERNEL_GLM_RUBIN_ROUTER_SPLITK: '1'
+      SGLANG_NVIDIA_MEGAKERNEL_GLM_TP4_INDEXER_SPLIT: '1'
+      SGLANG_NVIDIA_MEGAKERNEL_GLM_TP4_MIDBAND_INDEX_Q: '1'
+      SGLANG_NVIDIA_MEGAKERNEL_GLM_TP4_MIDBAND_MAX_ROWS: '16'
+      SGLANG_NVIDIA_MEGAKERNEL_GLM_TP4_MIDBAND_PROLOGUE: '1'
+      SGLANG_NVIDIA_MEGAKERNEL_GLM_TP4_MIDBAND_UV: '1'
+      SGLANG_NVIDIA_MEGAKERNEL_GLM_TP4_SM103_ATTN_FRONT: '1'
+      SGLANG_NVIDIA_MEGAKERNEL_GLM_TP4_SM103_HOP_MOE: '1'
+      SGLANG_NVIDIA_MEGAKERNEL_GLM_TP4_SM103_PACKED_MOE: '1'
+      SGLANG_NVIDIA_MEGAKERNEL_GLM_TP4_UV_PROJ: '1'
+      SGLANG_OPT_AIR_TOP_P_PARALLEL: '1'
+      SGLANG_OPT_DSA_DRAFT_EXTEND_NATIVE_MQA_LOGITS: '1'
+      SGLANG_OPT_FUSED_MLA_QKV_A_NORM: '1'
+      SGLANG_OPT_MULTIMEM_AG_MNNVL: '1'
+      SGLANG_OPT_SPEC_CHAIN_TOPP_SAMPLING: '1'
+      SGLANG_OPT_SPEC_DRAFT_TP_LM_HEAD: '1'
+      SGLANG_OPT_SPEC_STEP_SEAMS: '1'
+      SGLANG_OPT_SPEC_STEP_SEAMS2: '1'
+      SGLANG_OPT_SPEC_STEP_SEAMS_MAX_BS: '4'
+      SGLANG_RUST_BUILD_MODE: never
+      SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+      TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+    args:
+      served-model-name: nvidia/GLM-5.3-NVFP4
+      trust-remote-code: true
+      quantization: modelopt_fp4
+      kv-cache-dtype: fp8_e4m3
+      tool-call-parser: glm47
+      reasoning-parser: glm45
+      disaggregation-mode: decode
+      disaggregation-transfer-backend: mooncake
+      disaggregation-decode-allocation-policy: early
+      tensor-parallel-size: 4
+      expert-parallel-size: 1
+      moe-runner-backend: flashinfer_trtllm
+      dsa-paged-mqa-logits-backend: deepgemm
+      enable-nvidia-megakernel: true
+      disable-radix-cache: true
+      load-balance-method: total_requests
+      mem-fraction-static: 0.92
+      max-running-requests: 5
+      cuda-graph-max-bs-decode: 5
+      speculative-algorithm: EAGLE
+      speculative-num-steps: 5
+      speculative-eagle-topk: 1
+      speculative-num-draft-tokens: 6
+      stream-interval: 50
+      router-mode: least-loaded
+      watchdog-timeout: 1800
+      enable-metrics: true
+      enable-cache-report: true
