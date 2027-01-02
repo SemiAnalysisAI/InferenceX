@@ -15673,3 +15673,14 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-pareto-agg-tp4
+    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-pareto-agg-tp1
+    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-pareto-disagg-dep4
+    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-pareto-disagg-tp1
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add aggregated and Mooncake-disaggregated Qwen3.8-Flash-Next NVFP4 AgentX configurations on VR200 with Dynamo, SGLang, and native MTP."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5763

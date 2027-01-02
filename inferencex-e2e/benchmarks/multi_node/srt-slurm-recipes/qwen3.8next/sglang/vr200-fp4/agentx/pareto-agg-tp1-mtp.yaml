@@ -1,0 +1,135 @@
+schema: 2
+name: qwen3.8next-fp4-vr200-dynamo-sglang-agentx-pareto-agg-tp1
+identity:
+  model: {}
+  container: {}
+resources:
+  gpu_type: vr200
+  gpus_per_node: 4
+dynamo:
+  install: false
+frontend:
+  type: dynamo
+  enable_multiple_frontends: false
+  args:
+    router-mode: kv
+    router-session-affinity-ttl-secs: '3600'
+observability:
+  enabled: false
+  tachometer:
+    enabled: false
+engine: sglang
+health_check:
+  max_attempts: 1440
+  interval_seconds: 10
+sbatch_directives:
+  exclusive: ''
+  mem: '0'
+srun_options:
+  mem: '0'
+  container-remap-root: ''
+benchmark:
+  env:
+    AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+    AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+    AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+    KV_OFFLOAD_DRAM_SIZE: '282GB'
+roles:
+  agg:
+    nodes: 1
+    env:
+      SGLANG_TIMEOUT_KEEP_ALIVE: '1800'
+      SGLANG_NUMA_BIND_V2: '0'
+      SGLANG_RUST_BUILD_MODE: never
+      SGLANG_HICACHE_MAMBA_SIZE_GB: '50'
+      SGLANG_Q38_FP8D: '1'
+    args:
+      served-model-name: nvidia/Qwen3.8-Flash-Next-NVFP4
+      revision: fc694b54fb0174e0913e6adf86691ef85a4ead47
+      speculative-draft-model-revision: fc694b54fb0174e0913e6adf86691ef85a4ead47
+      trust-remote-code: true
+      quantization: modelopt_mixed
+      context-length: 262144
+      tensor-parallel-size: 1
+      attention-backend: trtllm_mha
+      linear-attn-prefill-backend: flashinfer
+      linear-attn-decode-backend: flashinfer
+      linear-attn-verify-backend: triton
+      mamba-ssm-dtype: bfloat16
+      mamba-radix-cache-strategy: extra_buffer_lazy
+      mamba-track-interval: 262144
+      mamba-max-states-per-path: 1
+      mem-fraction-static: 0.89
+      max-running-requests: 128
+      page-size: 64
+      chunked-prefill-size: 16384
+      schedule-policy: shortest-prefill-first
+      max-prefill-tokens: 16384
+      moe-runner-backend: flashinfer_trtllm
+      disable-shared-experts-fusion: true
+      speculative-algorithm: NEXTN
+      speculative-num-steps: 3
+      speculative-eagle-topk: 1
+      speculative-num-draft-tokens: 4
+      speculative-moe-runner-backend: flashinfer_trtllm
+      enable-gdn-replayssm-ucache: true
+      cuda-graph-backend-prefill: breakable
+      cuda-graph-backend-decode: full
+      cuda-graph-max-bs-decode: 128
+      cuda-graph-bs-decode:
+      - 1
+      - 2
+      - 3
+      - 4
+      - 5
+      - 6
+      - 7
+      - 8
+      - 9
+      - 10
+      - 11
+      - 12
+      - 13
+      - 14
+      - 15
+      - 16
+      - 20
+      - 24
+      - 28
+      - 32
+      - 36
+      - 40
+      - 44
+      - 48
+      - 52
+      - 56
+      - 60
+      - 64
+      - 68
+      - 72
+      - 80
+      - 88
+      - 96
+      - 104
+      - 112
+      - 120
+      - 128
+      kv-cache-dtype: fp8_e4m3
+      enable-hierarchical-cache: true
+      hicache-size: 282
+      hicache-io-backend: kernel
+      hicache-mem-layout: page_first
+      hicache-write-policy: write_back
+      ple-offload-embedding: true
+      ple-offload-backend: pinned
+      enable-metrics: true
+      enable-cache-report: true
+      reasoning-parser: auto
+      strip-thinking-cache: true
+      stream-interval: 50
+      decode-log-interval: 10
+      watchdog-timeout: 1800
+      max-mamba-cache-size: 320
+      prefill-decode-interval: 15
+      prefill-decode-interval-min-bs: 44
+      qsa-indexer-dtype: fp8_e4m3
