@@ -1,0 +1,224 @@
+schema: 2
+
+base:
+  name: qwen3.8next-fp4-gb300-dynamo-sglang-agentx-disagg
+  identity:
+    model:
+      revision: fc694b54fb0174e0913e6adf86691ef85a4ead47
+    container: {}
+    frameworks:
+      dynamo: 1.9.0.dev20261212
+  resources:
+    gpu_type: gb300
+    gpus_per_node: 4
+  dynamo:
+    install: true
+    source:
+      wheel: 1.9.0.dev20261212
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    args:
+      router-mode: kv
+      router-session-affinity-ttl-secs: '3600'
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine: sglang
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 5
+  sbatch_directives:
+    mem: '0'
+    exclusive: ''
+  srun_options:
+    mem: '0'
+    container-remap-root: ''
+  environment:
+    HF_HOME: /hf_hub_cache
+    HF_HUB_CACHE: /hf_hub_cache
+  roles:
+    prefill:
+      env:
+        SGLANG_TIMEOUT_KEEP_ALIVE: '1800'
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '100000'
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '100000'
+        SGLANG_NUMA_BIND_V2: '0'
+        HF_HOME: /hf_hub_cache
+        HF_HUB_CACHE: /hf_hub_cache
+      args:
+        freeze-gc-after-startup: true
+        served-model-name: nvidia/Qwen3.8-Flash-Next-NVFP4
+        trust-remote-code: true
+        quantization: modelopt_mixed
+        context-length: 262144
+        tensor-parallel-size: 1
+        attention-backend: trtllm_mha
+        linear-attn-prefill-backend: flashinfer
+        linear-attn-decode-backend: triton
+        mamba-ssm-dtype: float16
+        mamba-radix-cache-strategy: extra_buffer
+        mamba-track-interval: 256
+        qsa-indexer-dtype: fp8_e4m3
+        mem-fraction-static: 0.89
+        max-running-requests: 128
+        page-size: 64
+        chunked-prefill-size: 24576
+        schedule-policy: shortest-prefill-first
+        max-prefill-tokens: 24576
+        prefill-max-requests: 16
+        moe-runner-backend: flashinfer_trtllm
+        disable-shared-experts-fusion: true
+        cuda-graph-backend-prefill: breakable
+        kv-cache-dtype: fp8_e4m3
+        enable-hierarchical-cache: true
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+        ple-offload-embedding: true
+        ple-offload-backend: pinned
+        enable-metrics: true
+        enable-cache-report: true
+        reasoning-parser: auto
+        strip-thinking-cache: true
+        watchdog-timeout: 1800
+        max-mamba-cache-size: 960
+        revision: fc694b54fb0174e0913e6adf86691ef85a4ead47
+        weight-loader-drop-cache-after-load: true
+        disaggregation-mode: prefill
+        router-mode: kv
+        router-session-affinity-ttl-secs: '3600'
+        log-requests: true
+        log-requests-level: 1
+        gc-warning-threshold-secs: 0.1
+        stream-interval: 20
+    decode:
+      env:
+        SGLANG_TIMEOUT_KEEP_ALIVE: '1800'
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '100000'
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '100000'
+        HF_HOME: /hf_hub_cache
+        HF_HUB_CACHE: /hf_hub_cache
+      args:
+        freeze-gc-after-startup: true
+        served-model-name: nvidia/Qwen3.8-Flash-Next-NVFP4
+        trust-remote-code: true
+        quantization: modelopt_mixed
+        context-length: 262144
+        attention-backend: trtllm_mha
+        linear-attn-prefill-backend: flashinfer
+        linear-attn-decode-backend: flashinfer
+        linear-attn-verify-backend: triton
+        mamba-ssm-dtype: float16
+        qsa-indexer-dtype: fp8_e4m3
+        mem-fraction-static: 0.88
+        page-size: 64
+        moe-runner-backend: flashinfer_trtllm
+        disable-shared-experts-fusion: true
+        speculative-algorithm: NEXTN
+        speculative-num-steps: 3
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 4
+        speculative-moe-runner-backend: flashinfer_trtllm
+        enable-gdn-replayssm-ucache: true
+        cuda-graph-backend-decode: full
+        kv-cache-dtype: fp8_e4m3
+        ple-offload-embedding: true
+        ple-offload-backend: pinned
+        enable-metrics: true
+        enable-cache-report: true
+        reasoning-parser: auto
+        stream-interval: 20
+        decode-log-interval: 10
+        watchdog-timeout: 1800
+        revision: fc694b54fb0174e0913e6adf86691ef85a4ead47
+        speculative-draft-model-revision: fc694b54fb0174e0913e6adf86691ef85a4ead47
+        weight-loader-drop-cache-after-load: true
+        disaggregation-decode-late-cuda-context: true
+        disaggregation-nosync-qsa-publish: true
+        enable-decode-warmup: true
+        decode-warmup-prompt-len: 8192
+        disaggregation-mode: decode
+        router-mode: kv
+        router-decode-active-request-weight: '10000'
+        moe-a2a-backend: none
+        enable-dp-lm-head: true
+        boundary-reduction: rs
+        log-requests: true
+        log-requests-level: 1
+        gc-warning-threshold-secs: 0.1
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+
+override_6p1d_tp1_dep4_c816:
+  roles:
+    prefill:
+      nodes: 2
+      gpu_indices: [[0], [1], [2]]
+      args:
+        hicache-size: 160
+        hicache-host-pin-stagger-secs: 90
+    decode:
+      nodes: 1
+      args:
+        tensor-parallel-size: 4
+        max-running-requests: 288
+        cuda-graph-max-bs-decode: 72
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20, 24, 28, 32, 36, 40,
+              44, 48, 52, 56, 60, 64, 68, 72]
+        max-mamba-cache-size: 320
+        attn-dp-size: 4
+        ep-size: 4
+        decode-warmup-batch-sizes: [32, 16, 8, 4, 2, 1]
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '960GB'
+
+override_4p1d_tp1_dep4_c616:
+  roles:
+    prefill:
+      nodes: 1
+      args:
+        hicache-size: 110
+    decode:
+      nodes: 1
+      args:
+        tensor-parallel-size: 4
+        max-running-requests: 128
+        cuda-graph-max-bs-decode: 52
+        cuda-graph-bs-decode: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32]
+        max-mamba-cache-size: 208
+        attn-dp-size: 4
+        ep-size: 4
+        decode-warmup-batch-sizes: [32, 16, 8, 4, 2, 1]
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '440GB'
+
+override_4p1d_tp1_dep8_c360:
+  roles:
+    prefill:
+      nodes: 1
+      args:
+        hicache-size: 110
+        log-requests-target: /tmp/sglang-reqlog/prefill
+    decode:
+      nodes: 2
+      args:
+        tensor-parallel-size: 8
+        max-running-requests: 64
+        cuda-graph-max-bs-decode: 52
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20, 24, 28, 32, 36, 40,
+              44, 48, 52]
+        max-mamba-cache-size: 128
+        attn-dp-size: 8
+        ep-size: 8
+        decode-warmup-batch-sizes: [8, 4, 2, 1]
+        log-requests-target: /tmp/sglang-reqlog/decode
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '440GB'

@@ -20,10 +20,7 @@ experts uniformly. Each is pinned by SHA-256 in `routing_trace.TRACES`.
 - **`prefill`:** 24,530 rows, the 80 whole prompts in dataset order.
 - **`decode`:** 16,384 rows, each one token drawn from a random request at a random decode step,
   as a decode batch holds one token per live sequence.
-- **Replay** — A case with T tokens per rank uses the first G = T × EP rows of its phase,
-  wrapping to the start when G exceeds the table. The keyed BLAKE2b counter supplies only
-  the gate weights. Their 4:3 range keeps the lightest top-16 weight above the oracle's
-  magnitude floor.
+- **Replay** follows [Workload Identity](../../docs/methodology.md#workload-identity), including table wrapping and seeded gate weights.
 
 ### Layer selection and replay imbalance
 

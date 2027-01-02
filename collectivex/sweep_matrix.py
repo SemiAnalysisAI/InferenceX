@@ -83,15 +83,7 @@ def _mode_phases() -> dict[str, dict[str, list[str]]]:
 
 
 def _ll_runnable(platform: dict[str, Any], backend: str, ep: int) -> bool:
-    """Whether this SKU/backend/EP cell can run the low-latency kernels.
-
-    Capability is data-driven from the platform registry's optional ``ll_backends``
-    map (backend -> runnable EP degrees), mirroring ``backends`` for normal mode. A SKU
-    with no ``ll_backends`` entry emits no low-latency cases. This is scope, not a wall:
-    the low-latency DeepEP path mandates NVSHMEM/IBGDA (and thus gdrdrv) even for
-    single-node EP8, so the LL-runnable set is narrower than and distinct from the
-    normal-mode set and is enabled per SKU as bring-up confirms it.
-    """
+    """Opt in per SKU, backend and EP degree. DeepEP needs NVSHMEM/IBGDA and gdrdrv even at EP8."""
     return ep in platform.get("ll_backends", {}).get(backend, [])
 
 
@@ -232,12 +224,13 @@ def resolve_matrix(
         raise SystemExit(f"unknown --only-sku {only_sku!r}; have {sorted(PLATFORMS)}")
 
     timing = SWEEP["timing"]
-    # Passed through as an object keyed by the sweep.json names. runtime/config.py maps each
-    # key to its run_ep flag and holds the legacy colon-string decode in one migration function.
-    timing_profile = {key: int(timing[key]) for key in (
-        "iters_per_trial", "trials_per_point", "warmup_iters_per_trial",
-        "chain_iters_per_trial", "chain_trials_per_point", "chain_drop",
-    )}
+
+    def timing_profile(phase: str) -> dict[str, int]:
+        """A phase's flat timing knobs: a knob may be one value or a value per phase."""
+        return {key: int(timing[key][phase] if isinstance(timing[key], dict) else timing[key])
+                for key in ("iters_per_trial", "trials_per_point", "warmup_iters_per_trial",
+                            "chain_iters_per_trial", "chain_trials_per_point", "chain_drop")}
+
     workload = SWEEP["workload"]
     targets = _selected_backends(backend)
     # Fail closed on a backend with no declared precisions: defaulting to BF16 would drop its
@@ -267,13 +260,20 @@ def resolve_matrix(
                     runnable_eps = platform["backends"].get(target)
                     if runnable_eps is None:
                         continue
-                    runnable = ep in runnable_eps
+                    limit = platform.get("phase_limits", {}).get(target, {}).get(str(ep))
+                    reason = detail = None
+                    if ep not in runnable_eps:
+                        reason = "backend-platform-unsupported"
+                    elif limit and phase not in limit["phases"]:
+                        reason = "phase-unsupported"
+                        detail = limit["detail"]
                     backend_precisions = BACKEND_PRECISIONS[target]
                     supported = [
                         precision for precision in SWEEP["precisions"]
                         if precision in backend_precisions
                     ]
-                    if runnable:
+                    # Phase exclusions retain each scheduled mode and precision's case ID.
+                    if ep in runnable_eps:
                         cell_modes = [
                             mode for mode in SWEEP["modes"]
                             if phase in mode_phases[target][mode]
@@ -285,14 +285,8 @@ def resolve_matrix(
                             if not selected_precisions or precision in selected_precisions
                         ]
                     else:
-                        # An ep-unsupported cell records once with a placeholder mode and
-                        # precision (never dispatched). It is independent of BOTH the --modes
-                        # and --precisions filters (so a subset stays a strict subset of the
-                        # full matrix) and of the sweep.json mode/precision ORDER (so
-                        # reordering the config never silently renames unsupported case_ids):
-                        # normal mode plus sorted() pin it to the supported control (bf16
-                        # sorts first). Low-latency adds only runnable cells, never
-                        # unsupported rows.
+                        # Pin unsupported IDs across filters and config reordering.
+                        # Only normal mode emits placeholders, with the first sorted precision.
                         cell_modes = ["normal"]
                         emit_precisions = sorted(supported)[:1]
                     for mode in cell_modes:
@@ -313,18 +307,18 @@ def resolve_matrix(
                                 "seed": workload["seed"],
                                 "ladder": " ".join(map(str, ladder)),
                                 "mode": mode,
-                                "timing": timing_profile,
+                                "timing": timing_profile(phase),
                                 **{field: topology[field] for field in TOPOLOGY_FIELDS},
                             }
                             case["case_id"] = ep_harness.case_id(sku, case)
                             requested_cases.append({
                                 "sku": sku,
                                 "case": case,
-                                "disposition": "runnable" if runnable else "unsupported",
-                                "reason": None if runnable else "backend-platform-unsupported",
-                                "detail": None,
+                                "disposition": "runnable" if reason is None else "unsupported",
+                                "reason": reason,
+                                "detail": detail,
                             })
-                            if runnable:
+                            if reason is None:
                                 shards.setdefault(
                                     (sku, target, mode, topology["nodes"], precision), []
                                 ).append(case)

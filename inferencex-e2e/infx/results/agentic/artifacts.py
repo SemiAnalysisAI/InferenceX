@@ -5,10 +5,62 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Collection, Iterator, Mapping
+from functools import partial
+from ipaddress import ip_address
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
+from infx.results.redact import _replace
+
+_REQUEST_FLAGS = ("was_failed", "was_cancelled", "context_overflow_skip")
 _AFTER_ID_KEY = re.compile(r'[ \t\r\n]*(:[ \t\r\n]*(?:"([^"]*)")?)?')
+_METRIC_HOST = re.compile(
+    rb'(?P<prefix>^"?|:(?:\\?/){2}|"(?:endpoint(?:_url)?|url|host)"\s*:\s*"|(?P<other>[",]))'
+    rb"(?P<host>[\w.-]+|\[[\da-fA-F:.]+\])(?=:\d+\b(?!:))",
+    re.IGNORECASE,
+)
+
+
+def _is_loopback(host: bytes) -> bool:
+    try:
+        return ip_address(host.strip(b"[]").decode("ascii")).is_loopback
+    except ValueError:
+        return host == b"localhost"
+
+
+def alias_metric_hosts(artifact_dir: Path, roles: Mapping[str, str]) -> dict[str, str]:
+    """Share point-local aliases across role hints and scrapes before upload redaction."""
+    aliases: dict[bytes, bytes] = {}
+
+    def alias(match: re.Match[bytes]) -> bytes:
+        host = match["host"].lower().removesuffix(b".")
+        if host not in aliases:
+            # Outside endpoint fields, an unknown short name could be a label like "cuda:1".
+            if match["other"] and b"." not in host and b":" not in host:
+                return match[0]
+            if _is_loopback(host) or re.fullmatch(rb"worker-\d+\.invalid", host):
+                aliases[host] = match["host"]
+            else:
+                aliases[host] = f"worker-{len(aliases) + 1}.invalid".encode()
+        return match["prefix"] + aliases[host]
+
+    def rewrite(source: IO[bytes], sink: IO[bytes]) -> bool:
+        for line in source:
+            sink.write(_METRIC_HOST.sub(alias, line))
+        return True
+
+    hints = {
+        _METRIC_HOST.sub(alias, key.encode()).decode(): role for key, role in sorted(roles.items())
+    }
+    for suffix in ("csv", "json", "jsonl"):
+        path = artifact_dir / f"server_metrics_export.{suffix}"
+        if not path.is_file():
+            continue
+        with path.open("rb") as source:
+            if any(_METRIC_HOST.sub(alias, line) != line for line in source):
+                source.seek(0)
+                _replace(path, partial(rewrite, source), frozenset())
+    return hints
 
 
 def find_artifact_dir(base: Path, filename: str) -> Path:
@@ -32,7 +84,7 @@ def load_aggregate(path: Path) -> dict[str, Any]:
 
 
 def load_records(path: Path) -> list[dict[str, Any]]:
-    """Return the profiled, error-free records from the profile_export.jsonl at ``path``."""
+    """Return successful profiling records from the profile_export.jsonl at ``path``."""
     records, _ = load_records_with_accounting(path)
     return records
 
@@ -61,22 +113,31 @@ def load_records_with_accounting(
                 continue
             obj = json.loads(line)
             accounting["records_total"] += 1
-            phase = obj.get("metadata", {}).get("benchmark_phase")
+            metadata = obj.get("metadata", {})
+            phase = metadata.get("benchmark_phase")
             is_warmup = phase is not None and phase != "profiling"
-            error = obj.get("error")
             if is_warmup:
                 accounting["records_warmup_dropped"] += 1
-            if error:
+            error = _record_error(metadata, obj)
+            if error is not None:
                 accounting["records_error_dropped"] += 1
                 category = _error_category(error)
                 categories = accounting["error_categories"]
                 categories[category] = categories.get(category, 0) + 1
-            if error or is_warmup:
+                continue
+            if is_warmup or any(metadata.get(flag, False) is not False for flag in _REQUEST_FLAGS):
                 continue
             records.append(obj)
     accounting["records_profiled"] = len(records)
     accounting["records_dropped_total"] = accounting["records_total"] - len(records)
     return records, accounting
+
+
+def _record_error(metadata: Mapping[str, Any], row: Mapping[str, Any]) -> Any:
+    for error in (metadata.get("error"), row.get("error")):
+        if error is not None and error is not False and error != "":
+            return error
+    return None
 
 
 def _error_category(error: Any) -> str:
@@ -95,46 +156,6 @@ def _error_category(error: Any) -> str:
         return "unknown"
     first_line = message.splitlines()[0]
     return (first_line.split(":", 1)[0] or "unknown")[:120]
-
-
-def load_server_metrics(path: Path) -> dict[str, Any]:
-    """Return the server metrics JSON at ``path``, or an empty dict when the file is missing."""
-    if not path.exists():
-        return {}
-    with open(path) as f:
-        return json.load(f)
-
-
-def load_server_log_head(path: Path, max_bytes: int = 64 * 1024 * 1024) -> str | None:
-    """Return up to ``max_bytes`` of the log at ``path`` as text without NUL bytes, or None if missing."""
-    if not path.exists():
-        return None
-    with open(path, "rb") as f:
-        data = f.read(max_bytes)
-    return data.decode("utf-8", errors="replace").replace("\x00", "")
-
-
-def find_server_log_paths(result_dir: Path) -> list[Path]:
-    """List server.log in ``result_dir`` and watchtower-*.out files from it and three parents, deduplicated."""
-    paths: list[Path] = []
-    direct = result_dir / "server.log"
-    if direct.is_file():
-        paths.append(direct)
-
-    for root in (result_dir, *result_dir.parents[:3]):
-        if not root.is_dir():
-            continue
-        paths.extend(sorted(root.glob("watchtower-*.out")))
-
-    deduped: list[Path] = []
-    seen: set[Path] = set()
-    for path in paths:
-        resolved = path.resolve()
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        deduped.append(path)
-    return deduped
 
 
 def _hf_traces_dir(hf_dataset_name: str | None, env: Mapping[str, str]) -> Path | None:
