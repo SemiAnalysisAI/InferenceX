@@ -10054,6 +10054,21 @@ glm5.4-fp8-b300-sglang-agentic-mtp:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 6, 8, 10, 12, 16], srt-recipe: agentic.yaml }
 
+glm5.4-fp8-h200-sglang-agentic-mtp:
+  image: lmsysorg/sglang:glm-5.4@sha256:2f70345d3d9c2f9f560342efff3cd209e90806d35e2012988adc455c333b9e75
+  model: zai-org/GLM-5.4-FP8
+  model-prefix: glm5.4
+  runner: cluster:h200-dgxc
+  precision: fp8
+  framework: sglang
+  multinode: false
+  srt-recipe-dir: glm5.4/sglang/h200-fp8-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 3, 4, 6, 8], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: mtp, conc-list: [2, 3, 4, 6, 8], srt-recipe: 'agentic.yaml:override_hicache' }
+
 glm5.4-fp8-gb200-sglang-agentic-mtp:
   image: lmsysorg/sglang:glm-5.4@sha256:2f70345d3d9c2f9f560342efff3cd209e90806d35e2012988adc455c333b9e75
   model: zai-org/GLM-5.4

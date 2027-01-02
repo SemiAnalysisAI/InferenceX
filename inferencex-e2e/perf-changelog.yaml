@@ -15673,3 +15673,12 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - glm5.4-fp8-h200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Run the 256K AgentX corpus (semianalysis_cc_traces_weka_062126_256k) on one eight-GPU H200 node with SGLang TP8 at concurrency 1, 2, 3, 4, 6 and 8, with 16,384-token prefill chunks."
+    - "Use zai-org/GLM-5.4-FP8 with 128x128 block FP8 weights, native MTP (K=3), FlashMLA sparse attention and FP8 E4M3 KV."
+    - "Keep the six GPU-only points and add HiCache write-back with direct I/O at concurrency 2, 3, 4, 6 and 8. Each rank reserves 160 GB of host KV plus the DSA indexer."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6111
