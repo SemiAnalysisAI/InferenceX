@@ -16,6 +16,7 @@ from hypothesis import given, strategies as st
 
 from infx.results import redact
 from infx.results.agentic.artifacts import (
+    alias_metric_hosts,
     _error_category,
     iter_trace_blobs,
     load_records_with_accounting,
@@ -1020,6 +1021,16 @@ def test_workers_sharing_a_port_stay_distinct_after_redaction(
         {"endpoint_url": f"{ep.split(':')[0]}:7200/prometheus", "device": "cuda:1"}
         for ep in (first, second, third)
     ]
+
+
+def test_hosts_split_across_read_blocks_are_aliased(tmp_path: Path) -> None:
+    line = b'"endpoint_url": "http://node-a.example.com:6100/metrics",\n'
+    filler = b'"avg": 1.5,\n' * 7000
+    export = tmp_path / "server_metrics_export.json"
+    export.write_bytes((filler + line) * 40)
+    assert alias_metric_hosts(tmp_path, {}) == {}
+    expected = line.replace(b"node-a.example.com", b"worker-1.invalid")
+    assert export.read_bytes() == (filler + expected) * 40
 
 
 def test_processor_preserves_loopback_endpoints(tmp_path: Path) -> None:
