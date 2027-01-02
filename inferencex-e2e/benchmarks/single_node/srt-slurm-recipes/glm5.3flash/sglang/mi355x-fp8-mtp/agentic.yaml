@@ -21,9 +21,16 @@ base:
         tensor-parallel-size: 4
         expert-parallel-size: 1
         mem-fraction-static: 0.85
-        chunked-prefill-size: 16384
-        dsa-prefill-backend: tilelang
-        dsa-decode-backend: tilelang
+        chunked-prefill-size: 32768
+        dsa-prefill-backend: aiter_sparse_mla
+        dsa-decode-backend: aiter_sparse_mla
+        # LayerNorm sequence parallelism. Prefills of 9216 tokens or more run in two blocks:
+        # one communicates on the copy engines while the other computes.
+        enable-layernorm-sp: true
+        layernorm-sp-min-tokens: 0
+        layernorm-sp-overlap-min-tokens: 9216
+        tokenizer-backend: fastokens
+        disable-multimodal: true
         moe-runner-backend: aiter
         # KDA prefix-state cache: BF16 state, checkpoints at three positions per
         # request, extra_buffer so agent turns reuse the state. The pool share
@@ -32,7 +39,7 @@ base:
         mamba-radix-cache-strategy: extra_buffer
         hybrid-cache-checkpoints-level: 3
         cuda-graph-backend-prefill: breakable
-        cuda-graph-max-bs-prefill: 2560
+        cuda-graph-max-bs-prefill: 4096
         speculative-algorithm: EAGLE
         speculative-eagle-topk: 1
         # GLM-5.3-Flash emits GLM-4.7-style tool calls; glm45 keeps hybrid thinking
@@ -49,6 +56,9 @@ base:
         ROCM_QUICK_REDUCE_QUANTIZATION: NONE
         AITER_QUICK_REDUCE_QUANTIZATION: NONE
         SGLANG_DSA_MQA_LOGITS_FREE_MEM_FRACTION: '0.04'
+        SGLANG_HIP_GLM5_MOE_FRONT: '1'
+        # Without it the copies between host and GPU can stall the server for seconds.
+        HSA_USERPTR_FOR_PAGED_MEM: '0'
   benchmark:
     env:
       # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
@@ -119,6 +129,8 @@ override_tp4_c16:
         mamba-full-memory-ratio: 0.9
         max-running-requests: 32
         cuda-graph-max-bs-decode: 32
+      env:
+        SGLANG_ENABLE_EMBED_REPLICATION: '1'
   benchmark:
     env:
       CONC: '16'
@@ -137,6 +149,8 @@ override_tp4_c24:
         mamba-full-memory-ratio: 0.9
         max-running-requests: 48
         cuda-graph-max-bs-decode: 48
+      env:
+        SGLANG_ENABLE_EMBED_REPLICATION: '1'
   benchmark:
     env:
       CONC: '24'
@@ -155,6 +169,8 @@ override_tp4_c32:
         mamba-full-memory-ratio: 0.9
         max-running-requests: 64
         cuda-graph-max-bs-decode: 64
+      env:
+        SGLANG_ENABLE_EMBED_REPLICATION: '1'
   benchmark:
     env:
       CONC: '32'
@@ -166,6 +182,7 @@ override_tp4_c40_hicache:
   roles:
     agg:
       args:
+        enable-amd-monokernel: true
         enable-linear-replayssm-spec: true
         kv-cache-dtype: fp8_e4m3
         speculative-num-steps: 5
@@ -178,6 +195,8 @@ override_tp4_c40_hicache:
         hicache-mem-layout: page_first
         max-running-requests: 80
         cuda-graph-max-bs-decode: 80
+      env:
+        SGLANG_ENABLE_EMBED_REPLICATION: '1'
   benchmark:
     env:
       CONC: '40'
@@ -188,6 +207,7 @@ override_tp4_c48_hicache:
   roles:
     agg:
       args:
+        enable-amd-monokernel: true
         enable-linear-replayssm-spec: true
         kv-cache-dtype: fp8_e4m3
         speculative-num-steps: 5
@@ -200,6 +220,8 @@ override_tp4_c48_hicache:
         hicache-mem-layout: page_first
         max-running-requests: 96
         cuda-graph-max-bs-decode: 96
+      env:
+        SGLANG_ENABLE_EMBED_REPLICATION: '1'
   benchmark:
     env:
       CONC: '48'
@@ -210,6 +232,7 @@ override_tp4_c64_hicache:
   roles:
     agg:
       args:
+        enable-amd-monokernel: true
         enable-linear-replayssm-spec: true
         kv-cache-dtype: fp8_e4m3
         speculative-num-steps: 5
@@ -220,10 +243,38 @@ override_tp4_c64_hicache:
         hicache-write-policy: write_back
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
+        disable-cuda-graph-padding: true
         max-running-requests: 80
         cuda-graph-max-bs-decode: 80
+      env:
+        SGLANG_ENABLE_EMBED_REPLICATION: '1'
   benchmark:
     env:
       CONC: '64'
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '900GB'
+
+override_tp4_c80_hicache:
+  roles:
+    agg:
+      args:
+        enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
+        speculative-num-steps: 2
+        speculative-num-draft-tokens: 3
+        mamba-full-memory-ratio: 0.5
+        enable-hierarchical-cache: true
+        hicache-size: 216
+        hicache-write-policy: write_back
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        disable-cuda-graph-padding: true
+        max-running-requests: 100
+        cuda-graph-max-bs-decode: 100
+      env:
+        SGLANG_ENABLE_EMBED_REPLICATION: '1'
+  benchmark:
+    env:
+      CONC: '80'
       KV_OFFLOADING: dram
       KV_OFFLOAD_DRAM_SIZE: '900GB'
