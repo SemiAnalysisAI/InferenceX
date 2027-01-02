@@ -6,6 +6,7 @@ Cluster facts come from the cluster record; what differs per job comes from :cla
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import shlex
 from collections.abc import Mapping, Sequence
@@ -55,7 +56,10 @@ class SrtJob:
     workspace: Path
     time_limit: str
     image: str
+    model: str
     container: str
+    # Images the recipe's roles and frontend run besides ``image``.
+    other_images: Sequence[str] = ()
     nginx: str | None = None
     containers: Mapping[str, str] = field(default_factory=dict)
     model_paths: Mapping[str, str] = field(default_factory=dict)
@@ -107,6 +111,8 @@ def volume_path(cluster: Cluster, volume: str) -> Path:
 def render(cluster: Cluster, job: SrtJob) -> dict[str, Any]:
     """The srtslurm.yaml mapping of ``job`` on ``cluster``; ``srt-slurm.extra`` only adds keys.
 
+    A cluster ``compile-cache`` appends its cache exports to ``extra``'s bash preamble.
+
     A job whose CPU power exporter reads RAPL gives the job user the RAPL counters until
     teardown.
     """
@@ -140,6 +146,11 @@ def render(cluster: Cluster, job: SrtJob) -> dict[str, Any]:
     workspace_mounts = {
         str(job.workspace / source): target for source, target in srt.workspace_mounts.items()
     }
+    if srt.compile_cache is not None:
+        cache_volume = settings.volumes.get(srt.compile_cache)
+        if cache_volume is not None and cache_volume.visibility != "shared":
+            raise LaunchError(f"compile cache volume {srt.compile_cache!r} must be shared")
+        volume_mounts[str(volume_path(cluster, srt.compile_cache))] = COMPILE_CACHE_TARGET
     mounts = _mounts({**volume_mounts, **srt.mounts, **workspace_mounts}, job.mounts)
     if mounts:
         config["default_mounts"] = mounts
@@ -177,7 +188,87 @@ def render(cluster: Cluster, job: SrtJob) -> dict[str, Any]:
     if shadowed := sorted(config.keys() & srt.extra.keys()):
         raise LaunchError(f"cluster {cluster.id!r} srt-slurm.extra sets rendered keys {shadowed}")
     config.update(srt.extra)
+    if srt.compile_cache is not None:
+        preamble = [
+            config.get("default_bash_preamble"),
+            compile_cache_preamble(job.model, job.image, *job.other_images),
+        ]
+        config["default_bash_preamble"] = "\n".join(part for part in preamble if part)
     return config
+
+
+COMPILE_CACHE_TARGET = "/infx_compile_cache"
+# All that jobs of one image and model share: FlashInfer's saved tuning, which takes most of a cold
+# start, and vLLM's model-class metadata, which vLLM works out again if it is unreadable or stale.
+# Each worker keeps its compiled kernels to itself. Engines rewrite some of those files in place or
+# hold locks over them, and upstream ROCm turned off its default kernel cache on NFS because
+# contention there can crash a process. A recipe's own env is exported after the preamble.
+# XDG_CACHE_HOME stays per job: it would also move HF_HOME and remote-code modules.
+COMPILE_CACHE_SHARED = {
+    "sglang": ("flashinfer",),
+    "tokenspeed": ("flashinfer",),
+    "vllm": ("flashinfer_autotune_cache", "modelinfos"),
+}
+
+# SGLang gives each rank 10 seconds to install its pinned Rust toolchain under a lock in
+# SGLANG_CACHE_DIR, then falls back to the Python prefix tree. Ranks that disagree can crash HiCache.
+# Installing it first keeps the download out of that limit; if it fails, this worker's ranks
+# are all told to use the Python tree. Each node decides alone, so a HiCache server that spans nodes
+# stops instead. So does one whose recipe asks for the Rust tree, which would override that; without
+# HiCache such a recipe goes on, and its ranks choose for themselves.
+# Nothing is installed in build mode "never" or without cargo, where every rank makes the same
+# choice, or for a recipe on the Python tree.
+# srt-slurm puts the recipe's env and the server command after this preamble in one bash string;
+# the bracketed letters keep the patterns from matching their own text there.
+# Workers on one node can share a container, so they take turns installing.
+SGLANG_RUST_SETUP = """\
+case "${SGLANG_RUST_BUILD_MODE-} $BASH_EXECUTION_STRING" in
+never\\ *|*SGLANG_RUST_BUILD_MODE=[n]ever*|*TREE_CORE_BACKEND=[p]ython\\ *) sglang_rust= ;;
+*) sglang_rust=$(python3 -c 'import importlib.util as u, pathlib as p
+print(p.Path(u.find_spec("sglang").origin).parents[2] / "rust")' 2>/dev/null) || sglang_rust= ;;
+esac
+if [ -n "$sglang_rust" ] && [ -f "$sglang_rust/rust-toolchain.toml" ] && command -v cargo >/dev/null && ! (
+exec 9>/tmp/infx-rust.lock && flock -w 400 9 && cd "$sglang_rust" &&
+timeout -k 10 300 cargo --version && timeout -k 10 60 rustc --version
+) >&2; then
+if [[ $BASH_EXECUTION_STRING =~ --[e]nable-hierarchical-cache ]] &&
+[[ $BASH_EXECUTION_STRING =~ --nnodes\\ ([2-9]|[1-9][0-9])|TREE_CORE_BACKEND=[r]ust ]]; then
+echo "SGLang's Rust toolchain did not install, so this HiCache server's ranks could differ: stopping" >&2
+exit 1
+fi
+echo "SGLang's Rust toolchain did not install: asking for the Python prefix tree on this worker" >&2
+export SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND=python
+fi"""
+
+
+def compile_cache_preamble(model: str, image: str, *other_images: str) -> str:
+    """Bash that gives a worker its own engine caches, linked to its images and model's shared ones.
+
+    The preamble cannot see which of a job's images it runs in, so the folder is named for them all.
+    Engines cannot tell models apart by path: srt-slurm mounts most local checkpoints at ``/model``.
+    The cluster preamble also runs in host steps, where the cache is not mounted.
+    """
+    images = sorted({image, *other_images})
+    key = hashlib.sha256("\n".join([*images, model]).encode()).hexdigest()[:16]
+    root = f"{COMPILE_CACHE_TARGET}/{key}"
+    make = ["infx_cache=$(mktemp -d /tmp/infx-cache.XXXXXX)"]
+    for engine, leaves in COMPILE_CACHE_SHARED.items():
+        shared = " ".join(shlex.quote(f"{root}/{engine}/{leaf}") for leaf in leaves)
+        make.append(
+            f'mkdir -p {shared} "$infx_cache/{engine}" && ln -s {shared} "$infx_cache/{engine}/"'
+        )
+    return f"""\
+if [ -d {shlex.quote(COMPILE_CACHE_TARGET)} ]; then
+if {" && ".join(make)}; then
+export SGLANG_CACHE_DIR="$infx_cache/sglang" VLLM_CACHE_ROOT="$infx_cache/vllm"
+export TRITON_CACHE_DIR="$infx_cache/triton" TORCHINDUCTOR_CACHE_DIR="$infx_cache/inductor"
+export AMD_COMGR_CACHE_DIR="$infx_cache/comgr"
+export TOKENSPEED_FLASHINFER_AUTOTUNE_CACHE_DIR="$infx_cache/tokenspeed/flashinfer"
+else
+echo "compile cache: no directories for this worker, using the engines' defaults" >&2
+fi
+{SGLANG_RUST_SETUP}
+fi"""
 
 
 def write(path: Path, config: Mapping[str, Any]) -> None:
@@ -215,9 +306,11 @@ def _create_dir(path: Path, *, world_writable: bool = False) -> None:
 
 
 def create_volume_mounts(run: SrtRun) -> None:
-    """Create the host side of the cluster's ``srt-slurm.volume-mounts`` before submission."""
+    """Create the host side of the cluster's ``srt-slurm.volume-mounts`` and compile cache."""
     for name in run.srt.volume_mounts:
         _create_dir(volume_path(run.cluster, name))
+    if run.srt.compile_cache is not None:
+        _create_dir(volume_path(run.cluster, run.srt.compile_cache), world_writable=True)
 
 
 def _lane_volumes(
@@ -370,6 +463,7 @@ def write_lane_config(
     for image in role_images:
         if image not in containers and image != request.image:
             containers[image] = backend.stage_image(image).reference
+    other_images = tuple(containers)
     if power.dcgm:
         image, reference = stage_gpu_exporter(run)
         containers["dcgm-exporter"] = reference
@@ -380,7 +474,9 @@ def write_lane_config(
         workspace=run.workspace,
         time_limit=srt_time_limit(run.cluster.id, request, lane, run.srt),
         image=request.image,
+        model=request.model or f"{request.model_prefix}-{request.precision}",
         container=container,
+        other_images=other_images,
         nginx=nginx,
         containers=containers,
         model_paths=model_paths,
