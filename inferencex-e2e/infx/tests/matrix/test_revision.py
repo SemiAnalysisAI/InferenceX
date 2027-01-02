@@ -398,7 +398,7 @@ def test_cli_runs_the_tool_without_the_callers_credentials(tmp_path):
     checkout = planner_checkout(tmp_path / "checkout", "module")
     caller = {
         "GH_TOKEN": "ghp_fixture", "GITHUB_TOKEN": "ghs_fixture", "AGENT_PAT": "pat_fixture",
-        "KLAUD_DASHBOARD_API_KEY": "key_fixture", "VIRTUAL_ENV": "/caller/venv",
+        "OTHER_API_KEY": "key_fixture", "VIRTUAL_ENV": "/caller/venv",
         "LANG": "en_US.UTF-8", "TMPDIR": str(tmp_path),
     }  # fmt: skip
 
@@ -406,7 +406,7 @@ def test_cli_runs_the_tool_without_the_callers_credentials(tmp_path):
 
     assert result.returncode == 0, result.stderr
     env = json.loads(result.stdout)["env"]
-    assert not {"GH_TOKEN", "GITHUB_TOKEN", "AGENT_PAT", "KLAUD_DASHBOARD_API_KEY", "VIRTUAL_ENV"} & env.keys()
+    assert not {"GH_TOKEN", "GITHUB_TOKEN", "AGENT_PAT", "OTHER_API_KEY", "VIRTUAL_ENV"} & env.keys()
     assert (env["PATH"], env["LANG"], env["TMPDIR"]) == (os.environ["PATH"], "en_US.UTF-8", str(tmp_path))
     assert env["PYTHONPATH"] == str(checkout.resolve())
 
