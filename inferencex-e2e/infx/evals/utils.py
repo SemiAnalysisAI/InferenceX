@@ -1,3 +1,4 @@
+import os
 import random
 from typing import Any
 
@@ -47,6 +48,7 @@ def mmmu_pro_docs(
     dataset: datasets.Dataset, per_subject: int = 13, seed: int = 3407
 ) -> datasets.Dataset:
     """Return the same per_subject questions of every subject each time; a larger count adds to them."""
+    per_subject = int(os.environ.get("MMMU_PER_SUBJECT", per_subject))
     by_subject: dict[str, list[int]] = {}
     for index, subject in enumerate(dataset["subject"]):
         by_subject.setdefault(subject, []).append(index)

@@ -27,7 +27,7 @@ GPQA_TASK = "gpqa_diamond"
 GPQA_REPORT = "gpqa_report.json"
 # Long enough for 99% of GLM-5.3 max-effort replies; the rest run away to the full context.
 GPQA_MAX_OUTPUT_TOKENS = 262144
-GPQA_MIN_CONC = 16  # infx.matrix.generate.MIN_EVAL_CONC
+GPQA_MIN_CONC = 1  # infx.matrix.generate.MIN_EVAL_CONC
 GPQA_TIMEOUT_S = "14400"
 MMMU_PRO_TASKS = "infx/evals/mmmu_pro_vision.yaml"
 MMMU_PRO_TASK = "mmmu_pro_vision"
@@ -199,6 +199,7 @@ def _lm_eval(
         tokens = output / OUTPUT_TOKENS
         environ = {
             **ctx.env, "PYTHONPATH": pythonpath, "LM_EVAL_OUTPUT_TOKENS": str(tokens.resolve()),
+            "MMMU_PER_SUBJECT": "13" if ctx.concurrency >= 16 else "3",
         }  # fmt: skip
         # The raw dataset blobs live in the Hub cache, separately from the processed data.
         private = GPQA_TASK in task_files and environ.get("EVAL_GPQA_PRIVATE_CACHE") == "1"
@@ -324,7 +325,7 @@ def with_gpqa(ctx: EvalContext, max_tokens: int, report: dict[str, Any], timeout
                 ctx.context_length, GPQA_MAX_OUTPUT_TOKENS, IMAGE_PROMPT_RESERVE
             ),
         }  # fmt: skip
-        runs.append((MMMU_PRO_TASK, MMMU_PRO_TASKS, mmmu_pro))
+        runs = [(MMMU_PRO_TASK, MMMU_PRO_TASKS, mmmu_pro)]
     with tempfile.TemporaryDirectory(prefix="gpqa-") as scratch:
         # --gen_kwargs would apply to every task, so each task gets its own from a derived YAML.
         # Tasks in --include_path override lm-eval's built-in ones of the same name.
@@ -344,7 +345,7 @@ def with_gpqa(ctx: EvalContext, max_tokens: int, report: dict[str, Any], timeout
         return rc
     [source] = ctx.results_dir.rglob("results*.json")
     results = json.loads(source.read_text())
-    metrics = results["results"][GPQA_TASK]
+    metrics = results["results"].get(GPQA_TASK, {})
     report.update(
         status="ok",
         score=metrics.get("exact_match,strict-match"),

@@ -92,6 +92,7 @@ base:
     env:
       # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      EVAL_IMAGES: '1'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'tokenspeed:'
       KV_OFFLOADING: none
 

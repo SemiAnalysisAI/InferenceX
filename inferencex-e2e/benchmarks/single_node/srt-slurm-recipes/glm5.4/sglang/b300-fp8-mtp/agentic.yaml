@@ -33,6 +33,7 @@ base:
   benchmark:
     env:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      EVAL_IMAGES: '1'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
 
 zip_override_tp8:
@@ -44,4 +45,4 @@ zip_override_tp8:
         max-running-requests: 128
   benchmark:
     env:
-      CONC: ['1', '2', '4', '6', '8', '10', '12', '16']
+      CONC: ['1', '2', '4', '6', '8', '10', '12', '16', '64']

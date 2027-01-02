@@ -37,7 +37,6 @@ base:
       args:
         served-model-name: "deepseek-ai/DeepSeek-V4.1-Flash"
         trust-remote-code: true
-        language-model-only: true
         tokenizer-mode: deepseek_v41
         tensor-parallel-size: 4
         max-model-len: 1048576
@@ -143,6 +142,7 @@ base:
     env:
       TOKENIZER: /hf_hub_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7dadb388215396ba5fbee2c610a04d6
       SERVED_MODEL_NAME: deepseek-ai/DeepSeek-V4.1-Flash
+      EVAL_IMAGES: '1'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
       # Thinking on with high effort, the regime of the golden acceptance curve.
       AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"reasoning_effort":"high","thinking":true},"temperature":1}'
