@@ -52,7 +52,7 @@ gh api -X POST \
 
 The top-level `ref` selects the workflow definition and is normally `main`. `inputs[ref]` selects the repository revision under test. Direct config dispatches set `inputs[generate-cli-command]` with paths relative to the selected checkout's `inferencex-e2e/` directory. Trusted changelog-driven dispatches instead set both `inputs[changelog-base-ref]` and `inputs[changelog-head-ref]`. `duration-override` replaces per-config seconds, and `require-power` makes invalid power telemetry fatal for multi-node jobs and native single-node throughput and AgentX jobs; single-node matrix rows cannot set it.
 
-For AgentX preflight, add `-F 'inputs[agentx-fast]=true'`. Official runs use 10 warmup requests per lane and a one-hour profile.
+For AgentX preflight, add `-F 'inputs[agentx-fast]=true'`. Official runs use 10 warmup requests per lane and a one-hour profile. Add `-F 'inputs[background]=true'` for work that can wait: its jobs queue behind all other work, may be preempted and rerun, and fail fast.
 
 ```bash
 RUN_ID=$(gh run list --repo SemiAnalysisAI/InferenceX --workflow e2e-tests.yml \
@@ -142,6 +142,7 @@ NVIDIA Grace (ACPI):
 - The meters nest ([NVIDIA Grace power guide](https://docs.nvidia.com/dccpu/grace-perf-tuning-guide/power-thermals.html)). `Grace Power Socket N`, and so the headline keys, is the whole socket: CPU rail, SysIO rail, LPDDR5X and regulator loss. The rails are a breakdown inside it, so never add them to or subtract them from the headline total. A GB300 socket reads about 97 W while its rails sum to about 55 W.
 - The DRAM rail is blank on the CI NVL72 firmware.
 - Module power: srt-slurm v2.59.0+ writes NVML superchip module power as `module_w` (CPU samples schema v3) when its exporter can load NVML (the aarch64 glibc build, srt-slurm #609). The aggregate then publishes `avg_total_module_power_w` / `total_module_energy_j` under the same every-socket, gap-free rule. The module includes both GPUs, so never add it to the CPU or GPU totals.
+- Vera Rubin has no module meter ([NVIDIA/DCGM#340](https://github.com/NVIDIA/DCGM/issues/340)). On a `vr200` run whose every host has all 4 GPUs sampled, the aggregate publishes `avg_total_vera_plus_gpu_power_w` / `total_vera_plus_gpu_energy_j`: both Vera `Total Input Power` sockets plus those GPUs, NVIDIA's per-socket stand-in summed per host. A host the run only partly uses gets no value.
 
 AMD EPYC (RAPL):
 

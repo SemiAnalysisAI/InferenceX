@@ -399,6 +399,16 @@ VideoConcList = Annotated[list[int], AfterValidator(_video_conc_list)]
 # Only a released set never changes (STANDARD.md rule 1).
 VideoSet = Annotated[str, Field(pattern=r"^release-v[1-9][0-9]*$")]
 
+# How many nodes one server spans, omitted for one; two is the only reviewed split.
+VideoNodeCount = Literal[2] | None
+
+
+def _video_nodes_fill(self: Any) -> Any:
+    """Raise ValueError unless the row's GPUs split evenly over its nodes."""
+    if self.gpus % (self.node_count or 1):
+        raise ValueError(f"'gpus' {self.gpus} does not split over {self.node_count} nodes")
+    return self
+
 
 class VideoMatrixEntry(BaseModel):
     """One video-generation job: one server measured at concurrency 1."""
@@ -416,6 +426,7 @@ class VideoMatrixEntry(BaseModel):
     spec: VideoSpec
     video_set: VideoSet = Field(alias="set")
     gpus: Positive
+    node_count: VideoNodeCount = None
     conc_list: VideoConcList
     exp_name: str
     scenario_type: Literal["video-generation"]
@@ -424,6 +435,8 @@ class VideoMatrixEntry(BaseModel):
     dp_attn: Literal[False]
     run_eval: Literal[False]
     recipe_fingerprint: Fingerprint | None = None
+
+    validate_nodes_fill = after(_video_nodes_fill)
 
 
 # The schema and error label of a generated row, by scenario type and whether it is multinode.
@@ -659,8 +672,11 @@ class VideoGenerationSearchSpaceEntry(BaseModel):
     model_config = KEBAB
 
     gpus: Positive
+    node_count: VideoNodeCount = None
     srt_recipe: VideoRecipeReference
     conc_list: VideoConcList
+
+    validate_nodes_fill = after(_video_nodes_fill)
 
 
 class VideoNotRun(BaseModel):
@@ -958,14 +974,6 @@ def _references(config: BaseModel) -> list[str]:
         for reference in (row.srt_recipe, getattr(row, "eval_srt_recipe", None))
         if reference is not None
     ]
-
-
-def srt_recipe_references(master_configs: dict) -> dict[str, list[str]]:
-    """Return the srt recipe paths each master config key references.
-
-    Raise ValueError when a master config entry fails validation.
-    """
-    return {key: _references(config) for key, config in _master_entries(master_configs).items()}
 
 
 def _worker_labels(worker: BaseModel) -> dict[str, Any]:
