@@ -43,6 +43,14 @@ def test_redact_text_stays_linear_on_long_runs_and_huge_lines():
     assert time.perf_counter() - started < 1
 
 
+def test_redact_text_stays_linear_on_repeated_token_starts():
+    runs = ["whsec_+", "a-pypi-", "xy_", "SG.", "-----BEGIN PRIVATE KEY-----\n", "hooks.", "MY_CREDENTIAL "]
+    started = time.perf_counter()
+    for run in runs:
+        redact.redact_text(run * 20_000)
+    assert time.perf_counter() - started < 5
+
+
 REQUIREMENT = "Requirement already satisfied: x ("
 # Files are redacted in blocks of lines and must come out as the whole text would.
 STREAMED = {
@@ -61,6 +69,10 @@ STREAMED = {
     "json key with a folded letter": (
         '{"ho\u017ft":\n"8.8.8.8"}\n',
         '{"ho\u017ft":\n"***REDACTED***"}\n',
+    ),
+    "private key lines up to another line": (
+        "k: -----BEGIN PRIVATE KEY-----\r\nDEK-Info: 1.2.3.4\n\n  FAKEfake\r\nFAKE==\n-----END PRIVATE KEY-----\nFAKEfake\n",
+        "k: -----BEGIN PRIVATE KEY-----\r\nDEK-Info: ***REDACTED***\n\n  ***REDACTED***\r\n***REDACTED***\n-----END PRIVATE KEY-----\nFAKEfake\n",
     ),
     "email without the app's email hint kept": ("first a@b.1c.com\n", "first a@b.1c.com\n"),
     "email hint on a later line": (
@@ -200,7 +212,7 @@ def test_archive_is_redacted_from_its_stream_without_scratch_space(monkeypatch, 
     assert "from its gzip stream" in capsys.readouterr().out
 
 
-def test_cli_warns_about_an_unreadable_archive_before_redacting(tmp_path, capsys):
+def test_cli_withholds_an_unreadable_archive(tmp_path, capsys):
     (tmp_path / "bad.tar.gz").write_bytes(b"not gzip at all")
     (tmp_path / "ok.log").write_text("fine\n")
 
@@ -211,9 +223,51 @@ def test_cli_warns_about_an_unreadable_archive_before_redacting(tmp_path, capsys
     assert [line.split(f" {bad}")[0] for line in out.splitlines() if line.startswith("::")] == [
         "::warning::could not read digests from",
         "::warning::redacting",
-        "::warning::could not redact",
+        "::warning::withheld",
     ]
     assert out.endswith("Redaction scanned 2 files, changed 0, skipped 0 referenced by a sha256 digest\n")
+    assert [path.name for path in tmp_path.iterdir()] == ["ok.log"]
+
+
+@pytest.fixture
+def poison(monkeypatch):
+    """Redaction that runs out of memory on any text holding POISON."""
+    original = redact._Redactor.redact
+
+    def failing(self, text):
+        if "POISON" in text:
+            raise MemoryError
+        return original(self, text)
+
+    monkeypatch.setattr(redact._Redactor, "redact", failing)
+
+
+def test_cli_withholds_only_the_files_whose_redaction_fails(tmp_path, capsys, poison):
+    bad = b"POISON peer 203.0.113.9\n"
+    (tmp_path / "bad.log").write_bytes(bad)
+    (tmp_path / "bad.gz").write_bytes(gzip.compress(bad))
+    _tar_gz(tmp_path / "bad.tar.gz", [("ok.log", b"peer 203.0.113.9\n", 0), ("bad.log", bad, 0)])
+    (tmp_path / "server.log").write_text("peer 203.0.113.9\n")
+    (tmp_path / "result.json").write_text('{"tput": 1.5}\n')
+
+    assert redact.main([str(tmp_path)]) == 0
+
+    assert {path.name: path.read_text() for path in tmp_path.iterdir()} == {
+        "server.log": "peer ***REDACTED***\n",
+        "result.json": '{"tput": 1.5}\n',
+    }
+    assert capsys.readouterr().out.count("::warning::withheld") == 3
+
+
+def test_cli_fails_when_it_cannot_withhold_a_file(monkeypatch, tmp_path, poison):
+    (tmp_path / "bad.log").write_text("POISON peer 203.0.113.9\n")
+
+    def denied(self, missing_ok=False):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "unlink", denied)
+    with pytest.raises(PermissionError):
+        redact.main([str(tmp_path)])
 
 
 def test_digest_guard_keeps_referenced_files_and_members_unchanged(tmp_path, capsys):
