@@ -15673,3 +15673,22 @@
   description:
     - "Add Wan2.2-T2V-A14B on 1, 2, 4 and 8 GB300 GPUs with SGLang and vLLM-Omni in BF16."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6086
+
+- config-keys:
+    - glm5.4-fp8-mi355x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add GLM-5.4 (zai-org/GLM-5.4 at cd20088d, MXFP8 weights as shipped) on MI355X SGLang AgentX, lmsysorg/sglang-rocm:glm-5.4: TP8 at concurrency 1-8 and DEP8 (attention DP8 + EP8, sgl-router) at 16-96, native MTP (EAGLE over the checkpoint's NextN layer, 3 steps, top-k 1, 4 draft tokens)."
+    - "FP8 KV cache (fp8_e4m3, pinned; the ROCm default is bfloat16) on the Triton DSA prefill and decode backends, which widen the raw FP8 rows to BF16, so the attention query stays BF16. No context-length."
+    - "TP8 keeps every later-cycle slot at full length (--disable-hybrid-swa-memory) and uses AITER all-reduce fusion, as in the SGLang cookbook's MI35x low-latency recipe; DEP8 keeps the cookbook's 128-token window sub-pool for the later cycle. All-reduce stays BF16."
+    - "DEP8 caps the prefill indexer's logits at about 0.25 GB per call (SGLANG_DSA_MQA_LOGITS_FREE_MEM_FRACTION=0.006). Without the cap, reserved memory grows through a long prompt until HIP aborts (sgl-project/sglang#52055)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5982
+
+- config-keys:
+    - glm5.4-fp8-mi355x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add host DRAM KV offload points to the GLM-5.4 MI355X SGLang AgentX curve: SGLang HiCache with write_back. TP8 at concurrency 8 and 16 with 220 GB of host KV per rank (1,843 GB per node); DEP8 (attention DP8 + EP8, sgl-router) at concurrency 24-96 with 120 GB per DP rank (1,020 GB per node). Same image, precision and MTP settings as the existing points, which are unchanged."
+    - "Native MXFP8 weights, FP8 E4M3 KV cache on the Triton DSA backend (FP8 attention query in prefill and split-K decode, BF16 in small-batch dual-bank decode), indexer K cache FP8, MXFP8 1x32 activations, native MTP."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/6057
+  append-only: true
